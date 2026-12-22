@@ -1,0 +1,93 @@
+import Fastify, {type FastifyRequest} from 'fastify'
+import {z} from 'zod'
+import {transaction,type Database} from './db.ts'
+import {fail} from './core.ts'
+import {digest,session,secret,username,createProject,projectBody,projectList,matches,hashPassword,sessionDigest} from './identity.ts'
+import {execute,operationResult,snapshot,scope,membership} from './projects.ts'
+
+export function createApi(db:Database,{localDemo=false,secure=false,allowedOrigins=[]}:{localDemo?:boolean;secure?:boolean;allowedOrigins?:string[]}={}){
+  const api=Fastify({bodyLimit:2*1024*1024,logger:false,forceCloseConnections:true})
+  const dummy=hashPassword(secret())
+  const attempts=new Map<string,{reset:number;count:number}>()
+  const cookie=(token:string,seconds:number)=>'df_session='+token+'; HttpOnly; SameSite=Strict; Path=/api; Max-Age='+seconds+(secure?'; Secure':'')
+  const timers=new Set<ReturnType<typeof setInterval>>()
+  api.addHook('onClose',async()=>{for(const timer of timers)clearInterval(timer);timers.clear()})
+  api.addHook('onRequest',async (req,reply)=>{
+    reply.header('cache-control','private, no-store').header('X-Content-Type-Options','nosniff')
+    if(!['127.0.0.1','localhost','[::1]'].includes(req.hostname) && !allowedOrigins.some(s=>new URL(s).host===req.host))fail(403,'请求来源不受信任','ORIGIN')
+    const origin=req.headers.origin
+    if(origin&&!allowedOrigins.includes(origin)&&origin!==req.protocol+'://'+req.host)fail(403,'请求来源不受信任','ORIGIN')
+    if(req.method==='POST'&&!req.headers['content-type']?.startsWith('application/json'))fail(415,'需要 JSON 数据','CONTENT_TYPE')
+  })
+  api.setErrorHandler((e:any,req,reply)=>{
+    if(e instanceof z.ZodError)return reply.code(400).send({code:'INVALID_INPUT',error:'请检查输入内容和格式 '+e.issues[0].path.join('.')})
+    if(e.code==='23505')return reply.code(409).send({code:'DUPLICATE',error:'用户名或项目记录已存在'})
+    if(e.code==='22P05'||e.code==='22021'||e.code==='22P02')return reply.code(400).send({code:'INVALID_INPUT',error:'输入格式不正确'})
+    const status=e.statusCode??e.status
+    if(status>=400&&status<500)return reply.code(status).send({code:e.code??'INVALID_REQUEST',error:e.code?.startsWith('FST_')?'请求数据不符合要求':e.message})
+    console.error('DevFlow request error',req.id,req.routeOptions?.url,e.code??e.name,e.stack?.split('\n').slice(1,3))
+    return reply.code(500).send({code:'INTERNAL',error:'服务暂时不可用，请稍后再试',requestId:req.id})
+  })
+  api.get('/api/health',async()=>{await db.query('SELECT 1');return {ok:true}})
+  api.get('/api/bootstrap',async()=>({localDemo}))
+  api.post('/api/login',async(req,reply)=>{
+    const p=z.strictObject({username,password:z.string().max(128)}).parse(req.body)
+    const key=req.ip+'/'+p.username
+    if(attempts.size>5000)for(const [id,item] of attempts)if(item.reset<Date.now())attempts.delete(id)
+    const a=attempts.get(key)
+    const rate=a&&a.reset>Date.now()?a:{reset:Date.now()+60000,count:0}
+    attempts.set(key,rate)
+    if(++rate.count>12)fail(429,'尝试过于频繁，请稍后再试','RATE_LIMIT')
+    const {rows:[user]}=await db.query('SELECT id,name,kind,password_hash FROM df_principal WHERE username=$1',[p.username])
+    const demo=localDemo && p.username==='demo' && !p.password
+    const valid=demo||await matches(p.password,user?.password_hash??await dummy)
+    if(!valid||!user)fail(401,'用户名或密码不正确','BAD_LOGIN')
+    attempts.delete(key)
+    const token=secret()
+    await db.query("INSERT INTO df_session (digest,principal_id,expires_at) VALUES($1,$2,now()+interval '12 hours')",[digest(token),user.id])
+    reply.header('set-cookie',cookie(token,43200))
+    return {id:user.id,name:user.name,kind:user.kind}
+  })
+  api.post('/api/logout',async(req,reply)=>{
+    await db.query('DELETE FROM df_session WHERE digest=$1 AND project_id IS NULL',[sessionDigest(req)])
+    reply.header('set-cookie',cookie('',0));return {ok:true}
+  })
+  api.get('/api/session',async req=>{
+    const a=await session(db,req),projects=await projectList(db,a)
+    return {user:{id:a.id,name:a.name,kind:a.kind,role:projects[0]?.role??'member'},projects}
+  })
+  api.post('/api/projects',async req=>{
+    const a=await session(db,req)
+    if(a.kind!=='human')fail(403,'仅限成员创建项目','FORBIDDEN')
+    const {name,prefix}=projectBody.parse(req.body)
+    return transaction(db,conn=>createProject(conn,{id:a.id,name:a.name,kind:'human',role:'admin'},name,prefix))
+  })
+  api.get('/api/projects/:id',req=>snapshot(db,req))
+  api.post('/api/projects/:id/commands',req=>execute(db,req))
+  api.get('/api/projects/:id/operations/:operationId',req=>operationResult(db,req))
+  api.post('/api/projects/:id/members',req=>membership(db,req,'member'))
+  api.post('/api/projects/:id/agents',req=>membership(db,req,'grant'))
+  api.delete('/api/projects/:id/agents/:agentId',req=>membership(db,req,'revoke'))
+  api.get('/api/projects/:id/events',async(req,reply)=>{
+    const {revision,project,user}=await transaction(db,conn=>scope(conn,req))
+    const send=(n:number)=>reply.raw.write('data: '+JSON.stringify({revision:n})+'\n\n')
+    reply.hijack()
+    reply.raw.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache, no-store','X-Accel-Buffering':'no'})
+    send(revision)
+    let last=revision,checking=false,ticks=0
+    const timer=setInterval(async()=>{
+      if(checking)return
+      checking=true
+      try{
+        const {rows:[row]}=await db.query('SELECT p.revision FROM df_session s JOIN df_member m ON m.principal_id=s.principal_id JOIN df_project p ON m.project_id=p.id WHERE s.digest=$1 AND m.project_id=$2 AND s.principal_id=$3 AND s.revoked_at IS NULL AND s.expires_at>now()',[sessionDigest(req),project.id,user.id])
+        if(!row){reply.raw.end();return}
+        const n=Number(row.revision)
+        if(n!==last){send(n);last=n}
+        else if(++ticks%12===0)reply.raw.write(': heartbeat\n\n')
+      }catch{reply.raw.end()}finally{checking=false}
+    },1250)
+    timers.add(timer)
+    reply.raw.on('close',()=>{timers.delete(timer);clearInterval(timer)})
+  })
+  return api
+}

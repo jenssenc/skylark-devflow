@@ -1,0 +1,116 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {fixture,ref,ticket} from './fixture.mjs'
+import {connect} from '../connector/session.ts'
+
+test('PG · 身份隔离、同一操作断线重试、并发抢单与失败回滚',async t=>{
+  const {url,db,pm,call,projects,project,base,view,command,act,newUser}=await fixture(t)
+  await call(base,undefined,{},401)
+  await call('/login',{username:'demo',password:'not-a-password'},{},401)
+  const [dev,peer]=await Promise.all([newUser('developer','开发者','dev'),newUser('reviewer','协作者','dev')])
+  await call('/projects/'+projects[0].id,undefined,dev,404)
+  await call(base+'/agents',{name:'禁止',capabilities:['dev']},dev,403)
+  const created=await act('version.create',{name:'1.0.0',date:'2030-01-03',note:'核对提交'})
+  const input={title:'按权限导出',version:created.name}
+  const [a,b]=await Promise.all([command('requirement.create',input,pm,200,'create'),command('requirement.create',{...input},pm,200,'create')])
+  assert.deepEqual(a,b)
+  await command('requirement.create',{...input,title:'其他'},pm,409,'create')
+  await call(base+'/operations/create',undefined,dev,404)
+  const item=await act('task.create',{req:a.result.id,revision:1,end:'后端',title:'导出器'})
+  const attempts=await Promise.all([dev,peer].map(async headers=>{
+    const payload={operationId:crypto.randomUUID(),type:'task.claim',payload:ref(item)}
+    const res=await fetch(url+'/api'+base+'/commands',{method:'POST',headers:{...headers,'content-type':'application/json'},body:JSON.stringify(payload)})
+    return res.status
+  }))
+  assert.deepEqual(attempts.sort(),[200,409])
+  const snapshot=await view()
+  assert.equal(snapshot.data.requirements.length,1)
+  assert.equal(snapshot.data.requirements[0].owner,'')
+  assert.equal(snapshot.data.requirements[0].tasks[0].revision,2)
+  assert.equal(snapshot.data.events.filter(e=>e.type==='task.claim').length,1)
+  const {rows}=await db.query('SELECT revision,command FROM df_event WHERE project_id=$1 ORDER BY revision',[project])
+  assert.equal(rows.length,snapshot.revision)
+  assert.equal(rows.filter(r=>r.command==='task.claim').length,1)
+  const before=snapshot.revision
+  await command('task.deliver',{...ref(item),evidence:'旧版本'},pm,409)
+  assert.equal((await view()).revision,before)
+  await call('/logout',{},dev)
+  await call(base,undefined,dev,401)
+})
+
+test('PG · 独立 MCP 进程、PM 答复、自动返工、发布检查、采纳与复盘',async t=>{
+  const {act,command,grant,pm,view,newUser,db}=await fixture(t)
+  const dev=await newUser('requester','建议人','member')
+  const v=await act('version.create',{name:'1.0',date:'2030-01-01',note:'核对导出字段'})
+  const idea=await act('proposal.create',{title:'导出可见列',desc:'用户只能获取有权查看的字段'},dev)
+  const adopted=await act('proposal.adopt',{...ref(idea),ends:['后端']})
+  const req=()=>view().then(x=>x.data.requirements.find(i=>i.id===adopted.req))
+  await act('requirement.schedule',{...ref(await req()),version:v.name})
+  const coding=await grant('外部开发',['plan','develop','report'])
+  const testing=await grant('独立验证',['verify'])
+  await act('automation.policy',{id:'default',mode:'auto',revision:0})
+  const sessions=await Promise.all([connect(coding.config),connect(testing.config)])
+  t.after(()=>Promise.all(sessions.map(s=>s.close())))
+  const [c,q]=sessions
+  assert.equal((await c.list()).tools.some(tool=>tool.name==='submit_verification'),false)
+  assert.equal((await q.list()).tools.some(tool=>tool.name==='plan_requirement'),false)
+  const plan=await c.write('claim_next',{})
+  const tasks=[{key:'export',end:'后端',title:'过滤隐藏字段',criteria:['仅可见字段']}]
+  const split=await c.write('plan_requirement',{...ticket(plan),payload:{revision:plan.item.revision,tasks}})
+  assert.equal(split.result.length,1)
+  const first=await c.write('claim_next',{})
+  const wait=await c.write('request_decision',{...ticket(first),payload:{req:adopted.req,revision:(await req()).revision,task:first.item.id,title:'空表如何处理',options:['保留表头','空文件']}})
+  assert.equal(await c.write('claim_next',{}),null)
+  await command('decision.resolve',{...ref(wait.result),answer:'空文件'},coding.headers,403)
+  await act('decision.resolve',{...ref(wait.result),answer:'保留表头',reason:'便于核对列'})
+  for(const round of [1,2]){
+    const next=await c.write('claim_next',{})
+    assert.equal(next.item.id,first.item.id)
+    const build='build-'+round
+    await c.write('submit_delivery',{...ticket(next),payload:{...ref(next.item),code:'change-'+round,build,evidence:'列过滤回归通过'}})
+    const review=await q.write('claim_next',{})
+    await q.write('submit_verification',{...ticket(review),payload:{...ref(review.item),pass:round===2,round,build,evidence:round===2?'检查空表通过':'缺少表头'}})
+  }
+  assert.equal((await req()).tasks[0].rounds.length,2)
+  assert.equal(await q.write('claim_next',{}),null)
+  await act('requirement.accept',{...ref(await req()),evidence:'签收第二轮候选'})
+  await command('version.release',{...ref(v),build:'local'},pm,409)
+  const signed=await act('version.confirm',{...ref(v),noteRevision:1})
+  const before=(await view()).revision
+  const check=await act('version.check',{id:v.id})
+  assert.equal((await view()).revision,before)
+  assert.equal(check.ready,true)
+  const release=await act('version.release',{...ref(signed),build:'local',scopeRevision:check.scopeRevision})
+  assert.deepEqual(release.requirements,[adopted.req])
+  const review=(await view()).data.proposals[0]
+  assert.equal(review.state,'待复盘')
+  await act('proposal.review',{...ref(review),result:'观察导出失败率',decision:'继续观察'})
+  assert.equal((await act('version.lookup',{code:'change-2'})).matches[0].req,adopted.req)
+  const trace=await db.query('SELECT * FROM df_event')
+  assert.ok(!JSON.stringify(trace.rows).includes(first.lease))
+  assert.ok(!JSON.stringify(await view()).includes(coding.token))
+})
+
+test('PG · 授权撤回与人工接管使旧执行权失效，空轮询无写入',async t=>{
+  const {db,act,command,grant,view,call,pm,base}=await fixture(t)
+  const g=await grant('维护员',['maintain'])
+  const h=g.headers
+  await act('automation.policy',{id:'default',mode:'auto',revision:0})
+  const before=(await view()).revision
+  assert.equal(await act('automation.next',{},h),null)
+  assert.equal((await view()).revision,before)
+  await act('automation.maintenance',{title:'核对依赖',source:'local',key:'check'})
+  const ticket1=await act('automation.next',{},h,200,'ticket-1')
+  const saved=(await call(base+'/operations/ticket-1',undefined,h)).json
+  assert.deepEqual(saved.result,ticket1)
+  const facts=await db.query('SELECT result FROM df_operation')
+  assert.ok(!JSON.stringify(facts.rows).includes(ticket1.lease))
+  assert.equal(JSON.stringify(await view()).includes(ticket1.lease),false)
+  const taken=await act('automation.takeover',{...ref(ticket1.run),reason:'外部运行已停止',checked:true})
+  assert.equal(taken.state,'已接管')
+  await command('automation.progress',{...ticket(ticket1),progress:'迟到'},h,403)
+  await call(base+'/agents/'+g.agent.id,undefined,pm,200,'DELETE')
+  await call(base,undefined,h,401)
+  await call(base+'/operations/ticket-1',undefined,h,401)
+  await command('automation.renew',ticket(ticket1),h,401)
+})

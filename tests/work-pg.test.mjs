@@ -1,0 +1,92 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { fixture, ref } from './fixture.mjs'
+
+const local = { skip: process.env.DEVFLOW_DATABASE_URL ? '仅在 DevFlow 本机私有 PG 上验证' : false }
+
+// The shared fixture owns the temporary schema, ephemeral HTTP port and cleanup.
+// No direct writes outside the application commands.
+test('工作项 PG · 真人与两个执行端并发争领，唯一归属、事件与对应操作回执一致', local, async t => {
+  const {db,act,view,grant,newUser,project,base,url,call,command,pm} = await fixture(t)
+  const {rows:[target]} = await db.query("SELECT current_schema() AS name, current_setting('server_version_num')::int AS version")
+  assert.match(target.name,/^t_[a-f0-9]{32}$/); assert.ok(target.version >= 170000)
+  t.diagnostic('PostgreSQL ' + target.version + ', temporary schema ' + target.name)
+  const dev = await newUser('workdev','真人研发','dev')
+  const agents = await Promise.all([grant('开发甲',['develop']),grant('开发乙',['develop'])])
+  const v = await act('version.create',{name:'1.7.0',date:'2030-01-01',note:'核验字段可见性'})
+  const r = await act('requirement.create',{title:'列表导出保留筛选',version:v.name,owner:(await view()).user.name})
+  const task = await act('task.create',{req:r.id,revision:r.revision,title:'根据字段权限导出',end:'后端'})
+  await act('automation.policy',{id:'default',mode:'auto',revision:0})
+  const before = await view()
+  const clients = [{name:'真人研发',headers:dev,type:'task.claim',payload:ref(task)},
+    ...agents.map(({headers,agent})=>({name:agent.name,headers,type:'automation.claim',payload:{kind:'task',...ref(task)}}))]
+  const replies = await Promise.all(clients.map(async ({name,headers,type,payload})=>{
+    const operationId = randomUUID()
+    const res = await fetch(url+'/api'+base+'/commands',{method:'POST',headers:{...headers,'content-type':'application/json'},
+      body:JSON.stringify({operationId,type,payload})})
+    return {name,headers,type,payload,operationId,status:res.status,json:await res.json()}
+  }))
+  assert.deepEqual(replies.map(x=>x.status).sort(),[200,409,409])
+  const winner = replies.find(x=>x.status===200)
+  assert.deepEqual(await command(winner.type,winner.payload,winner.headers,200,winner.operationId),winner.json)
+  assert.deepEqual((await call(base+'/operations/'+winner.operationId,undefined,winner.headers)).json,winner.json)
+  for (const client of replies.filter(x=>x.status===409)) {
+    await call(base+'/operations/'+client.operationId,undefined,client.headers,404)
+  }
+  const after = await view()
+  const row = after.data.requirements[0]
+  assert.equal(row.tasks[0].owner,winner.name); assert.equal(row.tasks[0].revision,2)
+  assert.equal(row.owner,r.owner); assert.equal(row.revision,3); assert.equal(after.revision,before.revision+1)
+  assert.equal(after.data.events.filter(e=>e.type==='task.claim' && e.subject===task.id).length,1)
+  assert.equal(after.data.runs.filter(item=>item.workId===task.id).length,Number(winner.type==='automation.claim'))
+  await command('task.claim',ref(task),pm,409)
+  assert.equal((await view()).revision,after.revision)
+  const audit = await db.query('SELECT count(*)::int AS count FROM df_event WHERE project_id=$1 AND revision>$2',[project,before.revision])
+  assert.equal(audit.rows[0].count,1)
+})
+
+test('工作项 PG · 纯人工排期、未读、决定重试、协助恢复、签收随构建回退', local, async t => {
+  const {act,view,newUser,pm,command} = await fixture(t)
+  const dev = await newUser('developer','开发者','dev')
+  const qa = await newUser('tester','测试者','qa')
+  const current = async () => (await view()).data.requirements[0]
+  const v = await act('version.create',{name:'1.7.0',date:'2030-01-01',note:'核验筛选条件'})
+  const proposal = await act('proposal.create',{title:'导出',desc:'保留列顺序'},dev)
+  await command('requirement.create',{title:'绕过采纳',source:proposal.id},pm,403)
+  await act('proposal.adopt',ref(proposal))
+  const draft = await current()
+  assert.equal(draft.source,proposal.id); assert.equal(draft.version,'')
+  const r = await act('requirement.schedule',{...ref(draft),version:v.name})
+  await command('requirement.schedule',{...ref(draft),version:v.name},pm,409)
+  const discussion = await act('requirement.comment',{...ref(r),body:'字段权限按哪个时间点判断？'},dev)
+  const [pmView,qaView] = await Promise.all([view(),view(qa)])
+  await Promise.all([act('requirement.read',ref(discussion),pm),act('requirement.read',ref(discussion),qa)])
+  const row = await current()
+  assert.deepEqual(row.reads,{[pmView.user.id]:1,[qaView.user.id]:1}); assert.equal(row.revision,discussion.revision)
+  const task = await act('task.create',{req:r.id,revision:row.revision,title:'权限快照',end:'后端'})
+  const claimed = await act('task.claim',ref(task),dev)
+  await act('task.assist',{...ref(claimed),helper:'测试者',reason:'需要核对测试数据'},dev)
+  const d = await act('decision.create',{req:r.id,revision:(await current()).revision,title:'权限时点',options:['点击时','提交时'],task:task.id},dev)
+  const answer = {...ref(d),answer:'提交时',reason:'提交前重查权限'}
+  const [first,second] = await Promise.all([1,2].map(()=>command('decision.resolve',answer,pm,200,'decision-retry')))
+  assert.deepEqual(first,second); assert.deepEqual(first.result.blocked,[task.id])
+  await command('decision.resolve',{...answer,answer:'点击时'},pm,409,'decision-retry')
+  const waiting = await current()
+  assert.equal(waiting.tasks[0].state,'待协助'); assert.equal(waiting.stage,'待协作')
+  const resumed = await act('task.resume',{...ref(waiting.tasks[0]),reason:'测试数据已提供'},qa)
+  const delivered = await act('task.deliver',{...ref(resumed),code:'abc',build:'b1',evidence:'导出用例通过'},dev)
+  await command('task.verify',{...ref(delivered),pass:true,evidence:'自测'},dev,403)
+  const verified = await act('task.verify',{...ref(delivered),pass:true,build:'b1',round:1,evidence:'权限回归通过'},qa)
+  await act('requirement.accept',ref(await current()))
+  const answerCount = (await view()).data.events.filter(e=>e.type==='decision.resolve').length
+  assert.equal(answerCount,1)
+  const returned = await act('task.feedback',{...ref(verified),build:'b1',path:'导出→预览',device:'390×844',criterion:'顺序',reason:'列顺序错误'})
+  assert.equal(returned.state,'待返工'); assert.equal((await current()).acceptance,undefined)
+  const updated = await act('task.deliver',{...ref(returned),code:'def',build:'b2',evidence:'修正列顺序'},dev)
+  await command('task.verify',{...ref(updated),pass:true,build:'b1',round:1,evidence:'迟到验证'},qa,409)
+  const final = await current()
+  assert.equal(final.acceptances.length,1); assert.equal(final.tasks[0].rounds.length,2)
+  assert.equal(final.tasks[0].rounds[0].feedback[0].reason,'列顺序错误'); assert.equal(final.tasks[0].rounds[1].pass,undefined)
+  assert.equal(final.stage,'联调中')
+})

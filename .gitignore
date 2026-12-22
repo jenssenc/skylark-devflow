@@ -20,3 +20,6 @@ coverage/
 *.local
 playwright-report/
 test-results/
+
+connector/.pg-test-*/
+connector/.integration-*/

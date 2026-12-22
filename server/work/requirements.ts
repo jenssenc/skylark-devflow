@@ -1,0 +1,188 @@
+import { fail, nextId, uid, type Context } from '../core.ts'
+import { active, allow, check, ensure, flag, human, link, list, member, noExecution, openVersion, pm, record, refreshStage,
+  required, requirement, requirements, revision, stamp, text, touchTask, unblocked,
+  type Input, type Requirement, type Stage } from './model.ts'
+import { accept, criteria, scopeChanged } from './evidence.ts'
+
+function attachments(value: unknown) {
+  if (value == null) return []
+  check(Array.isArray(value) && value.length <= 32, '附件列表格式或数量有误')
+  return value.map(item => {
+    const url = link(item?.url, '附件')
+    check(url, '请提供附件地址')
+    return { name: required(item.name, '附件名称', 256), url }
+  })
+}
+function create(ctx: Context, p: Input) {
+  const version = text(p.version, '版本', 128)
+  const urgent = p.urgent === undefined ? false : flag(p.urgent, '加急')
+  const source = text(p.source, '需求来源', 128) || '人工'
+  allow(pm(ctx) || !(version || p.owner || urgent || source !== '人工'), '仅产品负责人可排期、指派、加急或采纳提案')
+  if (version) openVersion(ctx, version)
+  const owner = member(ctx, p.owner)
+  if (source !== '人工') {
+    const proposal = ctx.data.proposals.find(item => item.id === source)
+    check(proposal, '请核对需求来源')
+    // Only the proposal handler can provide the live row. JSON cannot express
+    // this symbol key or preserve object identity across the HTTP boundary.
+    allow(Reflect.get(p, Symbol.for('devflow.proposal')) === proposal, '请通过提案采纳操作创建关联需求')
+    allow(proposal.authorId ? proposal.authorId !== ctx.actor.id : proposal.author !== ctx.actor.name, '不可自行评审提案')
+    ensure(!proposal.req && ['待审核', '待调研'].includes(proposal.state) && !requirements(ctx).some(row => row.source === source), '来源已关联或不再可评审')
+    ensure(!version, '采纳提案须先入池')
+  }
+  const r: Requirement = {
+    title: required(p.title, '需求标题', 256), desc: text(p.desc, '需求说明', 64000), tag: text(p.tag, '标签', 128),
+    ends: list(p.ends, '涉及端'), criteria: criteria(p.criteria), attachments: attachments(p.attachments),
+    baseline: link(p.baseline, '基线'), design: link(p.design, '设计'), source, author: ctx.actor.name, owner, version,
+    urgent, state: version ? '已排期' : '待评估', stage: '待领取', revision: 1, scopeRevision: 1, updated: ctx.now,
+    tasks: [], logs: [], comments: [], reads: {}, id: nextId(ctx.data, ctx.prefix),
+  }
+  requirements(ctx).unshift(r)
+  record(ctx, r, 'requirement.create', version ? '创建并排期至 ' + version : '创建需求 · ' + source, { version, source, owner })
+  return r
+}
+function snapshot(ctx: Context, r: Requirement) {
+  r.history ??= []
+  r.history.push({ ...stamp(ctx), revision: r.revision, scopeRevision: r.scopeRevision, version: r.version,
+    owner: r.owner, title: r.title, desc: r.desc, criteria: [...(r.criteria ?? [])], ends: [...r.ends], tag: r.tag,
+    urgent: r.urgent, baseline: r.baseline, design: r.design, attachments: r.attachments?.map(a => ({ ...a })) })
+}
+function edit(ctx: Context, r: Requirement, p: Input) {
+  allow(pm(ctx) || (!r.version && r.author === ctx.actor.name && r.state === '待评估'))
+  ensure(r.stage !== '已上线', '已上线需求不可再编辑')
+  if (p.urgent !== undefined) allow(pm(ctx) || p.urgent === r.urgent, '仅产品负责人可调整加急')
+  const patch = {
+    title: p.title === undefined ? r.title : required(p.title, '需求标题', 256),
+    desc: p.desc === undefined ? r.desc : text(p.desc, '需求说明', 64000),
+    tag: p.tag === undefined ? r.tag : text(p.tag, '标签', 128),
+    urgent: p.urgent === undefined ? r.urgent : flag(p.urgent, '加急'),
+    ends: p.ends === undefined ? r.ends : [...new Set([...list(p.ends, '涉及端'), ...r.tasks.map(t => t.end)])],
+    criteria: p.criteria === undefined ? r.criteria : criteria(p.criteria),
+    baseline: p.baseline === undefined ? r.baseline : link(p.baseline, '基线'),
+    design: p.design === undefined ? r.design : link(p.design, '设计'),
+    attachments: p.attachments === undefined ? r.attachments : attachments(p.attachments),
+  }
+  const changed = (Object.keys(patch) as (keyof typeof patch)[]).filter(k => JSON.stringify(patch[k]) !== JSON.stringify(r[k]))
+  check(changed.length, '需求内容没有变化')
+  snapshot(ctx, r)
+  Object.assign(r, patch)
+  const substantive = changed.some(k => !['urgent', 'tag'].includes(k))
+  if (substantive) scopeChanged(ctx, r, '需求内容已变更')
+  record(ctx, r, 'requirement.edit', substantive ? '编辑需求内容' : '调整加急或标签', { changed, scopeRevision: r.scopeRevision })
+}
+function schedule(ctx: Context, r: Requirement, p: Input) {
+  allow(pm(ctx))
+  ensure(r.state !== '已否决' && r.stage !== '已上线', '已否决或已上线的需求不可排期')
+  const version = required(p.version, '计划版本', 128)
+  openVersion(ctx, version)
+  const owner = p.owner === undefined ? r.owner : member(ctx, p.owner)
+  const urgent = p.urgent === undefined ? r.urgent : flag(p.urgent, '加急')
+  const from = r.version
+  if (owner !== r.owner) noExecution(ctx, r.id)
+  snapshot(ctx, r)
+  if (owner !== r.owner) delete r.claimedAt
+  Object.assign(r, { owner, version, urgent, state: '已排期' })
+  if (from && from !== version) scopeChanged(ctx, r, '改期至 ' + version)
+  else if (r.stage !== '已验收') refreshStage(r)
+  record(ctx, r, 'requirement.schedule', (from ? '调整排期至 ' : '排期至 ') + version, { version, from, owner })
+}
+const waits: Stage[] = ['受阻', '待协作', '待发起人确认', '待讨论', '待完善']
+function move(ctx: Context, r: Requirement, p: Input) {
+  active(ctx, r, true)
+  const stage = required(p.stage, '目标阶段', 32) as Stage
+  const coordinator = pm(ctx) || r.owner === ctx.actor.name
+  if (p.before !== undefined) {
+    allow(pm(ctx))
+    const rows = requirements(ctx)
+    const before = text(p.before, '下一需求编号', 128)
+    const sameColumn = (a: Requirement) => a.stage === r.stage && a.version === r.version
+    ensure(stage === r.stage && (!before || (before !== r.id && rows.some(a => a.id === before && sameColumn(a)))), '只支持同版本同列排序')
+    rows.splice(rows.indexOf(r), 1)
+    const index = before ? rows.findIndex(a => a.id === before) : rows.findLastIndex(sameColumn) + 1
+    rows.splice(index, 0, r)
+    record(ctx, r, 'requirement.move', '调整列内顺序', { before })
+    return
+  }
+  const from = r.stage
+  const reason = text(p.reason, '变更原因')
+  if (r.hold) {
+    allow(coordinator || r.hold.owner === ctx.actor.name)
+    ensure(stage === r.hold.from, '请先恢复到等待前的阶段')
+    delete r.hold
+    refreshStage(r)
+  } else if (r.stage === '已验收') {
+    allow(pm(ctx))
+    ensure(stage === '待测试', '已验收需求只可撤回至待测试')
+    check(reason, '请填写撤回原因')
+    delete r.acceptance
+    r.stage = stage
+  } else if (waits.includes(stage)) {
+    allow(coordinator)
+    check(reason, '请填写等待原因')
+    const owner = member(ctx, p.owner) || (stage === '待发起人确认' ? r.author : r.owner || ctx.actor.name)
+    r.hold = { ...stamp(ctx), stage, from, owner, reason }
+    r.stage = stage
+  } else if (r.stage === '联调中' && stage === '待测试') {
+    allow(coordinator || human(ctx, 'qa'))
+    unblocked(r)
+    ensure(r.tasks.length && r.tasks.every(t => ['待联调', '待测试', '已完成'].includes(t.state) && t.rounds?.length), '请先完成各端交付')
+    const submitted = r.tasks.filter(t => t.state === '待联调')
+    for (const t of submitted) noExecution(ctx, t.id)
+    for (const t of submitted) {
+      t.state = '待测试'
+      touchTask(ctx, t)
+    }
+    refreshStage(r)
+  } else fail(409, '该阶段需通过领取、任务交付、验证、验收或发布操作进入', 'INVALID_STATE')
+  record(ctx, r, 'requirement.move', from + ' → ' + r.stage + (reason ? ' · ' + reason : ''), { from, owner: r.hold?.owner || r.owner })
+}
+export function handleRequirement(ctx: Context, type: string, p: Input) {
+  if (type === 'requirement.create') return create(ctx, p)
+  const r = requirement(ctx, p.id)
+  revision(r, p.revision)
+  switch (type) {
+    case 'requirement.edit': edit(ctx, r, p); break
+    case 'requirement.schedule': schedule(ctx, r, p); break
+    case 'requirement.reject':
+      allow(pm(ctx))
+      ensure(!r.version && r.state === '待评估', '只可否决待评估需求')
+      r.reason = required(p.reason, '否决原因')
+      r.state = '已否决'
+      record(ctx, r, type, '否决需求 · ' + r.reason, { author: r.author })
+      break
+    case 'requirement.restore':
+      allow(pm(ctx))
+      ensure(!r.version && r.state === '已否决', '只可恢复已否决需求')
+      r.state = '待评估'
+      record(ctx, r, type, '恢复评估', { author: r.author })
+      break
+    case 'requirement.claim':
+      allow(human(ctx, 'dev', 'pm') || ctx.actor.kind === 'agent')
+      active(ctx, r)
+      unblocked(r)
+      ensure(r.stage === '待领取' && (!r.owner || r.owner === ctx.actor.name), '需求已由他人负责或不可领取', 'CLAIM_CONFLICT')
+      r.owner = ctx.actor.name
+      r.claimedAt = ctx.now
+      r.stage = '进行中'
+      record(ctx, r, type, '领取需求', { owner: r.owner })
+      break
+    case 'requirement.move': move(ctx, r, p); break
+    case 'requirement.accept':
+      active(ctx, r)
+      accept(ctx, r, p)
+      record(ctx, r, type, '产品验收通过', { version: r.version })
+      break
+    case 'requirement.comment': {
+      const comment = { id: uid(), body: required(p.body, '讨论内容'), ...stamp(ctx) }
+      r.comments.push(comment)
+      record(ctx, r, type, '发表讨论', { comment: comment.id, owner: r.owner, author: r.author })
+      break
+    }
+    case 'requirement.read':
+      r.reads ??= {}
+      r.reads[ctx.actor.id] = r.comments.length
+      break
+    default: fail(400, '未支持的需求操作', 'UNKNOWN_COMMAND')
+  }
+  return r
+}

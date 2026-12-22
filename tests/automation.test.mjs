@@ -1,0 +1,319 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { emptyData } from '../server/core.ts'
+import * as automation from '../server/automation/index.ts'
+import { handle as bugCommand } from '../server/extra/index.ts'
+import { handle as work } from '../server/work/index.ts'
+
+const admin = { id:'pm', name:'项目负责人', kind:'human', role:'admin' }
+const dev = { id:'dev', name:'研发成员', kind:'human', role:'dev' }
+const qa = { id:'qa', name:'测试成员', kind:'human', role:'qa' }
+const agent = (name, ...capabilities) => ({ id:name, name, kind:'agent', role:'agent', capabilities,
+  expiresAt:'2031-02-01T00:00:00Z', issuedBy:admin.id })
+const a = agent('执行甲',...automation.CAPABILITIES)
+const b = agent('执行乙','fix','verify','maintain')
+const ref = item => ({id:item.id,revision:item.revision})
+const lease = ticket => ({ ...ref(ticket.run), lease:ticket.lease })
+const code = status => e => e.status === status
+const maintenance = {source:'CI', key:'smoke', title:'列表导出回归'}
+const bug = { title:'隐藏列导出', desc:'切换列后导出，隐藏字段仍存在', expect:'仅导出可见字段', block:true }
+
+// Recreate the root's synchronous dispatch contract, including rollback. The
+// business handlers are real. HTTP/PG/idempotency are separate integration checks.
+function fixture({mode='auto', ...limits} = {}) {
+  const data = emptyData()
+  const ctx = { data, actor:admin, projectId:'project', prefix:'DF', now:'2031-01-01T00:00:00.000Z',
+    emit(type,detail) { data.events.push({type,detail}) },
+    dispatch(type,p) {
+      automation.guard(ctx,type,p)
+      if (/^(task|requirement|decision)[.]/.test(type)) return work(ctx,type,p)
+      if (type.startsWith('bug.')) return bugCommand(ctx,type,p)
+      return automation.handle(ctx,type,p)
+    } }
+  data.members = structuredClone([admin,dev,qa,a,b]); data.agents = structuredClone([a,b])
+  function act(actor,type,p={}) {
+    const before = structuredClone(data)
+    ctx.actor = actor
+    try { return structuredClone(ctx.dispatch(type,p)) }
+    catch(e) { Object.assign(data,before); throw e }
+  }
+  function view(actor) {
+    const copy = structuredClone(data)
+    automation.publicData({...ctx,data:copy,actor})
+    return copy
+  }
+  const tick = ms => {ctx.now = new Date(Date.parse(ctx.now) + ms).toISOString()}
+  const exec = (actor,ticket,command,payload) => act(actor,'automation.execute',{...lease(ticket),command,payload})
+  const add = (p={}) => act(admin,'automation.maintenance',{...maintenance,...p})
+  const next = (actor=a,extra={}) => act(actor,'automation.next',extra)
+  const policy = (updates={}) => act(admin,'automation.policy',{ id:'default', revision:data.policies[0]?.revision ?? 0, mode, ...updates })
+  policy(limits)
+  return {ctx,act,view,tick,exec,add,next,policy,data}
+}
+
+test('默认关闭、混合领取、去重、到期、规则裁剪及收紧后冻结', () => {
+  const f = fixture({mode:'manual'})
+  const scheduled = f.add({ dueAt:'2031-01-01T00:00:01Z', end:'前端' })
+  assert.equal(f.add().id,scheduled.id)
+  assert.equal(f.data.maintenance.length,1)
+  assert.throws(()=>f.next(),code(403))
+  f.policy({mode:'mixed',ends:['后端']})
+  assert.throws(()=>f.next(),code(403))
+  assert.equal(f.view(a).queue.length,0)
+  f.policy({mode:'mixed',ends:['前端']})
+  const request = {...ref(scheduled),kind:'maintenance'}
+  assert.throws(()=>f.act(a,'automation.claim',request),code(409))
+  f.tick(1000)
+  const t = f.act(a,'automation.claim',request)
+  assert.equal(t.item.owner,a.name)
+  f.policy({mode:'auto',capabilities:['fix']})
+  assert.equal(f.data.runs[0].state,'已暂停')
+  assert.throws(()=>f.act(a,'automation.renew',lease(t)),code(403))
+  assert.equal(f.view(a).maintenance.length,0)
+})
+
+test('同一执行权、心跳、冲突提示、接续、并发上限与晚到回写', () => {
+  const f = fixture({maxConcurrent:2,leaseSeconds:10,maxMinutes:1})
+  const first = f.add(); f.add({key:'two'}); f.add({key:'three'})
+  const t = f.next(a,{workspace:'tree-1',resources:['API:export']})
+  const stale = lease(t)
+  assert.throws(()=>f.act(b,'automation.claim',{...ref(first),kind:'maintenance'}),code(409))
+  assert.throws(()=>f.act(b,'automation.renew',stale),code(403))
+  assert.throws(()=>f.act(a,'automation.renew',{...stale,lease:'wrong'}),code(403))
+  const other = f.next(b,{resources:['API:export']})
+  assert.deepEqual(other.run.conflicts[0].resources,['API:export'])
+  assert.equal(f.next(),null)
+  f.tick(1000)
+  t.run = f.act(a,'automation.renew',stale)
+  assert.equal(t.run.progress,'')
+  assert.equal(t.run.expiresAt,'2031-01-01T00:00:11.000Z')
+  assert.throws(()=>f.act(a,'automation.progress',{...stale,progress:'迟到'}),code(409))
+  t.run = f.act(a,'automation.progress',{...lease(t),progress:'完成筛选用例',next:'空列表'})
+  t.run = f.act(a,'automation.handoff',{...lease(t),summary:'已运行 3 项',next:'请继续空列表'})
+  assert.throws(()=>f.exec(a,t,'maintenance.complete',{...ref(other.item),evidence:'越权'}),code(403))
+  const done = f.exec(a,t,'maintenance.complete',{...ref(t.item),evidence:'4/4 通过'})
+  assert.equal(done.result.state,'已完成')
+  assert.equal(f.data.handoffs.length,1)
+  assert.throws(()=>f.act(a,'automation.progress',{...lease(t),progress:'覆盖'}),code(403))
+  assert.ok(f.next())
+  for (const copy of [f.data,f.view(a),f.view(admin)]) assert.ok(!JSON.stringify(copy).includes(t.lease))
+  assert.ok(!JSON.stringify(f.view(admin)).includes('_leaseHash'))
+})
+
+test('断线到期后不重派，人工核对接管并交回原编号，旧进程失效', () => {
+  const f = fixture({leaseSeconds:5}); f.add()
+  const t = f.next(); f.tick(5000)
+  assert.equal(f.view(admin).runs[0].state,'状态未知')
+  assert.equal(f.next(),null)
+  assert.throws(()=>f.act(a,'automation.renew',lease(t)),code(409))
+  assert.throws(()=>f.act(dev,'automation.takeover',{...ref(t.run),reason:'未检查'}),code(400))
+  const h = f.act(dev,'automation.takeover',{...ref(t.run),reason:'目录已核对',checked:true})
+  assert.equal(f.data.maintenance[0].owner,dev.name)
+  assert.equal(f.next(),null)
+  assert.throws(()=>f.act(a,'automation.renew',lease(t)),code(403))
+  f.act(dev,'automation.requeue',{...ref(h),reason:'已保留分支',summary:'继续校验',checked:true})
+  const t2 = f.next(b)
+  assert.equal(t2.item.id,t.item.id)
+  assert.equal(t2.run.round,2)
+  assert.equal(f.view(b).handoffs.at(-1).summary,'继续校验')
+  assert.throws(()=>f.act(admin,'automation.pause',{...ref(h),reason:'旧轮次'}),code(409))
+  const pause = f.act(admin,'automation.pause',{...ref(t2.run),reason:'待确认'})
+  assert.throws(()=>f.act(b,'automation.renew',lease(t2)),code(403))
+  assert.equal(f.next(),null)
+  f.act(dev,'automation.takeover',{...ref(pause),reason:'已确认',checked:true})
+  f.act(dev,'automation.complete',{...ref(f.data.maintenance[0]),evidence:'人工检查完成'})
+  assert.equal(f.next(),null)
+})
+
+test('撤销、失去委托人、主体退出、到期与未授权命令立即拒绝',()=>{
+  for (const reason of ['revoke','issuer','member','expiry']) {
+    const f=fixture(); f.add(); const t=f.next()
+    assert.throws(()=>f.act(a,'version.release',{}),code(403))
+    assert.throws(()=>f.act(a,'automation.policy',{}),code(403))
+    assert.throws(()=>f.act(a,'bug.fix',{...lease(t),id:'BUG-1'}),code(403))
+    if (reason==='issuer') f.data.members[0].role='member'
+    if (reason==='member') f.data.members=f.data.members.filter(m=>m.id!==a.id)
+    if (reason==='expiry') f.data.agents[0].expiresAt=f.ctx.now
+    if (reason==='revoke') {
+      f.data.agents[0].revokedAt=f.ctx.now
+      automation.revokeRuns({...f.ctx,actor:admin},a.id)
+      assert.equal(f.data.runs[0].state,'已撤销')
+    }
+    assert.throws(()=>f.view(a),code(403))
+    assert.throws(()=>f.act(a,'automation.renew',lease(t)),code(403))
+  }
+})
+
+test('失败退避和升级不会刷单，显式交回后重置预算',()=>{
+  const f=fixture({maxRetries:1}); f.add()
+  const t=f.next()
+  f.act(a,'automation.fail',{...lease(t),reason:'读取超时',retryable:true})
+  assert.equal(f.next(),null)
+  f.tick(2000)
+  const t2=f.next()
+  const r=f.act(a,'automation.fail',{...lease(t2),reason:'仍不可读',retryable:true})
+  f.tick(100000)
+  assert.equal(f.next(),null)
+  assert.equal(r.failures,2)
+  f.act(admin,'automation.requeue',{...ref(r),reason:'已恢复',checked:true})
+  const t3=f.next(b)
+  assert.equal(t3.run.failures,0)
+  f.act(b,'automation.release',{...lease(t3),reason:'工作区已清理'})
+  assert.equal(f.next().run.round,4)
+})
+
+test('真实 Bug 命令，开发和验证竞争、驳回、再次修复、当前构建校验',()=>{
+  const f=fixture(); const original=f.act(dev,'bug.create',bug)
+  for (let i=1;i<=2;i++) {
+    const t=f.next(a)
+    assert.equal(t.item.state,'修复中')
+    assert.equal(t.item.id,original.id)
+    assert.throws(()=>f.act(dev,'bug.claim',ref(original)),code(409))
+    assert.equal(f.next(b),null)
+    f.exec(a,t,'bug.fix',{...ref(t.item),code:'c'+i,build:'build'+i,evidence:'导出测试',fix:'应用可见字段白名单'})
+    assert.equal(f.next(a),null)
+    const verify=f.next(b)
+    assert.equal(verify.item.owner,a.name)
+    assert.throws(()=>f.act(qa,'bug.retest',{...ref(verify.item),pass:true,verdict:'人工'}),code(409))
+    const review={...ref(verify.item),pass:i===2,round:i,verdict:i===1?'多页仍有隐藏列':'全部通过'}
+    assert.throws(()=>f.exec(b,verify,'bug.retest',{...review,build:'old'}),code(409))
+    f.exec(b,verify,'bug.retest',{...review,build:'build'+i})
+  }
+  assert.equal(f.next(),null)
+  assert.equal(f.data.bugs[0].state,'已关闭')
+  assert.deepEqual(f.data.bugs[0].rounds.map(x=>[x.by,x.tester,x.pass]),[[a.name,b.name,false],[a.name,b.name,true]])
+})
+
+test('在读取副本上按受托范围白名单裁剪，未知数据默认不可见',()=>{
+  const f=fixture(); f.add(); f.next()
+  Object.assign(f.data,{ privateContext:['不下发'],files:[{content:'不下发'}], proposals:[{title:'不下发'}],
+    requirements:[{id:'DRAFT',state:'待评估',stage:'待领取',title:'不下发',tasks:[]}],
+    installs:[{state:'已安装',user:admin.name,skill:'skill',version:'v1'}],skills:[{id:'skill',desc:'不下发',version:'v1'}] })
+  f.data.agents[0].private='不下发'; f.data.events.push({detail:'不下发'})
+  const result=JSON.stringify(f.view(b))
+  assert.doesNotMatch(result,/不下发|_baseline|_leaseHash/)
+  assert.equal(f.view(b).runs.length,0)
+  assert.ok(f.data.runs[0]._leaseHash)
+})
+
+function planned(f) {
+  f.data.versions.push({id:'v',name:'1.0',state:'进行中',revision:1})
+  return f.act(admin,'requirement.create',{title:'列表导出',version:'1.0',ends:['后端','前端'],criteria:['仅导出可见字段']})
+}
+const tasks=[{key:'ui',title:'列顺序',end:'前端',dependsOn:['api']},{key:'api',title:'字段过滤',end:'后端'}]
+function split(f) {
+  planned(f)
+  const plan=f.next(a)
+  const input={revision:plan.item.revision,tasks}
+  const {result}=f.exec(a,plan,'plan',input)
+  assert.deepEqual(result[1].dependsOn,[result[0].id])
+  assert.equal(f.view(a).queue.find(x=>x.id===result[1].id).reason,'前置任务未完成')
+  return result
+}
+test('真实工作项处理器，整条拆分、依赖、交付、独立验证、连续取下一项与 PM 签收分离',()=>{
+  const f=fixture(); const items=split(f)
+  for (const item of items) {
+    const t=f.next(a)
+    assert.equal(t.item.id,item.id)
+    assert.equal(f.data.requirements[0].owner,a.name)
+    assert.equal(f.next(a),null)
+    const submit=f.exec(a,t,'task.deliver',{...ref(t.item),code:'c1',evidence:'本地检查通过',build:'b1'})
+    assert.equal(submit.result.state,'待联调')
+    assert.equal(f.next(a),null)
+    assert.ok(f.view(a).runs.some(r=>r.id===t.run.id))
+    const v=f.next(b)
+    assert.equal(v.item.owner,a.name)
+    const integrated=f.exec(b,v,'task.integrate',ref(v.item))
+    const verified=f.exec(b,{...v,run:integrated.run},'task.verify',{...ref(integrated.result),pass:true,round:1,build:'b1',evidence:'独立验证通过'})
+    assert.equal(verified.result.state,'已完成')
+    if(item===items[0]) {
+      const visible=f.view(a).requirements[0].tasks[0]
+      assert.equal(visible.dependencies[0].evidence,'本地检查通过')
+    }
+  }
+  const req=f.data.requirements[0]
+  assert.equal(req.stage,'待测试')
+  assert.throws(()=>f.act(a,'requirement.accept',ref(req)),code(403))
+  assert.equal(f.act(admin,'requirement.accept',ref(req)).stage,'已验收')
+  assert.equal(f.next(a),null)
+})
+
+test('整条计划拒绝环、越界子项、过时修订及越权指派，失败不留下部分拆分',()=>{
+  const f=fixture(); planned(f); const t=f.next()
+  const revision=t.item.revision
+  for (const [args,status] of [
+    [{revision,tasks:[tasks[0],{...tasks[1],dependsOn:['ui']}]},400],
+    [{revision,tasks:[...tasks,{...tasks[0],key:'mobile',end:'iOS'}]},403],
+    [{revision:revision-1,tasks},409],
+    [{revision,tasks:[{...tasks[1],owner:dev.name}]},400],
+  ]) {
+    assert.throws(()=>f.exec(a,t,'plan',args),code(status))
+    assert.equal(f.data.requirements[0].tasks.length,0)
+  }
+  f.exec(a,t,'plan',{revision,tasks})
+  assert.throws(()=>f.exec(a,t,'plan',{revision,tasks}),code(403))
+  assert.equal(f.data.requirements[0].tasks.length,2)
+})
+
+test('等待释放执行槽，PM 答复不消除其他阻塞，解除后新轮次从原任务继续',()=>{
+  const f=fixture({maxConcurrent:1}); split(f)
+  const t=f.next()
+  const req=f.data.requirements[0]
+  const decision=f.exec(a,t,'decision.create',{req:req.id,task:t.item.id,revision:req.revision,title:'空列表格式',options:['空表头','不导出']})
+  assert.equal(decision.run.state,'等待中')
+  assert.equal(f.next(),null)
+  const issue=f.act(dev,'bug.create',{...bug,task:t.item.id})
+  const answer=f.act(admin,'decision.resolve',{...ref(decision.result),answer:'空表头'})
+  assert.deepEqual(answer.blocked,[t.item.id])
+  assert.equal(f.next(a,{actions:['develop']}),null)
+  const fixed=f.next(b)
+  assert.equal(fixed.item.id,issue.id)
+  f.exec(b,fixed,'bug.fix',{...ref(fixed.item),code:'c',fix:'修复',build:'b',evidence:'已测'})
+  const independent=f.next(a)
+  f.exec(a,independent,'bug.retest',{...ref(independent.item),build:'b',round:1,pass:true,verdict:'通过'})
+  const resumed=f.next(a)
+  assert.equal(resumed.item.id,t.item.id)
+  assert.equal(resumed.run.round,2)
+  assert.equal(f.view(a).decisions[0].answer,'空表头')
+})
+
+test('受权验证人报告缺陷去重，不得关联其他任务；超过返工上限后转人工',()=>{
+  const f=fixture({maxRetries:0}); const [one,two]=split(f)
+  const t=f.next(a)
+  f.exec(a,t,'task.deliver',{...ref(t.item),code:'c1',build:'b1',evidence:'自测通过'})
+  f.data.agents[1].capabilities.push('report')
+  const tester={...b,capabilities:[...b.capabilities,'report']}
+  const v=f.next(tester)
+  assert.throws(()=>f.exec(tester,v,'bug.create',{...bug,task:two.id}),code(403))
+  for (let i=0;i<2;i++) {
+    const report=f.exec(tester,v,'bug.create',{...bug,key:'hidden',build:'b1',task:one.id})
+    v.run=report.run
+  }
+  assert.equal(f.data.bugs.length,1)
+  const result=f.exec(tester,v,'task.verify',{...ref(v.item),pass:false,round:1,build:'b1',evidence:'复现隐藏字段'})
+  assert.equal(result.run.state,'已失败')
+  assert.equal(f.view(a).queue.find(c=>c.id===one.id).reason,'等待人工处理')
+  f.act(admin,'automation.requeue',{...ref(result.run),checked:true,reason:'已核对失败轮次'})
+  f.act(admin,'bug.cancel',{...ref(f.data.bugs[0]),reason:'转由原任务修复'})
+  const retry=f.next(a)
+  assert.equal(retry.item.id,one.id)
+  assert.equal(retry.run.rejections,0)
+})
+
+test('进展记录拒绝误粘凭据，心跳不添加里程碑，接管保留未决等待',()=>{
+  const f=fixture(); split(f)
+  const t=f.next()
+  assert.throws(()=>f.act(a,'automation.progress',{...lease(t),progress:'请保管 '+t.lease}),code(400))
+  assert.throws(()=>f.act(a,'automation.handoff',{...lease(t),summary:'dfa_'+'x'.repeat(44),next:'继续'}),code(400))
+  t.run=f.act(a,'automation.progress',{...lease(t),progress:'待确认导出格式'})
+  t.run=f.act(a,'automation.renew',lease(t))
+  assert.equal(t.run.milestones.length,1)
+  const req=f.data.requirements[0]
+  const decision=f.exec(a,t,'decision.create',{req:req.id,task:t.item.id,revision:req.revision,title:'导出格式',options:['CSV','TSV']})
+  const takeover=f.act(dev,'automation.takeover',{...ref(decision.run),checked:true,reason:'已核对工作区'})
+  assert.equal(req.tasks[0].state,'待协助')
+  f.act(dev,'automation.requeue',{...ref(takeover),checked:true,reason:'等待产品决定'})
+  assert.equal(f.next(),null)
+  f.act(admin,'decision.resolve',{...ref(decision.result),answer:'CSV'})
+  assert.equal(f.next().item.id,t.item.id)
+})

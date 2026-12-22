@@ -1,0 +1,177 @@
+import { fail, type Context } from '../core.ts'
+
+export type Input = Record<string, unknown>
+export type Stage = '待领取' | '进行中' | '待协作' | '待发起人确认' | '受阻' | '待讨论' | '待完善' | '联调中' | '待测试' | '已验收' | '已上线'
+export type TaskState = '待领取' | '进行中' | '待协助' | '待联调' | '待测试' | '待返工' | '已完成'
+export type Stamp = { by: string, byId: string, time: string, issuedBy?: string }
+export type Verification = Stamp & { pass: boolean, verdict: string, build: string, criteria: string[], scopeRevision: number }
+export type Delivery = Stamp & {
+  round: number, code: string, build: string, evidence: string, reqRevision: number, scopeRevision: number,
+  criteria: string[], preview: string, expiresAt: string, repo: string, environment: string, path: string,
+  device: string, risk: string, checks: Verification[], pass?: boolean, verdict?: string, tester?: string, testedAt?: string,
+  feedback?: (Stamp & { reason: string, build: string, path: string, device: string, criterion: string, region: string })[],
+  invalidations?: (Stamp & { reason: string, criteria: string[], scopeRevision: number })[]
+}
+export type Task = {
+  id: string, title: string, desc: string, end: string, owner: string, state: TaskState, revision: number,
+  key?: string, assignedTo?: string, assignedResources?: string[], updated?: string, claimedAt?: string,
+  author?: string, reqRevision?: number, scopeRevision?: number,
+  code?: string, build?: string, evidence?: string, preview?: string, round?: number, rounds?: Delivery[], criteria?: string[],
+  dependsOn?: string[], resources?: string[], resourceUntil?: string, pendingDecisions?: string[],
+  helper?: string, reason?: string, resumeState?: TaskState, needsReview?: string[],
+  assists?: (Stamp & { helper: string, reason: string, resolvedBy?: string, resolvedAt?: string, result?: string })[]
+}
+export type Signoff = Stamp & { revision: number, scopeRevision: number, version: string, evidence: string,
+  tasks: { id: string, code: string, build: string, round: number, tester: string }[] }
+export type Requirement = {
+  id: string, title: string, desc: string, author: string, owner: string, version: string, stage: Stage,
+  state: '待评估' | '已否决' | '已排期', urgent: boolean, tag: string, ends: string[], source: string,
+  revision: number, updated: string, tasks: Task[], comments: (Stamp & { id: string, body: string })[],
+  logs: (Stamp & { action: string })[], reads?: Record<string, number>, reason?: string, criteria?: string[],
+  claimedAt?: string, scopeRevision?: number, hold?: Stamp & { stage: Stage, from: Stage, owner: string, reason: string },
+  pendingDecisions?: string[], acceptance?: Signoff, acceptances?: Signoff[],
+  baseline?: string, design?: string, attachments?: { name: string, url: string }[],
+  history?: (Stamp & Pick<Requirement, 'revision' | 'scopeRevision' | 'version' | 'owner' | 'title' | 'desc' | 'criteria' |
+    'ends' | 'tag' | 'urgent' | 'baseline' | 'design' | 'attachments'>)[]
+}
+export type Decision = Stamp & {
+  id: string, req: string, task?: string, tasks: string[], title: string, options: string[], state: '待决策' | '已解决',
+  revision: number, scopeRevision: number, reqRevision: number, reason: string, evidence: string, against: string, dueAt: string,
+  answer?: string, resolvedBy?: string, resolvedById?: string, resolvedAt?: string, rationale?: string, resolutionEvidence?: string, review?: string,
+  ready?: string[], blocked?: string[], supersedes?: string, supersededBy?: string
+}
+export const requirements = (ctx: Context) => ctx.data.requirements as Requirement[]
+export const decisions = (ctx: Context) => ctx.data.decisions as Decision[]
+export function stamp(ctx: Context): Stamp {
+  const issuedBy = ctx.actor.kind === 'agent' && ctx.data.agents.find(a => a.id === ctx.actor.id)?.issuedBy
+  return { by: ctx.actor.name, byId: ctx.actor.id, time: ctx.now, ...(issuedBy ? { issuedBy } : {}) }
+}
+export const pm = (ctx: Context) => human(ctx, 'pm')
+export function human(ctx: Context, ...roles: string[]) {
+  return ctx.actor.kind === 'human' && (ctx.actor.role === 'admin' || roles.includes(ctx.actor.role))
+}
+export function allow(ok: boolean, message = '当前身份无权执行此操作'): asserts ok {
+  if (!ok) fail(403, message, 'FORBIDDEN')
+}
+export function check(ok: unknown, message: string): asserts ok {
+  if (!ok) fail(400, message, 'INVALID_INPUT')
+}
+export function ensure(ok: unknown, message: string, code = 'INVALID_STATE'): asserts ok {
+  if (!ok) fail(409, message, code)
+}
+export function text(value: unknown, label: string, max = 8000): string {
+  if (value == null) return ''
+  check(typeof value === 'string' && !value.includes('\0') && value.length <= max, label + '格式或长度有误')
+  return value.trim()
+}
+export function required(value: unknown, label: string, max?: number): string {
+  const result = text(value, label, max)
+  check(result, '请填写' + label)
+  return result
+}
+export function flag(value: unknown, label: string) {
+  check(typeof value === 'boolean', label + '必须为布尔值')
+  return value
+}
+export function list(value: unknown, label: string, max = 64, size = 256): string[] {
+  if (value == null) return []
+  check(Array.isArray(value) && value.length <= max, label + '格式或数量有误')
+  return [...new Set(value.map(v => required(v, label, size)))]
+}
+export function instant(value: unknown, label: string) {
+  const s = text(value, label, 64)
+  if (!s) return ''
+  check(/T.*(?:Z|[+-]\d\d:\d\d)$/.test(s) && Number.isFinite(Date.parse(s)), label + '需包含日期、时间和时区')
+  return new Date(s).toISOString()
+}
+export function link(value: unknown, label: string) {
+  const s = text(value, label, 2048)
+  if (!s) return ''
+  check(URL.canParse(s), label + '地址无效')
+  const url = new URL(s)
+  check(!url.username && !url.password && (url.protocol === 'https:' ||
+    (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))), label + '需使用 HTTPS 或本机预览地址')
+  return url.href
+}
+export function member(ctx: Context, value: unknown, label = '负责人') {
+  const name = text(value, label, 128)
+  if (!name) return ''
+  const person = ctx.data.members.find(m => m.name === name)
+  check(person, label + '不在本项目')
+  if (person.kind === 'agent') {
+    const agent = ctx.data.agents.find(a => a.id === person.id)
+    check(agent && !agent.revokedAt && Date.parse(agent.expiresAt) > Date.parse(ctx.now), label + '授权不可用')
+  }
+  return person.name
+}
+export function revision(record: { revision: number }, value: unknown) {
+  check(typeof value === 'number' && Number.isSafeInteger(value) && value > 0, '请提供当前修订号')
+  ensure(record.revision === value, '内容或归属已变更，请刷新后重试', 'REVISION_CONFLICT')
+}
+export function requirement(ctx: Context, id: unknown) {
+  const r = requirements(ctx).find(row => row.id === id)
+  if (!r) fail(404, '未找到需求', 'NOT_FOUND')
+  return r
+}
+export function taskById(ctx: Context, id: unknown) {
+  for (const r of requirements(ctx)) {
+    const t = r.tasks.find(row => row.id === id)
+    if (t) return { r, t }
+  }
+  fail(404, '未找到任务', 'NOT_FOUND')
+}
+export function openVersion(ctx: Context, name: string) {
+  const v = ctx.data.versions.find(row => row.name === name)
+  check(v, '请选择本项目的版本')
+  ensure(!['已上线', '已归档', '复盘', '已关闭', '已发布'].includes(v.state), '版本不再接收工作')
+}
+// Multi-item actions do not enter the per-task automation guard individually.
+export function noExecution(ctx: Context, id: string) {
+  const last = ctx.data.runs.findLast(run => run.workId === id)
+  ensure(!last || !['运行中', '已暂停', '状态未知', '已撤销'].includes(last.state), '请先核对并交回当前执行权')
+}
+export function active(ctx: Context, r: Requirement, allowAccepted = false) {
+  ensure(r.state === '已排期' && r.version, '请先将需求排期')
+  ensure(r.stage !== '已上线' && (allowAccepted || r.stage !== '已验收'), '需求已验收或上线')
+  openVersion(ctx, r.version)
+}
+export function unblocked(r: Requirement, t?: Task) {
+  ensure(!r.hold && !r.pendingDecisions?.length, '需求仍在等待处理', 'BLOCKED')
+  if (t) {
+    ensure(!t.helper && !t.pendingDecisions?.length, '任务仍在等待协助或决策', 'BLOCKED')
+    ensure(dependencies(r, t).length === 0, '前置任务尚未完成', 'BLOCKED')
+  }
+}
+export function dependencies(r: Requirement, t: Task) {
+  return (t.dependsOn ?? []).filter(id => !r.tasks.some(a => a.id === id && a.state === '已完成'))
+}
+export function blockers(ctx: Context, r: Requirement, task?: Task) {
+  return ctx.data.bugs.filter(b => b.block && !['已关闭', '已撤销'].includes(b.state) &&
+    (!b.task ? !b.req || b.req === r.id : task ? b.task === task.id : b.req === r.id || r.tasks.some(t => t.id === b.task)))
+}
+export function refreshStage(r: Requirement) {
+  if (r.hold) r.stage = r.hold.stage
+  else if (r.pendingDecisions?.length) r.stage = '待发起人确认'
+  else if (r.tasks.some(t => t.state === '待协助')) r.stage = '待协作'
+  else if (r.tasks.some(t => ['待领取', '进行中', '待返工'].includes(t.state))) r.stage = '进行中'
+  else if (r.tasks.some(t => t.state === '待联调')) r.stage = '联调中'
+  else if (r.tasks.length) r.stage = '待测试'
+  else r.stage = r.claimedAt ? '进行中' : '待领取'
+}
+export function touchTask(ctx: Context, t: Task) {
+  t.revision++
+  t.updated = ctx.now
+}
+export function record(ctx: Context, r: Requirement, type: string, action: string, detail: Input = {}) {
+  if (type !== 'requirement.create') r.revision++
+  r.updated = ctx.now
+  r.logs.push({ ...stamp(ctx), action })
+  ctx.emit(type, { id: r.id, req: r.id, revision: r.revision, stage: r.stage, ...detail })
+}
+export function saveTask(ctx: Context, r: Requirement, t: Task, type: string, action: string) {
+  if (type !== 'task.create') touchTask(ctx, t)
+  refreshStage(r)
+  record(ctx, r, type, action + ' · ' + t.id, { id: t.id, task: t.id, revision: t.revision, reqRevision: r.revision + 1,
+    owner: t.owner, state: t.state, helper: t.helper || '', round: t.rounds?.length ?? 0 })
+  return t
+}

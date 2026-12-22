@@ -1,0 +1,162 @@
+import { createHash } from 'node:crypto'
+import { nextId, uid, type Context } from '../core.ts'
+import { change, choice, conflict, denied, entity, event, expected, human, invalid, isSelf, optional, record, required, state, strings, unsupported, type Row } from './shared.ts'
+
+function period(value: unknown): string {
+  return Number.isSafeInteger(value) ? String(value) : optional(value, '期次', 80)
+}
+function ratings(p: Row) {
+  return {
+    impact: choice(optional(p.impact, '影响', 32), '影响', ['', '高', '中', '低']),
+    cost: choice(optional(p.cost, '成本', 32), '成本', ['', '小', '中', '大']),
+    priority: choice(optional(p.priority, '优先级', 32) || '待评估', '优先级', ['高', '中', '低', '待评估']),
+  }
+}
+function fields(p: Row) {
+  return {
+    title: required(p.title, '提案标题', 200), desc: required(p.desc, '提案说明'),
+    externalId: optional(p.externalId, '外部编号', 200), tag: optional(p.tag, '标签', 60),
+    source: optional(p.source, '提案来源', 120) || '团队建议', evidence: optional(p.evidence, '依据'),
+    observation: optional(p.observation, '观察'), suggestion: optional(p.suggestion, '建议'), ...ratings(p),
+  }
+}
+type Fields = ReturnType<typeof fields>
+function create(ctx: Context, input: Fields, issue: string, file = '') {
+  const { actor, data, now } = ctx
+  if (input.externalId) {
+    const existing = data.proposals.find(x => x.externalId === input.externalId)
+    if (existing) return existing
+  }
+  const row = {
+    ...input, id: nextId(data, 'P'), author: actor.name, authorId: actor.id, state: '待审核', period: issue,
+    revision: 1, req: '', reason: '', file, created: now, updated: now, reviews: [],
+  }
+  data.proposals.unshift(row)
+  return event(ctx, 'proposal.create', row, { file })
+}
+
+function importFile(ctx: Context, p: Row) {
+  const name = required(p.name, '文件名', 240)
+  const issue = period(p.period)
+  if (!issue) invalid('请填写文件期次')
+  const sourceId = optional(p.sourceId, '文件来源编号', 200)
+  const content = p.content ?? ''
+  if (typeof content !== 'string' || content.includes('\0') || content.length > 500_000) invalid('原始文件格式或大小不正确')
+  if (!Array.isArray(p.items) || !p.items.length || p.items.length > 300) invalid('每份文件需包含 1 至 300 条提案')
+  // Validate the complete file before allocating IDs. Keep original input separate
+  // from assessments so re-import cannot overwrite a reviewer’s decision.
+  const items = p.items.map((item: unknown) => fields(record(item)))
+  if (/^[\[{]/.test(content.trimStart())) {
+    let original: unknown
+    try { original = JSON.parse(content.trimStart()) } catch { invalid('提案文件不是有效的 JSON') }
+    const raw = Array.isArray(original) ? original : record(original).items
+    if (!Array.isArray(raw) || raw.length !== items.length || raw.some((item, i) =>
+      JSON.stringify(fields(record(item))) !== JSON.stringify(items[i]))) invalid('提案条目与原始文件不一致')
+  }
+  const fingerprint = createHash('sha256').update(JSON.stringify([issue, items, content])).digest('hex')
+  const { data } = ctx
+  const existing = (sourceId && data.files.find(f => f.sourceId === sourceId)) || data.files.find(f => f.fingerprint === fingerprint)
+  if (existing) {
+    if (existing.fingerprint !== fingerprint) conflict('该文件来源编号已对应不同内容')
+    return { file: existing, proposals: existing.ids.map((id: string) => entity(data.proposals, id, '提案')), duplicate: true }
+  }
+  const id = uid()
+  const byId = new Map<string, Row>()
+  for (const item of items) {
+    const proposal = create(ctx, item, issue, id)
+    byId.set(proposal.id, proposal)
+  }
+  const file = {
+    id, revision: 1, name, period: issue, author: ctx.actor.name, time: ctx.now, sourceId, content,
+    fingerprint, items, ids: [...byId.keys()], count: byId.size,
+  }
+  data.files.unshift(file)
+  event(ctx, 'proposal.import', file, { count: file.count })
+  return { file, proposals: [...byId.values()], duplicate: false }
+}
+
+function metric(value: unknown, label: string) {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  return optional(value, label, 1000) || null
+}
+function review(ctx: Context, row: Row, p: Row) {
+  state(row, '待复盘')
+  const decision = choice(p.decision ?? '继续观察', '复盘决定', ['保留', '调整', '回退', '继续观察'])
+  const actual = metric(p.actual, '实测结果')
+  const evidence = optional(p.evidence, '复盘证据')
+  const review = {
+    by: ctx.actor.name, time: ctx.now, release: row.release ?? '', result: required(p.result, '复盘说明'), decision,
+    actual, evidence, limitations: optional(p.limitations, '观测限制'), nextReview: optional(p.nextReview, '下次复盘时间', 64),
+    assessment: actual === null || !evidence ? '证据不足' : '已记录观测',
+  }
+  return change(ctx, 'proposal.review', row, {
+    state: decision === '继续观察' ? '待复盘' : '已结案', reviews: [...(row.reviews ?? []), review],
+  }, { req: row.req, decision })
+}
+
+// Keep item-level business validation separate from writes. A failed nested
+// requirement command or event must still abort the outer project transaction.
+function prepare(ctx: Context, type: string, p: Row): () => Row {
+  const row = entity(ctx.data.proposals, p.id, '提案')
+  if (isSelf(ctx, row.authorId, row.author)) denied('不能审核本人提交的提案')
+  if (type === 'proposal.adopt' && row.req) {
+    expected(row, p, true)
+    if (entity(ctx.data.requirements, row.req, '已关联需求').source !== row.id) conflict('请核对提案的原始需求映射')
+    return () => row
+  }
+  expected(row, p)
+  if (type === 'proposal.review') return () => review(ctx, row, p)
+  state(row, '待审核', '待调研')
+  const reason = type === 'proposal.reject' ? required(p.reason, '未采纳原因') : optional(p.reason, '评审说明')
+  const stamp = { by: ctx.actor.name, time: ctx.now, action: type, reason }
+  const history = [...(row.history ?? []), stamp]
+  if (type === 'proposal.research' || type === 'proposal.reject') {
+    if (type === 'proposal.research') state(row, '待审核')
+    const next = type === 'proposal.research' ? '待调研' : '未采纳'
+    return () => change(ctx, type, row, { state: next, reason, history }, { state: next })
+  }
+  if (type !== 'proposal.adopt') return unsupported()
+  const input = {
+    [Symbol.for('devflow.proposal')]: row,
+    title: required(p.title ?? row.title, '需求标题', 200), desc: required(p.desc ?? row.desc, '需求说明'),
+    source: row.id, tag: optional(p.tag ?? row.tag, '标签', 60), ends: strings(p.ends, '需求端', 32),
+  }
+  const assessment = ratings({ ...row, ...p })
+  const plan = {
+    baseline: metric(p.baseline, '基线'), target: metric(p.target, '目标'),
+    window: optional(p.window, '观察期', 500), guardrail: optional(p.guardrail, '保护指标', 1000),
+  }
+  return () => {
+    const req = ctx.dispatch('requirement.create', input)
+    if (!req?.id || req.version || req.source !== row.id) conflict('未能确认入池需求与提案的关联')
+    return change(ctx, type, row, {
+      ...assessment, ...plan, reason: reason || row.reason, req: req.id, adoptedBy: ctx.actor.name, adoptedAt: ctx.now, state: '已采纳', history,
+    }, { req: req.id })
+  }
+}
+function batch(ctx: Context, p: Row) {
+  const action = choice(p.action, '批量操作', ['research', 'reject', 'adopt'])
+  if (!Array.isArray(p.items) || !p.items.length || p.items.length > 100) invalid('批量处理需选择 1 至 100 条提案')
+  const results = p.items.map((raw: unknown) => {
+    let apply: () => Row
+    let id = ''
+    try {
+      const item = record(raw)
+      id = required(item.id, '提案编号', 128)
+      apply = prepare(ctx, 'proposal.' + action, { reason: p.reason, ...item })
+    } catch (error: any) {
+      if (![400, 403, 404, 409].includes(error.status ?? error.statusCode)) throw error
+      return { id, ok: false, error: error.message, code: error.code }
+    }
+    return { id, ok: true, result: apply() }
+  })
+  return { results }
+}
+export function proposalCommand(ctx: Context, type: string, p: Row) {
+  human(ctx)
+  if (type === 'proposal.create') return create(ctx, fields(p), period(p.period))
+  if (type === 'proposal.import') return importFile(ctx, p)
+  human(ctx, 'pm')
+  if (type === 'proposal.batch') return batch(ctx, p)
+  return prepare(ctx, type, p)()
+}

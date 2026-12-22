@@ -1,0 +1,150 @@
+import { fail, uid, type Context } from '../core.ts'
+import { gate, planned, preview, relevantBugs } from './gate.ts'
+import { change, conflict, denied, entity, event, expected, human, invalid, optional, required, state, strings, unsupported, type Row } from './shared.ts'
+
+function instant(value: unknown, label: string) {
+  const raw = required(value, label, 64)
+  const match = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?)(Z|[+-]\d{2}:\d{2})?)?$/.exec(raw)
+  if (!match) invalid(label + '格式无效')
+  const calendar = new Date(match[1])
+  const time = Date.parse(match[1] + 'T' + (match[2] ?? '00:00') + (match[3] ?? '+08:00'))
+  if (!Number.isFinite(time) || !Number.isFinite(+calendar) || calendar.toISOString().slice(0, 10) !== match[1]) invalid(label + '无效')
+  return new Date(time).toISOString()
+}
+function create(ctx: Context, p: Row) {
+  human(ctx, 'pm', 'release')
+  const name = required(p.name, '版本号', 80).replace(/^v(?=\d)/i, '')
+  if (!/^\d+(?:\.\d+){0,3}(?:-[\w.-]+)?(?:\+[\w.-]+)?$/.test(name)) invalid('版本号格式不正确，例如 1.7.0')
+  if (ctx.data.versions.some(v => v.name.toLowerCase() === name.toLowerCase())) conflict('版本号已存在')
+  const signers = strings(p.signers, '签收人')
+  for (const name of signers) {
+    if (!ctx.data.members.some(m => m.name === name && m.kind === 'human' && !m.example)) invalid('须知签收人应为本项目可登录的真人成员')
+  }
+  const note = optional(p.note, '发布须知', 64000)
+  const version = {
+    id: uid(), name, state: '进行中', date: instant(p.date, '计划时间'), note, noteRevision: note ? 1 : 0,
+    confirmations: [], signers, noteHistory: [], revision: 1, author: ctx.actor.name, created: ctx.now, updated: ctx.now,
+  }
+  ctx.data.versions.unshift(version)
+  return event(ctx, 'version.create', version)
+}
+function notes(ctx: Context, v: Row, p: Row) {
+  human(ctx, 'release')
+  const note = required(p.note, '发布须知', 64000)
+  if (note === v.note) conflict('发布须知未变更')
+  const noteRevision = (v.noteRevision ?? 0) + 1
+  const noteHistory = [...(v.noteHistory ?? [])]
+  if (v.noteRevision) noteHistory.push({ note: v.note, noteRevision: v.noteRevision, confirmations: v.confirmations,
+    by: v.noteBy ?? v.author, time: v.noteAt ?? v.created })
+  return change(ctx, 'version.notes', v, { note, noteRevision, noteHistory, noteBy: ctx.actor.name, noteAt: ctx.now, confirmations: [] }, { noteRevision })
+}
+function confirm(ctx: Context, v: Row, p: Row) {
+  if (v.signers?.length) {
+    if (!v.signers.includes(ctx.actor.name)) denied('请由指定签收人本人确认')
+  } else human(ctx, 'release')
+  if (!v.note?.trim() || !v.noteRevision || p.noteRevision !== v.noteRevision) conflict('请重新核对当前须知修订')
+  if (v.confirmations.some((c: Row) => c.by === ctx.actor.name && c.noteRevision === v.noteRevision)) return v
+  const entry = { by: ctx.actor.name, byId: ctx.actor.id, time: ctx.now, noteRevision: v.noteRevision }
+  return change(ctx, 'version.confirm', v, { confirmations: [...v.confirmations, entry] }, { noteRevision: v.noteRevision })
+}
+
+function requirementSnapshot(r: Row) {
+  const tasks = r.tasks.map((t: Row) => ({
+    id: t.id, title: t.title, revision: t.revision, code: t.code, build: t.build,
+    end: t.end, owner: t.owner, delivery: t.rounds.at(-1),
+  }))
+  return { id: r.id, title: r.title, revision: r.revision, source: r.source, acceptance: r.acceptance, tasks }
+}
+function release(ctx: Context, version: Row, p: Row) {
+  human(ctx, 'release')
+  const build = required(p.build, '实际发布构建', 256)
+  const { data, now, actor } = ctx
+  const existing = data.releases.find(r => r.versionId === version.id && r.build === build)
+  expected(version, p, !!existing)
+  if (existing) return existing
+  state(version, '进行中', '待发布')
+  const scope = planned(ctx, version)
+  const result = gate(ctx, version, scope)
+  if (p.noteRevision !== undefined && p.noteRevision !== version.noteRevision) conflict('须知已更新')
+  if (p.scopeRevision !== undefined && p.scopeRevision !== result.scopeRevision) conflict('版本范围或证据已变化，请重新检查')
+  if (p.requirements !== undefined) {
+    const expectedIds = new Set(strings(p.requirements, '发布范围', 10000))
+    if (expectedIds.size !== scope.length || scope.some(r => !expectedIds.has(r.id))) conflict('本次登记需覆盖完整版本范围')
+  }
+  if (!result.ready) fail(409, result.blockers.join('。'), 'RELEASE_BLOCKED')
+  const visibleAt = p.visibleAt ? instant(p.visibleAt, '用户可见时间') : null
+  if (visibleAt && Date.parse(visibleAt) > Date.parse(now)) invalid('用户可见时间不能晚于登记时间')
+  const bugs = relevantBugs(ctx, scope).map(b => ({ id: b.id, title: b.title, req: b.req, task: b.task, revision: b.revision,
+    block: b.block, state: b.state, fix: b.state === '已关闭' ? b.rounds?.at(-1) : undefined }))
+  // Snapshot only the acceptance and verification facts used for this release,
+  // never references to the mutable planning records or discussion threads.
+  const release = structuredClone({
+    id: uid(), revision: 1, version: version.name, versionId: version.id, build, by: actor.name, byId: actor.id,
+    time: now, visibleAt, audience: optional(p.audience, '覆盖人群', 1000), flags: optional(p.flags, '开关', 1000),
+    noteRevision: version.noteRevision, note: version.note, confirmations: version.confirmations,
+    scopeRevision: result.scopeRevision, requirements: result.requirements, details: scope.map(requirementSnapshot), bugs,
+  })
+  data.releases.unshift(release)
+  for (const r of scope) {
+    const log = { by: actor.name, action: '登记上线 ' + version.name + ' · ' + build, time: now }
+    change(ctx, 'requirement.released', r, { stage: '已上线', release: release.id, logs: [...(r.logs ?? []), log] },
+      { req: r.id, stage: '已上线', release: release.id })
+  }
+  const included = new Set(result.requirements)
+  for (const proposal of data.proposals) {
+    if (proposal.state === '已采纳' && included.has(proposal.req)) {
+      change(ctx, 'proposal.published', proposal, { state: '待复盘', release: release.id, releasedAt: now, visibleAt },
+        { req: proposal.req, release: release.id })
+    }
+  }
+  change(ctx, 'version.release', version, { state: '已上线', release: release.id, build, releasedAt: now }, { release: release.id })
+  return release
+}
+
+// Match historical as well as current deliveries. A single commit may appear in
+// multiple tasks. Only attach a release when its immutable manifest matches.
+function lookup(ctx: Context, p: Row) {
+  const code = required(p.code, '提交标识', 256)
+  const matches = new Map<string, Row>()
+  function add(req: string, task: string, bug: string, title: string, version: string, round: Row, release?: Row) {
+    if (round?.code !== code) return
+    const key = JSON.stringify([req, task, bug, round.round, round.build, version])
+    if (!release && matches.has(key)) return
+    matches.set(key, { code, req, task, bug, title, version, round: round.round, build: round.build,
+      pass: round.pass, release: release?.id ?? '', releaseBuild: release?.build ?? '' })
+  }
+  for (const release of ctx.data.releases) {
+    for (const r of release.details ?? []) {
+      for (const t of r.tasks ?? []) add(r.id, t.id, '', t.title, release.version, t.delivery, release)
+    }
+    for (const b of release.bugs ?? []) add(b.req, b.task, b.id, b.title, release.version, b.fix, release)
+  }
+  const versions = new Map(ctx.data.requirements.map(r => [r.id, r.version]))
+  for (const r of ctx.data.requirements) {
+    for (const t of r.tasks ?? []) {
+      for (const d of t.rounds?.length ? t.rounds : [t]) add(r.id, t.id, '', t.title, r.version, d)
+    }
+  }
+  for (const b of ctx.data.bugs) {
+    for (const d of b.rounds ?? []) add(b.req, b.task, b.id, b.title, versions.get(b.req) ?? '', d)
+  }
+  return { matches: [...matches.values()] }
+}
+
+export function versionCommand(ctx: Context, type: string, p: Row) {
+  human(ctx)
+  if (type === 'version.create') return create(ctx, p)
+  if (type === 'version.lookup') return lookup(ctx, p)
+  const v = entity(ctx.data.versions, p.id, '版本')
+  if (type === 'version.check') return gate(ctx, v)
+  if (type === 'version.preview') {
+    human(ctx, 'pm', 'release')
+    return preview(ctx, v, p)
+  }
+  if (type === 'version.release') return release(ctx, v, p)
+  expected(v, p)
+  state(v, '进行中', '待发布')
+  if (type === 'version.notes') return notes(ctx, v, p)
+  if (type === 'version.confirm') return confirm(ctx, v, p)
+  return unsupported()
+}

@@ -1,0 +1,121 @@
+import { randomUUID } from 'node:crypto'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { actions } from '../server/automation/contract.ts'
+import { ApiError, type Json } from './api.ts'
+import { runAdapter, type Local } from './adapter.ts'
+import type { Session } from './session.ts'
+
+const tools = new Map([
+  ['plan','plan_requirement'], ['task.deliver','submit_delivery'], ['task.assist','request_assistance'],
+  ['task.integrate','transition_work'], ['task.verify','submit_verification'], ['bug.create','report_bug'],
+  ['bug.fix','submit_fix'], ['bug.retest','submit_retest'], ['maintenance.complete','complete_maintenance'],
+  ['decision.create','request_decision'], ['requirement.comment','comment_requirement'],
+])
+async function job(session:Session, ticket:Json, local:Local, workspace:string, signal:AbortSignal) {
+  let run = ticket.run
+  const controller = new AbortController()
+  const timeout = AbortSignal.timeout(local.timeoutMs)
+  const stop = AbortSignal.any([controller.signal,signal,timeout])
+  let serial = Promise.resolve()
+  let watchdog: ReturnType<typeof setTimeout> | undefined
+  let renewal: ReturnType<typeof setTimeout> | undefined
+  let lost = false
+  function schedule() {
+    clearTimeout(renewal)
+    clearTimeout(watchdog)
+    if (stop.aborted) return
+    const left = Date.parse(run.expiresAt) - Date.now()
+    if (!(left > 0)) { lost = true; controller.abort(); return }
+    watchdog = setTimeout(()=>{lost = true; controller.abort()},left)
+    // Never overlap a heartbeat and a milestone. The server increments run.revision
+    // for each write. If a renewal is indeterminate, kill the local process.
+    renewal = setTimeout(()=>{
+      if (stop.aborted) return
+      void enqueue('renew_execution',{}).then(schedule,()=>{ lost = true; controller.abort() })
+    },Math.max(250, Math.min(5000,Math.floor(left/3))))
+  }
+  function enqueue(name:string,p:Json) {
+    serial = serial.then(async()=>{
+      if (lost || Date.parse(run.expiresAt) <= Date.now()) throw new ApiError(409,'LEASE_ENDED','执行权失效')
+      const response = await session.write(name,{...p,id:run.id,revision:run.revision,lease:ticket.lease})
+      run = response.run ?? response
+    })
+    return serial
+  }
+  async function send(event:Json) {
+    const {type,...payload} = event
+    if (type === 'command') {
+      const name = tools.get(event.command)
+      if (!name) throw new ApiError(400,'UNSUPPORTED','执行端不支持此动作')
+      await enqueue(name,{payload:event.payload})
+    } else {
+      const name = {progress:'report_progress',handoff:'write_handoff',fail:'report_failure',release:'release_execution'}[String(type)]
+      if (!name) throw new ApiError(400,'UNSUPPORTED','执行端不支持此事件')
+      await enqueue(name,payload)
+    }
+  }
+  let terminal: Json
+  try {
+    const context = await session.call('get_work',{kind:run.kind,id:run.workId})
+    await enqueue('renew_execution',{})
+    schedule()
+    const input = { ...context, action:run.action, kind:run.kind, round:run.round, workspace,
+      deadline:run.deadline, resources:run.resources, conflicts:run.conflicts }
+    terminal = await runAdapter(local,workspace,input,stop,send)
+  } catch(error) {
+    if (lost || signal.aborted || (error instanceof ApiError && error.code !== 'ADAPTER_PROTOCOL')) throw error
+    terminal = {type:'fail',retryable:false,reason:timeout.aborted ? '适配器执行超时，进程已停止，请核对工作区' :
+      '适配器执行失败或未交付有效结果，进程已停止，请核对工作区'}
+  } finally {
+    clearTimeout(renewal)
+    clearTimeout(watchdog)
+    controller.abort()
+    await serial
+  }
+  // Submit a terminal transition only after actual process exit. Never resubmit an
+  // ambiguous write under a different operation id.
+  await send(terminal)
+  return {id:run.id,state:run.state,workId:run.workId,round:run.round,workspace}
+}
+export function filters(env = process.env) {
+  const requested = env.DEVFLOW_ACTIONS?.split(',').map(a=>a.trim()) ?? [...actions]
+  if (!requested.length || !requested.every(a=>actions.some(k=>k===a))) throw new ApiError(400,'CONFIG','请核对 DEVFLOW_ACTIONS')
+  return [...new Set(requested)]
+}
+export async function runOnce(session:Session, local:Local, requested:string[], signal:AbortSignal) {
+  signal.throwIfAborted()
+  const {policy,agent} = await session.call('get_project_context')
+  if (policy.mode !== 'auto' || policy.paused) return null
+  const allowed = requested.filter(a=>agent.capabilities.includes(a))
+  if (!allowed.length) return null
+  const workspace = 'job-' + randomUUID()
+  const ticket = await session.write('claim_next',{actions:allowed,workspace})
+  if (!ticket) return null
+  return job(session,ticket,local,workspace,signal)
+}
+export async function loop(session:Session, local:Local, options:{ signal:AbortSignal, once:boolean, actions:string[], pollMs:number,
+    emit:(row:Json)=>void }) {
+  const {signal,once,actions,pollMs,emit} = options
+  let idle=0, lastSeen=0
+  while (!signal.aborted) {
+    try {
+      if (Date.now()-lastSeen >= 60000) {
+        await session.write('client_heartbeat',{mode:once ? 'scheduled' : 'daemon'})
+        lastSeen=Date.now()
+      }
+      const result = await runOnce(session,local,actions,signal)
+      if (result) { emit(result); idle=0 }
+      if (once) return
+      if (result) continue
+    } catch(error) {
+      if (signal.aborted) return
+      if (once || !(error instanceof ApiError) || error.status === 401) throw error
+      // A single paused run loses its lease. Keep polling unrelated work only
+      // after a fresh read confirms that the delegation itself is still live.
+      if (error.status === 403) await session.call('get_project_context')
+      emit({code:error.code,status:error.status})
+    }
+    const delay = Math.min(30000,pollMs * 2 ** Math.min(idle++,5))
+    await sleep(delay,undefined,{signal}).catch(()=>undefined)
+  }
+}

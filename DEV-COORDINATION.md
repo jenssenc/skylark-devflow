@@ -38,3 +38,7 @@ Node 24 原生 TS，禁止 enum、参数属性等需转译语法，import 相对
 ## 已确认的实现参数
 
 - 协调人已初始化独立 Git 仓库，负责统一 commit，其他线勿执行 Git 写入。创建项目限人类，prefix 大写英文字母开头的 2～10 位字母数字，名称 1～40。添加新成员限 admin，username 3～40 位 ASCII 字母数字或 ._-，密码 10～128，role 可用 pm/dev/qa/release/member，name 1～32。签发与撤销 Agent 限 pm/admin，有效期最长 90 天，过期时间 ISO，capabilities 按 5 提供。人类本地演示 demo 林悦为 admin，协作空间 PM，另有空项目。5 的 guard、publicData、revokeRuns 均由根调用，GET operations/:operationId 返回 {result,revision}。未授权禁止查询。
+
+### 联调现状
+
+API 5197 和 Web 5196 由协调线启动。登录和项目接口已就绪。操作记录支持按主体查询，version.preview/skill.stats 为只读，顶层与内部 dispatch 使用原引用，已通过真实 PG 与 MCP 采纳、拆分、返工及复盘联测。其他同时打开的项目对话如承担了通用化设计工作，可专注参考稿、设计源与独立通用化核对清单，避免改在建产品页面及协调人管理的项目入口、Git 与 API。设计导出已移除对 index.html 的覆盖。

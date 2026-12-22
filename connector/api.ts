@@ -1,0 +1,65 @@
+import { randomUUID } from 'node:crypto'
+import { setTimeout as sleep } from 'node:timers/promises'
+
+export type Json = Record<string, any>
+export type Config = { url:string, project:string, token:string, timeout?:number }
+export function config(env = process.env): Config {
+  return { url:env.DEVFLOW_URL || 'http://127.0.0.1:5197', project:env.DEVFLOW_PROJECT ?? '', token:env.DEVFLOW_TOKEN ?? '' }
+}
+export class ApiError extends Error {
+  status: number
+  code: string
+  constructor(status: number, code: string, message: string) {
+    super(message)
+    this.status = status
+    this.code = code
+  }
+}
+export function safeError(error: unknown) {
+  return error instanceof ApiError ? { error:error.message, code:error.code, status:error.status } :
+    {error:'连接器处理失败，请核对本地设置和执行端协议',code:'CONNECTOR_ERROR'}
+}
+export function api(options: Config = config()) {
+  const {url, project, token, timeout=10000} = options
+  const base = new URL(url)
+  if (!['127.0.0.1','[::1]','localhost'].includes(base.hostname) || !['http:','https:'].includes(base.protocol) ||
+      base.username || base.password || base.pathname !== '/' || base.search || base.hash || base.port === '5432' ||
+      !/^[a-zA-Z0-9_-]{1,128}$/.test(project) || !/^[a-zA-Z0-9_-]+$/.test(token)) {
+    throw new ApiError(400,'CONFIG','需要本机 DEVFLOW_URL、DEVFLOW_PROJECT 和独立 DEVFLOW_TOKEN')
+  }
+  const path = base.origin + '/api/projects/' + project
+  async function request(endpoint: string, body?: string): Promise<Json> {
+    let result: Json
+    let response: Response
+    try {
+      response = await fetch(path + endpoint, { method:body ? 'POST' : 'GET', redirect:'error', signal:AbortSignal.timeout(timeout),
+        headers:{ Authorization:'Bearer ' + token, ...(body ? {'Content-Type':'application/json'} : {}) }, body })
+      result = await response.json() as Json
+    } catch {
+      throw new ApiError(0,'TRANSPORT','本地接口未返回可确认的结果，请核对同一操作标识')
+    }
+    if (!response.ok) throw new ApiError(response.status,result?.code ?? 'HTTP_ERROR',result?.error ?? '本地接口请求失败')
+    return result
+  }
+  async function snapshot() {
+    const result = await request('')
+    if (result.user?.kind !== 'agent' || result.project?.id !== project || !Array.isArray(result.data?.queue)) {
+      throw new ApiError(403,'FORBIDDEN','连接器仅接受当前项目的受托 Agent 身份')
+    }
+    return result
+  }
+  async function command(type: string, payload: Json, operationId: string = randomUUID()) {
+    // Serialize exactly once. A lost response must never reissue work under a new id.
+    const body = JSON.stringify({type,payload,operationId})
+    for (let attempt=0;;attempt++) {
+      try { return await request('/commands',body) }
+      catch(error) {
+        if (!(error instanceof ApiError) || (error.status && error.status < 500) || attempt >= 2) throw error
+        await sleep(100 * 2 ** attempt)
+      }
+    }
+  }
+  const operation = (operationId: string) => request('/operations/' + encodeURIComponent(operationId))
+  return {snapshot,command,operation,project}
+}
+export type Api = ReturnType<typeof api>

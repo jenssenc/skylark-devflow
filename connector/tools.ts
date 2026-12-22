@@ -1,0 +1,109 @@
+import { z } from 'zod'
+import { actions, agentCommands, commands, id, kinds, runRef, type Command } from '../server/automation/contract.ts'
+import { ApiError, type Api, type Json } from './api.ts'
+
+const operationId = z.string().regex(/^[A-Za-z0-9:_.-]{1,128}$/).refine(v => v !== '.' && v !== '..')
+const target = { kind:z.enum(kinds), id }
+const notFound = () => { throw new ApiError(404,'NOT_FOUND','目标不在可见范围') }
+function find(items: Json[], id: string): Json { return items.find(x => x.id === id) ?? notFound() }
+export function itemContext(d: Json, kind: string, id: string) {
+  const queued = d.queue.find((q:Json) => q.kind === kind && q.id === id)
+  const req = d.requirements.find((r:Json) => r.id === (kind === 'requirement' ? id : queued?.req))
+  const item = kind === 'requirement' ? req : kind === 'task' ? find(req?.tasks ?? [],id) :
+    find(kind === 'bug' ? d.bugs : d.maintenance,id)
+  if (!item) return notFound()
+  const decisions = d.decisions.filter((x:Json) => x.req === req?.id &&
+    (kind === 'requirement' || (!x.tasks?.length && !x.task) || x.tasks?.includes(id) || x.task === id))
+  return {item, queue:queued, ...(req && kind !== 'requirement' ? {requirement:{id:req.id,revision:req.revision,
+    title:req.title,desc:req.desc,version:req.version,criteria:req.criteria,ends:req.ends}} : {}),
+    decisions, handoffs:d.handoffs.filter((x:Json) => x.workId === id)}
+}
+function list(d: Json, p: Json) {
+  const rows = d.queue.filter((x:Json) => ['kind','version','state','action','claimable'].every(k => p[k] === undefined || x[k] === p[k]))
+  const offset = p.cursor ?? 0
+  const end = offset + (p.limit ?? 30)
+  return {items:rows.slice(offset,end), total:rows.length, nextCursor:end < rows.length ? end : null,
+    counts:Object.fromEntries(kinds.map(k => [k,rows.filter((x:Json) => x.kind === k).length]))}
+}
+type Tool = {description:string, schema:z.ZodObject, readOnly:boolean, call:(p:Json)=>unknown}
+// Dynamic per-call registry. Both list and call refresh the live delegation.
+export function registry(client: Api, snapshot: Json) {
+  const {data:d,user,project,revision} = snapshot
+  const capabilities: string[] = find(d.agents,user.id).capabilities
+  const has = (...cs:string[]) => cs.some(c=>capabilities.includes(c))
+  const tools = new Map<string,Tool>()
+  function read(name:string, description:string, shape:z.ZodRawShape, call:Tool['call']) {
+    tools.set(name,{description,schema:z.strictObject(shape),readOnly:true,call})
+  }
+  function write(name:string, description:string, shape:z.ZodRawShape, type:string, transform?:(p:Json)=>Json) {
+    tools.set(name,{description:description + '。operationId 用唯一标识，超时重试须保持全部输入一致。',
+      schema:z.strictObject({operationId,...shape}),readOnly:false,
+      call:({operationId,...params})=>client.command(type,transform ? transform(params) : params,operationId)})
+  }
+  function execute(name:string, description:string, command:Command) {
+    write(name,description,{...runRef,payload:commands[command]},'automation.execute',p=>({...p,command}))
+  }
+  read('get_project_context','读取当前项目、被授予的能力、策略、版本和本人的运行，不启动客户端。',{},
+    ()=>({project,revision,agent:find(d.agents,user.id),policy:d.policies[0],versions:d.versions,runs:d.runs}))
+  read('list_tasks','按版本、类型、动作和状态列出工作。claimable 只筛选可领性，cursor 为结果偏移。',
+    {kind:z.enum(kinds).optional(),action:z.enum(actions).optional(),version:id.optional(),state:id.optional(),
+      claimable:z.boolean().optional(),cursor:z.int().nonnegative().optional(),limit:z.int().min(1).max(100).optional()},p=>list(d,p))
+  read('get_work','读取单项正文、交接记录、当前决定和可领条件。',target,p=>itemContext(d,p.kind,p.id))
+  if (has('plan','develop','verify','fix')) {
+    read('get_requirement','读取授权范围内的需求、验收条款和子任务。',{id},p=>itemContext(d,'requirement',p.id))
+    read('get_dependencies','查看可见前置任务、证据和未满足条件。受限依赖仅返回数量。',{id},p=>{
+      const {item,queue}=itemContext(d,'task',p.id)
+      return {dependencies:item.dependencies ?? [], hidden:item.hiddenDependencies ?? 0, reason:queue.reason}
+    })
+  }
+  if (has('fix','verify')) read('get_bug','查看复现条件和候选构建的修复、复测轮次。',{id},p=>itemContext(d,'bug',p.id))
+  if (d.skills.length) read('get_skill','按本人当前授权读取技能指定版本。',{id,version:id},p=>{
+    const s = find(d.skills,p.id)
+    return s.version === p.version ? s : notFound()
+  })
+  read('get_operation_result','按当前受托身份查询原操作的结果。',{operationId},p=>client.operation(p.operationId))
+  write('client_heartbeat','记录本客户端最近联系时间和运行方式',agentCommands['agent.heartbeat'].shape,'agent.heartbeat')
+  if (!has(...actions)) return tools
+  const lifecycle = [
+    ['claim_task','按原编号及修订领取一项，保存返回的 run 和 lease','automation.claim'],
+    ['renew_execution','续期并返回新运行修订，心跳不代表进展','automation.renew'],
+    ['report_progress','回写本轮已完成事实、风险和下一步','automation.progress'],
+    ['write_handoff','保存可交接的工作摘要，不传对话原文和凭据','automation.handoff'],
+    ['release_execution','确认外部已停止并主动交还执行权','automation.release'],
+    ['report_failure','确认作业已停止，登记失败和可重试性','automation.fail'],
+  ] as const
+  for (const [name,description,type] of lifecycle) write(name,description,agentCommands[type].shape,type)
+  if (d.policies[0]?.mode === 'auto') write('claim_next','原子领取下一项就绪工作，无活返回 null',agentCommands['automation.next'].shape,'automation.next')
+  if (has('plan')) execute('plan_requirement','按父修订批量拆分，dependsOn 引用本次计划内唯一的 key','plan')
+  if (has('develop')) {
+    execute('submit_delivery','按任务修订提交变更、自测证据、候选构建和预览','task.deliver')
+    execute('request_assistance','保留归属，等待其他成员协助','task.assist')
+  }
+  if (has('plan','develop')) execute('request_decision','请求产品负责人裁决，暂停当前工作','decision.create')
+  if (has('plan','develop','verify','fix')) execute('comment_requirement','向关联需求追加讨论','requirement.comment')
+  if (has('report') && has('plan','develop','verify','fix')) execute('report_bug','登记当前工作可复现的问题，按问题标识去重','bug.create')
+  if (has('fix')) execute('submit_fix','提交修复轮次、构建和证据','bug.fix')
+  if (has('verify')) {
+    execute('transition_work','将待联调子任务送入独立测试阶段','task.integrate')
+    execute('submit_verification','绑定任务当前构建和轮次独立通过或退回','task.verify')
+    execute('submit_retest','绑定缺陷修复构建和轮次独立复测','bug.retest')
+  }
+  if (has('maintain')) execute('complete_maintenance','按维护项修订提交维护证据','maintenance.complete')
+  return tools
+}
+export async function listTools(client: Api) {
+  const tools = registry(client,await client.snapshot())
+  return [...tools.entries()].map(([name,t]) => {
+    const schema = z.toJSONSchema(t.schema,{target:'draft-7'})
+    delete schema.$schema
+    return {name,description:t.description,inputSchema:{...schema,type:'object' as const},
+      annotations:{readOnlyHint:t.readOnly,destructiveHint:false,idempotentHint:true,openWorldHint:false}}
+  })
+}
+export async function callTool(client: Api, name:string, input:unknown) {
+  const tool = registry(client,await client.snapshot()).get(name)
+  if (!tool) throw new ApiError(403,'FORBIDDEN','工具不可用')
+  const args = tool.schema.safeParse(input)
+  if (!args.success) throw new ApiError(400,'INVALID_INPUT','请核对输入字段 ' + args.error.issues[0].path.join('.'))
+  return tool.call(args.data)
+}

@@ -1,0 +1,180 @@
+import { randomUUID } from 'node:crypto'
+import type { ZodType } from 'zod'
+import { uid, type Context } from '../core.ts'
+import { agentCommands, commands, management, type Command } from './contract.ts'
+import { dispatch } from './guard.ts'
+import { change, completeMaintenance, event, handoff, manage, transfer } from './lifecycle.ts'
+import { baseline, candidates, checkRevision, conflict, deny, digest, findWork, invalid, iso, liveReason,
+  now, policy, rights, running, type Row, type Work } from './queue.ts'
+import { itemView, overlaps, pick, runView } from './view.ts'
+export { CAPABILITIES } from './contract.ts'
+export { guard } from './guard.ts'
+export { revokeRuns } from './lifecycle.ts'
+export { publicData } from './view.ts'
+
+function parse(schema: ZodType, input: unknown): Row {
+  const result = schema.safeParse(input)
+  if (!result.success) invalid('输入不符合命令约定，请核对 ' + (result.error.issues[0].path.join('.') || '参数'))
+  return result.data as Row
+}
+// Guard against accidentally pasting a live credential into public evidence.
+function checkPublicFields(p:Row) {
+  const {lease,...fields} = p
+  const text = JSON.stringify(fields)
+  if ((lease?.length >= 16 && text.includes(lease)) || /dfa_[A-Za-z0-9_-]{20,}|Bearer +[A-Za-z0-9_.-]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----/i.test(text)) {
+    invalid('请移除凭据或执行权标识，只提交可共享的事实和证据')
+  }
+}
+function claim(ctx: Context, p: Row, automatic: boolean) {
+  const { agent, rules } = rights(ctx)
+  if (automatic && rules.mode !== 'auto') deny('项目未开放持续取活')
+  const queue = candidates(ctx)
+  const selected = automatic ? queue.find(c => !c.reason && (!p.actions || p.actions.includes(c.action))) :
+    queue.find(c => c.kind === p.kind && c.item.id === p.id && (!p.action || c.action === p.action))
+  if (!selected) return automatic ? null : deny('工作项不可领取')
+  const { item, kind, action, last, reason } = selected
+  if (!automatic) checkRevision(item,p.revision)
+  if (reason) conflict(reason)
+  const resources = [...new Set<string>([...(item.resources ?? []), ...(p.resources ?? [])])]
+  if (action !== 'verify') {
+    if (kind === 'maintenance') {
+      Object.assign(item,{owner:ctx.actor.name, state:'进行中', revision:item.revision + 1, updated:ctx.now})
+    } else if ((kind === 'requirement' ? item.stage === '待领取' : ['待领取','待返工','复测驳回'].includes(item.state))) {
+      dispatch(ctx,kind + '.claim',{id:item.id, revision:item.revision, ...(kind === 'task' ? {resources} : {})})
+    }
+    if (item.owner !== ctx.actor.name) conflict('领取结果与委托身份不一致')
+  }
+  const lease = randomUUID()
+  const deadline = Math.min(now(ctx) + rules.maxMinutes * 60000, Date.parse(agent.expiresAt),
+    ctx.actor.expiresAt ? Date.parse(ctx.actor.expiresAt) : Infinity)
+  const visible = new Set(queue.map(c => c.item.id))
+  const run = {
+    id:uid(), revision:1, kind, workId:item.id, workRevision:item.revision, title:item.title, action,
+    agentId:ctx.actor.id, agent:ctx.actor.name, issuedBy:agent.issuedBy ?? '', policyRevision:rules.revision,
+    round:(last?.round ?? 0) + 1, state:running, startedAt:ctx.now, updated:ctx.now, heartbeatAt:ctx.now,
+    deadline:iso(deadline), expiresAt:iso(Math.min(deadline,now(ctx) + rules.leaseSeconds * 1000)),
+    failures:last?.failures ?? 0, rejections:last?.rejections ?? 0, workspace:p.workspace ?? '', resources,
+    conflicts:overlaps(ctx,resources,visible), cost:null, progress:'', next:'', reason:'', risk:'',
+    _leaseHash:digest(lease), _baseline:baseline(selected),
+  }
+  ctx.data.runs.push(run)
+  event(ctx,'automation.claim',run)
+  return { run:runView(run), lease, item:itemView(selected,visible) }
+}
+function current(ctx: Context, p: Row) {
+  const { capabilities } = rights(ctx)
+  const r = ctx.data.runs.find((r:Row) => r.id === p.id && r.agentId === ctx.actor.id)
+  if (!r || !capabilities.includes(r.action) || r._leaseHash !== digest(p.lease)) deny('执行权不可用，请重新核对运行')
+  if (r.state !== running) conflict('运行已结束')
+  checkRevision(r,p.revision)
+  const work = findWork(ctx,r)
+  const reason = liveReason(ctx,r,work)
+  if (reason) conflict(reason)
+  return {r,work}
+}
+function plan(ctx: Context, req: Row, p: Row) {
+  checkRevision(req,p.revision)
+  if (req.tasks?.length) conflict('已有拆分，请复用现有子任务')
+  const list: Row[] = p.tasks
+  const byKey = new Map(list.map(t => [t.key,t]))
+  if (byKey.size !== list.length) invalid('计划中的任务 key 重复')
+  const order: Row[] = []
+  const visited = new Set<string>()
+  const path = new Set<string>()
+  const ends = policy(ctx).ends
+  function visit(key: string) {
+    if (visited.has(key)) return
+    if (path.has(key)) invalid('任务依赖形成环')
+    const t = byKey.get(key)
+    if (!t) invalid('找不到计划中的前置任务')
+    if ((ends.length && !ends.includes(t.end)) || (req.ends?.length && !req.ends.includes(t.end))) deny('子任务超出授权范围')
+    path.add(key)
+    t.dependsOn?.forEach(visit)
+    path.delete(key)
+    visited.add(key)
+    order.push(t)
+  }
+  list.forEach(t => visit(t.key))
+  const resolved = new Map<string,string>()
+  return order.map(t => {
+    const dependsOn = (t.dependsOn ?? []).map((k:string) => resolved.get(k))
+    const created = dispatch(ctx,'task.create',{...t, req:req.id, revision:req.revision, dependsOn})
+    resolved.set(t.key,created.id)
+    return pick(created,'id key title end state revision dependsOn criteria')
+  })
+}
+function perform(ctx: Context, r: Row, w: Work, command: Command, payload: Row) {
+  const { item, req, kind } = w
+  const p = parse(commands[command],payload)
+  if (command === 'plan' && r.action === 'plan') return plan(ctx,item,p)
+  if (command === 'maintenance.complete' && r.action === 'maintain' && p.id === item.id) return completeMaintenance(ctx,p)
+  if (command === 'requirement.comment' && req && req.id === p.id) {
+    const result = dispatch(ctx,command,p)
+    return pick(result,'id revision')
+  }
+  if (command === 'decision.create' && req && p.req === req.id && ['plan','develop'].includes(r.action) &&
+      (kind === 'task' ? p.task === item.id : !p.task)) return pick(dispatch(ctx,command,p),'id req task state revision title options')
+  if (command === 'bug.create' && req && rights(ctx).capabilities.includes('report')) {
+    if ((p.req && p.req !== req.id) || (p.task && p.task !== w.task?.id)) deny()
+    const result = dispatch(ctx,command,{...p,req:req.id,task:w.task?.id ?? '',source:'devflow/' + item.id,
+      key:p.key ?? digest(JSON.stringify([item.build ?? '',p.title,p.expect]))})
+    return pick(result,'id req task title state revision')
+  }
+  if (p.id !== item.id) deny('命令目标与租约不一致')
+  const allowed = (r.action === 'develop' && ['task.deliver','task.assist','task.resume'].includes(command)) ||
+    (r.action === 'verify' && (kind === 'task' ? ['task.verify','task.integrate'].includes(command) : command === 'bug.retest')) ||
+    (r.action === 'fix' && command === 'bug.fix')
+  if (!allowed) deny('命令与本轮执行职责不匹配')
+  dispatch(ctx,command,p)
+  return itemView(w)
+}
+function execute(ctx: Context, r: Row, work: Work, p: Row) {
+  const { command, payload } = p
+  const result = perform(ctx,r,work,command,payload)
+  const keep = ['requirement.comment','bug.create','task.resume','task.integrate'].includes(command)
+  const wait = ['decision.create','task.assist'].includes(command)
+  const rejected = ['task.verify','bug.retest'].includes(command) && payload.pass === false
+  const rejections = r.rejections + Number(rejected)
+  const exceeded = rejected && rejections > policy(ctx).maxRetries
+  const state = keep ? running : wait ? '等待中' : exceeded ? '已失败' : '已完成'
+  const patch = { state, workRevision:work.item.revision, _baseline:baseline(work), command, rejections,
+    failures:0, reason:exceeded ? '返工次数超过项目上限，请核对历史证据' : wait ? payload.title || payload.reason : '',
+    outcome:rejected ? '驳回' : command, resultId:result?.id ?? work.item.id }
+  return { run:change(ctx,'automation.execute',r,patch), result }
+}
+function update(ctx: Context, type: string, p: Row) {
+  const {r,work} = current(ctx,p)
+  if (type === 'automation.execute') return execute(ctx,r,work,p)
+  if (type === 'automation.renew') {
+    const until = Math.min(Date.parse(r.deadline), now(ctx) + policy(ctx).leaseSeconds * 1000)
+    return change(ctx,type,r,{expiresAt:iso(until),heartbeatAt:ctx.now})
+  }
+  if (type === 'automation.progress') return change(ctx,type,r,{progress:p.progress, next:p.next ?? r.next, risk:p.risk ?? r.risk})
+  handoff(ctx,r,p)
+  if (type === 'automation.handoff') return change(ctx,type,r,{progress:p.summary, next:p.next, risk:p.risk ?? r.risk})
+  if (type === 'automation.release') {
+    transfer(ctx,work,r,'')
+    return change(ctx,type,r,{state:'已交回',reason:p.reason})
+  }
+  const failures = r.failures + 1
+  const retryAt = p.retryable && failures <= policy(ctx).maxRetries ? iso(now(ctx) + Math.min(300000,1000 * 2 ** failures)) : ''
+  return change(ctx,type,r,{ state:'已失败', failures, reason:p.reason, retryAt })
+}
+export function handle(ctx: Context, type: string, raw: any): any {
+  if (Object.hasOwn(management,type)) {
+    if (ctx.actor.kind !== 'human') deny()
+    const p = parse(management[type as keyof typeof management],raw)
+    checkPublicFields(p)
+    return manage(ctx,type,p)
+  }
+  if (!Object.hasOwn(agentCommands,type) || ctx.actor.kind !== 'agent') deny()
+  const p = parse(agentCommands[type as keyof typeof agentCommands],raw)
+  checkPublicFields(p)
+  if (type === 'agent.heartbeat') {
+    const { agent } = rights(ctx)
+    Object.assign(agent,{clientMode:p.mode,lastSeen:ctx.now})
+    return null
+  }
+  if (type === 'automation.claim' || type === 'automation.next') return claim(ctx,p,type === 'automation.next')
+  return update(ctx,type,p)
+}
