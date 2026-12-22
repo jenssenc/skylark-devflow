@@ -3,8 +3,8 @@ import {Bug,Eye,HandHelping} from 'lucide-react'
 import {Alert} from '../ui'
 import {Btn,Checks,Fact,Link,Reference,Sheet,Status,Who,useFields} from './controls'
 import {useWork} from './context'
-import {canDevelop,canPlan,canTest,closed,dependencies,ends,isPM,lines,overlaps,stamp,unique,type Requirement,type Task} from './model'
-import {executionHeld,independent,relations} from './relations'
+import {canDevelop,canPlan,canTest,closed,dependencies,ends,isPM,lines,overlaps,stamp,type Requirement,type Task} from './model'
+import {executionHeld,independent,relations,reviewCriteria} from './relations'
 import {iso,useRevision} from './revision'
 
 function Prerequisites({tasks,ids,set}:{tasks:Task[],ids:string[],set:(v:string[])=>void}) {
@@ -78,7 +78,10 @@ export function TaskDialog({r,task}:{r:Requirement,task:Task}) {
   const [dependsOn,setDepends]=useState<string[]>(t.dependsOn||[])
   const d=t.rounds?.at(-1)
   const pending:string[]=t.needsReview?.length?t.needsReview:d?.criteria?.length?d.criteria:['整体复核']
-  const [criteria,setCriteria]=useState<string[]>(pending)
+  const [selected,setCriteria]=useState<string[]>(pending)
+  // A concurrent partial check or scope edit can retire previously selected
+  // terms. Use the same visible subset for the controls and the command.
+  const criteria=selected.filter(term=>pending.includes(term))
   const [invalid,setInvalid]=useState<string[]>([])
   const [title,label]=labels[mode]
   const stage=['claim','view','deliver','verify','integrate','resume'].includes(mode)
@@ -142,6 +145,6 @@ export function TaskDialog({r,task}:{r:Requirement,task:Task}) {
     {mode==='integrate'&&field('integration','联调说明','记录各端联调过程与结果','area')}
     {mode==='verify'&&<><Checks label="本次覆盖条款" value={criteria} onChange={setCriteria} items={pending.map(id=>({id,label:id}))}/>
       {choice('verdict','验证结论',['通过','退回返工'])}{field('test','验证证据','填写独立测试环境、结果和依据','area',true)}</>}
-    {mode==='invalidate'&&<>{!!graph.recheck.length&&<Alert title="关联任务也将重新验证" tone="warning">{graph.recheck.map(s=>s.id+' · '+s.title).join('、')}</Alert>}<Checks label="复验范围（留空为全部）" value={invalid} onChange={setInvalid} items={unique([...currentCriteria,...(d?.criteria??[])]).map(id=>({id,label:id}))}/>{field('reason','复验原因','说明接口、环境或条款的变化','area',true)}</>}
+    {mode==='invalidate'&&<>{!!graph.recheck.length&&<Alert title="关联任务也将重新验证" tone="warning">{graph.recheck.map(s=>s.id+' · '+s.title).join('、')}</Alert>}<Checks label="复验范围（留空为全部）" value={invalid} onChange={setInvalid} items={reviewCriteria(req,t).map(id=>({id,label:id}))}/>{field('reason','复验原因','说明接口、环境或条款的变化','area',true)}</>}
   </Sheet>
 }

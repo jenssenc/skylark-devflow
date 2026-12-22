@@ -4,7 +4,7 @@ import {Alert,Select} from '../ui'
 import {Btn,External,Fact,Sheet,useFields} from './controls'
 import {useWork} from './context'
 import {isPM,previewURL,stamp,type Requirement,type Task} from './model'
-import {executionHeld,relations} from './relations'
+import {executionHeld,relations,reviewCriteria} from './relations'
 import {useRevision} from './revision'
 
 type Choice={value:string,label:string,url:string,expiresAt?:string,task?:Task,round?:Record<string,any>}
@@ -84,7 +84,7 @@ function Comparison({r,item,compare,target,selectors}:{r:Requirement,item:Choice
   const dependencyChecks=target?relations(live?.tasks??r.tasks,target.id).recheck:[]
   const run=target?data.runs.findLast(entry=>entry.workId===target.id):undefined
   const locked=executionHeld(run,user.name)
-  const {field,set,values:v}=useFields({path:d?.path||'',device:d?.device||'',criterion:d?.criteria?.[0]||r.criteria?.[0]||''})
+  const {field,set,values:v}=useFields({path:d?.path||'',device:d?.device||'',criterion:target?reviewCriteria(r,target)[0]||'':''})
   const stale=!!target && (rev.base.build!==d?.build || rev.base.rounds?.at(-1)?.round!==d?.round)
   async function submit(){
     await act('task.feedback',{...rev.ref,build:d?.build,code:d?.code,round:d?.round,reason:v.reason,criterion:v.criterion,path:v.path,device:v.device,region:v.region})

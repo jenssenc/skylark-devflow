@@ -130,10 +130,10 @@ export function RequirementDialog({panel}:{panel:Extract<Panel,{kind:'evaluate'|
       const row=live??r
       const blocks=blockers(row,data.bugs)
       const pending=data.decisions.filter(d=>d.req===r.id&&d.state==='待决策')
-      const ready=!closed(row)&&row.tasks.length>0&&row.tasks.every(t=>!evidenceGap(t))&&!blocks.length&&!pending.length&&!row.hold
+      const ready=!closed(row)&&row.tasks.length>0&&row.tasks.every(t=>!evidenceGap(t,row.scopeRevision??1))&&!blocks.length&&!pending.length&&!row.hold
       return <Sheet title="产品验收" {...common} label="确认验收" disabled={!ready||rev.changed} submit={()=>run('accept',{evidence:v.evidence})}>
         {rev.notice}{head}{row.tasks.map(t=>{
-          const round=t.rounds?.at(-1),gap=evidenceGap(t)
+          const round=t.rounds?.at(-1),gap=evidenceGap(t,row.scopeRevision??1)
           return <Fact key={t.id} label={t.id}>{t.title} · {t.state} · {t.build||'无构建'} · {round?.tester||'待验证'}
             {gap&&gap!==t.state&&<small className="orange">{gap}</small>}
             {round?.verdict&&<small>第 {round.round} 轮 · {round.verdict}</small>}

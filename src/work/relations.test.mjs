@@ -2,11 +2,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {emptyData} from '../types.ts'
 import {normalize, queue, overlaps} from './model.ts'
-import {relations, evidenceGap, decisionImpact, executionHeld} from './relations.ts'
+import {relations, reviewCriteria, evidenceGap, decisionImpact, executionHeld} from './relations.ts'
 
 const user={id:'qa',name:'质检',role:'qa',kind:'human'}
 const task=(id,dependsOn=[],patch={})=>({id,dependsOn,state:'进行中',title:'任务 '+id,owner:'研发',...patch})
-const done=id=>({by:'研发',byId:'dev',scopeRevision:1,code:id,build:id,evidence:'筛选回归',pass:true,tester:'质检',verdict:'通过',round:1})
+const done=id=>({by:'研发',byId:'dev',scopeRevision:1,code:id,build:id,evidence:'筛选回归',pass:true,tester:'质检',verdict:'通过',round:1,checks:[{pass:true,by:'质检',build:id,scopeRevision:1}]})
 const verified=(id,dependsOn=[])=>task(id,dependsOn,{state:'已完成',code:id,build:id,evidence:'筛选回归',rounds:[done(id)]})
 const scope=tasks=>normalize([{id:'R',title:'表格导出',author:'产品',owner:'协调人',stage:'进行中',state:'已排期',version:'v1',tasks}],user)[0]
 
@@ -48,10 +48,32 @@ test('合并答复预演按唯一任务取并集，显示剩余等待、直接�
 test('校验验收证据时拒绝演示状态、旧构建、自验和条款未复验',()=>{
   const verifiedTask=verified('A')
   assert.equal(evidenceGap(verifiedTask),'')
+  assert.match(evidenceGap(verifiedTask,2),/当前范围/)
+  for (const check of [undefined,{pass:false},{by:'其他人'},{build:'旧构建'}]) {
+    const d=done('A')
+    d.checks=check?[{...d.checks[0],...check}]:[]
+    assert.match(evidenceGap({...verifiedTask,rounds:[d]}),/当前范围/)
+  }
   for (const extra of [{rounds:[]},{build:'other'},{evidence:'修改后'},{owner:'质检'},{rounds:[{...done('A'),pass:false}]}]) {
     assert.ok(evidenceGap({...verifiedTask,...extra}))
   }
   assert.match(evidenceGap({...verifiedTask,needsReview:['隐藏列']}),/隐藏列/)
+})
+
+test('复验保留当前范围与交付追加项，旧条款仍在原始交付记录中',()=>{
+  const t=verified('T')
+  const req={...scope([t]),criteria:['字段权限','新列序']}
+  const d=t.rounds[0]
+  d.criteria=['字段权限','旧列序','千行样本']
+  d.extraCriteria=['千行样本']
+  assert.deepEqual(reviewCriteria(req,t),['字段权限','新列序','千行样本'])
+  assert.deepEqual(d.criteria,['字段权限','旧列序','千行样本'])
+  t.criteria=['子任务条款']
+  assert.deepEqual(reviewCriteria(req,t),['子任务条款','千行样本'])
+  d.extraCriteria=[]
+  assert.deepEqual(reviewCriteria(req,t),['子任务条款'])
+  delete d.extraCriteria
+  assert.deepEqual(reviewCriteria(req,t),['子任务条款',...d.criteria])
 })
 
 test('接管验证、执行权等待和前置复验不会被待办误报为本人可验证',()=>{

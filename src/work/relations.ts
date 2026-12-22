@@ -42,12 +42,21 @@ export function independent(task: Task, user: Person) {
   const d = task.rounds?.at(-1)
   return task.owner !== user.name && d?.by !== user.name && (!d?.byId || d.byId !== user.id)
 }
-export function evidenceGap(t: Task) {
+// A changed requirement replaces inherited terms. Additional commitments stay
+// with the delivered build. Older rounds stored a single combined list.
+export function reviewCriteria(r: Requirement, t: Task) {
+  const d = t.rounds?.at(-1)
+  const inherited = t.criteria?.length ? t.criteria : r.criteria ?? []
+  return [...new Set<string>([...inherited, ...(d?.extraCriteria ?? d?.criteria ?? [])])]
+}
+export function evidenceGap(t: Task, scopeRevision = 1) {
   const d = t.rounds?.at(-1)
   if (t.needsReview?.length) return '需复验 · ' + t.needsReview.join('、')
   if (t.state !== '已完成') return t.state
   if (!d || !d.code || !d.build || !d.evidence || d.code !== t.code || d.build !== t.build || d.evidence !== t.evidence) return '缺少当前构建的交付证据'
   if (!d.pass || !d.tester || !d.verdict || d.tester === t.owner || d.tester === d.by) return '缺少独立验证结论'
+  const check = d.checks?.at(-1)
+  if (!check?.pass || check.by !== d.tester || check.build !== d.build || check.scopeRevision !== scopeRevision) return '缺少当前范围与构建的独立验证'
   return ''
 }
 
