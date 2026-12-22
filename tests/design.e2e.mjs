@@ -27,10 +27,10 @@ test('设计 · 独立画册、交互 HTML 与编辑源文件的 45 个浅深画
   for(const frame of page.frames().slice(1))await frame.locator('.canvas').waitFor()
   const expected=new Map()
   for(const [path,mode] of [[folder+'DevFlow-交互设计稿.html','light'],[folder+'DevFlow-交互设计稿.html','dark'],[source+'DevFlow-页面源码.html','light']]){
-    // Opening a discussion changes in-memory unread state. Each theme starts fresh.
-    await page.goto('about:blank')
     for(const [id,,title] of screens){
-      await page.goto(local(path)+'#'+id+'&mode='+mode)
+      // Each deep link needs its own document. Hash-only navigation retains read
+      // receipts and can expose both sides of a notification count transition.
+      await page.goto(local(path)+'?screen='+id+'#'+id+'&mode='+mode)
       await page.waitForFunction(({title})=>document.title.startsWith(title+' · ')&&document.querySelector('.canvas')?.innerText.trim().length>0,{title})
       await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))))
       const content=await page.evaluate(()=>({labels:document.querySelector('.canvas')?.innerText,dialog:document.querySelector('[role=dialog]')?.innerText||'',

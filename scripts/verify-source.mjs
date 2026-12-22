@@ -24,6 +24,7 @@ const keys='requirements,pool,ideas,skills,bugs,versions,members,agents,stages,l
 const {releaseSteps,...sample}=runInNewContext(read(source+'场景数据.js')+';({'+keys+',releaseSteps})',{}, {timeout:1000})
 sample.note=releaseSteps.map(([title,body,code])=>['## '+title,body,code&&'~~~\n'+code+'\n~~~'].filter(Boolean).join('\n\n')).join('\n\n')+'\n\n'
 match('server/sample.json',JSON.stringify(sample,null,2)+'\n')
+execFileSync(process.execPath,[folder+'核对场景.mjs'],{cwd:root,stdio:'inherit'})
 const codes=new Set()
 for(const req of [...sample.requirements,...sample.pool])for(const item of [req,...req.tasks]){
   assert(!codes.has(item.id),'样例编号重复 '+item.id);codes.add(item.id)
