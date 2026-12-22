@@ -4,7 +4,7 @@ import { CheckCheck, ClipboardCheck, GitCommitHorizontal, GitBranch, Pencil, Plu
 import { Alert, Input, Textarea } from '../ui'
 import { useDevflow } from '../client'
 import { Btn, Choice, Empty, Fact, Filter, Link, Missing, Modal, Pill, Refresh, ReqLink, Status, Tick, errorText, type Dismiss } from './common'
-import { can, dateTime, iso, ref, type Revision } from './model'
+import { can, dateTime, iso, ref, versionSelection, type Revision } from './model'
 
 type Signature = {by:string; time:string; noteRevision:number}
 type Version = Revision & { name:string; state:string; date:string; note:string; noteRevision:number; confirmations?:Signature[]; signers?:string[]; noteHistory?:{note:string;noteRevision:number;confirmations:Signature[];by:string;time:string}[] }
@@ -20,7 +20,9 @@ export default function Versions() {
   const {data,project,user,id,navigate}=useDevflow()
   const [popup,open] = useState<Popup>('')
   const list = data.versions as Version[]
-  const v = id ? list.find(row=>[row.id,row.name].includes(id)) : list.find(row=>row.state==='进行中') || list[0]
+  // Pin the initially displayed version even if a new version arrives or this one is released.
+  const [initial] = useState(()=>versionSelection(list,'')?.id)
+  const v = versionSelection(list,id,initial)
   const manage = can(project!.role,'pm','release')
   const release = can(project!.role,'release')
   const confirmations = v?.confirmations?.filter(c=>c.noteRevision===v.noteRevision) || []
@@ -42,7 +44,7 @@ export default function Versions() {
       {!archived(v) && release && <Btn icon={Pencil} onClick={()=>open('notes')}>编辑发布须知</Btn>}
     </div>
     <div className="row wrap ex-signatures"><small>计划发布 {dateTime(v.date)} · 须知修订 {v.noteRevision || 0}</small>
-      {!!v.note && <small>已确认 {signed.join('、') || '暂无'} · 需确认 {v.signers?.join('、') || '发布负责人'}</small>}
+      {!!v.note && <small>已确认 {signed.join('、') || '暂无'} · 签收要求 {v.signers?.join('、') || '至少一位发布负责人或管理员'}</small>}
       {!archived(v) && !!v.note && maySign && !self && <Link onClick={()=>open('confirm')}>确认须知</Link>}</div>
     {v.note?<Notes text={v.note}/>:<p>该版本还没有发布须知，请记录发布顺序、验收方法和回退步骤。</p>}
     {!!v.noteHistory?.length && <details><summary>历史修订 · {v.noteHistory.length}</summary>{v.noteHistory.toReversed().map(h=><details key={h.noteRevision}><summary>修订 {h.noteRevision} · {h.by} · {dateTime(h.time)}</summary>
@@ -52,7 +54,10 @@ export default function Versions() {
       <details><summary>发布范围与交付依据 · {r.requirements?.length || 0} 条需求</summary>
         {r.details?.map((req:any)=><section key={req.id}><ReqLink id={req.id} full/>
           {data.proposals.some(i=>i.id===req.source) && <>　<Link onClick={()=>navigate('ideas',req.source)}>提案复盘 {req.source}</Link></>}
-          {req.tasks.map((t:any)=><p key={t.id}>{t.id} · {t.title} · {t.code} · {t.build}<small>{t.delivery?.tester} · {t.delivery?.verdict}</small></p>)}</section>)}
+          {req.tasks.map((t:any)=><section className="ex-record" key={t.id}><b><ReqLink id={req.id} task={t.id}/> · {t.title}</b><small>提交 {t.code || '未记录'} · 构建 {t.build || '未记录'}</small>
+            <Fact label="交付依据">{t.delivery?.evidence || '未记录'}</Fact><Fact label="独立验证">{t.delivery?.tester} · {t.delivery?.verdict || '未记录'}</Fact></section>)}</section>)}
+        {r.bugs?.map((b:any)=><section className="ex-record" key={b.id}><Link arrow onClick={()=>navigate('bugs',b.id)}>{b.id} · {b.title}</Link><small>登记时 {b.state}{b.block?' · 阻塞项':''}</small>
+          {b.fix && <Fact label="修复与复测">{b.fix.code} · {b.fix.build} · {b.fix.tester} · {b.fix.verdict}</Fact>}</section>)}
       </details>
     </section>)}
     </section>:id?<Missing close={()=>select('')}/>:<div className="panel"><Empty title="尚无版本" icon={GitBranch} detail="由产品或发布负责人创建版本后，即可排期并维护发布须知。" action="新建版本" onClick={manage?()=>open('create'):undefined}/></div>}
@@ -107,7 +112,7 @@ function Lookup({close,select}:Dismiss & {select:(next:string)=>void}) {
     {matches?.length===0 && <p>未找到关联记录，请核对提交标识。</p>}
   </Modal>
 }
-type GateResult = {ready:boolean; checks:{key:string;label:string;ok:boolean;detail:string;ids:string[]}[]; requirements:string[]; scopeRevision:string; noteRevision:number}
+type GateResult = {ready:boolean;archived?:boolean; checks:{key:string;label:string;ok:boolean;detail:string;ids:string[]}[]; requirements:string[]; scopeRevision:string; noteRevision:number}
 function Gate({current,close,release,confirm,open}:Dismiss & {current:Version;release:boolean;confirm:boolean;open:(p:Popup)=>void}) {
   const {act,notify,navigate,data} = useDevflow()
   const [result,set] = useState<GateResult>()
@@ -127,10 +132,10 @@ function Gate({current,close,release,confirm,open}:Dismiss & {current:Version;re
       if (!f.rollback || !f.published) throw new Error('请核对实际发布事实和回退步骤')
       const r = await act('version.release',{...ref(v),build:f.build,scopeRevision:result.scopeRevision,requirements:result.requirements,noteRevision:result.noteRevision,
         visibleAt:f.visibleAt?iso(f.visibleAt):undefined,audience:f.audience,flags:f.flags})
-      notify('已登记 '+r.version+' · '+r.build);close()
+      notify('已登记 '+r.version+' · '+r.build);close();navigate('versions',v.id)
     }}>
     {error?<Alert title="读取检查结果失败" tone="danger">{error}</Alert>:!result?<p role="status">正在核对发布条件…</p>:<>
-      <Alert title={archived(v)?'已归档 · 当前检查仅供参考':result.ready?'发布条件已满足':'仍有事项阻止发布'} tone={result.ready?'success':archived(v)?'info':'warning'}>版本 {v.name} · {result.requirements.length} 条需求 · 须知修订 {result.noteRevision}</Alert>
+      <Alert title={result.archived?'已归档 · 登记时的检查结果':archived(v)?'已归档 · 当前检查仅供参考':result.ready?'发布条件已满足':'仍有事项阻止发布'} tone={result.ready?'success':archived(v)?'info':'warning'}>版本 {v.name} · {result.requirements.length} 条需求 · 须知修订 {result.noteRevision}</Alert>
       {result.checks.map(c=><div key={c.key}><div className="row wrap"><Status state={c.ok?'已通过':'待完善'}/><b>{c.label}</b></div><small>{c.detail}</small>
         {!!c.ids.length && <details open={!c.ok && c.ids.length<=5}><summary>关联记录 · {c.ids.length}</summary><div className="row wrap">{c.ids.map(id=>{
           const bug=c.key==='bugs' && data.bugs.find(b=>b.id===id)

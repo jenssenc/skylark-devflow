@@ -1,0 +1,82 @@
+import type {Entity, Person, Requirement, Task} from './model'
+
+// Edges point from the prerequisite to every consumer. Keep resource matches
+// separate, they are advisory and never change a hard dependency.
+export function relations(tasks: Task[], selected: string) {
+  const nodes = new Map(tasks.map(t => [t.id, t]))
+  const incoming = new Map<string, string[]>()
+  const outgoing = new Map<string, string[]>()
+  for (const task of tasks) {
+    const parents = [...new Set(task.dependsOn ?? [])]
+    incoming.set(task.id, parents)
+    for (const id of parents) {
+      const children = outgoing.get(id) ?? []
+      children.push(task.id)
+      outgoing.set(id, children)
+    }
+  }
+  const descend = (edges: Map<string, string[]>) => {
+    const visited = new Set(edges.get(selected))
+    for (const id of visited) for (const next of edges.get(id) ?? []) visited.add(next)
+    return visited
+  }
+  const before = descend(incoming), after = descend(outgoing)
+  const missing = [...before].filter(id => !nodes.has(id))
+  const cycle = after.has(selected)
+  after.delete(selected)
+  before.delete(selected)
+  return {before, after, missing, cycle,
+    prerequisites: tasks.filter(t => incoming.get(selected)?.includes(t.id)),
+    dependents: tasks.filter(t => outgoing.get(selected)?.includes(t.id)),
+    // Only an existing submission can need another check. In-progress children
+    // wait for their prerequisites but do not gain synthetic evidence.
+    recheck: tasks.filter(t => after.has(t.id) && t.rounds?.length &&
+      ['已完成','待测试','待联调'].includes(t.resumeState ?? t.state))}
+}
+
+export function executionHeld(run: Entity | undefined, member: string) {
+  return !!run && (['运行中','已暂停','状态未知','已撤销'].includes(run.state) ||
+    run.state === '已接管' && run.action === 'verify' && run.takenBy !== member)
+}
+export function independent(task: Task, user: Person) {
+  const d = task.rounds?.at(-1)
+  return task.owner !== user.name && d?.by !== user.name && (!d?.byId || d.byId !== user.id)
+}
+export function evidenceGap(t: Task) {
+  const d = t.rounds?.at(-1)
+  if (t.needsReview?.length) return '需复验 · ' + t.needsReview.join('、')
+  if (t.state !== '已完成') return t.state
+  if (!d || !d.code || !d.build || !d.evidence || d.code !== t.code || d.build !== t.build || d.evidence !== t.evidence) return '缺少当前构建的交付证据'
+  if (!d.pass || !d.tester || !d.verdict || d.tester === t.owner || d.tester === d.by) return '缺少独立验证结论'
+  return ''
+}
+
+// Calculate the union *after* all selected requests are answered. Multiple
+// requests on one dependency must neither double count nor block each other.
+export function decisionImpact(reqs: Requirement[], bugs: Entity[], decisions: Entity[]) {
+  const answering = new Set(decisions.map(d => d.id))
+  const rows = new Map<string, {req: Requirement, task: Task, reasons: string[]}>()
+  const byId = new Map(reqs.map(req => [req.id, req]))
+  for (const d of decisions) {
+    const req = byId.get(d.req)
+    if (!req) continue
+    const tasks = d.tasks?.length ? req.tasks.filter(t => d.tasks.includes(t.id)) : req.tasks.filter(t => t.state !== '已完成')
+    for (const task of tasks) {
+      if (rows.has(task.id)) continue
+      const reasons = new Set<string>()
+      if (req.hold) reasons.add(req.hold.reason || req.hold.stage)
+      if (task.helper) reasons.add('等待 ' + task.helper)
+      for (const pending of [...(req.pendingDecisions ?? []), ...(task.pendingDecisions ?? [])]) {
+        if (!answering.has(pending)) reasons.add(pending)
+      }
+      for (const id of task.dependsOn ?? []) {
+        if (!req.tasks.some(t => t.id === id && t.state === '已完成')) reasons.add(id)
+      }
+      for (const b of bugs) {
+        if (b.block && !['已关闭','已撤销'].includes(b.state) && (b.task ? b.task === task.id : !b.req || b.req === req.id)) reasons.add(b.id)
+      }
+      rows.set(task.id, {req, task, reasons:[...reasons]})
+    }
+  }
+  return [...rows.values()]
+}

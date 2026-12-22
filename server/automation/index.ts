@@ -29,7 +29,7 @@ function claim(ctx: Context, p: Row, automatic: boolean) {
   const { agent, rules } = rights(ctx)
   if (automatic && rules.mode !== 'auto') deny('项目未开放持续取活')
   const queue = candidates(ctx)
-  const selected = automatic ? queue.find(c => !c.reason && (!p.actions || p.actions.includes(c.action))) :
+  const selected = automatic ? queue.find(c => !c.reason && !c.autoAfter && (!p.actions || p.actions.includes(c.action))) :
     queue.find(c => c.kind === p.kind && c.item.id === p.id && (!p.action || c.action === p.action))
   if (!selected) return automatic ? null : deny('工作项不可领取')
   const { item, kind, action, last, reason } = selected
@@ -142,7 +142,8 @@ function execute(ctx: Context, r: Row, work: Work, p: Row) {
   const keep = ['requirement.comment','bug.create','task.integrate'].includes(command)
   const wait = ['decision.create','task.assist'].includes(command)
   const rejected = ['task.verify','bug.retest'].includes(command) && payload.pass === false
-  const rejections = r.rejections + Number(rejected)
+  const verified = ['task.verify','bug.retest'].includes(command) && ['已完成','已关闭'].includes(work.item.state)
+  const rejections = verified ? 0 : r.rejections + Number(rejected)
   const exceeded = rejected && rejections > policy(ctx).maxRetries
   const state = keep ? running : wait ? '等待中' : exceeded ? '已失败' : '已完成'
   const patch = { state, workRevision:work.item.revision, _baseline:baseline(work), command, rejections,
@@ -163,7 +164,7 @@ function update(ctx: Context, type: string, p: Row) {
   if (type === 'automation.handoff') return change(ctx,type,r,{progress:p.summary, next:p.next, risk:p.risk ?? r.risk})
   if (type === 'automation.release') {
     transfer(ctx,work,r,'')
-    return change(ctx,type,r,{state:'已交回',reason:p.reason})
+    return change(ctx,type,r,{state:'已交回',reason:p.reason,autoAfter:iso(now(ctx)+30000)})
   }
   const failures = r.failures + 1
   const retryAt = p.retryable && failures <= policy(ctx).maxRetries ? iso(now(ctx) + Math.min(300000,1000 * 2 ** failures)) : ''

@@ -15,13 +15,17 @@ async function race({url,base}, clients) {
   }))
 }
 
-// The shared fixture owns the temporary schema, ephemeral HTTP port and cleanup.
-// No direct writes outside the application commands.
-test('工作项 PG · 真人与两个执行端并发争领，唯一归属、事件与对应操作回执一致', local, async t => {
-  const {db,act,view,grant,newUser,project,base,url,call,command,pm} = await fixture(t)
-  const {rows:[target]} = await db.query("SELECT current_schema() AS name, current_setting('server_version_num')::int AS version")
+// The fixture owns the temporary schema, ephemeral HTTP port and cleanup.
+async function scenario(t, options) {
+  const app = await fixture(t,options)
+  const {rows:[target]} = await app.db.query("SELECT current_schema() AS name, current_setting('server_version_num')::int AS version")
   assert.match(target.name,/^t_[a-f0-9]{32}$/); assert.ok(target.version >= 170000)
   t.diagnostic('PostgreSQL ' + target.version + ', temporary schema ' + target.name)
+  return app
+}
+
+test('工作项 PG · 真人与两个执行端并发争领，唯一归属、事件与对应操作回执一致', local, async t => {
+  const {db,act,view,grant,newUser,project,base,url,call,command,pm} = await scenario(t)
   const dev = await newUser('workdev','真人研发','dev')
   const agents = await Promise.all([grant('开发甲',['develop']),grant('开发乙',['develop'])])
   await command('requirement.list',{},agents[0].headers,403)
@@ -53,7 +57,7 @@ test('工作项 PG · 真人与两个执行端并发争领，唯一归属、事�
 })
 
 test('工作项 PG · 纯人工排期、未读、决定重试、协助恢复、签收随构建回退', local, async t => {
-  const {act,view,newUser,pm,command} = await fixture(t)
+  const {act,view,newUser,pm,command} = await scenario(t)
   const inbox = async headers => {
     const {data,user} = await view(headers)
     return queue({...data,requirements:normalize(data.requirements,user)},user)
@@ -109,7 +113,7 @@ test('工作项 PG · 纯人工排期、未读、决定重试、协助恢复、�
 })
 
 test('工作项 PG · 设计样例的看板、列表、未读和池与正式投影一致', local, async t => {
-  const {view,act} = await fixture(t,{sample:true})
+  const {view,act} = await scenario(t,{sample:true})
   const {user,data,revision} = await view()
   const rows = normalize(data.requirements,user)
   const version = rows.find(r=>r.id==='PM-84').version
@@ -134,7 +138,7 @@ test('工作项 PG · 设计样例的看板、列表、未读和池与正式投�
 })
 
 test('工作项 PG · 重复创建与两名 PM 并发改期，冲突后核对再提交，历史只保留成功写入', local, async t => {
-  const f = await fixture(t)
+  const f = await scenario(t)
   const {act,pm,newUser,view,command,call,base} = f
   const manager = await newUser('another-pm','协作产品负责人','pm')
   const versions = ['1.7.0','1.8.0','1.9.0']

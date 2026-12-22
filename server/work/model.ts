@@ -1,4 +1,5 @@
 import { fail, type Context } from '../core.ts'
+import { guard } from '../automation/index.ts'
 
 export type Input = Record<string, unknown>
 export type Stage = '待领取' | '进行中' | '待协作' | '待发起人确认' | '受阻' | '待讨论' | '待完善' | '联调中' | '待测试' | '已验收' | '已上线'
@@ -7,7 +8,7 @@ export type Stamp = { by: string, byId: string, time: string, issuedBy?: string 
 export type Verification = Stamp & { pass: boolean, verdict: string, build: string, criteria: string[], scopeRevision: number }
 export type Delivery = Stamp & {
   round: number, code: string, build: string, evidence: string, reqRevision: number, scopeRevision: number,
-  criteria: string[], preview: string, expiresAt: string, repo: string, environment: string, path: string,
+  criteria: string[], extraCriteria?: string[], preview: string, expiresAt: string, repo: string, environment: string, path: string,
   device: string, risk: string, checks: Verification[], pass?: boolean, verdict?: string, tester?: string, testedAt?: string,
   feedback?: (Stamp & { reason: string, build: string, path: string, device: string, criterion: string, region: string })[],
   invalidations?: (Stamp & { reason: string, criteria: string[], scopeRevision: number })[]
@@ -38,7 +39,7 @@ export type Decision = Stamp & {
   id: string, req: string, task?: string, tasks: string[], title: string, options: string[], state: '待决策' | '已解决',
   revision: number, scopeRevision: number, reqRevision: number, reason: string, evidence: string, against: string, dueAt: string,
   answer?: string, resolvedBy?: string, resolvedById?: string, resolvedAt?: string, rationale?: string, resolutionEvidence?: string, review?: string,
-  ready?: string[], blocked?: string[], supersedes?: string, supersededBy?: string
+  ready?: string[], blocked?: string[], grouped?: string[], supersedes?: string, supersededBy?: string
 }
 export const requirements = (ctx: Context) => ctx.data.requirements as Requirement[]
 export const decisions = (ctx: Context) => ctx.data.decisions as Decision[]
@@ -135,10 +136,11 @@ export function openVersion(ctx: Context, name: string) {
   check(v, '请选择本项目的版本')
   ensure(!['已上线', '已归档', '复盘', '已关闭', '已发布'].includes(v.state), '版本不再接收工作')
 }
-// Multi-item actions do not enter the per-task automation guard individually.
-export function noExecution(ctx: Context, id: string) {
-  const last = ctx.data.runs.findLast(run => run.workId === id)
-  ensure(!last || !['运行中', '已暂停', '状态未知', '已撤销'].includes(last.state), '请先核对并交回当前执行权')
+// Scheduling and batch actions bypass the corresponding per-item command.
+// Reuse the same run and verification-round checks before any mutation.
+export function checkExecution(ctx: Context, work: Requirement | Task) {
+  if ('tasks' in work) guard(ctx, 'requirement.claim', work)
+  else if (work.state !== '已完成') guard(ctx, 'task.integrate', work)
 }
 export function active(ctx: Context, r: Requirement, allowAccepted = false) {
   ensure(r.state === '已排期' && r.version, '请先将需求排期')

@@ -4,6 +4,7 @@ import {Alert,Checkbox} from '../ui'
 import {Btn, Checks, Create, Empty, External, Fact, Link, Reference, Sheet, Status, Table, Tool, Tools, Unknown, Unread, Who, useFields} from './controls'
 import {useWork, type Panel} from './context'
 import {blockers, closed, completed, ends, isPM, lines, matched, scheduled, stamp, tags, unique, waiting, type Requirement} from './model'
+import {evidenceGap} from './relations'
 import {useRevision} from './revision'
 import {Discussion} from './discussion'
 
@@ -46,7 +47,12 @@ export function Editor({req:r}:{req?:Requirement}) {
     const body={title:v.title.trim(),desc:v.desc,ends:selected,tag:v.tag,criteria:lines(v.criteria),attachments,baseline:v.baseline,design:v.design,...(pm?{urgent}:{})}
     if(r){
       // Send only edited fields so a confirmed retry preserves other concurrent edits.
-      const changes=Object.fromEntries(Object.entries(body).filter(([key,value])=>JSON.stringify(r[key]??(Array.isArray(value)?[]:''))!==JSON.stringify(value)))
+      const changes=Object.fromEntries(Object.entries(body).filter(([key,value])=>{
+        // PG JSONB need not preserve object key order. Reconstruct links using
+        // the editor's order before detecting substantive attachment changes.
+        const before=key==='attachments'?(r.attachments??[]).map((a:{name:string,url:string})=>({name:a.name,url:a.url})):r[key]
+        return JSON.stringify(before??(Array.isArray(value)?[]:''))!==JSON.stringify(value)
+      }))
       if(!Object.keys(changes).length)throw Error('需求内容没有变化')
       await act('requirement.edit',{...edit.ref,...changes});close();notify('已更新 '+r.id)
     }
@@ -104,7 +110,7 @@ export function RequirementDialog({panel}:{panel:Extract<Panel,{kind:'evaluate'|
       </Sheet>
     }
     case 'reject':return <Sheet title="否决与原因" {...common} label="确认否决" danger submit={()=>run('reject',{reason:v.reason},'已保留否决原因')}>{rev.notice}{head}{field('reason','原因','说明当前判断和后续建议','area',true)}<Alert title="保留原始需求" tone="warning">后续可以恢复评估。</Alert></Sheet>
-    case 'schedule':return <Sheet title="排期与加急" {...common} label={versions.length?'确认排期':'前往版本管理'} submit={()=>versions.length?run('schedule',{version:v.version,owner:v.owner===(r.owner||'未指派')?undefined:v.owner==='未指派'?'':v.owner,urgent},r.id+' 已安排到 '+v.version):go('versions')}>
+    case 'schedule':return <Sheet title="排期与加急" {...common} label={versions.length?'确认排期':'前往版本管理'} submit={()=>versions.length?run('schedule',{version:v.version===r.version?rev.base.version:v.version,owner:v.owner===(r.owner||'未指派')?undefined:v.owner==='未指派'?'':v.owner,urgent:urgent===r.urgent?undefined:urgent},r.id+' 已安排到 '+(v.version===r.version?rev.base.version:v.version)):go('versions')}>
       {rev.notice}{head}{versions.length?<>{choice('version','目标版本',versions)}{choice('owner','负责人',['未指派',r.owner,...coordinators])}<Checkbox label="在看板优先标记为加急" checked={urgent} onCheckedChange={v=>setUrgent(v===true)}/>
         <Fact label="计划发布">{stamp(data.versions.find(x=>x.name===v.version)?.date,true)}</Fact>
         {r.version&&v.version!==r.version&&<Alert title="改期需重新核对交付" tone="warning">已有 {r.tasks.length} 个任务，{blockers(r,data.bugs).length} 项阻塞。改期后原验收失效。</Alert>}
@@ -112,21 +118,28 @@ export function RequirementDialog({panel}:{panel:Extract<Panel,{kind:'evaluate'|
     </Sheet>
     case 'claim':return <Sheet title="领取需求" {...common} label="确认领取" submit={()=>run('claim',{},'已领取 '+r.id)}>{rev.notice}{head}<Fact label="版本">{r.version}</Fact><p>{r.desc}</p><Alert title="领取需求协调工作">可拆分和跟踪子任务，子任务仍需独立领取。</Alert></Sheet>
     case 'move':{
-      const restoring=!!r.hold, rollback=r.stage==='已验收'
-      const stages=restoring?[r.hold.from]:rollback?['待测试']:[...waiting.filter(s=>s!==r.stage),...(r.stage==='联调中'?['待测试']:[])]
+      const restoring=!!rev.base.hold, rollback=rev.base.stage==='已验收'
+      const stages=restoring?[rev.base.hold.from]:rollback?['待测试']:[...waiting.filter(s=>s!==r.stage),...(r.stage==='联调中'?['待测试']:[])]
       const needsOwner=!restoring&&waiting.includes(v.stage)
       return <Sheet title={restoring?'解除等待':rollback?'撤回验收':'调整阶段'} {...common} label={restoring?'确认恢复':'确认调整'} submit={()=>run('move',{stage:v.stage,reason:v.reason,owner:needsOwner&&v.responsible!=='默认责任人'?v.responsible:undefined})}>
-        {rev.notice}{head}{restoring&&<Alert title={'等待 '+r.hold.owner} tone="warning">{r.hold.reason}</Alert>}{choice('stage','目标阶段',stages)}
+        {rev.notice}{head}{restoring&&<Alert title={'等待 '+rev.base.hold.owner} tone="warning">{rev.base.hold.reason}</Alert>}{choice('stage','目标阶段',stages)}
         {needsOwner&&choice('responsible','责任人',['默认责任人',...assignees])}{field('reason',restoring?'处理结果':'变更原因','说明原因和下一步','area',needsOwner||rollback)}
       </Sheet>
     }
     case 'accept':{
-      const blocks=blockers(r,data.bugs)
+      const row=live??r
+      const blocks=blockers(row,data.bugs)
       const pending=data.decisions.filter(d=>d.req===r.id&&d.state==='待决策')
-      const ready=completed(r)===r.tasks.length&&r.tasks.length>0&&!blocks.length&&!pending.length&&!r.hold
+      const ready=!closed(row)&&row.tasks.length>0&&row.tasks.every(t=>!evidenceGap(t))&&!blocks.length&&!pending.length&&!row.hold
       return <Sheet title="产品验收" {...common} label="确认验收" disabled={!ready||rev.changed} submit={()=>run('accept',{evidence:v.evidence})}>
-        {rev.notice}{head}{r.tasks.map(t=><Fact key={t.id} label={t.id}>{t.title} · {t.state} · {t.build||'无构建'} · {t.rounds?.at(-1)?.tester||'待验证'}</Fact>)}
-        {!ready&&<Alert tone="warning" title="验收条件未满足">完成 {completed(r)} / {r.tasks.length}，未结阻塞 {blocks.length}，待决定 {pending.length}。{r.hold?.reason}</Alert>}
+        {rev.notice}{head}{row.tasks.map(t=>{
+          const round=t.rounds?.at(-1),gap=evidenceGap(t)
+          return <Fact key={t.id} label={t.id}>{t.title} · {t.state} · {t.build||'无构建'} · {round?.tester||'待验证'}
+            {gap&&gap!==t.state&&<small className="orange">{gap}</small>}
+            {round?.verdict&&<small>第 {round.round} 轮 · {round.verdict}</small>}
+          </Fact>
+        })}
+        {!ready&&<Alert tone="warning" title="验收条件未满足">完成 {completed(row)} / {row.tasks.length}，未结阻塞 {blocks.length}，待决定 {pending.length}。{row.hold?.reason}</Alert>}
         {blocks.map(b=><Link key={b.id} onClick={()=>go('bugs',b.id)}>{b.id} · {b.title}</Link>)}{field('evidence','验收说明','核对的条款与证据','area')}
       </Sheet>
     }

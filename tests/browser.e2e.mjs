@@ -23,7 +23,7 @@ async function submit(p,name){
   assert.ok(result.ok(),name+' '+result.status()+' '+(result.ok()?'':await result.text()))
   await dialog(p).waitFor({state:'hidden'})
 }
-async function pageAt(t){
+async function pageAt(t,{simulateFailure=false}={}){
   await mkdir(out,{recursive:true})
   const f=await fixture(t,{sample:true})
   const web=await preview({configFile:false,build:{outDir:'dist/client'},logLevel:'error',preview:{host:'127.0.0.1',port:0,strictPort:false,proxy:{'/api':{target:f.url,changeOrigin:false}}}})
@@ -34,7 +34,7 @@ async function pageAt(t){
     const p=await browser.newPage({viewport:{width:1536,height:960},locale:'zh-CN',timezoneId:'Asia/Shanghai',reducedMotion:'reduce'})
     p.setDefaultTimeout(5500)
     p.on('pageerror',err=>errors.push(err.message))
-    p.on('response',r=>{if(r.status()>=500)errors.push(r.url()+' '+r.status())})
+    p.on('response',r=>{if(r.status()>=500&&!(simulateFailure&&r.status()===503&&r.url()===root+'api'+f.base))errors.push(r.url()+' '+r.status())})
     await p.goto(root)
     return p
   }
@@ -109,4 +109,139 @@ test('Web · 八个模块、项目切换、主题、窄屏及跨角色交付', {
     console.error('页面',p.url(),(await p.locator('body').innerText()).slice(-420))
     await screen(p,'failure');throw err
   }
+})
+
+const check=(p,name)=>dialog(p).getByRole('checkbox',{name}).first().click()
+const choose=async(p,label,option)=>{
+  await dialog(p).getByRole('combobox',{name:label}).click()
+  await p.getByRole('option',{name:option}).first().click()
+}
+
+test('Web · 成员与项目链接、加载、重试、权限、决策合并及项目记忆', {timeout:90000},async t=>{
+  const {p,root,f}=await pageAt(t,{simulateFailure:true})
+  const base=root+'?project='+f.project
+  const alt=root+'?project='+f.projects[1].id
+  const access=await f.newUser('browser-user','新成员','dev')
+  const r=await f.act('requirement.create',{title:'合并决策回归',version:'1.7.0'})
+  const ask=async()=>f.act('decision.create',{title:'保留可见列吗',options:['保留','删除'],req:r.id,revision:(await f.view()).data.requirements.find(x=>x.id===r.id).revision})
+  const a=await ask(),b=await ask()
+  try{
+    await p.goto(base+'#detail/'+r.id)
+    await click(p,'进入本地工作区');await text(p,'验收条件').waitFor()
+    await click(p,new RegExp(a.id+' · 保留'))
+    await check(p,new RegExp(b.id));await choose(p,'选择方案','保留')
+    await fill(dialog(p),'裁决理由','按可见列权限逐列校验');await click(dialog(p),'一并答复 2 条')
+    await text(dialog(p),'共同裁决').waitFor();await screen(p,'decision-group');await close(p)
+    await click(p,'个人中心');await click(dialog(p),'查询决策与交付记录')
+    await dialog(p).getByRole('searchbox').fill('逐列校验');await button(dialog(p),new RegExp(b.id+' · 保留')).waitFor();await screen(p,'history')
+    await click(dialog(p),new RegExp(b.id+' · 保留'));await text(dialog(p),'最终答复').waitFor();await close(p)
+    await click(p,'协作空间');await click(dialog(p),/^新项目/);await text(p,'这个项目还没有需求').waitFor()
+    assert.equal(p.url(),alt+'#board')
+    await p.goBack();await text(p,'验收条件').waitFor();assert.equal(p.url(),base+'#detail/'+r.id)
+    await p.goForward();await text(p,'这个项目还没有需求').waitFor()
+    await click(p,'个人中心');await click(dialog(p),/^成员与角色/);await click(dialog(p),'添加成员')
+    await text(dialog(p),'已有账号').click();await fill(dialog(p),'用户名','browser-user');await fill(dialog(p),'姓名','新成员')
+    await click(dialog(p),'添加成员');await text(dialog(p),'新成员').waitFor()
+    await click(dialog(p),'管理项目成员');await choose(p,'成员',/新成员/);await text(dialog(p),'测试').click();await click(dialog(p),'更新角色')
+    await text(dialog(p),'新成员').waitFor()
+    const other='/projects/'+f.projects[1].id
+    assert.equal((await f.call(other,undefined,access)).json.user.role,'qa')
+    await click(dialog(p),'管理项目成员');await choose(p,'成员',/新成员/);await check(p,'移出当前项目');await click(dialog(p),'确认移出项目')
+    await text(dialog(p),'项目成员').waitFor();await f.call(other,undefined,access,404);await close(p)
+    await p.goto(root+'?project='+crypto.randomUUID()+'#detail/PM-84')
+    await text(p,'当前项目不可访问').waitFor();assert.ok(!(await p.locator('body').innerText()).includes('列表导出时'))
+    await screen(p,'denied');await click(p,'切换项目');await click(dialog(p),/^协作空间/);await text(p,'PM-84').waitFor()
+    const target=root+'api'+f.base
+    let unblock
+    const hold=new Promise(done=>unblock=done)
+    await p.route(target,async route=>{await hold;await route.fulfill({status:503,json:{error:'读取失败'}})},{times:1})
+    try{await p.reload();await text(p,'正在读取需求…').waitFor();await screen(p,'loading')}finally{unblock()}
+    await text(p,'需求暂时无法加载').waitFor();await screen(p,'error');await click(p,'重新加载');await text(p,'PM-84').waitFor()
+    await click(p,'个人中心');await click(dialog(p),'设置登录密码')
+    const password=crypto.randomUUID();await fill(dialog(p),'新密码',password);await fill(dialog(p),'确认新密码',password)
+    await submit(p,'保存密码');await click(p,'个人中心');await click(dialog(p),'退出登录');await button(p,'登录').waitFor()
+    await fill(p,'用户名','demo');await fill(p,'密码',password);await click(p,'登录');await text(p,'PM-84').waitFor()
+    assert.equal((await f.call('/bootstrap')).json.localDemo,false)
+    t.diagnostic('两份决策保留，成员可加入、变更角色并移出。测试主动模拟一次 503 后恢复。')
+  }catch(e){console.error('位置',p.url(),(await p.locator('body').innerText()).slice(-350));throw e}
+})
+
+test('Web · 提案批量、原文、采纳、Bug 复测、技能授权及撤销', {timeout:70000},async t=>{
+  const {p,f}=await pageAt(t)
+  try{
+    await click(p,'进入本地工作区');await click(p,/^AI 提案/)
+    await text(p,'提案文件').click();await p.locator('table .textbtn').first().click();await screen(p,'proposal-file');await close(p)
+    await text(p,'提案池').first().click();await p.getByRole('checkbox',{name:'选择 P-027'}).click()
+    await click(p,'批量处理');await screen(p,'batch');await click(dialog(p),'确认处理 1 条');await text(dialog(p),'批量处理结果').waitFor();await close(p)
+    await p.locator('.ideaText').filter({hasText:'批量操作前显示'}).click();await screen(p,'review');await click(dialog(p),'采纳入池')
+    await screen(p,'adopt');await click(dialog(p),'确认入池');await text(dialog(p),'需求评估').waitFor();await close(p)
+    await click(p,'Bug 管理');await text(p,'隐藏列重新出现，导出文件与列表展示不一致').click()
+    await click(dialog(p),'开始复测');await fill(dialog(p),'复测结果与依据','隔离项目复测可见列通过');await submit(p,'通过并关闭')
+    assert.equal((await f.view()).data.bugs.find(x=>x.id==='BUG-03').state,'已关闭')
+    await click(p,'Skill 管理');await text(p,'分支与环境核对').click();await click(dialog(p),'安装 Skill')
+    await check(p,/已核对项目/);await screen(p,'skill-install');await click(dialog(p),'确认安装')
+    await click(dialog(p),'核验授权');await dialog(p).getByText(/已核验/).waitFor()
+    await click(dialog(p),'撤销授权');await click(dialog(p),'确认撤销');await button(dialog(p),'安装 Skill').waitFor()
+    const data=(await f.view()).data
+    assert.equal(data.installs[0].state,'已撤销');assert.equal(data.proposals.find(row=>row.id==='P-027').state,'待调研')
+    assert.ok(data.requirements.some(row=>row.source==='P-026'))
+  }catch(e){console.error('位置',p.url(),(await p.locator('body').innerText()).slice(-350));throw e}
+})
+
+// DF-R20 runs on the built DevFlow client, a dedicated empty project and real
+// HTTP accounts in a disposable schema. No production release is performed.
+test('Web · 用 DevFlow 跟进本地项目记忆改进，记录实际构建、独立复核和复盘', {timeout:65000},async t=>{
+  const {p,root,f}=await pageAt(t)
+  const pilot=f.projects[1].id,base='/projects/'+pilot
+  const read=async()=>(await f.call(base,undefined,f.pm)).json.data
+  const act=async(type,payload,headers=f.pm)=>(await f.call(base+'/commands',{type,payload,operationId:crypto.randomUUID()},headers)).json.result
+  const member=async(username,name,role)=>{
+    const password=crypto.randomUUID()
+    await f.call(base+'/members',{username,name,role,password},f.pm)
+    return f.login(username,password)
+  }
+  const dev=await member('pilot-dev','试点研发','dev')
+  const qa=await member('pilot-qa','试点复核','qa')
+  const idea=await act('proposal.create',{title:'从决定理由搜索项目记录',desc:'遇到相同问题时，查回原讨论依据和对应任务。'},dev)
+  const version=await act('version.create',{name:'0.1.0-pilot',date:new Date().toISOString(),note:'核对项目记忆的关键词匹配与隔离。若失败，停用本地预览并恢复上一个构建。'})
+  const adopted=await act('proposal.adopt',{id:idea.id,revision:idea.revision,target:'裁决理由可检索',guardrail:'项目间零串读',window:'一次本机验收'})
+  const req=async()=>(await read()).requirements.find(x=>x.id===adopted.req)
+  const ref=x=>({id:x.id,revision:x.revision})
+  await act('requirement.schedule',{...ref(await req()),version:version.name})
+  const task=await act('task.create',{req:adopted.req,revision:(await req()).revision,title:'以裁决理由定位原决定',end:'前端'})
+  const decision=await act('decision.create',{req:adopted.req,revision:(await req()).revision,title:'默认可见范围',options:['当前项目','全部项目']})
+  await act('decision.resolve',{...ref(decision),answer:'当前项目',reason:'试点仅检索本项目已有授权记录'})
+  const claimed=await act('task.claim',ref(task),dev)
+  const address=root+'?project='+pilot
+  const review=async()=>{
+    await click(p,'个人中心');await click(dialog(p),'查询决策与交付记录')
+    await dialog(p).getByRole('searchbox').fill('试点仅检索')
+    await click(dialog(p),new RegExp(decision.id+' · 默认可见范围'))
+    await text(dialog(p),'试点仅检索本项目已有授权记录').waitFor();await close(p)
+  }
+  await p.goto(address+'#board');await click(p,'进入本地工作区');await text(p,adopted.req).waitFor()
+  const code=await p.locator('script[type=module][src]').first().getAttribute('src')
+  assert.match(code,/^\/assets\/index-.*\.js$/)
+  const build=code.split('/').at(-1)
+  await review()
+  const delivery=await act('task.deliver',{...ref(claimed),code,build,preview:address,environment:'隔离 Chrome',evidence:'搜索裁决理由并打开原始决定成功'},dev)
+  await p.goto(root+'?project='+f.project+'#board');await text(p,'PM-84').waitFor()
+  await click(p,'个人中心');await click(dialog(p),'查询决策与交付记录')
+  await dialog(p).getByRole('searchbox').fill('试点仅检索');await text(dialog(p),'未找到符合条件的项目记录').waitFor()
+  await p.goto(address+'#detail/'+adopted.req);await text(p,'验收条件').waitFor();await review()
+  await act('task.verify',{...ref(delivery),pass:true,build,round:1,evidence:'两项目同一查询只有试点可见，刷新后复现'},qa)
+  await p.reload();await click(p,'产品验收');await submit(p,'确认验收')
+  await click(p,'版本管理');await click(p,'确认须知');await check(p,/已阅读须知/);await submit(p,'本人确认')
+  await click(p,'发布检查');await fill(dialog(p),'实际发布构建',build)
+  await text(dialog(p),'可见时间与覆盖范围').click();await fill(dialog(p),'覆盖人群','本机隔离浏览器验收')
+  await check(p,/已核对回退方案/);await check(p,/已核对实际发布/);await submit(p,'登记上线')
+  await p.reload();await text(p,'发布登记 · '+build).waitFor();await screen(p,'pilot-release')
+  await p.goto(address+'#ideas/'+idea.id);await fill(dialog(p),'实测结果','1 次命中，跨项目 0 次')
+  await fill(dialog(p),'复盘证据',build);await fill(dialog(p),'观测限制','单次本机浏览器验证，无线上流量')
+  await fill(dialog(p),'复盘说明','本版可从裁决理由回查原始决定，继续观察真实团队使用。');await submit(p,'提交复盘')
+  const data=await read(),result=data.proposals[0].reviews.at(-1)
+  assert.equal(result.release,data.releases[0].id);assert.equal(result.evidence,build)
+  assert.equal(data.releases[0].details[0].tasks[0].delivery.tester,'试点复核')
+  assert.deepEqual(data.releases[0].requirements,[adopted.req])
+  t.diagnostic([idea.id,adopted.req,task.id,decision.id,build,result.actual,result.decision].join(' → '))
 })

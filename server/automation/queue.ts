@@ -4,7 +4,7 @@ import { CAPABILITIES, defaults, type Action, type Kind, type Policy } from './c
 
 export type Row = Record<string, any>
 export type Work = { kind: Kind, item: Row, req?: Row, task?: Row }
-export type Candidate = Work & { action: Action, reason: string, last?: Row, priority: number }
+export type Candidate = Work & { action: Action, reason: string, last?: Row, priority: number, autoAfter?: string }
 export const running = '运行中'
 export const frozen = ['已暂停', '状态未知', '已撤销']
 export const now = (ctx: Context) => Date.parse(ctx.now)
@@ -80,6 +80,36 @@ export function baseline({ item, req }: Work) {
   return digest(JSON.stringify([item.revision, item.owner, item.state, item.build,
     req?.title, req?.desc, req?.version, req?.criteria, req?.ends]))
 }
+// A QA takeover covers the submitted build through integration and partial
+// checks. A new submission or an explicit demand for revalidation is new work.
+export function verificationKey(item: Row) {
+  const current = item.rounds?.at(-1)
+  return digest(JSON.stringify([current?.round, current?.build, current?.code, current?.invalidations?.length ?? 0]))
+}
+export function takenOver(run: Row, item: Row) {
+  if (run.state !== '已接管') return false
+  if (run.action !== 'verify') return true
+  const state = item.resumeState || item.previousState || item.state
+  return ['待联调','待测试','待复测'].includes(state) && (!run._verification || run._verification === verificationKey(item))
+}
+export function lostOwner(ctx: Context, item: Row) {
+  if (!item.owner || !['待返工','复测驳回'].includes(item.state)) return false
+  const grant = ctx.data.agents.find(a=>a.name===item.owner)
+  return !!grant && !activeAgent(ctx,grant.id)
+}
+// Reconcile human decisions with the latest execution record on the detached
+// view and on management commands. Stored history is unchanged until review.
+export function reviewStatus(ctx: Context, r: Row, item: Row) {
+  if (['已完成','已接管','已失败'].includes(r.state) && lostOwner(ctx,item)) {
+    const reason = '返工负责人的授权已失效，请核对后交回队列'
+    if (r.action === 'verify') return {state:'已失败',outcome:'驳回',reason,retryAt:''}
+    if (r.agent === item.owner) return {state:'已撤销',reason}
+  }
+  if (r.state === '已接管' && r.action === 'verify' && !takenOver(r,item)) {
+    return {state:'已交回',reason:'接管的验证轮次已结束'}
+  }
+  return undefined
+}
 function waiting(ctx: Context, w: Work): string {
   const { kind, req, item } = w
   if (kind === 'maintenance') {
@@ -119,7 +149,8 @@ function actionFor(w: Work): Action | undefined {
 function blocked(ctx: Context, w: Work, action: Action, last: Row | undefined, rules: Policy, count: number) {
   if (rules.paused || rules.mode === 'manual') return '项目自动化已暂停'
   if (last && [running, ...frozen].includes(last.state)) return last.state === running && Date.parse(last.expiresAt) > now(ctx) ? '执行权已占用' : '等待人工核对'
-  if (last?.state === '已接管' && last.action === action) return '人工已接管'
+  if (lostOwner(ctx,w.item)) return '等待人工核对'
+  if (last?.action === action && takenOver(last,w.item)) return '人工已接管'
   if (last?.state === '已失败' && (!last.retryAt || last.failures > rules.maxRetries)) return '等待人工处理'
   if (last?.retryAt && Date.parse(last.retryAt) > now(ctx)) return '故障退避中'
   const { item } = w
@@ -135,6 +166,14 @@ function blocked(ctx: Context, w: Work, action: Action, last: Row | undefined, r
 export function candidates(ctx: Context): Candidate[] {
   const { rules, capabilities } = rights(ctx)
   const latest = lastRuns(ctx)
+  // Back off per actor, including when several clients successively give the
+  // same item back. Manual claims and a fresh human requeue remain immediate.
+  const yielded = new Map<string,string>()
+  for (const r of ctx.data.runs) {
+    const key = workKey(r.kind,r.workId)
+    if (!r.autoAfter) yielded.delete(key)
+    else if (r.agentId === ctx.actor.id && Date.parse(r.autoAfter) > now(ctx)) yielded.set(key,r.autoAfter)
+  }
   const active = [...latest.values()].filter(r => r.state === running && Date.parse(r.expiresAt) > now(ctx)).length
   const queue: Candidate[] = []
   for (const w of objects(ctx)) {
@@ -142,10 +181,11 @@ export function candidates(ctx: Context): Candidate[] {
     const action = actionFor(w)
     if (!action || !capabilities.includes(action) || !inScope(w, rules)) continue
     if (kind !== 'bug' && req && (req.state !== '已排期' || !req.version || ['已验收','已上线'].includes(req.stage))) continue
-    const last = latest.get(workKey(kind, item.id))
+    const key = workKey(kind,item.id)
+    const last = latest.get(key)
     const reason = blocked(ctx, w, action, last, rules, active)
     const priority = item.block ? 0 : item.priority === '高' || req?.urgent ? 1 : item.priority === '低' ? 3 : 2
-    queue.push({ ...w, action, reason, last, priority })
+    queue.push({ ...w, action, reason, last, priority, autoAfter:last?.action === action ? yielded.get(key) : undefined })
   }
   return queue.sort((a,b) => a.priority - b.priority ||
     String(a.item.dueAt ?? a.item.updated ?? '').localeCompare(String(b.item.dueAt ?? b.item.updated ?? '')) ||

@@ -1,5 +1,5 @@
 import { fail, nextId, uid, type Context } from '../core.ts'
-import { active, allow, check, ensure, flag, human, link, list, member, noExecution, openVersion, pm, record, refreshStage,
+import { active, allow, check, checkExecution, ensure, flag, human, link, list, member, openVersion, pm, record, refreshStage,
   required, requirement, requirements, revision, stamp, text, touchTask, unblocked,
   type Input, type Requirement, type Stage } from './model.ts'
 import { accept, criteria, scopeChanged } from './evidence.ts'
@@ -78,7 +78,7 @@ function schedule(ctx: Context, r: Requirement, p: Input) {
   const owner = p.owner === undefined || p.owner === r.owner ? r.owner : member(ctx, p.owner, '需求协调人', 'plan')
   const urgent = p.urgent === undefined ? r.urgent : flag(p.urgent, '加急')
   const from = r.version
-  if (owner !== r.owner) noExecution(ctx, r.id)
+  if (owner !== r.owner) checkExecution(ctx, r)
   snapshot(ctx, r)
   if (owner !== r.owner) delete r.claimedAt
   Object.assign(r, { owner, version, urgent, state: '已排期' })
@@ -127,7 +127,7 @@ function move(ctx: Context, r: Requirement, p: Input) {
     unblocked(r)
     ensure(r.tasks.length && r.tasks.every(t => ['待联调', '待测试', '已完成'].includes(t.state) && t.rounds?.length), '请先完成各端交付')
     const submitted = r.tasks.filter(t => t.state === '待联调')
-    for (const t of submitted) noExecution(ctx, t.id)
+    for (const t of submitted) checkExecution(ctx, t)
     for (const t of submitted) {
       t.state = '待测试'
       touchTask(ctx, t)

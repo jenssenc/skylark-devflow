@@ -63,6 +63,8 @@ test('PG · 独立 MCP 进程、PM 答复、自动返工、发布检查、采纳
   assert.equal(await c.write('claim_next',{}),null)
   await command('decision.resolve',{...ref(wait.result),answer:'空文件'},coding.headers,403)
   await act('decision.resolve',{...ref(wait.result),answer:'保留表头',reason:'便于核对列'})
+  const memory=await c.call('search_decisions',{query:'便于核对列'})
+  assert.equal(memory.total,1);assert.equal(memory.items[0].answer,'保留表头')
   for(const round of [1,2]){
     const next=await c.write('claim_next',{})
     assert.equal(next.item.id,first.item.id)
@@ -143,4 +145,26 @@ test('PG · 跨项目角色隔离、收回 PM 委托、关闭本机免密和其�
   await login('demo',replacement)
   const data=JSON.stringify((await view()).data)
   for(const value of [replacement,newAgent.token,user.password])assert.ok(!data.includes(value))
+})
+
+test('PG · 同题合并答复按最终依赖去重，部分过期整组回滚、重试无重复',async t=>{
+  const {view,act,command,pm,newUser}=await fixture(t)
+  const dev=await newUser('group-dev','协作开发','dev')
+  const version=await act('version.create',{name:'2.0',date:'2030-01-01',note:'合并答复'})
+  const r=await act('requirement.create',{title:'两端导出',version:version.name})
+  const first=await act('task.create',{req:r.id,revision:r.revision,title:'可见列',end:'后端'})
+  const current=async()=>(await view()).data.requirements[0]
+  const next=await act('task.create',{req:r.id,revision:(await current()).revision,title:'字段排序',end:'前端',dependsOn:[first.id]})
+  const ask=async tasks=>act('decision.create',{title:'空表格式',req:r.id,revision:(await current()).revision,options:['保留标题','不展示'],tasks})
+  const a=await ask([first.id]),b=await ask([first.id,next.id])
+  const payload={decisions:[ref(a),ref(b)],answer:'保留标题',reason:'便于用户核验列顺序'}
+  const before=(await view()).revision
+  await command('decision.resolveGroup',payload,dev,403)
+  await command('decision.resolveGroup',{...payload,decisions:[ref(a),{id:b.id,revision:9}]},pm,409)
+  assert.equal((await view()).revision,before)
+  const result=await command('decision.resolveGroup',payload,pm,200,'answer-together')
+  assert.deepEqual(result.result.ready,[first.id]);assert.deepEqual(result.result.blocked,[next.id])
+  assert.deepEqual(result,await command('decision.resolveGroup',payload,pm,200,'answer-together'))
+  assert.equal((await view()).revision,before+1)
+  assert.ok((await view()).data.decisions.every(d=>d.ready.includes(first.id)&&d.grouped.length===2))
 })

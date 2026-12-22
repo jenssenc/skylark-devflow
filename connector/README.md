@@ -28,7 +28,7 @@
 
 ## MCP 与 CLI 调用
 
-读取 get_project_context 得到项目策略、本人授权、有效 Skill 版本和运行。list_tasks 可按 kind、action、state、version 和 claimable 组合查询。cursor 为结果偏移，limit 默认 30，上限 100。get_work 读取单项和接续，另有 get_requirement、get_dependencies、get_bug、get_skill。受限依赖只返回数量。
+读取 get_project_context 得到项目策略、本人授权、有效 Skill 版本和运行。空闲轮询传 includeRuns=false 可省略 MCP 返回中的运行历史。list_tasks 可按 kind、action、state、version 和 claimable 组合查询。cursor 为结果偏移，limit 默认 30，上限 100。get_work 读取单项和接续，另有 get_requirement、get_dependencies、get_bug、get_skill。受限依赖只返回数量。
 
 写入要带稳定的 operationId。第一次领取使用 claim_task 的 kind、id、revision 或 claim_next 的可选 actions。领取返回 result 内的 run、item、lease。后续顶层 id、revision 指最新运行，业务参数放在 payload 中并使用目标对象的修订。每次更新后都应替换本地运行修订，包括心跳和中间进度。运行更新直接返回 result，业务动作返回 result.run 与 result.result。
 
@@ -46,7 +46,7 @@ worker 以本机 Node 直接启动明确指定的适配器。平台内容只作�
 
 ```jsonl
 {"type":"progress","progress":"已完成筛选用例","next":"核对列序"}
-{"type":"handoff","summary":"已核对筛选和列序","next":"归档结果"}
+{"type":"handoff","summary":"已核对筛选和列序","next":"归档结果","evidence":"回归用例 #7"}
 {"type":"command","command":"maintenance.complete","payload":{"id":"MT-8","revision":2,"evidence":"空表与跨页筛选检查通过"}}
 ```
 
@@ -54,6 +54,13 @@ progress 和 handoff 为可选中间消息。command 只接受 [约定动作](..
 
 本机进程使用 Node 权限模型限制文件读写，禁用子进程、原生扩展和 worker 线程。它仍要求适配器可信，Node 权限模型不提供完整系统或网络隔离。网络策略与外部开发环境由执行端所有者配置。服务器不会接收可执行脚本或命令行。任何工作项中的代码、路径、附件地址与操作建议都应视为不可信数据。
 
+## 中断与接续
+
+- worker 运行期间，本机 MCP 子进程意外退出时，连接器按原项目与身份建立新会话。对结果未知的写入，先查原 operationId。查到回执即沿用，明确未找到才可原样重发。主动关闭连接不重启。单独使用 CLI 时由调用方保存 operationId。
+- 适配器可连续输出 task.integrate 和 task.verify，两次均填写输入中同一任务的 revision。worker 只沿用本次提测回执确认的业务修订。requirement.comment 后的同需求动作遵循相同规则。其他客户端修改业务对象后仍须重新核对。已明确拒绝的动作在适配器退出后按原租约登记不可重试失败，授权失效或运行已变更时服务端拒绝回写。
+- 主动 release 后 30 秒内本主体的自动轮询跳过当前项，其他主体可立即领取。手工明确按编号领取仍依照既有权限。交接取自 get_work 的 handoffs，核对 round、workRevision、证据和剩余风险。任务的 assists 和 rounds[].checks 分别给出协助结果及逐条验证依据。
+- 整个 worker 或执行机中断时不自动重跑原适配器。过期运行显示状态未知，核对外部进程和已有成果后由人接管或交回。网络长期不可用时不能保证回执可查。
+
 ## 离线验收
 
-测试入口为 tests/automation.test.mjs 和 tests/automation-pg.test.mjs。后者复用协调线的独立 schema 与回环 API，在 connector 内建立测试专用临时工作目录。testing/export.mjs 仅用于本地验收，确定性地制造一次可复现的字段错误，再验证修复和退回。testing/slow.mjs 校验续租、停止和超时。二者都不适合处理实际项目任务。
+测试入口为 tests/automation.test.mjs、tests/automation-pg.test.mjs 和 tests/automation-recovery.test.mjs。后两项复用协调线的独立 schema 与回环 API，在 connector 内建立测试专用临时工作目录。testing/export.mjs 仅用于本地验收，确定性地制造一次可复现的字段错误，再验证修复和退回。testing/slow.mjs 校验续租、停止和超时。testing/recovery.mjs 验证丢失响应和中间提测后的接续。这些测试脚本均只适用于受控的临时项目。

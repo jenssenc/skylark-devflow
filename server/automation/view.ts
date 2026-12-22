@@ -1,5 +1,5 @@
 import type { Context } from '../core.ts'
-import { candidates, inScope, liveReason, now, objects, rights, running, workKey, type Candidate, type Row, type Work } from './queue.ts'
+import { candidates, inScope, lastRuns, liveReason, now, objects, reviewStatus, rights, running, workKey, type Candidate, type Row, type Work } from './queue.ts'
 
 export function pick(row: Row, fields: string) {
   return Object.fromEntries(fields.split(' ').filter(k => Object.hasOwn(row,k)).map(k => [k,row[k]]))
@@ -11,12 +11,14 @@ export function itemView(w: Work, visible?: Set<string>): Row {
   const result = pick(w.item, workFields)
   if (w.kind === 'task') {
     result.req = w.req!.id
+    if (w.item.assists) result.assists = w.item.assists.map((a:Row)=>pick(a,'by time helper reason result resolvedBy resolvedAt'))
     const deps: string[] = w.item.dependsOn ?? []
     result.dependsOn = deps.filter(id => visible?.has(id))
     result.hiddenDependencies = deps.length - result.dependsOn.length
   }
   if (w.item.rounds) result.rounds = w.item.rounds.map((r: Row) => ({
     ...pick(r, 'round code build fix evidence by time pass verdict tester testedAt environment preview expiresAt criteria repo risk path device reqRevision scopeRevision'),
+    checks:r.checks?.map((c:Row)=>pick(c,'by time build pass verdict criteria scopeRevision')),
     feedback:r.feedback?.map((f:Row)=>pick(f,'reason build path device criterion region time')),
     invalidations:r.invalidations?.map((i:Row)=>pick(i,'reason criteria scopeRevision time')),
   }))
@@ -25,13 +27,13 @@ export function itemView(w: Work, visible?: Set<string>): Row {
 export function runView(run: Row) {
   return pick(run, 'id revision kind workId workRevision title action agentId agent issuedBy policyRevision round state ' +
     'startedAt updated heartbeatAt deadline expiresAt failures rejections workspace resources conflicts cost progress next ' +
-    'reason risk endedAt takenBy checkedBy checkedAt retryAt command outcome resultId milestones')
+    'reason risk endedAt takenBy checkedBy checkedAt retryAt autoAfter command outcome resultId milestones')
 }
 export function queueView(c: Candidate) {
   const { item, action, kind, reason, req } = c
   return { kind, action, id: item.id, title: item.title, revision: item.revision, state: kind === 'requirement' ? item.stage : item.state,
     version: req?.version ?? item.version ?? '', end: item.end ?? '', owner: item.owner ?? '', priority: c.priority,
-    ...(req && kind !== 'requirement' ? {req: req.id} : {}), claimable: !reason, reason }
+    ...(req && kind !== 'requirement' ? {req: req.id} : {}), ...(c.autoAfter ? {autoAfter:c.autoAfter} : {}), claimable: !reason, reason }
 }
 export function overlaps(ctx: Context, resources: string[], visible?: Set<string>) {
   if (!resources.length) return []
@@ -45,7 +47,7 @@ export function overlaps(ctx: Context, resources: string[], visible?: Set<string
 export function decisionView(d: Row, tasks: Set<string>) {
   const ids = (d.tasks ?? (d.task ? [d.task] : [])) as string[]
   if (ids.some(id => !tasks.has(id))) return []
-  return [pick(d, 'id req task tasks title options state answer reason revision time resolvedAt')]
+  return [pick(d, 'id req task tasks title options state answer reason revision time resolvedAt rationale against evidence resolutionEvidence review')]
 }
 // Called only on the API's detached snapshot. Expiry never frees the object for
 // reassignment. Preserve the persisted revision for an explicit human check.
@@ -57,10 +59,12 @@ export function publicData(ctx: Context): void {
   const ids = new Set(queue.map(c => c.item.id))
   const reqIds = new Set(queue.flatMap(c => c.req ? [c.req.id] : []))
   const byWork = new Map([...objects(ctx)].map(w => [workKey(w.kind,w.item.id),w]))
+  const latest = lastRuns(ctx)
   const runs = d.runs.flatMap((row: Row) => {
     const w = byWork.get(workKey(row.kind,row.workId))
     if (agent && (!w || !inScope(w,access!.rules) || row.agentId !== ctx.actor.id || !access!.capabilities.includes(row.action))) return []
     const r = runView(row)
+    if (w && latest.get(workKey(row.kind,row.workId)) === row) Object.assign(r,reviewStatus(ctx,row,w.item))
     if (r.state === running) {
       const reason = w ? liveReason(ctx,row,w) : '工作项已移除，须核对成果'
       if (reason) {
@@ -91,8 +95,16 @@ export function publicData(ctx: Context): void {
     tasks: tasks.filter(c => c.req?.id === r.id).map(taskView),
   }))
   const decisions = d.decisions.filter((q: Row) => reqIds.has(q.req)).flatMap((q: Row) => decisionView(q,ids))
-  const handoffs = d.handoffs.filter((h: Row) => ids.has(h.workId) && queue.some(c => c.item.id === h.workId &&
-    c.action === h.action && c.kind === h.kind)).map((h: Row) => pick(h,'id runId workId by time summary next risk evidence'))
+  const decisionIds = new Set(decisions.map((row: Row) => row.id))
+  const originals = new Map<string, Row>(d.decisions.map((row: Row) => [row.id, row]))
+  for(const decision of decisions){
+    const source = originals.get(decision.id)!
+    for(const key of ['supersedes','supersededBy'])if(decisionIds.has(source[key]))decision[key] = source[key]
+    if(source.supersededBy)decision.obsolete = true
+  }
+  const visibleActions = new Map(queue.map(c=>[workKey(c.kind,c.item.id),c.action]))
+  const handoffs = d.handoffs.filter((h: Row) => h.action && visibleActions.get(workKey(h.kind,h.workId)) === h.action)
+    .map((h: Row) => pick(h,'id runId workId workRevision round action kind by time summary next risk evidence reason'))
   const installs = d.installs.filter((i: Row) => i.state === '已安装' && i.userId === ctx.actor.id && i.projectId === ctx.projectId &&
     d.skills.some((s: Row) => s.id === i.skill && s.state !== '已下架' && s.version === i.version && s.scope === i.scope &&
       i.permissions?.length === s.permissions?.length && s.permissions?.every((permission:string)=>i.permissions.includes(permission))))

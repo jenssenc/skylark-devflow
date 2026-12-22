@@ -368,3 +368,53 @@ test('资源范围与预览有效期保留时区，演示身份不能获得新�
   assert.equal(t.rounds[0].preview,'https://example.invalid/preview')
   assert.equal(t.rounds[0].byId,dev.id)
 })
+
+test('跨需求合并答复先核验每个范围，同任务只加一次修订，事件采用最终可继续的集合', () => {
+  const {data,create,task,claim,decide,update,reject,act} = fixture()
+  const r = create(), other = create({version:'1.8.0'})
+  const a = task(r), waiting = task(r,{dependsOn:[a.id]}), assisted = task(other)
+  claim(assisted)
+  update(dev,'task.assist',assisted,{helper:qa.name,reason:'找受限账号'})
+  const one = decide(r,{tasks:[a.id,waiting.id]}), two = decide(r,{task:a.id,options:['当前页','全部']})
+  const three = decide(other,{task:assisted.id}), different = decide(other,{task:assisted.id,title:'不同的问题'})
+  const chosen = [one,two,three].map(ref)
+  const answer = {decisions:chosen,answer:'全部',reason:'两端遵循相同导出规则'}
+  reject(400,pm,'decision.resolveGroup',{...answer,decisions:[ref(one),ref(different)]})
+  reject(400,pm,'decision.resolveGroup',{...answer,decisions:[ref(one),ref(one)]})
+  reject(400,pm,'decision.resolveGroup',{...answer,reason:''})
+  data.versions[1].state = '已上线'
+  reject(409,pm,'decision.resolveGroup',answer)
+  data.versions[1].state = '进行中'
+  const prior = a.revision
+  const result = act(pm,'decision.resolveGroup',answer)
+  assert.deepEqual(result.ready,[a.id]); assert.deepEqual(result.blocked,[waiting.id,assisted.id])
+  assert.equal(a.revision,prior+1); assert.equal(a.state,'待领取')
+  assert.equal(assisted.helper,qa.name); assert.deepEqual(assisted.pendingDecisions,[different.id])
+  assert.deepEqual(result.decisions.map(x=>x.id),chosen.map(x=>x.id))
+  for (const row of result.decisions) {
+    const event = data.events.filter(e=>e.type==='decision.resolve' && e.detail.id===row.id)
+    assert.equal(event.length,1); assert.deepEqual(event[0].detail.ready,row.ready); assert.deepEqual(event[0].detail.blocked,row.blocked)
+  }
+  assert.deepEqual(one.ready,[a.id]); assert.deepEqual(two.ready,[a.id]); assert.deepEqual(three.ready,[])
+  reject(409,pm,'decision.resolveGroup',answer)
+})
+
+test('换条款后复核当前约定与交付额外用例，原条款仍可追溯，旧范围通过记录不能签收', () => {
+  const {create,task,claim,deliver,verify,accept,reject,update} = fixture()
+  const r = create({criteria:['保留筛选','原表头']})
+  const t = task(r); claim(t); deliver(t,{criteria:['保留筛选','原表头','空列表']})
+  verify(t,{criteria:['保留筛选']})
+  assert.deepEqual(t.needsReview,['原表头','空列表'])
+  update(pm,'requirement.edit',r,{criteria:['保留筛选','可见表头']})
+  assert.deepEqual(t.needsReview,['保留筛选','可见表头','空列表'])
+  assert.deepEqual(t.rounds[0].criteria,['保留筛选','原表头','空列表'])
+  reject(400,qa,'task.verify',{...ref(t),...result,criteria:['原表头']})
+  verify(t,{criteria:['保留筛选','可见表头']}); reject(409,pm,'requirement.accept',ref(r))
+  verify(t,{criteria:['空列表']})
+  const last = t.rounds[0].checks.at(-1)
+  assert.equal(last.scopeRevision,2)
+  last.scopeRevision = 1
+  reject(409,pm,'requirement.accept',ref(r))
+  last.scopeRevision = 2
+  accept(r); assert.equal(r.acceptance.scopeRevision,2)
+})

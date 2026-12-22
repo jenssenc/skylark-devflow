@@ -468,3 +468,99 @@ test('技能改进退回不改变授权；既有建议不能在新基线直接�
   fails(() => act(qa, 'skill.replay', { ...ref(newer), suggestion: another.suggestions[1].id, cases }), 409)
   assert.equal(data.skills[0].version, '1.1.0')
 })
+
+
+test('发布核对独立验证明细，汇总通过不能代替当前构建和验收范围的证据', () => {
+  const env = project()
+  const { act, data } = env
+  const { version, r } = candidate(env)
+  const task = r.tasks[0]
+  const delivery = task.rounds[0]
+  const [proof] = delivery.checks
+  for (const bad of [[], [{ ...proof, pass: false }], [{ ...proof, by: dev.name }], [{ ...proof, byId: dev.id }],
+    [{ ...proof, build: '旧构建' }], [{ ...proof, scopeRevision: 0 }], [{ ...proof, verdict: '' }],
+    [{ ...proof, criteria: ['可见列'] }]]) {
+    delivery.checks = bad
+    assert.deepEqual(checkRow(act(pm, 'version.check', ref(version)), 'evidence').ids, [task.id])
+    fails(() => act(release, 'version.release', actionFor(version)), 409)
+  }
+  assert.equal(data.releases.length, 0)
+  delivery.checks = [proof]
+  act(pm, 'requirement.edit', { ...ref(r), desc: '要求核对字段顺序' })
+  act(qa, 'task.verify', { ...ref(task), pass: true, criteria: ['可见列'], evidence: '字段通过' })
+  assert.equal(act(pm, 'version.check', ref(version)).ready, false)
+  act(admin, 'task.verify', { ...ref(task), pass: true, criteria: ['列顺序'], evidence: '顺序通过' })
+  act(pm, 'requirement.accept', ref(r))
+  const result = act(release, 'version.release', actionFor(version))
+  assert.deepEqual(result.details[0].tasks[0].delivery.checks.map(c => c.scopeRevision), [1,2,2])
+})
+
+test('复盘只使用本提案所关联的发布证据，保留零值、下次复盘日期与历史限制', () => {
+  const env = project()
+  const { act, data } = env
+  const { version } = candidate(env)
+  const published = act(release, 'version.release', actionFor(version))
+  const row = data.proposals[0]
+  const input = { ...ref(row), actual: 0, result: '当前观测', evidence: '核对样本', limitations: '可见日期未知', nextReview: '2027-01-10' }
+  row.release = '过时的关联'
+  fails(() => act(pm, 'proposal.review', input), 409)
+  row.release = published.id
+  fails(() => act(pm, 'proposal.review', { ...input, nextReview: '2027-02-29' }), 400)
+  assert.equal(row.reviews.length, 0)
+  const review = act(pm, 'proposal.review', { ...input, release: '忽略', visibleAt: now }).reviews[0]
+  assert.equal(review.release, published.id)
+  assert.equal(review.visibleAt, null)
+  assert.equal(review.assessment, '证据不足')
+  assert.equal(review.actual, 0)
+  assert.equal(review.nextReview, input.nextReview)
+  const next = act(admin, 'proposal.review', { ...ref(row), decision: '调整', result: '缩小范围' })
+  assert.deepEqual(next.reviews[0], review)
+  assert.equal(next.reviews[1].actual, null)
+})
+
+test('批量评审遇到缺失反向关联只回报对应条目，保留其他提案采纳结果', () => {
+  const { data, act } = project()
+  const broken = act(member, 'proposal.create', idea)
+  const good = act(qa, 'proposal.create', idea)
+  data.requirements.push({ id: 'DF-91', source: broken.id, tasks: [] })
+  const batch = act(pm, 'proposal.batch', { action: 'adopt', items: [ref(broken), ref(good)] })
+  assert.deepEqual(batch.results.map(row => row.ok), [false, true])
+  assert.equal(data.requirements.length, 2)
+  assert.equal(data.requirements[0].source, good.id)
+  assert.equal(data.proposals.find(p => p.id === broken.id).revision, 1)
+})
+
+test('Skill 返工包含提测前被打回的构建，仍待复验的旧通过不计首次通过', () => {
+  const { act, data } = project()
+  const skill = act(qa, 'skill.create', skillInput)
+  const install = act(dev, 'skill.install', approval(skill))
+  const version = act(pm, 'version.create', plan)
+  const r = act(pm, 'requirement.create', { title: '列表', version: version.name })
+  const task = act(pm, 'task.create', { req: r.id, revision: r.revision, owner: dev.name, end: '前端', title: '核对可见列' })
+  const use = act(dev, 'skill.use', { ...ref(install), task: task.id, cost: 0, costUnit: '元' })
+  const submitted = act(dev, 'task.deliver', { ...ref(task), code: 'build-a', evidence: '列核对' })
+  const feedback = t => act(pm, 'task.feedback', { ...ref(t), build: t.build, reason: '字段布局异常', path: '列表', device: '手机', criterion: '可见列' })
+  const returned = feedback(submitted)
+  const stats = () => act(pm, 'skill.stats', { id: skill.id, version: skill.version })
+  assert.equal(stats().reworked, 1)
+  assert.equal(stats().verified, 0)
+  const used = act(dev, 'skill.use', { ...ref(use), task: task.id })
+  const another = act(pm, 'task.create', { req: r.id, revision: data.requirements[0].revision, owner: dev.name, end: '后端', title: '对比文件' })
+  act(dev, 'skill.use', { ...ref(used), task: another.id, cost: 2, costUnit: '点' })
+  const d = act(dev, 'task.deliver', { ...ref(another), code: 'build-b', evidence: '已核对' })
+  const passed = act(qa, 'task.verify', { ...ref(d), pass: true, evidence: '通过' })
+  assert.equal(stats().firstPass, 1)
+  const pending = act(qa, 'task.invalidate', { ...ref(passed), reason: '环境调整' })
+  assert.equal(stats().firstPass, 0)
+  assert.equal(stats().verified, 0)
+  const confirmed = act(qa, 'task.verify', { ...ref(pending), pass: true, evidence: '复验通过' })
+  feedback(confirmed)
+  const last = act(dev, 'task.deliver', { ...ref(returned), code: 'build-c', evidence: '调整完成' })
+  act(qa, 'task.verify', { ...ref(last), pass: true, evidence: '已核对' })
+  act(qa, 'skill.update', { ...ref(skill), version: '1.1.0' })
+  const archived = stats()
+  assert.deepEqual([archived.uses, archived.verified, archived.firstPass, archived.reworked, archived.unknownCost], [3,2,0,2,1])
+  assert.deepEqual(archived.costs, { 元: 0, 点: 2 })
+  data.agents[0].issuedBy = member.id
+  fails(() => act(pm, 'skill.grant', { ...approval(data.skills[0]), agentId: fixer.id }), 403)
+})

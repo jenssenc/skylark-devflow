@@ -43,14 +43,21 @@ export function registry(client: Api, snapshot: Json) {
   function execute(name:string, description:string, command:Command) {
     write(name,description,{...runRef,payload:commands[command]},'automation.execute',p=>({...p,command}))
   }
-  read('get_project_context','读取当前项目、被授予的能力、策略、版本和本人的运行，不启动客户端。',{},
-    ()=>({project,revision,agent:find(d.agents,user.id),policy:d.policies[0],versions:d.versions,runs:d.runs,
+  read('get_project_context','读取当前项目、受托能力、策略、版本和个人运行。轮询时可传 includeRuns=false 省略运行历史。',
+    {includeRuns:z.boolean().optional()},p=>({project,revision,agent:find(d.agents,user.id),policy:d.policies[0],versions:d.versions,
+      ...(p.includeRuns===false ? {} : {runs:d.runs}),
       skills:d.skills.map(({id,name,version}:Json)=>({id,name,version}))}))
   read('list_tasks','按版本、类型、动作和状态列出工作。claimable 只筛选可领性，cursor 为结果偏移。',
     {kind:z.enum(kinds).optional(),action:z.enum(actions).optional(),version:id.optional(),state:id.optional(),
       claimable:z.boolean().optional(),cursor:z.int().nonnegative().optional(),limit:z.int().min(1).max(100).optional()},p=>list(d,p))
   read('get_work','读取单项正文、交接记录、当前决定和可领条件。',target,p=>itemContext(d,p.kind,p.id))
   if (has('plan','develop','verify','fix')) {
+    read('search_decisions','按编号、问题、理由或依据查找当前授权工作中的产品决定。obsolete 为 true 的结论已被取代。',
+      {query:z.string().trim().max(256),limit:z.int().min(1).max(50).optional()},p=>{
+        const items=d.decisions.filter((q:Json)=>[q.req,q.id,q.title,q.reason,q.answer,q.rationale,q.evidence,q.resolutionEvidence]
+          .join(' ').toLowerCase().includes(p.query.toLowerCase()))
+        return {total:items.length,items:items.slice(-(p.limit??20)).reverse()}
+      })
     read('get_requirement','读取授权范围内的需求、验收条款和子任务。',{id},p=>itemContext(d,'requirement',p.id))
     read('get_dependencies','查看可见前置任务、证据和未满足条件。受限依赖仅返回数量。',{id},p=>{
       const {item,queue}=itemContext(d,'task',p.id)

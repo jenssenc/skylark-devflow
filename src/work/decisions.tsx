@@ -2,7 +2,8 @@ import {useState} from 'react'
 import {Alert} from '../ui'
 import {Checks,Fact,Link,Reference,Sheet,Status,useFields} from './controls'
 import {useWork} from './context'
-import {blockers,canPlan,closed,dependencies,isPM,lines,stamp,type Entity,type Requirement,type Task} from './model'
+import {decisionImpact} from './relations'
+import {canPlan,closed,isPM,lines,stamp,type Entity,type Requirement,type Task} from './model'
 import {iso,useRevision} from './revision'
 
 export function Decision({r,task,previous}:{r:Requirement,task?:Task,previous?:Entity}) {
@@ -28,18 +29,30 @@ export function Resolve({r,decision}:{r:Requirement,decision:Entity}) {
   const {user,data,act,close,notify,open,show}=useWork()
   const live=data.requirements.find(x=>x.id===r.id)??r
   const rev=useRevision(decision,data.decisions.find(d=>d.id===decision.id))
+  const [selected,setSelected]=useState<string[]>([])
+  const [related]=useState(()=>data.decisions.filter(o=>o.id!==decision.id&&o.state==='待决策'&&!o.supersedes&&
+    !decision.supersedes&&o.title===decision.title&&o.options.length===decision.options.length&&o.options.every((s:string)=>decision.options.includes(s))))
   const [result,setResult]=useState<Entity>()
   const d=result||rev.base, solved=d.state==='已解决', pm=isPM(user)
   const {field,values:v,choice}=useFields()
-  const affected=live.tasks.filter(t=>d.tasks?.length?d.tasks.includes(t.id):t.state!=='已完成')
-  const outstanding=blockers(live,data.bugs)
+  const group=related.filter(o=>selected.includes(o.id))
+  const stale=group.some(o=>data.decisions.find(item=>item.id===o.id)?.revision!==o.revision)
+  const affected=decisionImpact(data.requirements,data.bugs,[d,...group])
+  const blocked=affected.filter(t=>t.reasons.length).length
   async function submit(){
     if(!v.answer)throw Error('请选择一个方案')
-    const reply=await act('decision.resolve',{...rev.ref,answer:v.answer,reason:v.reason,evidence:v.resolutionEvidence,review:v.review})
+    const answer={answer:v.answer,reason:v.reason,evidence:v.resolutionEvidence,review:v.review}
+    if(selected.length){
+      const decisions=[rev.ref,...group.map(o=>({id:o.id,revision:o.revision}))]
+      const reply=await act('decision.resolveGroup',{decisions,...answer})
+      setResult({...reply.decisions[0],ready:reply.ready,blocked:reply.blocked});notify('已答复 '+decisions.length+' 条请求')
+      return
+    }
+    const reply=await act('decision.resolve',{...rev.ref,...answer})
     setResult(reply);notify('已保存决定')
   }
   const resolve=pm&&!solved&&!closed(live)
-  return <Sheet title={resolve?'等待我决策':'产品决策'} close={close} submit={resolve?submit:close} label={resolve?'确认答复':'完成'} disabled={resolve&&rev.changed}
+  return <Sheet title={resolve?'等待我决策':'产品决策'} close={close} submit={resolve?submit:close} label={resolve?(selected.length?'一并答复 '+(selected.length+1)+' 条':'确认答复'):'完成'} disabled={resolve&&(rev.changed||stale||group.length>=50)}
     other={pm&&solved&&!d.supersededBy&&!closed(live)&&<Link onClick={()=>open({kind:'decision',req:live,decision:d})}>重新提请决策</Link>}>
     {!solved&&rev.notice}<Reference item={{id:d.id,title:d.title}}><Status s={d.state}/></Reference>
     <Fact label="所属需求"><Link onClick={()=>show(live)}>{r.id} · {live.title}</Link></Fact>
@@ -49,17 +62,22 @@ export function Resolve({r,decision}:{r:Requirement,decision:Entity}) {
     {d.supersedes&&<Fact label="原决定">{d.supersedes}</Fact>}{d.supersededBy&&<Alert tone="warning" title={'已被 '+d.supersededBy+' 替代'}/>}
     <Fact label="备选方案"><div className="noteText">{d.options.join('\n')}</div></Fact>
     {solved?<>
+      {d.grouped&&<Fact label="共同裁决">{d.grouped.join('、')}</Fact>}
       <Fact label="最终答复">{d.answer} · {d.resolvedBy} · {stamp(d.resolvedAt,true)}</Fact><Fact label="理由">{d.rationale||'未填写'}</Fact>
       <Fact label="证据与复看">{[d.resolutionEvidence,d.review].filter(Boolean).join(' · ')||'未填写'}</Fact>
       <Fact label="可继续">{d.ready?.join('、')||'无'}</Fact><Fact label="仍受阻">{d.blocked?.join('、')||'无'}</Fact>
       <small>以上为答复时的依赖检查结果。执行端是否收到或开工，请核对运行记录。</small>
     </>:<>
       <h3>影响范围 · {affected.length} 项</h3>
-      {affected.map(t=>{
-        const reasons=[live.hold?.reason,t.helper&&'等待 '+t.helper,...dependencies(live,t),...(live.pendingDecisions||[]),...(t.pendingDecisions||[]),...outstanding.filter(b=>!b.task||b.task===t.id).map(b=>b.id)].filter(s=>s&&s!==d.id)
-        return <Fact label={t.id} key={t.id}>{t.title}<small>{reasons.length?'仍需处理 '+reasons.join('、'):'答复后预计可继续'}</small></Fact>
-      })}
-      {resolve&&<>{choice('answer','选择方案',d.options)}{field('reason','裁决理由','解释选择与取舍','area',true)}{field('resolutionEvidence','证据版本')}{field('review','复看条件')}</>}
+      {!!affected.length&&<small>预计可继续 {affected.length-blocked} 项，仍受阻 {blocked} 项。</small>}
+      {affected.map(({req,task:t,reasons})=><Fact label={t.id} key={t.id}>{req.id!==d.req&&req.id+' · '}{t.title}<small>{reasons.length?'仍需处理 '+reasons.join('、'):'答复后预计可继续'}</small></Fact>)}
+      {resolve&&<><Checks label="一并答复相同问题" value={selected} onChange={setSelected} items={related.map(o=>({id:o.id,label:[o.id,o.req,data.requirements.find(i=>i.id===o.req)?.title,o.by].join(' · ')}))}/>
+        {group.length>=50&&<Alert tone="warning" title="一次最多答复 50 条请求"/>}
+        {group.map(o=><Fact key={o.id} label={o.id}>
+          <p>{o.reason||'未提供背景'}</p><small>{[o.against,o.evidence,(o.tasks||[]).join('、')||'整条需求'].filter(Boolean).join(' · ')}</small>
+          {data.decisions.find(x=>x.id===o.id)?.revision!==o.revision&&<Alert title="请求已变化，请取消勾选或重新打开核对" tone="warning"/>}
+        </Fact>)}
+        {choice('answer','选择方案',d.options)}{field('reason','裁决理由','解释选择与取舍','area',true)}{field('resolutionEvidence','证据版本')}{field('review','复看条件')}</>}
     </>}
   </Sheet>
 }

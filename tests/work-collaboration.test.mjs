@@ -157,3 +157,21 @@ test('目标变化冻结旧租约，操作人可复核。Agent 在业务层也�
   ctx.data.agents.find(a=>a.id===coder.id).revokedAt = ctx.now
   assert.throws(()=>work.handle({...ctx,actor:coder},'task.deliver',{...ref(task(t.id)),...delivery}),status(403))
 })
+
+test('人工接管验证后整批提测和反馈同样核对本轮执行权，验证完毕后可退回新一轮', () => {
+  const {act,req,task,next} = project()
+  const t = act(pm,'task.create',{req:req().id,revision:req().revision,title:'受限列',end:'后端',owner:dev.name})
+  act(dev,'task.deliver',{...ref(t),...delivery})
+  const lease = next(tester)
+  act(qa,'automation.takeover',{...ref(lease.run),reason:'已核对待验证构建',checked:true})
+  const promote = who => act(who,'requirement.move',{...ref(req()),stage:'待测试'})
+  const feedback = () => act(pm,'task.feedback',{...ref(task(t.id)),build:delivery.build,reason:'表头不一致',path:'导出',device:'桌面',criterion:'表头'})
+  assert.throws(()=>promote(pm),status(409)); assert.throws(feedback,status(409))
+  assert.equal(task(t.id).state,'待联调')
+  promote(qa)
+  act(qa,'task.verify',{...ref(task(t.id)),...verification})
+  assert.equal(feedback().state,'待返工')
+  act(dev,'task.deliver',{...ref(task(t.id)),...delivery,build:'candidate-b'})
+  promote(pm)
+  assert.equal(task(t.id).state,'待测试'); assert.equal(task(t.id).round,2)
+})

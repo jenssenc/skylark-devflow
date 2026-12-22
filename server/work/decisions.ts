@@ -52,53 +52,77 @@ function canContinue(ctx: Context, r: Requirement, t: Task) {
   return !r.hold && !r.pendingDecisions?.length && !t.pendingDecisions?.length && !t.helper && t.state !== '待协助' &&
     !dependencies(r, t).length && !blockers(ctx, r, t).length
 }
-function resolve(ctx: Context, p: Input) {
-  allow(pm(ctx))
-  const d = decisions(ctx).find(row => row.id === p.id)
+// Validate each decision and its parent before releasing any of the waits.
+function pending(ctx: Context, ref: Input) {
+  const d = decisions(ctx).find(row => row.id === ref?.id)
   if (!d) fail(404, '未找到决定', 'NOT_FOUND')
-  revision(d, p.revision)
+  revision(d, ref.revision)
   ensure(d.state === '待决策', '决定已经处理')
   const r = requirement(ctx, d.req)
   active(ctx, r)
   ensure(d.scopeRevision === (r.scopeRevision ?? 1), '需求范围已变更，请刷新后核对')
+  return { d, r, tasks: affected(r, d.tasks) }
+}
+function resolve(ctx: Context, p: Input, group: boolean) {
+  allow(pm(ctx))
+  const refs = group ? p.decisions : [p]
+  check(Array.isArray(refs) && (!group || (refs.length >= 2 && refs.length <= 50)), '请选 2 至 50 条请求')
+  const requests = refs.map(ref => pending(ctx, ref))
+  const rows = requests.map(request => request.d)
+  const ids = rows.map(d => d.id)
+  const { d: primary, r: parent } = requests[0]
+  if (group) {
+    ensure(rows.every(d => !d.supersedes), '改判的请求需要单独核对')
+    check(new Set(ids).size === ids.length, '不能重复选择请求')
+    check(rows.every(d => d.title === primary.title && d.options.length === primary.options.length &&
+      d.options.every(option => primary.options.includes(option))), '合并答复仅适用于问题和方案相同的请求')
+  }
   const answer = required(p.answer, '所选方案', 1000)
-  check(d.options.includes(answer), '请从当前候选方案中选择')
-  const rationale = text(p.reason, '裁决理由')
+  check(primary.options.includes(answer), '请从当前候选方案中选择')
+  const rationale = group ? required(p.reason, '共同裁决理由') : text(p.reason, '裁决理由')
   const resolutionEvidence = text(p.evidence, '裁决依据')
   const review = text(p.review, '复看条件')
-  const tasks = affected(r, d.tasks)
   let revised = new Set<Task>()
-  if (d.supersedes) {
-    const previous = decisions(ctx).find(row => row.req === r.id && row.id === d.supersedes)
+  if (primary.supersedes) {
+    const previous = decisions(ctx).find(row => row.req === parent.id && row.id === primary.supersedes)
     ensure(previous && !previous.supersededBy, '原决定已变更')
     if (previous.answer !== answer) {
-      const scope = d.tasks.length && previous.tasks.length
-        ? affected(r, [...new Set([...d.tasks, ...previous.tasks])]) : r.tasks
-      revised = reviewImpact(ctx, r, scope, '产品改判 ' + previous.id + ' → ' + d.id, true)
+      const scope = primary.tasks.length && previous.tasks.length
+        ? affected(parent, [...new Set([...primary.tasks, ...previous.tasks])]) : parent.tasks
+      revised = reviewImpact(ctx, parent, scope, '产品改判 ' + previous.id + ' → ' + primary.id, true)
     }
-    previous.supersededBy = d.id
+    previous.supersededBy = primary.id
     previous.revision++
   }
-  r.pendingDecisions = (r.pendingDecisions ?? []).filter(id => id !== d.id)
-  for (const t of tasks) {
-    t.pendingDecisions = (t.pendingDecisions ?? []).filter(id => id !== d.id)
-    resume(t)
-    if (!revised.has(t)) touchTask(ctx, t)
+  const waiting = (id: string) => !ids.includes(id)
+  for (const { r, tasks } of requests) {
+    r.pendingDecisions = (r.pendingDecisions ?? []).filter(waiting)
+    for (const t of tasks) {
+      t.pendingDecisions = (t.pendingDecisions ?? []).filter(waiting)
+      resume(t)
+      if (!revised.has(t)) touchTask(ctx, t)
+      revised.add(t)
+    }
   }
-  const ready: string[] = [], blocked: string[] = []
-  for (const t of tasks.length ? tasks : r.tasks.filter(t => t.state !== '已完成')) {
-    if (canContinue(ctx, r, t)) ready.push(t.id)
-    else blocked.push(t.id)
+  // Emit only final results. A task waiting on two selected requests cannot
+  // appear blocked on the first receipt and ready on the second.
+  const ready = new Set<string>(), blocked = new Set<string>()
+  for (const { d, r, tasks } of requests) {
+    const available: string[] = [], held: string[] = []
+    for (const t of tasks.length ? tasks : r.tasks.filter(t => t.state !== '已完成')) {
+      if (canContinue(ctx, r, t)) { available.push(t.id); ready.add(t.id) }
+      else { held.push(t.id); blocked.add(t.id) }
+    }
+    Object.assign(d, { answer, rationale, resolutionEvidence, review, resolvedBy: ctx.actor.name, resolvedById: ctx.actor.id,
+      resolvedAt: ctx.now, ready: available, blocked: held, revision: d.revision + 1, state: '已解决', ...(group ? { grouped: ids } : {}) })
+    refreshStage(r)
+    record(ctx, r, 'decision.resolve', '决定 · ' + d.title + ' · ' + answer,
+      { id: d.id, revision: d.revision, tasks: d.tasks, ready: available, blocked: held, requester: d.by })
   }
-  Object.assign(d, { answer, rationale, resolutionEvidence, review, resolvedBy: ctx.actor.name, resolvedById: ctx.actor.id, resolvedAt: ctx.now,
-    ready, blocked, revision: d.revision + 1, state: '已解决' })
-  refreshStage(r)
-  record(ctx, r, 'decision.resolve', '决定 · ' + d.title + ' · ' + answer,
-    { id: d.id, revision: d.revision, tasks: d.tasks, ready, blocked, requester: d.by })
-  return d
+  return group ? { decisions: rows, ready: [...ready], blocked: [...blocked] } : primary
 }
 export function handleDecision(ctx: Context, type: string, p: Input) {
   if (type === 'decision.create') return create(ctx, p)
-  if (type === 'decision.resolve') return resolve(ctx, p)
+  if (type === 'decision.resolveGroup' || type === 'decision.resolve') return resolve(ctx, p, type === 'decision.resolveGroup')
   fail(400, '未支持的决定操作', 'UNKNOWN_COMMAND')
 }

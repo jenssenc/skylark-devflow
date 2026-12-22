@@ -3,7 +3,7 @@ import { CircleCheck, CircleDot, CircleMinus, FileText, FileUp, Inbox, Layers, P
 import { useDevflow } from '../client'
 import { Alert, Checkbox, Input, Textarea } from '../ui'
 import { Btn, Choice, Empty, Fact, Filter, Link, Missing, Modal, Pill, Reference, ReqLink, SearchBox, Seg, Status, Table, Who, errorText, type Dismiss } from './common'
-import { blankFilters, can, costs, dateTime, ideaList, ideaStates, levels, parseProposals, periodLabel, priorities, ref, sources, terms, unique, type Proposal, type Revision } from './model'
+import { blankFilters, costs, dateTime, ideaList, ideaStates, levels, parseProposals, periodCounts, periodLabel, periodMembers, priorities, ref, reviewable, sources, terms, unique, type Proposal, type Revision } from './model'
 
 const icons = [CircleDot,Search,Inbox,Rocket,CircleCheck,CircleMinus,Layers]
 const hues = ['blue','jade','orange','violet','green','muted','']
@@ -20,21 +20,23 @@ export default function Ideas() {
   const [f,set] = useState(blankFilters)
   const [checks,select] = useState<Revision[]>([])
   const [returnFile,setReturnFile] = useState<FileEntry>()
-  const {selected,rows} = ideaList(all,f)
+  const memberships = periodMembers(files)
+  const {selected,rows} = ideaList(all,f,memberships)
+  const counts = periodCounts(selected,memberships)
   const current = all.find(x=>x.id===id)
-  const manager = can(project!.role,'pm')
-  const periods = unique(all.map(x=>String(x.period ?? ''))).sort((a,b)=>b.localeCompare(a,'zh',{numeric:true}))
+  const periods = unique([...memberships.keys(),...all.map(x=>String(x.period ?? ''))]).sort((a,b)=>b.localeCompare(a,'zh',{numeric:true}))
   const change = (patch:Partial<typeof f>)=>{set({...f,...patch});select([])}
   const reset = ()=>change({...blankFilters,state:'全部'})
   const close = ()=>{open(id && returnFile || null);setReturnFile(undefined);if(id) navigate('ideas')}
   const go = (item:string)=>{setReturnFile(popup && typeof popup==='object'?popup:undefined);open(null);navigate('ideas',item)}
   const count = (test:(i:Proposal)=>boolean)=>selected.filter(test).length
   const facet = (key:'matrix'|'priority'|'source'|'period',value:string,label:string,n:number,description=label)=>
-    <button key={value} aria-pressed={f[key]===value} aria-label={description+' · '+n+' 条'} className={f[key]===value?'selected':''} onClick={()=>change({[key]:f[key]===value?'':value})}>{label}<b>{n}</b></button>
+    <button key={value} aria-pressed={f[key]===value} aria-label={description+' · '+n+' 条'} className={f[key]===value?'selected':''} onClick={()=>change({[key]:f[key]===value?'':value,...(key==='priority'?{star:false}:{})})}>{label}<b>{n}</b></button>
   const openPeriod = (period:string)=>{open(null);show(views[0]);change({...blankFilters,state:'全部',period:String(period)})}
-  const available = rows.filter(i=>i.state==='待审核' && i.author!==user!.name && manager)
+  const available = new Map(rows.filter(i=>['待审核','待调研'].includes(i.state) && !i.req && reviewable(i,user!,project!.role)).map(i=>[i.id,i.revision]))
   // A refreshed or newly hidden item is never included by a previous selection.
-  const chosen = checks.filter(c=>available.some(i=>i.id===c.id && i.revision===c.revision))
+  const chosen = checks.filter(c=>available.get(c.id)===c.revision)
+  const selectedIds = new Set(chosen.map(c=>c.id))
   return <main className="workspace ex-page">
     <div className="row wrap"><Seg label="提案来源" items={views} value={view} onChange={next=>{show(next);select([])}}/><span className="grow"/>
       {view===views[0]?<Btn icon={Plus} variant="primary" onClick={()=>open('create')}>新建提案</Btn>:<Btn icon={FileUp} variant="primary" onClick={()=>open('import')}>导入文件</Btn>}
@@ -48,9 +50,9 @@ export default function Ideas() {
       <h4>影响 × 成本</h4><div className="matrix ex-matrix"><span/>{costs.map(c=><span key={c}>成本{c}</span>)}
         {levels.map(level=><Fragment key={level}><span>影响{level}</span>{costs.map(cost=>facet('matrix',level+'/'+cost,'',count(x=>x.impact===level && x.cost===cost),'影响'+level+'、成本'+cost))}</Fragment>)}
       </div>
-      <h4>优先级</h4><div className="row tiles">{priorities.map(p=>facet('priority',p,p,count(x=>(x.priority || '待评估')===p)))}</div>
+      <h4>优先级</h4><div className="row tiles">{priorities.map(p=>facet('priority',p,p,count(x=>(x.priority || '待评估')===p),'优先级'+p))}</div>
       <h4>来源</h4><div className="row tiles ex-sources">{unique([...sources,...all.map(x=>x.source)]).map(s=>facet('source',s,s,count(x=>x.source===s)))}</div>
-      {!!periods.length && <><h4>按期筛选</h4><div className="periods">{periods.map(p=>facet('period',p,periodLabel(p),count(x=>String(x.period)===p)))}</div></>}
+      {!!periods.length && <><h4>按期筛选</h4><div className="periods">{periods.map(p=>facet('period',p,periodLabel(p),counts.get(p) ?? 0))}</div></>}
     </aside>
     <section className="ideaMain"><div className="toolbar">
       <SearchBox label="搜索编号、标题、提出人" value={f.q} onChange={q=>change({q})}/>
@@ -59,13 +61,13 @@ export default function Ideas() {
       <Btn icon={Star} className={f.star?'chosen':''} aria-pressed={f.star} onClick={()=>change({star:!f.star,priority:''})}>只看高优先级</Btn>
       <Seg label="排序" items={['按优先级','按时间']} value={f.sort} onChange={sort=>change({sort})}/><span className="grow"/><small>{rows.length} 条</small>
     </div>
-    {!!chosen.length && <div className="batch row wrap"><b>已选 {chosen.length} 条</b><Link onClick={()=>select([])}>取消选择</Link><span className="grow"/><Btn icon={Search} onClick={()=>open('batch')}>批量处理</Btn></div>}
+    {!!chosen.length && <div className="batch row wrap"><b>已选 {chosen.length} 条{chosen.length===300 && '（已达上限）'}</b><Link onClick={()=>select([])}>取消选择</Link><span className="grow"/><Btn icon={Search} onClick={()=>open('batch')}>批量处理</Btn></div>}
     <div className="panel ideaRows">{rows.length?rows.map(i=>{
-      const active = chosen.some(c=>c.id===i.id)
+      const active = selectedIds.has(i.id)
       return <div key={i.id} className="ideaRow" data-checked={active}>
-        <Checkbox checked={active} disabled={!available.includes(i) || (!active && chosen.length>=100)} aria-label={'选择 '+i.id} onCheckedChange={v=>select(v?[...chosen,ref(i)]:chosen.filter(c=>c.id!==i.id))}/>
+        <Checkbox checked={active} disabled={!available.has(i.id) || (!active && chosen.length>=300)} aria-label={'选择 '+i.id} onCheckedChange={v=>select(v?[...chosen,ref(i)]:chosen.filter(c=>c.id!==i.id))}/>
         <span className="ideaId">{i.id} {i.priority==='高' && <Star size={13} className="favorite"/>}</span>
-        <button className="ideaText" onClick={()=>go(i.id)}><b>{i.title}</b><small>{i.desc}</small><Tags idea={i}/></button>
+        <button className="ideaText" onClick={()=>go(i.id)}><b>{i.title}</b><small>{i.desc}</small><Tags idea={i} period={f.period}/></button>
         <div className="estimate"><b>{!i.priority || i.priority==='待评估'?'待评估':i.priority+'优先级'}</b><small>影响{ i.impact || '待评估'} · 成本{i.cost || '待评估'}</small></div>
         <Status state={i.state}/>
       </div>
@@ -82,8 +84,8 @@ export default function Ideas() {
   </main>
 }
 
-function Tags({idea:i}:{idea:Proposal}) {
-  return <div className="row tags"><Pill hue="violet">{i.source || '未标注来源'}</Pill>{i.tag && <Pill>{i.tag}</Pill>}<Pill>{periodLabel(i.period)}</Pill><Pill>{i.author}</Pill></div>
+function Tags({idea:i,period}:{idea:Proposal;period?:string}) {
+  return <div className="row tags"><Pill hue={['blue','jade','orange','violet'][sources.indexOf(i.source)]}>{i.source || '未标注来源'}</Pill>{i.tag && <Pill>{i.tag}</Pill>}<Pill>{periodLabel(period || i.period)}{period && period!==String(i.period) && ' · 复用'}</Pill></div>
 }
 function Ratings({idea:i}:{idea?:Proposal}) {
   return <><div className="pair"><Choice name="impact" label="影响" items={levels} empty="待评估" initial={i?.impact}/><Choice name="cost" label="成本" items={costs} initial={i?.cost} empty="待评估"/></div>
@@ -138,17 +140,18 @@ type BatchResult = {id:string;ok:boolean;result?:Proposal;error?:string}
 function Batch({items,close,done}:Dismiss & {items:Revision[];done:()=>void}) {
   const {data,act} = useDevflow()
   const [targets] = useState(items)
-  const [action,setAction] = useState('research')
+  const [research] = useState(()=>items.every(t=>data.proposals.some(i=>i.id===t.id && i.state==='待审核')))
+  const [action,setAction] = useState(research?'research':'')
   const [results,setResults] = useState<BatchResult[]>()
   if (results) return <Modal title="批量处理结果" close={done} cancel="完成">
     <b>已处理 {results.filter(r=>r.ok).length} / {results.length} 条</b>
     {results.map(r=><Fact key={r.id} label={r.id}>{r.ok?<>{r.result?.state} {r.result?.req && <ReqLink id={r.result.req}/>}</>:<span className="red">{r.error}</span>}</Fact>)}
   </Modal>
-  return <Modal title="批量处理" submit={'确认处理 '+targets.length+' 条'} danger={action==='reject'} close={close} onSubmit={async f=>{
+  return <Modal title="批量处理" submit={'确认处理 '+targets.length+' 条'} danger={action==='reject'} disabled={!action} close={close} onSubmit={async f=>{
     const result = await act('proposal.batch',{action,items:targets,reason:f.reason})
     setResults(result.results)
   }}>
-    <Choice name="action" label="处理方式" items={[{label:'转为待调研',value:'research'},{label:'未采纳',value:'reject'},{label:'按原文采纳入池',value:'adopt'}]} value={action} onChange={setAction}/>
+    <Choice name="action" label="处理方式" empty={research?undefined:'请选择处理方式'} items={[...(research?[{label:'转为待调研',value:'research'}]:[]),{label:'未采纳',value:'reject'},{label:'按原文采纳入池',value:'adopt'}]} value={action} onChange={setAction}/>
     <Textarea label="评审说明" name="reason" rows={2} required={action==='reject'} placeholder={action==='reject'?'请填写未采纳的原因':'记录判断依据与后续建议'}/>
     <small>仅处理下列选中项。修订冲突会逐条标明。{action==='adopt' && '每条将按原始标题和说明创建一条未排期需求。'}</small>
     {targets.map(t=>{const item=data.proposals.find(i=>i.id===t.id);return <Fact label={t.id} key={t.id}>{item?.title || '记录不可用'}{item?.revision!==t.revision && <small className="orange">修订有变化</small>}</Fact>})}
@@ -160,12 +163,13 @@ function Review({current,close}:Dismiss & {current:Proposal}) {
   const [idea,setIdea] = useState(current)
   const [adopt,setAdopt] = useState(false)
   const [reason,setReason] = useState('')
-  const reviewer = can(project!.role,'pm') && user!.name!==idea.author
+  const reviewer = reviewable(idea,user!,project!.role)
   const pending = ['待审核','待调研'].includes(idea.state) && !idea.req
   const review = reviewer && pending
   const retro = reviewer && idea.state==='待复盘'
   const req = data.requirements.find(r=>r.id===idea.req)
   const files = data.files.filter(f=>f.ids?.includes(idea.id))
+  const release = data.releases.find(r=>r.id===idea.release || r.requirements?.includes(idea.req))
   const base = {revision:idea.revision,current:current.revision,onReload:()=>{setIdea(current);setAdopt(false);setReason('')}}
   if (adopt) return <Modal key="adopt" {...base} title="采纳入池" close={()=>setAdopt(false)} submit="确认入池" onSubmit={async f=>{
     const result = await act('proposal.adopt',{...ref(idea),...f,reason,ends:terms(f.ends || '')})
@@ -191,14 +195,17 @@ function Review({current,close}:Dismiss & {current:Proposal}) {
     } else if (req) navigate(req.version?'detail':'pool',req.id)
   }} extra={review && <><Btn type="submit" variant="danger" value="reject">未采纳</Btn>{idea.state==='待审核' && <Btn type="submit" value="research">转待调研</Btn>}</>}>
     <Reference id={idea.id} title={idea.title}><Status state={idea.state}/></Reference><Tags idea={idea}/>
+    <Fact label="提出人">{idea.author} · {dateTime(idea.created || idea.time)}</Fact>
     <Fact label="评估">影响 {idea.impact || '待评估'} · 成本 {idea.cost || '待评估'} · 优先级 {idea.priority || '待评估'}</Fact>
     <p>{idea.desc}</p>
     {idea.observation && <Fact label="观察与样本">{idea.observation}</Fact>}{idea.suggestion && <Fact label="建议">{idea.suggestion}</Fact>}
     <Fact label="依据">{idea.evidence || '尚未提供'}</Fact>
-    {files.map(file=><details key={file.id}><summary>{file.name}</summary><small>{file.author} · {dateTime(file.time)}</small><pre className="ex-original">{file.content || '未保留原文'}</pre></details>)}
+    {files.map(file=><details key={file.id}><summary>{periodLabel(file.period)} · {file.name}</summary><small>{file.author} · {dateTime(file.time)}</small><pre className="ex-original">{file.content || '未保留原文'}</pre></details>)}
     {idea.reason && <Fact label="评审说明">{idea.reason}</Fact>}
+    {!!idea.history?.length && <details><summary>评审记录 · {idea.history.length}</summary>{idea.history.map((row,i)=><section key={i} className="ex-record"><b>{row.by} · {row.action==='proposal.adopt'?'采纳入池':row.action==='proposal.reject'?'未采纳':'转待调研'}</b><small>{dateTime(row.time)}</small>{row.reason && <p>{row.reason}</p>}</section>)}</details>}
     {idea.req && <Fact label="关联需求"><ReqLink id={idea.req} full/></Fact>}
-    {req?.version && <Fact label="版本"><Link arrow onClick={()=>navigate('versions',req.version)}>{req.version}</Link></Fact>}
+    {release && <Fact label="发布记录"><Link arrow onClick={()=>navigate('versions',release.versionId)}>{release.version} · {release.build}</Link><small>{release.visibleAt?'用户可见 '+dateTime(release.visibleAt):'用户可见时间未记录'}{release.audience && ' · '+release.audience}</small></Fact>}
+    {!release && req?.version && <Fact label="版本"><Link arrow onClick={()=>navigate('versions',req.version)}>{req.version}</Link></Fact>}
     {pending && !reviewer && <small>{idea.author===user!.name?'需由其他产品负责人或管理员审核。':'仅产品负责人或管理员可审核。'}</small>}
     {review && <Textarea label="原因" value={reason} onChange={e=>setReason(e.target.value)} rows={3} placeholder="说明当前判断和后续建议"/>}
     {idea.req && <details open={idea.state==='待复盘'}><summary>复盘目标</summary>
@@ -209,6 +216,6 @@ function Review({current,close}:Dismiss & {current:Proposal}) {
       <small>{r.by} · {dateTime(r.time)}{r.nextReview && ' · 下次复盘 '+r.nextReview}</small></section>)}
     {retro && <><Input label="实测结果" name="actual" placeholder="未测请留空"/><Input label="复盘证据" name="evidence"/><Input label="观测限制" name="limitations"/>
       <Textarea name="result" label="复盘说明" rows={3} required/><Choice label="后续决定" name="decision" items={['继续观察','保留','调整','回退']}/><Input name="nextReview" type="date" label="下次复盘"/>
-      <small>证据不足时建议继续观察。回退仅记录决定，不执行部署。</small></>}
+      <small>观察结果不能单独证明因果。缺少证据时建议继续观察。回退仅记录决定，不执行部署。</small></>}
   </Modal>
 }

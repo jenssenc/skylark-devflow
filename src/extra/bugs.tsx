@@ -11,13 +11,14 @@ export default function Bugs() {
   const [f,set] = useState(defaultFilters)
   const change = (patch:Partial<typeof f>) => set({...f,...patch})
   const all = data.bugs as Bug[]
+  const latest = new Map(data.runs.filter(r=>r.kind==='bug').map(r=>[r.workId,r] as const))
   const reqs = new Map(data.requirements.map(r=>[r.id,r] as const))
   const rows = all.filter(b=>{
     const r = reqs.get(b.req || '')
     return matches(f.q,b.id,b.title,b.req,b.task,b.author,b.owner,r?.version,r?.title,r?.tasks?.find((t:{id:string})=>t.id===b.task)?.title) &&
       (!f.priority || b.priority===f.priority) && (!f.block || b.block) && (!f.owner || b.owner===f.owner)
   })
-  const group = (tab:string) => rows.filter(b=>tab==='全部' || (tab==='待我处理'?bugRights(b,project!.role,user!.name).mine:b.state===tab))
+  const group = (tab:string) => rows.filter(b=>tab==='全部' || (tab==='待我处理'?bugRights(b,project!.role,user!.name,latest.get(b.id)).mine:b.state===tab))
   const create = ()=>navigate('bugs','new')
   const close = ()=>navigate('bugs')
   const current = all.find(b=>b.id===id)
@@ -68,18 +69,18 @@ function BugDetails({current,close}:Dismiss & {current:Bug}) {
   const {act,notify,user,project,data,navigate} = useDevflow()
   const [view,setView] = useState<View>('detail')
   const [b,setRow] = useState(current)
-  const rights = bugRights(b,project!.role,user!.name)
   const last = b.rounds?.at(-1)
   const run = data.runs.findLast(r=>r.kind==='bug' && r.workId===b.id)
-  const locked = run && (['运行中','状态未知','已暂停','已撤销'].includes(run.state) || (run.state==='已接管' && run.action==='verify' && run.takenBy!==user!.name))
+  const rights = bugRights(b,project!.role,user!.name,run)
+  const locked = rights.locked
   const base = {revision:b.revision,current:current.revision,onReload:()=>{setRow(current);setView('detail')},close:view==='detail'?close:()=>setView('detail')}
   const reference = <Reference id={b.id} title={b.title}><Status state={b.state}/></Reference>
   async function commit(action:string, fields:object={}) {
     const result = await act('bug.'+action,{...ref(b),...fields})
     notify(b.id+' · '+result.state); close()
   }
-  if (view==='retest') return <Modal key={view} {...base} title="复测结论" submit="通过并关闭" extra={<Btn type="submit" variant="danger" value="return">退回修复</Btn>} onSubmit={(f,action)=>commit('retest',{pass:action!=='return',verdict:f.verdict,round:last?.round,code:last?.code,build:last?.build})}>
-    {reference}<Fact label="预期结果">{b.expect}</Fact><Fact label="当前修复">第 {last?.round} 轮 · {last?.build || last?.code || '未标注构建'}</Fact>
+  if (view==='retest') return <Modal key={view} {...base} title="复测结论" submit="通过并关闭" disabled={!rights.retest} extra={<Btn type="submit" disabled={!rights.retest || b.revision!==current.revision} variant="danger" value="return">退回修复</Btn>} onSubmit={(f,action)=>commit('retest',{pass:action!=='return',verdict:f.verdict,round:last?.round,code:last?.code,build:last?.build})}>
+    {reference}{!rights.retest && <Alert title="执行权已变更" tone="warning">请返回缺陷详情核对最新运行和接管状态。</Alert>}<Fact label="预期结果">{b.expect}</Fact><Fact label="当前修复">第 {last?.round} 轮 · {last?.build || last?.code || '未标注构建'}</Fact>
     <Fact label="修复依据">{last?.evidence || last?.fix}</Fact>
     <Textarea name="verdict" label="复测结果与依据" placeholder="测试版本、设备、结果和证据位置" rows={4} required/>
   </Modal>
@@ -103,6 +104,7 @@ function BugDetails({current,close}:Dismiss & {current:Bug}) {
     <Fact label="优先级">{b.priority}{b.block && (closed(b.state)?' · 阻塞已解除':' · 阻塞上线')}</Fact>
     <Fact label="实际表现">{b.desc}</Fact><Fact label="预期结果">{b.expect}</Fact>
     {b.reportedBuild && <Fact label="报告构建">{b.reportedBuild}</Fact>}{b.reportEvidence && <Fact label="报告依据">{b.reportEvidence}</Fact>}
+    {rights.delegated && <Fact label="复测接管人">{run?.takenBy}</Fact>}
     {locked && <Alert tone="warning" title="执行权尚未交回">请先核对外部运行与接管状态，再处理缺陷。</Alert>}
     {run && <Fact label="外部执行"><Link arrow onClick={()=>navigate('agents',run.id)}>{run.agent} · {run.state}</Link><small>{run.progress || run.reason}</small></Fact>}
     {b.rounds?.map(r=><section key={r.round} className="ref"><div className="row wrap">第 {r.round} 轮 · {r.by} · {dateTime(r.time)}<Status state={r.pass==null?'待复测':r.pass?'已通过':'复测驳回'}/></div>
@@ -110,7 +112,7 @@ function BugDetails({current,close}:Dismiss & {current:Bug}) {
       {r.evidence && r.evidence!==r.fix && <Fact label="自测依据">{r.evidence}</Fact>}{r.verdict && <><small>{r.tester} · {dateTime(r.testedAt)}</small><p>{r.verdict}</p></>}
     </section>)}
     {!last && b.fix && <Fact label="修复记录">{b.fix}</Fact>}{!last && b.verdict && <Fact label="复测记录">{b.verdict}</Fact>}
-    {b.state==='待复测' && !rights.retest && <small>由修复人之外的测试成员、报告人或有权验证的执行端复测。</small>}
+    {b.state==='待复测' && !locked && !rights.delegated && !rights.retest && <small>由修复人之外的测试成员、报告人或有权验证的执行端复测。</small>}
     {rights.retest && !last?.evidence && <small>当前轮次缺少修复证据，暂不能复测。</small>}
     {b.logs?.filter(x=>x.reason).map((x,i)=><Fact key={i} label={x.to}>{x.reason}<small>{x.by} · {dateTime(x.time)}</small></Fact>)}
     {rights.fix && <><Textarea name="fix" label="修复说明" rows={4} required placeholder="填写变更和自测步骤及结果"/>

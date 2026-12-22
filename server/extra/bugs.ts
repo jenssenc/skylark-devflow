@@ -1,9 +1,30 @@
 import { nextId, type Context } from '../core.ts'
+import { activeAgent, frozen, lastRuns, running, takenOver, workKey } from '../automation/queue.ts'
 import { bool, change, choice, conflict, denied, entity, event, expected, human, invalid, isSelf, optional, required, stamp, state, unsupported, type Row } from './shared.ts'
 
 const capabilities = new Map([
   ['bug.create', 'report'], ['bug.claim', 'fix'], ['bug.fix', 'fix'], ['bug.retest', 'verify'],
 ])
+
+function canRetest(ctx: Context, bug: Row) {
+  const last = bug.rounds?.at(-1)
+  if (bug.owner === ctx.actor.name || (last && (last.by === ctx.actor.name || last.byId === ctx.actor.id))) return false
+  return ctx.actor.kind === 'agent' || ['qa', 'admin'].includes(ctx.actor.role) || isSelf(ctx, bug.authorId, bug.author)
+}
+
+export function myBugs(ctx: Context, rows: Row[]) {
+  const latest = lastRuns(ctx)
+  return rows.filter(b => {
+    const run = latest.get(workKey('bug', b.id))
+    if (run && (run.state === running || frozen.includes(run.state))) return false
+    if (b.state === '待复测') {
+      if (run?.action === 'verify' && takenOver(run, b) && run.takenBy !== ctx.actor.name) return false
+      return canRetest(ctx, b)
+    }
+    if (b.state === '待领取' || (b.state === '复测驳回' && !b.owner)) return ['dev', 'admin'].includes(ctx.actor.role)
+    return ['修复中', '复测驳回'].includes(b.state) && b.owner === ctx.actor.name
+  })
+}
 
 function create(ctx: Context, p: Row) {
   const { actor, data, now } = ctx
@@ -47,9 +68,9 @@ export function bugCommand(ctx: Context, type: string, p: Row) {
   // The automation guard also verifies live delegation, work scope and lease.
   if (agent) {
     const needed = capabilities.get(type)
-    const grant = data.agents.find(a => a.id === actor.id && a.name === actor.name)
-    if (!needed || !actor.capabilities?.includes(needed) || !grant?.capabilities?.includes(needed) || grant.revokedAt ||
-        !(Date.parse(grant.expiresAt) > Date.parse(now)) || (actor.expiresAt && !(Date.parse(actor.expiresAt) > Date.parse(now)))) denied()
+    const grant = activeAgent(ctx, actor.id)
+    if (!needed || !actor.capabilities?.includes(needed) || !grant?.capabilities?.includes(needed) ||
+        (actor.expiresAt && !(Date.parse(actor.expiresAt) > Date.parse(now)))) denied()
   }
   if (type === 'bug.create') return create(ctx, p)
   const bug = entity(data.bugs, p.id, '缺陷')
@@ -57,7 +78,7 @@ export function bugCommand(ctx: Context, type: string, p: Row) {
   if (['bug.suspend', 'bug.resume', 'bug.cancel', 'bug.reopen'].includes(type)) {
     human(ctx, 'pm', 'qa')
     const run = data.runs.findLast(r => r.kind === 'bug' && r.workId === bug.id)
-    if (run && ['运行中', '已暂停', '状态未知', '已撤销'].includes(run.state)) conflict('请先核对并交回当前执行权')
+    if (run && (run.state === running || frozen.includes(run.state))) conflict('请先核对并交回当前执行权')
   }
   const by = actor.name
   const rounds: Row[] = bug.rounds ?? []
@@ -73,7 +94,7 @@ export function bugCommand(ctx: Context, type: string, p: Row) {
       if (!agent) human(ctx, 'dev')
       state(bug, '待领取', '复测驳回')
       if (bug.owner && bug.owner !== by) conflict('此缺陷已有修复人')
-      return transition('修复中', { owner: by })
+      return transition('修复中', { owner: by, claimedAt: now })
     }
     case 'bug.fix': {
       state(bug, '修复中', '复测驳回')
@@ -87,9 +108,8 @@ export function bugCommand(ctx: Context, type: string, p: Row) {
       return transition('待复测', { fix, code, build, evidence, round, verdict: '', tester: '', rounds: [...rounds, submission] })
     }
     case 'bug.retest': {
-      if (!agent && !isSelf(ctx, bug.authorId, bug.author)) human(ctx, 'qa')
+      if (!canRetest(ctx, bug)) denied('请由修复人之外的报告人或测试人员复测')
       state(bug, '待复测')
-      if (bug.owner === by || (last && isSelf(ctx, last.byId, last.by))) denied('修复人不能独立复测自己的变更')
       if (!last || last.pass !== undefined || !last.by || !last.fix || !last.evidence) conflict('当前轮次缺少修复证据或已复测')
       for (const key of ['round', 'code', 'build']) {
         if ((p[key] !== undefined && p[key] !== last[key]) || (bug[key] !== undefined && bug[key] !== last[key])) {
@@ -112,7 +132,8 @@ export function bugCommand(ctx: Context, type: string, p: Row) {
       return transition('已撤销', {}, required(p.reason, '撤销原因'))
     case 'bug.reopen':
       state(bug, '已关闭', '已撤销')
-      return transition('待领取', { owner: '', previousState: '' }, required(p.reason, '重开原因'))
+      return transition('待领取', { owner: '', claimedAt: '', previousState: '', fix: '', code: '', build: '',
+        evidence: '', verdict: '', tester: '' }, required(p.reason, '重开原因'))
     default: return unsupported()
   }
 }

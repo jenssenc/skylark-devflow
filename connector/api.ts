@@ -48,18 +48,31 @@ export function api(options: Config = config()) {
     }
     return result
   }
+  const operation = (operationId: string) => request('/operations/' + encodeURIComponent(operationId))
   async function command(type: string, payload: Json, operationId: string = randomUUID()) {
     // Serialize exactly once. A lost response must never reissue work under a new id.
     const body = JSON.stringify({type,payload,operationId})
+    let lookup = false
     for (let attempt=0;;attempt++) {
+      if (lookup) {
+        try { return await operation(operationId) }
+        catch (error) {
+          if (!(error instanceof ApiError)) throw error
+          if (error.status !== 404) {
+            if ((error.status && error.status < 500) || attempt >= 2) throw error
+            await sleep(100 * 2 ** attempt)
+            continue
+          }
+        }
+      }
       try { return await request('/commands',body) }
       catch(error) {
         if (!(error instanceof ApiError) || (error.status && error.status < 500) || attempt >= 2) throw error
+        lookup = true
         await sleep(100 * 2 ** attempt)
       }
     }
   }
-  const operation = (operationId: string) => request('/operations/' + encodeURIComponent(operationId))
   return {snapshot,command,operation,project}
 }
 export type Api = ReturnType<typeof api>

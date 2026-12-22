@@ -4,15 +4,47 @@ import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import { ApiError, api, config, type Config, type Json } from './api.ts'
 
+type Channel = { client: Client, transport: StdioClientTransport, ready: Promise<void> }
+const disconnected = () => new ApiError(0,'MCP_DISCONNECTED','本机 MCP 连接中断')
+
 export async function connect(options: Config = config()) {
-  api(options) // validate local endpoint before spawning the server
-  const client = new Client({name:'devflow-worker',version:'1.0.0'})
-  const transport = new StdioClientTransport({command:process.execPath, args:[fileURLToPath(new URL('./mcp.ts',import.meta.url))],
-    env:{DEVFLOW_URL:options.url,DEVFLOW_PROJECT:options.project,DEVFLOW_TOKEN:options.token}, stderr:'ignore'})
-  try { await client.connect(transport) }
-  catch (error) { await transport.close(); throw error }
+  api(options)
+  const env = {DEVFLOW_URL:options.url,DEVFLOW_PROJECT:options.project,DEVFLOW_TOKEN:options.token}
+  let active: Channel | undefined
+  let closed = false
+  // One replacement child per connection, even when multiple callers notice a
+  // disconnect. A late close on the old process must not retire its successor.
+  async function channel() {
+    if (closed) throw new ApiError(410,'MCP_CLOSED','连接已主动关闭')
+    if (!active) {
+      const client = new Client({name:'devflow-worker',version:'1.0.0'})
+      const transport = new StdioClientTransport({command:process.execPath, args:[fileURLToPath(new URL('./mcp.ts',import.meta.url))],
+        env, stderr:'ignore'})
+      client.onclose = () => { if (active?.client === client) active=undefined }
+      active = {client,transport,ready:client.connect(transport)}
+    }
+    const c = active
+    try { await c.ready }
+    catch {
+      if (active === c) active=undefined
+      await c.transport.close()
+      throw disconnected()
+    }
+    if (active !== c || closed) throw disconnected()
+    return c
+  }
+  async function request<T>(fn:(client:Client)=>Promise<T>, retryRead:boolean):Promise<T> {
+    const c = await channel()
+    try { return await fn(c.client) }
+    catch(error) {
+      if (active === c && c.transport.pid) throw error
+      if (retryRead && !closed) return request(fn,false)
+      throw disconnected()
+    }
+  }
   async function call(name:string,args:Json={}):Promise<Json> {
-    const response = await client.callTool({name,arguments:args})
+    const read = !Object.hasOwn(args,'operationId') || name === 'get_operation_result'
+    const response = await request(client=>client.callTool({name,arguments:args}),read)
     const first = Array.isArray(response.content) ? response.content[0] : null
     if (!first || first.type !== 'text') throw new ApiError(0,'MCP_PROTOCOL','MCP 响应格式错误')
     const data = JSON.parse(first.text) as Json
@@ -20,15 +52,29 @@ export async function connect(options: Config = config()) {
     return data
   }
   async function write(name:string,p:Json,operationId:string=randomUUID()) {
-    try { return (await call(name,{...p,operationId})).result }
+    const input = {...structuredClone(p),operationId}
+    try { return (await call(name,input)).result }
     catch (error) {
       if (error instanceof ApiError && error.status && error.status < 500) throw error
-      // Query the same authenticated operation before considering recovery. Do
-      // not rerun the local adapter or guess the outcome of a lost response.
+      // A missing receipt may race the original transaction. The only safe
+      // replay uses the same operation id and the exact frozen request body.
       try { return (await call('get_operation_result',{operationId})).result }
-      catch { throw error }
+      catch (lookup) {
+        if (lookup instanceof ApiError && lookup.status === 404) {
+          if (error instanceof ApiError && error.code === 'MCP_DISCONNECTED') return (await call(name,input)).result
+          throw error
+        }
+        throw lookup
+      }
     }
   }
-  return { call, write, list:()=>client.listTools(), close:()=>client.close() }
+  async function close() {
+    closed = true
+    const c = active
+    active = undefined
+    if (c) await c.client.close()
+  }
+  await channel()
+  return { call, write, list:()=>request(client=>client.listTools(),true), close, get pid(){ return active?.transport.pid ?? null } }
 }
 export type Session = Awaited<ReturnType<typeof connect>>

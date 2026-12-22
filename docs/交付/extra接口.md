@@ -74,3 +74,9 @@
 ## 分页查询
 
 沿用工作项约定，真人使用 proposal.list、bug.list、version.list、skill.list。参数均可选。page 从 1 开始，pageSize 默认 50，最大 200。通用 q、state、author。提案可按 period、priority、impact、cost、tag、source 和 sort（按优先级或按时间）筛。Bug 可按 req、task、owner、priority、block（布尔）和 version 筛。技能支持 scope、type。结果 {items,total,page,pageSize,groups}，total 和 groups 是全部匹配结果的总数与分组数，分页只作用于 items。Skill 按 type 分组，其余按 state。
+
+## 继续联调 · 查询与证据
+
+- 按第 2 线页面的 periodMembers，proposal.list 的 period 同时匹配首发期和导入文件关联期。按提案编号去重后排序、计数、分页。支持同页面 matrix（如 高/中）和 star（布尔值，勾选时仅高优先级）。首发期和原文不改。批量采纳、调研和拒绝的参数沿用上表。
+- bug.list 可传 state='待我处理'。结果根据调用人的实际角色、领取与复测责任和最新运行计算，groups 保留各缺陷原状态。待我处理不作为可写入的缺陷状态。
+- 版本检查和发布登记将按第 3 线的最新独立验证记录核对验收范围、构建与验证人，仍保留原有的六类检查。相关更改在本轮联测中。

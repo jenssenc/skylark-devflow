@@ -1,3 +1,4 @@
+import {executionHeld, independent} from './relations.ts'
 import type { Entity, Actor as Person } from '../types'
 export type { Entity, Actor as Person } from '../types'
 
@@ -10,7 +11,7 @@ export const roles: Record<string, string> = { admin: '管理员', pm: '产品�
 export const tabs = ['全部待办', '待我领取', '我进行中', '协助请求', '待我确认', '待我联调', '待我返工', '待我修复', '待我复测', '待我复盘', '我发起的', '等我决定', '委托中', '待接管']
 export type Task = Entity & {
   title: string, desc: string, end: string, owner: string, state: string, updated?: string,
-  helper?: string, reason?: string, dependsOn?: string[], resources?: string[], criteria?: string[], pendingDecisions?: string[],
+  helper?: string, reason?: string, dependsOn?: string[], resources?: string[], resourceUntil?: string, needsReview?: string[], criteria?: string[], pendingDecisions?: string[],
   rounds?: Record<string, any>[], code?: string, evidence?: string, build?: string
 }
 export type Requirement = Entity & {
@@ -104,10 +105,7 @@ export function queue(data: Snapshot, user: Person): QueueItem[] {
   const pm = isPM(user), dev = canDevelop(user), qa = canTest(user), me = user.name
   const frozen = ['已暂停', '状态未知', '已撤销']
   const latest = new Map(data.runs.map(run => [run.workId, run]))
-  const held = (id: string) => {
-    const run=latest.get(id)
-    return !!run && (['运行中', ...frozen].includes(run.state)|| (run.state==='已接管'&&run.action==='verify'&&run.takenBy!==me))
-  }
+  const held = (id: string) => executionHeld(latest.get(id),me)
   for (const req of data.requirements) {
     const own = req.owner === me, mine = req.author === me
     const add = (tab: number, type = '需求') => items.push({type, req, tab, id: req.id, title: req.title,
@@ -120,20 +118,21 @@ export function queue(data: Snapshot, user: Person): QueueItem[] {
     else if (own && !held(req.id)) add(2)
     for (const task of req.tasks) {
       const self = task.owner === me
+      const actionable = !held(task.id) && !req.hold && !req.pendingDecisions?.length && !task.pendingDecisions?.length && !task.helper && !dependencies(req, task).length
       let tab = 0
-      if (task.state === '待领取' && dev && (!task.owner || self) && !dependencies(req, task).length && !held(task.id) && !req.hold && !req.pendingDecisions?.length && !task.pendingDecisions?.length && !task.helper) tab = 1
+      if (task.state === '待领取' && dev && (!task.owner || self) && actionable) tab = 1
       else if (task.state === '待协助' && (task.helper === me || self)) tab = 3
       else if (self && task.state === '进行中') tab = 2
       else if (self && task.state === '待返工') tab = 6
-      else if (task.state === '待联调' && !held(task.id) && (self || qa || own || pm)) tab = 5
-      else if (task.state === '待测试' && qa && !self && !held(task.id)) tab = 8
+      else if (task.state === '待联调' && actionable && (self || qa || own || pm)) tab = 5
+      else if (task.state === '待测试' && qa && independent(task,user) && actionable) tab = 8
       if (tab) items.push({type: '开发任务', tab, req, task, id: task.id, title: task.title, state: task.state, owner: task.owner, end: task.end,
         updated: task.updated || req.updated, sub: [task.id, req.id, task.end, req.version, task.code || '未提交'].filter(Boolean).join('　')})
     }
   }
   for (const bug of data.bugs) {
     const req = data.requirements.find(r => r.id === bug.req)
-    const retest = bug.state === '待复测' && bug.owner !== me && bug.rounds?.at(-1)?.by !== me && (qa || bug.author === me)
+    const retest = bug.state === '待复测' && bug.owner !== me && bug.rounds?.at(-1)?.by !== me && bug.rounds?.at(-1)?.byId !== user.id && (qa || bug.author === me)
     const fix = bug.state === '待领取' ? dev && (!bug.owner || bug.owner===me) : bug.owner === me && ['修复中', '复测驳回'].includes(bug.state)
     if ((!retest && !fix) || held(bug.id)) continue
     items.push({type: retest ? '缺陷复测' : '缺陷修复', id: bug.id, title: bug.title, state: bug.state, owner: bug.owner, route: 'bugs', req,

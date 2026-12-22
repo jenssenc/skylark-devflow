@@ -1,3 +1,4 @@
+import {ProjectHistory} from './ProjectHistory'
 import {useEffect,useState} from 'react'
 import {Bell,Blocks,Bot,Check,ChevronDown,Folder,LogOut,Moon,Plus,Sun,UserPlus,Users} from 'lucide-react'
 import {Alert,Avatar,Input,Segmented,Checkbox,Select} from '../ui'
@@ -124,6 +125,7 @@ export function Account({kind}:{kind:string}){
       <Checkbox label="移出当前项目" checked={remove} onCheckedChange={v=>setRemove(v===true)}/>
       {person&&(remove||person.role==='pm'&&role!=='pm')&&<Alert tone="warning" title="将同时撤销该成员在本项目的 Agent 委托">操作保留贡献历史和其他项目的成员关系。</Alert>}
     </Sheet>
+    case 'history':return <ProjectHistory/>
     case 'notifications':return <Notifications/>
     case 'project':return <Sheet title="项目切换" close={close}>{projects.map(p=><button type="button" key={p.id} className="row projectrow" disabled={switching} onClick={()=>void change(p.id)}><Folder size={21} className="blue"/><b>{p.name}</b><small>{p.prefix} · {roles[p.role]}</small><span className="grow"/>{project?.id===p.id&&<Check size={18} className="blue"/>}</button>)}<Btn icon={Plus} onClick={()=>open({kind:'newProject'})}>新建项目</Btn></Sheet>
     case 'newProject':return <Sheet title="新建项目" close={close} label="创建项目" submit={async()=>{if(!confirmLeave())return;await createProject(name.trim(),prefix.trim().toUpperCase());go('board');notify('已创建项目')}}>
@@ -136,13 +138,14 @@ export function Account({kind}:{kind:string}){
       <Segmented label="账号来源" className="segments" options={options(['新建账号','已有账号'])} value={existing?'已有账号':'新建账号'} onValueChange={v=>{setExisting(v==='已有账号');setPassword('')}}/>
       <Input label="姓名" maxLength={32} required value={name} onChange={e=>setName(e.target.value)}/><Input label="用户名" required minLength={3} maxLength={40} placeholder="3 至 40 位英文、数字、点、下划线或短横线" autoComplete="off" value={username} onChange={e=>setUsername(e.target.value)}/>
       {!existing&&<Input type="password" label="初始密码" autoComplete="new-password" required minLength={10} maxLength={128} placeholder="至少 10 位" value={password} onChange={e=>setPassword(e.target.value)}/> }
-      <Fact label="项目角色"><Segmented label="项目角色" className="segments" options={['member','pm','dev','qa','release'].map(value=>({value,label:roles[value]}))} value={role} onValueChange={v=>setRole(v as Role)}/></Fact></Sheet>
+      {rolePicker}</Sheet>
     default:return <Sheet title="个人中心" close={close} label="完成" submit={close} other={<Link icon={LogOut} onClick={()=>{if(confirmLeave())void logout().catch((e:Error)=>notify(e.message))}}>退出登录</Link>}>
       <div className="row"><Avatar name={user.name} size="lg" src="/brand/profile.svg"/><div><h2>{user.name}</h2><small>{roles[user.role]} · {project?.name}</small></div></div>
       <Fact label="界面外观"><Segmented label="外观" className="segments" value={dark?'深色':'浅色'} options={options(['浅色','深色'])} onValueChange={v=>setDark(v==='深色')}/></Fact>
       <Fact label="账号安全"><Link onClick={()=>open({kind:'password'})}>{user.localDemo?'设置登录密码':'修改密码'}</Link></Fact>
       {project&&<><Fact label="项目成员"><Link icon={Users} onClick={()=>open({kind:'members'})}>成员与角色 <Count n={data.members.length}/></Link></Fact>
         <Fact label="通知"><Link icon={Bell} onClick={()=>open({kind:'notifications'})}>未读讨论与项目动态</Link></Fact>
+        <Fact label="项目记忆"><Link icon={Files} onClick={()=>open({kind:'history'})}>查询决策与交付记录</Link></Fact>
         <Fact label="技能授权"><Link icon={Blocks} onClick={()=>go('skills')}>查看 Skill 管理</Link></Fact>
         <Fact label="自动化"><Link icon={Bot} onClick={()=>go('agents')}>Agent 授权与运行</Link></Fact></>}
     </Sheet>

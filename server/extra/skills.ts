@@ -1,4 +1,5 @@
 import { uid, type Actor, type Context } from '../core.ts'
+import { activeAgent } from '../automation/queue.ts'
 import { bool, change, choice, conflict, denied, entity, event, expected, human, invalid, isSelf, optional, record, required, state, strings, unsupported, type Row } from './shared.ts'
 
 // An installation is a reference to a reviewed, project-local definition. There
@@ -68,7 +69,7 @@ function grant(ctx: Context, type: string, skill: Row, p: Row) {
     human(ctx, 'pm')
     const agent = entity(ctx.data.agents, p.agentId, '执行端')
     const member = ctx.data.members.find(m => m.id === agent.id && m.kind === 'agent' && m.name === agent.name)
-    if (!member || agent.revokedAt || !(Date.parse(agent.expiresAt) > Date.parse(ctx.now))) denied('执行端委托已失效')
+    if (!member || !activeAgent(ctx, agent.id)) denied('执行端委托已失效')
     subject = member
   } else if (p.agentId || (p.user && p.user !== ctx.actor.name) || (p.userId && p.userId !== ctx.actor.id)) {
     denied('只能为本人安装')
@@ -104,7 +105,7 @@ function revoke(ctx: Context, p: Row) {
       !(install.kind === 'agent' && ctx.actor.role === 'pm' && install.grantedById === ctx.actor.id))) denied()
   expected(install, p, install.state === '已撤销')
   if (install.state === '已撤销') return install
-  return change(ctx, 'skill.revoke', install, { state: '已撤销', revokedBy: ctx.actor.name, revokedAt: ctx.now }, { skill: install.skill })
+  return change(ctx, 'skill.revoke', install, { state: '已撤销', revokedBy: ctx.actor.name, revokedById: ctx.actor.id, revokedAt: ctx.now }, { skill: install.skill })
 }
 function invalidate(ctx: Context, skill: Row) {
   for (const install of ctx.data.installs) {
@@ -155,11 +156,16 @@ function stats(ctx: Context, skill: Row, p: Row) {
   for (const u of uses) {
     if (u.cost === null) unknownCost++
     else costs.set(u.costUnit, (costs.get(u.costUnit) ?? 0) + u.cost)
-    const d = tasks.get(u.task)?.rounds?.[u.round - 1]
-    if (typeof d?.pass !== 'boolean') continue
+    const task = tasks.get(u.task)
+    const d = task?.rounds?.[u.round - 1]
+    if (!d) continue
+    // A PM can return the preview before it has an independent verdict.
+    // Revalidation leaves the old verdict in the same delivery for audit.
+    const returned = d.pass === false || !!d.feedback?.length
+    if (returned) reworked++
+    if (typeof d.pass !== 'boolean' || (task?.rounds.at(-1) === d && task?.needsReview?.length)) continue
     verified++
-    if (d.pass && u.round === 1) firstPass++
-    if (!d.pass || d.feedback?.length) reworked++
+    if (!returned && d.pass && u.round === 1) firstPass++
   }
   return { projectId: ctx.projectId, skill: skill.id, version, uses: uses.length, verified, firstPass, reworked,
     tasks: [...new Set(uses.map(u => u.task))], costs: Object.fromEntries(costs), unknownCost }

@@ -92,7 +92,7 @@ export function Board({state}:{state?:React.ReactNode}) {
   // A matching column can be entirely offscreen, especially on a phone. Keep
   // the search field focused, and scroll only the board, never the page.
   useLayoutEffect(()=>{
-    if(list||state||!rows.length||scroll.current.id)return
+    if(list||state||!rows.length||rows.some(r=>r.id===scroll.current.id))return
     const frame=requestAnimationFrame(()=>{
       const scroller=rail()
       if(!scroller)return
@@ -107,7 +107,11 @@ export function Board({state}:{state?:React.ReactNode}) {
   },[f,list,version?.id])
   useLayoutEffect(()=>{
     const pos=scroll.current
-    if(!rows.length||!pos.id||state)return
+    if(!pos.id||state)return
+    if(!rows.some(row=>row.id===pos.id)){
+      scroll.current={left:0,top:0,id:'',view:''}
+      return
+    }
     const frame=requestAnimationFrame(()=>{
       const item=Array.from(document.querySelectorAll<HTMLElement>('.board [data-card-id],.board [data-work-id]')).find(el=>(el.dataset.cardId||el.dataset.workId)===pos.id)
       if(!item)return
@@ -118,7 +122,7 @@ export function Board({state}:{state?:React.ReactNode}) {
     })
     return ()=>cancelAnimationFrame(frame)
   },[page,rows.length,state,version?.id])
-  return <main className="workspace board work-board"><div className="heading"><h1>需求看板<Count n={rows.length}/></h1><div className="row gap">{!state&&<Create onClick={create}/>}</div></div>
+  return <main className="workspace board work-board"><div className="heading"><h1>需求看板{!state&&<Count n={rows.length}/>}</h1><div className="row gap">{!state&&<Create onClick={create}/>}</div></div>
     {project&&!state&&<Summary/>}
     {!state&&<div className="toolbar"><Tools kind="board" f={f} change={change} rows={versionRows} version={version?.name} onVersion={v=>{chooseVersion(v);change({})}}/>
       <span className="grow"/><div className="row tools-end">{!list&&<div className="locator">

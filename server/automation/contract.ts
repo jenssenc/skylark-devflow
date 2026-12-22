@@ -49,7 +49,8 @@ export const commands = {
   'maintenance.complete': z.strictObject({ ...objectRef, evidence: note }),
 }
 export type Command = keyof typeof commands
-const managerTarget = { ...objectRef, reason: note, checked: z.literal(true), summary: remarks, next: remarks }
+const managerTarget = { ...objectRef, reason: note, checked: z.literal(true), summary: remarks, next: remarks,
+  risk: remarks, evidence: note.optional() }
 export const management = {
   'automation.policy': policySchema,
   'automation.maintenance': z.strictObject({ source: id, key: id, title: id, desc: remarks,
@@ -67,7 +68,7 @@ export const agentCommands = {
   'automation.next': z.strictObject({ actions: z.array(z.enum(actions)).min(1).max(actions.length).optional(), ...scope }),
   'automation.renew': z.strictObject(runRef),
   'automation.progress': z.strictObject({ ...runRef, progress: note, next: remarks, risk: remarks }),
-  'automation.handoff': z.strictObject({ ...runRef, summary: note, next: note, risk: remarks }),
+  'automation.handoff': z.strictObject({ ...runRef, summary: note, next: note, risk: remarks, evidence: note.optional() }),
   'automation.release': z.strictObject({ ...runRef, reason: note }),
   'automation.fail': z.strictObject({ ...runRef, reason: note, retryable: z.boolean().optional() }),
   'automation.execute': z.strictObject({ ...runRef, command: z.enum(Object.keys(commands) as Command[]), payload: z.record(z.string(),z.unknown()) }),

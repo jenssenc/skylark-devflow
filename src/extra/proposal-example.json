@@ -1,0 +1,24 @@
+{
+  "period": "13",
+  "items": [
+    {
+      "externalId": "export-preview-count",
+      "title": "导出前显示筛选后的总行数",
+      "desc": "在导出确认框显示筛选后可读的总行数，与当前页条数分开。",
+      "tag": "列表导出",
+      "source": "用户反馈",
+      "observation": "一次筛选命中三页，成员误以为只导出第一页。",
+      "suggestion": "在确认框显示总行数与已隐藏列数。",
+      "impact": "高",
+      "cost": "小",
+      "priority": "高"
+    },
+    {
+      "externalId": "export-empty-results",
+      "title": "空列表导出时给出说明",
+      "desc": "没有记录满足当前筛选条件时，提醒成员检查筛选范围。",
+      "source": "问题复盘",
+      "tag": "空状态"
+    }
+  ]
+}

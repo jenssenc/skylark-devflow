@@ -3,7 +3,7 @@ import {useDevflow} from '../client'
 import {normalize, queue, scheduled, selectItem, selectVersion, type Entity, type Filters, type Person, type Requirement, type Snapshot, type Task} from './model'
 
 export type Panel =
-  | {kind:'account'|'project'|'newProject'|'members'|'member'|'password'|'access'|'create'|'notifications'}
+  | {kind:'account'|'project'|'newProject'|'members'|'member'|'password'|'access'|'create'|'history'|'notifications'}
   | {kind:'evaluate'|'reject'|'restore'|'schedule'|'edit'|'split'|'claim'|'accept'|'decision'|'move'|'preview', req:Requirement, stage?:string, task?:Task, decision?:Entity}
   | {kind:'task',req:Requirement,task:Task}
   | {kind:'resolve',req:Requirement,decision:Entity}

@@ -26,6 +26,7 @@
 | task.verify | qa/admin 或受托 verify，禁止本人复测。{pass:boolean,evidence,build?,round?,code?}，可带当前构建、轮次和提交校验。通过已完成，驳回待返工。task.rounds[] 追加 {round,code,build,evidence,by,time,pass?,verdict?,tester?,testedAt?,...}，顶层 code、build、evidence 保留最近交付 |
 | decision.create | {req,revision:父需求修订,task?,tasks?:string[],title,options:string[],reason?,against?,evidence?,dueAt?}。执行人、协调人或 pm/admin 提问。可一次关联多任务。返回决定 {id,req,task?,tasks,title,options,state:'待决策',by,time,revision,...} |
 | decision.resolve | pm/admin 传 {id:决定编号,revision:决定修订,answer,reason?,evidence?,review?}，answer 为 options 之一。返回决定，state=已解决，含 answer、resolvedBy、resolvedAt、ready:string[]、blocked:string[]。仅解除该决定等待，不替执行人开工 |
+| decision.resolveGroup | pm/admin 传 {decisions:[{id,revision},...],answer,reason,evidence?,review?}。同一项目中选择 2 至 50 条问题、备选方案相同的待决请求，可跨需求。共同理由必填，改判须单独处理。任一请求修订过期或所属范围失效则整组拒绝。返回 {decisions,ready,blocked}，每条决定独立保留、grouped 保存整组编号，汇总按解除全部所选等待后可继续或仍受阻的任务编号去重 |
 
 - 所有子任务变更更新父需求 revision、updated 和日志。子任务 revision 单独递增，不传父修订代替。每次 task.create 后重读父修订。父项按当前任务汇总为进行中、待协作、联调中、待测试。全部任务已完成时等待 PM 验收，绝不自动签字。
 - 5 调用 requirement.claim 或 task.claim 后按原对象继续执行，verify 不改开发 owner。任务等决定时 state=待协助，pendingDecisions 是未结决定编号，独立求助看 helper。答复仅解除相应等待，恢复原状态。自动队列应同时排除未完成 dependsOn、待协助及父项人工暂停。守卫按自动化接口执行。4 验收和版本检查均检查关联需求、任务及项目级阻塞 Bug，挂起仍阻塞。版本检查可用 stage=已验收、tasks 全部已完成及 code、evidence 和独立验证轮次。
@@ -40,4 +41,5 @@
 
 - task.dependencies {id,revision,dependsOn:string[]} 由 pm/admin 或需求协调人修改尚未开工的任务，拒绝自环、传递环和其他需求的编号。task.claim 可带 resourceUntil（含时区），占用超期只解除范围提示。task.create 指派开发端时要求有效 develop 授权。指定前置项尚未完成或指派给 Agent 时保持待领取，owner 为预留人。task.invalidate、task.feedback 会沿明确前置关系使依赖该交付的验证进入复验，保持无关任务的已有验证。人工批量提测和预览退回需先交回相应执行权。
 - 验收签收记录 acceptance 和历史 acceptances 保存签收时的 version、scopeRevision、各任务 id/code/build/round/tester。交付、验证和日志带 byId，受托操作同时保留 issuedBy。task.round 为最近交付轮次。采纳必须由 proposal.adopt 或 proposal.batch 发起，内部使用 [Symbol.for('devflow.proposal')]: row 传递同一提案引用。HTTP 直接创建不填写 source。
-- 补充 requirement.list 用于真人成员分页查询。可选 {scope:'all'|'pool'|'scheduled',version,q,stage,state,end,tag,owner,by,urgent:boolean,unread:boolean,page,pageSize}，page 从 1 起，pageSize 默认 50、最多 200。返回 {items,total,groups,unread,page,pageSize}，items 包含当前页需求及本人 unread，groups 以排期阶段或池状态计数，total、groups、unread 均按全量匹配范围计算。现有页面继续直接使用项目快照。
+- 补充 requirement.list 用于真人成员分页查询。可选 {scope:'all'|'pool'|'scheduled',version,q,stage,state,end,tag,owner,author,urgent:boolean,unread:boolean,page,pageSize}，提出人字段可用 by，page 从 1 起，pageSize 默认 50、最多 200。返回 {items,total,groups,unread,page,pageSize}，items 包含当前页需求及本人 unread，groups 以排期阶段或池状态计数，total、groups、unread 均按全量匹配范围计算。现有页面继续直接使用项目快照。
+- 需求协调人限 dev、pm、admin 或持有 plan 的有效执行端，任务开发人限 dev、admin 或持有 develop 的有效执行端。协助和人工等待的责任人可选其他项目成员。演示身份仅用于展示原记录。变更授权、核验负责人和授予新任务均以当前项目快照为准。

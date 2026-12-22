@@ -1,5 +1,5 @@
 import { nextId, uid, type Context } from '../core.ts'
-import { checkRevision, conflict, deny, findWork, frozen, invalid, iso, lastRuns, liveReason, manager, now, policy, running, workKey, type Row, type Work } from './queue.ts'
+import { checkRevision, conflict, deny, findWork, frozen, invalid, iso, lastRuns, liveReason, lostOwner, manager, now, policy, reviewStatus, running, verificationKey, workKey, type Row, type Work } from './queue.ts'
 import { runView } from './view.ts'
 
 export function event(ctx: Context, type: string, r: Row) {
@@ -26,7 +26,8 @@ export function revokeRuns(ctx: Context, agentId: string) {
 }
 export function handoff(ctx: Context, r: Row, p: Row) {
   const row = { id:uid(), runId:r.id, kind:r.kind, action:r.action, workId:r.workId, by:ctx.actor.name,
-    time:ctx.now, summary:p.summary || r.progress || p.reason, next:p.next || r.next || '', risk:p.risk || r.risk || '' }
+    round:r.round, workRevision:r.workRevision, time:ctx.now, summary:p.summary || r.progress || p.reason,
+    next:p.next || r.next || '', risk:p.risk || r.risk || '', evidence:p.evidence ?? '', reason:p.reason ?? '' }
   ctx.data.handoffs.push(row)
   ctx.emit('automation.handoff', { id:row.id, workId:r.workId, runId:r.id, by:row.by })
 }
@@ -44,13 +45,15 @@ export function transfer(ctx: Context, w: Work, r: Row, to: string) {
     // A reviewed requeue resets the retry budget without changing authorship.
     if (r.state === '已失败' && r.outcome === '驳回' && ['待返工','复测驳回'].includes(item.state)) {
       if (to) conflict('验证已退回修复人，请核对后交回队列')
+      if (!lostOwner(ctx,item)) return
+      // Only the lapsed assignment is released. The previous submission
+      // and the independent tester remain on the original round.
+    } else {
+      if (to && (to === item.owner || item.rounds?.at(-1)?.by === to)) deny('不能接管本人工作的独立验证')
+      if (!['待复测','待联调','待测试'].includes(item.state)) conflict('待验证工作已变化')
       return
     }
-    if (to && (to === item.owner || item.rounds?.at(-1)?.by === to)) deny('不能接管本人工作的独立验证')
-    if (!['待复测','待联调','待测试'].includes(item.state)) conflict('待验证工作已变化')
-    return
-  }
-  if (item.owner && item.owner !== (r.takenBy || r.agent)) conflict('负责人已更换，请核对最新归属')
+  } else if (item.owner && item.owner !== (r.takenBy || r.agent)) conflict('负责人已更换，请核对最新归属')
   if (kind === 'requirement') {
     if (item.tasks?.length || item.state !== '已排期' || ['已验收','已上线'].includes(item.stage)) conflict('需求当前不能重新分配')
     if (!item.hold && !item.pendingDecisions?.length) item.stage = to ? '进行中' : '待领取'
@@ -128,11 +131,16 @@ export function manage(ctx: Context, type: string, p: Row) {
     return change(ctx,type,r,{state:'已暂停', reason:p.reason})
   }
   const take = type === 'automation.takeover'
+  const work = findWork(ctx,r)
+  const status = reviewStatus(ctx,r,work.item)
+  if (status?.state === '已交回') conflict('接管对应的验证轮次已结束，请核对当前构建')
+  if (status) Object.assign(r,status)
   if (r.state === '已接管' && (take || (r.takenBy !== ctx.actor.name && !manager(ctx)))) deny()
   if (![running,...frozen,'已接管','已失败','等待中'].includes(r.state)) conflict('此轮次已经结束')
   if (!take && !manager(ctx) && r.takenBy !== ctx.actor.name) deny('仅管理员或当前接管人可以交回')
   const to = take ? ctx.actor.name : ''
-  transfer(ctx,findWork(ctx,r),r,to)
+  if (take && r.action === 'verify') r._verification = verificationKey(work.item)
+  transfer(ctx,work,r,to)
   handoff(ctx,r,p)
   return change(ctx,type,r,{ state:take ? '已接管' : '已交回', ...(take ? {takenBy:to} : {}),
     checkedBy:ctx.actor.name, checkedAt:ctx.now, reason:p.reason, retryAt:'', failures:0, rejections:0 })

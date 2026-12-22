@@ -17,7 +17,7 @@ export default function Agents() {
   const tasks = data.maintenance
   const policy = {...defaultPolicy,...data.policies[0]}
   const [popup,open] = useState<Popup>(null)
-  const [tab,show] = useState(tasks.some(m=>m.id===id)?tabs[2]:id?tabs[1]:tabs[0])
+  const [tab,show] = useState(tasks.some(m=>m.id===id)?tabs[2]:runs.some(r=>r.id===id)?tabs[1]:tabs[0])
   const [q,search] = useState('')
   const [name,filter] = useState('')
   const [state,choose] = useState('')
@@ -157,7 +157,7 @@ function Maintenance({current,close}:Dismiss & {current:any}) {
   const {user,act,notify,data,navigate} = useDevflow()
   const [m,set]=useState(current)
   const owned = m.state==='进行中' && m.owner===user!.name
-  const runs = data.runs.filter(r=>r.workId===m.id)
+  const runs = data.runs.filter(r=>r.kind==='maintenance' && r.workId===m.id)
   return <Modal title="维护任务" close={close} submit={owned?'完成维护':''} key={m.revision} revision={m.revision} current={current.revision} onReload={()=>set(current)} onSubmit={async f=>{
     await act('automation.complete',{...ref(m),evidence:f.evidence});notify('维护任务已完成');close()
   }}>
@@ -173,13 +173,15 @@ function RunDetail({current,close}:Dismiss & {current:Run}) {
   const [action,choose]=useState('')
   const [selected,freeze]=useState(current)
   const r = action?selected:current
-  const permitted=runRights(r,data.runs,project!.role,user!.name)
+  const work = r.kind==='bug'?data.bugs.find(b=>b.id===r.workId):r.kind==='maintenance'?data.maintenance.find(m=>m.id===r.workId):
+    r.kind==='requirement'?data.requirements.find(req=>req.id===r.workId):data.requirements.flatMap(req=>req.tasks ?? []).find(t=>t.id===r.workId)
+  const permitted=runRights(r,data.runs,project!.role,user!.name,work)
   const handoffs=data.handoffs.filter(h=>h.runId===r.id)
   const agent=data.agents.find(a=>a.id===r.agentId)
   const reference=<Reference id={r.workId+' · 第 '+r.round+' 轮'} title={r.title || kinds[r.kind]}><Status state={r.state}/></Reference>
   function start(key:string) {freeze(current);choose(key)}
   const jump=()=>navigate(r.kind==='bug'?'bugs':r.kind==='maintenance'?'agents':'detail',r.workId)
-  if (action) return <Modal key={action+r.revision} title={actions[action]} close={()=>choose('')} submit={'确认'+actions[action]} revision={r.revision} current={current.revision} onReload={()=>choose('')} onSubmit={async f=>{
+  if (action) return <Modal key={action+r.revision} title={actions[action]} close={()=>choose('')} submit={'确认'+actions[action]} disabled={action==='takeover'?!permitted.take:action==='pause'?!permitted.pause:!permitted.requeue} revision={r.revision} current={current.revision} onReload={()=>choose('')} onSubmit={async f=>{
     if (action!=='pause' && !f.checked) throw new Error('请先核对原进程、工作区和未提交成果')
     const res=await act('automation.'+action,{...ref(r),reason:f.reason,...(action==='pause'?{}:{checked:true,summary:f.summary,next:f.next})})
     notify(r.workId+' · '+res.state);choose('')
@@ -199,12 +201,18 @@ function RunDetail({current,close}:Dismiss & {current:Run}) {
     <Fact label="执行端">{r.agent} · {capabilities[r.action]}</Fact>
     <Fact label="委托人">{agent?.issuedByName || data.members.find(m=>m.id===r.issuedBy)?.name || '未记录'} · 规则修订 {r.policyRevision}</Fact>
     {r.takenBy && <Fact label="接管人">{r.takenBy}</Fact>}
+    {work && <Fact label="工作状态">{work.stage || work.state}{work.owner && ' · '+work.owner}</Fact>}
     <Fact label="开始时间">{dateTime(r.startedAt)}</Fact><Fact label="最后心跳">{dateTime(r.heartbeatAt)}</Fact>
     <Fact label="执行权到期">{dateTime(r.expiresAt)}</Fact><Fact label="工作区">{r.workspace || '未提供'}</Fact>
+    <Fact label="运行成本">{r.cost ?? '未知'}{r.deadline && <small>本轮最晚截止 {dateTime(r.deadline)}</small>}</Fact>
     {!!r.resources?.length && <Fact label="声明范围">{r.resources.join('、')}</Fact>}
     {!!r.conflicts?.length && <Alert tone="warning" title="存在重叠范围，请核对协作顺序">{r.conflicts.map((c:any)=>[c.workId,c.agent,c.resources?.join('、')].filter(Boolean).join(' · ')).join('，')}</Alert>}
     <Fact label="最近进展">{r.progress || '尚未报告进展'}</Fact><Fact label="下一步">{r.next || '未提供'}</Fact>
     {r.risk && <Fact label="风险">{r.risk}</Fact>}{r.reason && <Fact label="原因">{r.reason}</Fact>}
+    {r.endedAt && <Fact label="结束时间">{dateTime(r.endedAt)}</Fact>}
+    {!!(r.failures || r.rejections) && <Fact label="重试情况">故障 {r.failures || 0} 次 · 验证退回 {r.rejections || 0} 次{r.retryAt && <small>最早重试 {dateTime(r.retryAt)}</small>}</Fact>}
+    {!!r.milestones?.length && <details><summary>进展记录 · 最近 {r.milestones.length} 条</summary>{r.milestones.toReversed().map((m:any)=><section key={m.revision} className="ex-record"><small>{dateTime(m.time)} · 修订 {m.revision}</small>
+      <b>{m.progress}</b>{m.next && <Fact label="下一步">{m.next}</Fact>}{m.risk && <Fact label="风险">{m.risk}</Fact>}</section>)}</details>}
     {handoffs.map(h=><section key={h.id} className="ref"><b>交接 · {h.by}</b><small>{dateTime(h.time)}</small><p>{h.summary}</p>{h.next && <Fact label="下一步">{h.next}</Fact>}{h.risk && <Fact label="风险">{h.risk}</Fact>}</section>)}
   </Modal>
 }

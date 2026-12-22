@@ -22,19 +22,48 @@ export const priorities = [...levels,'待评估']
 export const sources = ['用户反馈','团队建议','问题复盘','数据分析']
 export const periodLabel = (period?: string) => period ? (/^\d+$/.test(period) ? '第 ' + period + ' 期' : period) : '未分期'
 export type Proposal = Revision & {
-  title:string; desc:string; author:string; state:string; source:string; period:string
+  title:string; desc:string; author:string; authorId?:string; state:string; source:string; period:string
   impact?:string; cost?:string; priority?:string; tag?:string; reason?:string; req?:string
   observation?:string; evidence?:string; suggestion?:string; time?:string; created?:string; updated?:string
   baseline?:string; target?:string; window?:string; guardrail?:string
-  reviews?:Record<string,string>[]
+  reviews?:Record<string,string>[];history?:{by:string;action:string;time:string;reason?:string}[];release?:string
 }
 export const blankFilters = {state:'待审核', q:'', author:'', tag:'', matrix:'', priority:'', source:'', period:'', star:false, sort:'按优先级'}
-export function ideaList(items: Proposal[], f: typeof blankFilters) {
+export type PeriodFile = {period:string;ids?:string[]}
+export function periodMembers(files:PeriodFile[]) {
+  const memberships=new Map<string, Set<string>>()
+  for(const file of files) {
+    const key=String(file.period ?? '')
+    if(!key) continue
+    const ids=memberships.get(key) ?? new Set<string>()
+    for(const id of file.ids ?? []) ids.add(id)
+    memberships.set(key,ids)
+  }
+  return memberships
+}
+export function periodCounts(items:Proposal[],memberships:Map<string,Set<string>>) {
+  const counts=new Map<string,number>()
+  const visible=new Set(items.map(i=>i.id))
+  for(const [period,ids] of memberships) {
+    let count=0
+    for(const id of ids) if(visible.has(id)) count++
+    counts.set(period,count)
+  }
+  for(const item of items) {
+    const key=String(item.period ?? '')
+    if (key && !memberships.get(key)?.has(item.id)) counts.set(key,(counts.get(key)??0)+1)
+  }
+  return counts
+}
+export function reviewable(i:Proposal,user:{id:string;name:string},role:string) {
+  return can(role,'pm') && !(i.authorId ? i.authorId===user.id : i.author===user.name)
+}
+export function ideaList(items: Proposal[], f: typeof blankFilters, memberships?:Map<string, Set<string>>) {
   const selected = items.filter(item => f.state === '全部' || item.state === f.state)
   const rows = selected.filter(i => matches(f.q,i.id,i.title,i.desc,i.author,i.tag,i.source) &&
     (!f.author || f.author === i.author) && (!f.tag || f.tag === i.tag) &&
     (!f.matrix || f.matrix === i.impact + '/' + i.cost) && (!f.priority || f.priority === (i.priority || '待评估')) &&
-    (!f.source || i.source === f.source) && (!f.period || f.period === String(i.period ?? '')) &&
+    (!f.source || i.source === f.source) && (!f.period || f.period === String(i.period ?? '') || memberships?.get(f.period)?.has(i.id)) &&
     (!f.star || i.priority === '高'))
   const rank = (i: Proposal) => priorities.indexOf(i.priority || '待评估')
   const time = (i: Proposal) => Date.parse(i.created || i.time || i.updated || '') || 0
@@ -63,19 +92,25 @@ export function parseProposals(original: string) {
   })}
 }
 
+export function versionSelection<T extends {id:string;name:string;state:string}>(list:T[],route:string,initial='') {
+  if (route) return list.find(v=>v.id===route) ?? list.find(v=>v.name===route)
+  return list.find(v=>v.id===initial) ?? list.find(v=>v.state==='进行中') ?? list[0]
+}
 export const closed = (state: string) => ['已关闭','已撤销'].includes(state)
-export const bugStates = ['全部','待我处理','待领取','修复中','待复测','复测驳回','已关闭','已挂起','已撤销']
+export const bugStates = ['全部','待我处理','待领取','修复中','待协助','待决策','待复测','复测驳回','已关闭','已挂起','已撤销','待发起人确认']
 export type Bug = Revision & {
   title:string; desc:string; expect:string; state:string; priority:string; block:boolean; author:string
   owner?:string; req?:string; task?:string; updated?:string; fix?:string; verdict?:string; code?:string
   reportedBuild?:string; reportEvidence?:string; previousState?:string; logs?: {by:string;time:string;to:string;reason?:string}[]
   reason?:string; build?:string; evidence?:string; rounds?: {round:number; fix:string; code?:string; build?:string; evidence?:string; by:string; time:string; pass?:boolean; verdict?:string; tester?:string; testedAt?:string}[]
 }
-export function bugRights(b: Bug, role: string, me: string) {
-  const claim = b.state === '待领取' && can(role,'dev')
-  const fix = ['修复中','复测驳回'].includes(b.state) && b.owner === me
-  const retest = b.state === '待复测' && b.owner !== me && b.rounds?.at(-1)?.by !== me && (can(role,'qa') || b.author === me)
-  return {claim,fix,retest,mine:claim || fix || retest, manage:can(role,'pm','qa') && !closed(b.state)}
+export function bugRights(b: Bug, role: string, me: string, run?:Run) {
+  const locked = !!run && ['运行中','状态未知','已暂停','已撤销'].includes(run.state)
+  const delegated = run?.state==='已接管' && run.action==='verify' && run.takenBy!==me && b.state==='待复测'
+  const claim = !locked && (b.state === '待领取' || (b.state==='复测驳回' && !b.owner)) && can(role,'dev')
+  const fix = !locked && ['修复中','复测驳回'].includes(b.state) && b.owner === me
+  const retest = !locked && !delegated && b.state === '待复测' && b.owner !== me && b.rounds?.at(-1)?.by !== me && (can(role,'qa') || b.author === me)
+  return {locked,delegated,claim,fix,retest,mine:claim || fix || retest, manage:!locked && can(role,'pm','qa') && !closed(b.state)}
 }
 export const capabilities: Record<string,string> = {plan:'拆分需求',develop:'开发任务',fix:'修复 Bug',verify:'独立验证',maintain:'执行维护',report:'报告 Bug'}
 export const modes: Record<string,string> = {manual:'纯人工',mixed:'混合协作',auto:'全自动'}
@@ -83,13 +118,25 @@ export const defaultPolicy = {id:'default',revision:0,mode:'manual',paused:false
 export const capabilityNames = (list?:string[])=>list?.map(c=>capabilities[c] || c).join('、') || '无'
 export const agentState = (agent:{expiresAt:string;revokedAt?:string},now=Date.now())=>agent.revokedAt?'已撤销':Date.parse(agent.expiresAt)>now?'已授权':'已过期'
 export type Run = Revision & {state:string;workId:string;kind:string;agent:string;agentId:string;action:string;takenBy?:string;[k:string]:any}
-export function runRights(r:Run,runs:Run[],role:string,me:string) {
+type WorkItem = {state:string;owner?:string;stage?:string;tasks?:unknown[];rounds?:{by?:string}[]}
+function canTransfer(r:Run,item:WorkItem) {
+  if (r.action==='verify') return ['待复测','待联调','待测试'].includes(item.state) ||
+    (r.state==='已失败' && r.outcome==='驳回' && ['复测驳回','待返工'].includes(item.state))
+  if (item.owner && item.owner!==(r.takenBy || r.agent)) return false
+  if (r.kind==='requirement') return !item.tasks?.length && item.state==='已排期' && !['已验收','已上线'].includes(item.stage || '')
+  if (r.kind==='bug') return ['待领取','修复中','复测驳回'].includes(item.state)
+  return ['待领取','进行中','待返工','待协助'].includes(item.state)
+}
+export function runRights(r:Run,runs:Run[],role:string,me:string,item?:WorkItem) {
   const latest = runs.findLast(x=>x.kind===r.kind && x.workId===r.workId)
   const manager=can(role,'pm')
   const permitted = latest?.id===r.id && (manager || role===(r.action==='verify'?'qa':'dev'))
   const pause = permitted && r.state==='运行中'
-  const take = permitted && ['运行中','已撤销','状态未知','已暂停','等待中','已失败'].includes(r.state)
-  const requeue = (take || (permitted && r.state==='已接管')) && (manager || r.takenBy===me)
+  const eligible = permitted && (!item || canTransfer(r,item))
+  const available = eligible && ['运行中','已撤销','状态未知','已暂停','等待中','已失败'].includes(r.state)
+  const independent = r.action!=='verify' || (item?.owner!==me && item?.rounds?.at(-1)?.by!==me && r.outcome!=='驳回')
+  const take = available && independent
+  const requeue = (available || (eligible && r.state==='已接管')) && (manager || r.takenBy===me)
   return {pause,take,requeue}
 }
 export type Skill = Revision & {

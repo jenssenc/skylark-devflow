@@ -19,11 +19,13 @@ async function request<T>(path:string,body?:unknown,signal?:AbortSignal,method=b
   return data
 }
 const projectInUrl=()=>new URL(location.href).searchParams.get('project')
-function rememberProject(id:string){
+function rememberProject(id:string,reset=false){
   const url=new URL(location.href)
   if(id){url.searchParams.set('project',id);sessionStorage.setItem('devflow.project',id)}
   else {url.searchParams.delete('project');sessionStorage.removeItem('devflow.project')}
-  history.replaceState(null,'',url)
+  if(reset)url.hash='board'
+  if(reset&&id)history.pushState(null,'',url)
+  else history.replaceState(null,'',url)
 }
 const route=()=>{
   const [page,id]=window.location.hash.slice(1).split('/')
@@ -52,7 +54,7 @@ function useService(){
   const project=projects.find(p=>p.id===chosen)??(unavailable?null:projects[0]??null)
   const projectId=project?.id??''
   useEffect(()=>{if(projectId)rememberProject(projectId)},[projectId])
-  useEffect(()=>{const back=()=>setChosen(projectInUrl()??'');window.addEventListener('popstate',back);return ()=>window.removeEventListener('popstate',back)},[])
+  useEffect(()=>{const back=()=>{setAddress(route());setChosen(projectInUrl()??sessionStorage.getItem('devflow.project')??'')};window.addEventListener('popstate',back);return ()=>window.removeEventListener('popstate',back)},[])
   const base='/projects/'+projectId
   const key=['project',session.data?.user.id,projectId]
   const view=useQuery({queryKey:key,enabled:!!projectId,queryFn:({signal})=>request<View>(base,undefined,signal),refetchInterval:45000})
@@ -79,11 +81,11 @@ function useService(){
   async function logout(){
     await request('/logout',{})
     await client.cancelQueries();client.setQueryData(['session'],null);client.removeQueries({queryKey:['project']})
-    setChosen('');rememberProject('');navigate('board')
+    setChosen('');rememberProject('',true);setAddress(route())
   }
   async function switchProject(id:string){
     await client.cancelQueries({queryKey:['project']})
-    client.removeQueries({queryKey:['project']});setChosen(id);rememberProject(id);navigate('board')
+    client.removeQueries({queryKey:['project']});setChosen(id);rememberProject(id,true);setAddress(route())
   }
   async function createProject(name:string,prefix:string){
     const created=await request<Project>('/projects',{name,prefix})
@@ -122,8 +124,9 @@ function useService(){
       throw e
     }
   }
+  const currentProject=view.data?.project??project
   const user=view.data?.user?{...view.data.user,localDemo:session.data?.user.localDemo}:session.data?.user??null
-  return {user,project,projects,data:view.data?.data??fresh,loading:session.isLoading||view.isLoading,error:unavailable?'当前项目不可用':session.error?.message??view.error?.message??'',login,logout,changeAccess,changePassword,switchProject,createProject,createMember,issueAgent,revokeAgent,act,refresh,notify,navigate,...address,dark,setDark,message,closeToast}
+  return {user,project:currentProject,projects,data:view.data?.data??fresh,loading:session.isLoading||view.isLoading,error:unavailable?'当前项目不可用':session.error?.message??view.error?.message??'',login,logout,changeAccess,changePassword,switchProject,createProject,createMember,issueAgent,revokeAgent,act,refresh,notify,navigate,...address,dark,setDark,message,closeToast}
 }
 const Client=createContext<ReturnType<typeof useService>|null>(null)
 function State({children}:{children:ReactNode}){

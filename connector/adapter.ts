@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import { isAbsolute, join } from 'node:path'
 import { mkdir, stat, realpath } from 'node:fs/promises'
 import { z } from 'zod'
-import { commands, note } from '../server/automation/contract.ts'
+import { agentCommands, commands, note } from '../server/automation/contract.ts'
 import { ApiError, type Json } from './api.ts'
 
 export type Local = { adapter: string, root: string, timeoutMs: number }
@@ -22,7 +22,7 @@ export async function settings(env = process.env): Promise<Local> {
 // milestones, followed by exactly one terminal result after it stops writing.
 const events = z.discriminatedUnion('type',[
   z.strictObject({type:z.literal('progress'),progress:note,next:note.optional(),risk:note.optional()}),
-  z.strictObject({type:z.literal('handoff'),summary:note,next:note,risk:note.optional()}),
+  agentCommands['automation.handoff'].omit({id:true,lease:true,revision:true}).extend({type:z.literal('handoff')}),
   z.strictObject({type:z.literal('fail'),reason:note,retryable:z.boolean().optional()}),
   z.strictObject({type:z.literal('release'),reason:note}),
   z.strictObject({type:z.literal('command'),command:z.enum(Object.keys(commands) as (keyof typeof commands)[]),

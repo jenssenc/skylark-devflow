@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { nextId, uid, type Context } from '../core.ts'
 import { change, choice, conflict, denied, entity, event, expected, human, invalid, isSelf, optional, record, required, state, strings, unsupported, type Row } from './shared.ts'
 
-function period(value: unknown): string {
+export function period(value: unknown): string {
   return Number.isSafeInteger(value) ? String(value) : optional(value, '期次', 80)
 }
 function ratings(p: Row) {
@@ -81,13 +81,21 @@ function metric(value: unknown, label: string) {
 }
 function review(ctx: Context, row: Row, p: Row) {
   state(row, '待复盘')
+  const release = ctx.data.releases.find(r => r.id === row.release)
+  if (!row.req || !release?.requirements?.includes(row.req) ||
+      !release.details?.some((r: Row) => r.id === row.req && r.source === row.id)) {
+    conflict('请先核对原提案、需求与发布登记的关联')
+  }
   const decision = choice(p.decision ?? '继续观察', '复盘决定', ['保留', '调整', '回退', '继续观察'])
   const actual = metric(p.actual, '实测结果')
   const evidence = optional(p.evidence, '复盘证据')
+  const nextReview = optional(p.nextReview, '下次复盘日期', 10)
+  if (nextReview && (!/^\d{4}-\d{2}-\d{2}$/.test(nextReview) || !Number.isFinite(Date.parse(nextReview)) ||
+    new Date(nextReview).toISOString().slice(0, 10) !== nextReview)) invalid('请填写有效的下次复盘日期')
   const review = {
-    by: ctx.actor.name, byId: ctx.actor.id, time: ctx.now, release: row.release ?? '', result: required(p.result, '复盘说明'), decision,
-    actual, evidence, limitations: optional(p.limitations, '观测限制'), nextReview: optional(p.nextReview, '下次复盘时间', 64),
-    assessment: actual === null || !evidence ? '证据不足' : '已记录观测',
+    by: ctx.actor.name, byId: ctx.actor.id, time: ctx.now, release: release.id, req: row.req, visibleAt: release.visibleAt ?? null,
+    result: required(p.result, '复盘说明'), decision, actual, evidence, limitations: optional(p.limitations, '观测限制'), nextReview,
+    assessment: actual === null || !evidence || !release.visibleAt ? '证据不足' : '已记录观测',
   }
   return change(ctx, 'proposal.review', row, {
     state: decision === '继续观察' ? '待复盘' : '已结案', reviews: [...(row.reviews ?? []), review],
@@ -107,6 +115,7 @@ function prepare(ctx: Context, type: string, p: Row): () => Row {
   expected(row, p)
   if (type === 'proposal.review') return () => review(ctx, row, p)
   state(row, '待审核', '待调研')
+  if (row.req || ctx.data.requirements.some(r => r.source === row.id)) conflict('请核对提案与既有需求的关联')
   const reason = type === 'proposal.reject' ? required(p.reason, '未采纳原因') : optional(p.reason, '评审说明')
   const stamp = { by: ctx.actor.name, byId: ctx.actor.id, time: ctx.now, action: type, reason }
   const history = [...(row.history ?? []), stamp]
@@ -130,7 +139,7 @@ function prepare(ctx: Context, type: string, p: Row): () => Row {
     const req = ctx.dispatch('requirement.create', input)
     if (!req?.id || req.version || req.source !== row.id) conflict('未能确认入池需求与提案的关联')
     return change(ctx, type, row, {
-      ...assessment, ...plan, reason: reason || row.reason, req: req.id, adoptedBy: ctx.actor.name, adoptedAt: ctx.now, state: '已采纳', history,
+      ...assessment, ...plan, reason: reason || row.reason, req: req.id, adoptedBy: ctx.actor.name, adoptedById: ctx.actor.id, adoptedAt: ctx.now, state: '已采纳', history,
     }, { req: req.id })
   }
 }

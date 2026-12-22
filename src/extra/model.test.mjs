@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { blankFilters, bugRights, closed, dateTime, ideaList, iso, parseProposals, ref, terms } from './model.ts'
+import { agentState, blankFilters, bugRights, closed, costFields, dateTime, defaultPolicy, ideaList, installed, installRequest, iso, parseProposals, periodCounts, periodMembers, ref, reviewable, runRights, terms, versionSelection } from './model.ts'
 
 test('提案文件支持数组和对象，禁止把状态、作者、权限作为提案字段提交',()=>{
   const item={title:'  导出  ',desc:'列顺序',author:'伪造',revision:99,state:'已采纳',externalId:'A1',cost:null}
@@ -46,7 +46,7 @@ test('项目时区在本机不同时区下往返不漂移，多选值去重',()=
   assert.throws(()=>iso('bad'))
   assert.deepEqual(terms('任务、 需求,任务\n公告，'),['任务','需求','公告'])
 })
-import { agentState, costFields, installed, installRequest, runRights, defaultPolicy } from './model.ts'
+
 
 test('Skill 安装以成员 ID、当前版本和状态为准，个人与 Agent 授权分开',()=>{
   const user={name:'同名',id:'human'}
@@ -89,4 +89,71 @@ test('只管理同编号的最新轮次，区分验证者、接管人与管理�
   assert.equal(runRights(c,[c],'qa','甲').requeue,true)
   assert.equal(runRights(c,[c],'qa','乙').requeue,false)
   assert.equal(runRights(c,[c],'pm','乙').requeue,true)
+})
+
+test('同一提案跨期复用，关联的期次都能找到它，每期按提案编号去重',()=>{
+  const files=[{period:'1',ids:['P-1']},{period:'2',ids:['P-1','P-2']},{period:'2',ids:['P-1']},{period:'3',ids:['P-1']}]
+  const items=[{id:'P-1',period:'1',state:'待审核'},{id:'P-2',period:'2',state:'已采纳'},{id:'P-3',period:'2',state:'待审核'}]
+  const linked=periodMembers(files)
+  const result=ideaList(items,{...blankFilters,period:'2'},linked)
+  assert.deepEqual(result.rows.map(i=>i.id),['P-3','P-1'])
+  assert.deepEqual([...periodCounts(result.selected,linked)],[['1',1],['2',2],['3',1]])
+  assert.deepEqual([...periodCounts(items,linked)],[['1',1],['2',3],['3',1]])
+  assert.deepEqual(ideaList(items,{...blankFilters,period:'3'},linked).rows,[items[0]])
+  assert.equal(items[0].period,'1')
+})
+test('评审禁止本人，历史记录按名字兼容，新记录使用唯一身份',()=>{
+  const user={id:'u',name:'甲'}
+  assert.equal(reviewable({authorId:'u',author:'旧名'},user,'admin'),false)
+  assert.equal(reviewable({author:'甲'},user,'pm'),false)
+  assert.equal(reviewable({author:'乙'},user,'qa'),false)
+  assert.equal(reviewable({author:'乙'},user,'pm'),true)
+})
+test('打开的版本不会随登记上线、其他成员新建版本而漂移，深链不存在时不选错对象',()=>{
+  const v={id:'one',name:'1.8.1',state:'进行中'}
+  const list=[v,{id:'two',name:'2.0',state:'进行中'}]
+  const initial=versionSelection(list,'').id
+  v.state='已上线'
+  const refreshed=[{id:'three',name:'3.0',state:'进行中'},...list]
+  assert.equal(versionSelection(refreshed,'',initial),v)
+  assert.equal(versionSelection(refreshed,'2.0',initial).id,'two')
+  assert.equal(versionSelection(refreshed,'three',initial).id,'three')
+  assert.equal(versionSelection(refreshed,'missing',initial),undefined)
+  assert.equal(versionSelection([],''),undefined)
+})
+test('运行冻结期间不允许人工越过接管，已接管的复测只限制本次验证',()=>{
+  const item={state:'待复测',owner:'甲',author:'乙'}
+  const run={action:'verify',state:'已接管',takenBy:'丙'}
+  for(const state of ['运行中','已暂停','已撤销','状态未知']) {
+    const rules=bugRights(item,'admin','乙',{...run,state})
+    assert.equal(rules.retest || rules.manage || rules.mine,false)
+  }
+  assert.equal(bugRights(item,'qa','乙',run).retest,false)
+  assert.equal(bugRights(item,'qa','丙',run).retest,true)
+  assert.equal(bugRights({...item,state:'复测驳回'},'dev','甲',run).fix,true)
+  assert.equal(bugRights(item,'admin','甲',run).retest,false)
+  assert.equal(bugRights(item,'member','乙',{...run,state:'已交回'}).retest,true)
+})
+
+test('已交付或已完成的工作不能再次交回，本人不能接管自己成果的验证',()=>{
+  const run={id:'r',kind:'task',workId:'T1',state:'已接管',takenBy:'甲',action:'develop'}
+  assert.equal(runRights(run,[run],'admin','甲',{state:'待测试',owner:'甲'}).requeue,false)
+  assert.equal(runRights(run,[run],'admin','甲',{state:'进行中',owner:'甲'}).requeue,true)
+  const maintain={...run,kind:'maintenance',action:'maintain'}
+  assert.equal(runRights(maintain,[maintain],'admin','甲',{state:'已完成',owner:'甲'}).requeue,false)
+  const verify={...run,state:'已暂停',action:'verify',takenBy:undefined}
+  assert.deepEqual(runRights(verify,[verify],'admin','甲',{state:'待测试',owner:'乙',rounds:[{by:'甲'}]}),{take:false,pause:false,requeue:true})
+  const failed={...verify,state:'已失败',outcome:'驳回'}
+  assert.deepEqual(runRights(failed,[failed],'admin','丙',{state:'待返工',owner:'甲'}),{take:false,pause:false,requeue:true})
+})
+
+test('可导入的示例提案文件保留外部编号与缺失的评估项', async()=>{
+  const { readFile }=await import('node:fs/promises')
+  const source=await readFile(new URL('./proposal-example.json',import.meta.url),'utf8')
+  const file=parseProposals(source)
+  assert.equal(file.period,'13')
+  assert.equal(file.items.length,2)
+  assert.equal(new Set(file.items.map(p=>p.externalId)).size,2)
+  assert.equal(file.items[0].impact,'高')
+  assert.equal(file.items[1].impact,undefined)
 })

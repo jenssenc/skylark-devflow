@@ -44,3 +44,11 @@
 @media(prefers-reduced-motion:reduce){.work-spin{animation:none}}
 @media(max-width:760px){.work-header .project span{max-width:20vw}.work-compare{grid-template-columns:1fr}.work-header .work-bell{display:none}.work-iter .detailTitle h2{max-height:96px;overflow:auto}.work-iter .history{flex-wrap:wrap}.work-iter .history .grow{display:none}.work-checks{gap:8px}.work-iter .reqrail{min-width:0}.work-iter .iterGrid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:380px){.work-header .project span{max-width:15vw}}
+.work-relations{margin:12px 0;container-type:inline-size;overflow-wrap:anywhere}
+.work-relations>summary{font-weight:500;cursor:pointer}
+.work-relations .work-graph{display:grid;grid-template-columns:minmax(0,1fr) 16px minmax(0,1fr) 16px minmax(0,1fr);gap:8px;align-items:center}
+.work-graph>div{display:grid;gap:8px;min-width:0}
+.work-graph>div>:is(button,div){display:grid;gap:4px;border:1px solid var(--border);border-radius:8px;padding:10px;background:var(--card);text-align:left;color:inherit;font-size:13px;overflow-wrap:anywhere}
+.work-graph>div>button:hover{background:var(--ux-hover)}
+.work-graph>div>[aria-current=true]{border-color:var(--brand);background:var(--ux-hover)}
+@container(max-width:490px){.work-relations .work-graph{grid-template-columns:minmax(0,1fr)}.work-graph>svg{justify-self:center;transform:rotate(90deg)}}

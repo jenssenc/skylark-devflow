@@ -17,11 +17,28 @@ function accepted(req: Row) {
       s.build === current.build && s.round === current.round && s.tester === current.tester)
   })
 }
-function verified(task: Row) {
+function verified(req: Row, task: Row) {
   const d = task.rounds?.at(-1)
-  return task.state === '已完成' && !task.needsReview?.length && !task.pendingDecisions?.length && !task.helper &&
-    d?.pass === true && d.by && d.tester && d.tester !== d.by && d.tester !== task.owner && d.verdict &&
-    d.code && d.build && d.evidence && d.code === task.code && d.build === task.build && d.evidence === task.evidence
+  if (task.state !== '已完成' || task.needsReview?.length || task.pendingDecisions?.length || task.helper ||
+      d?.pass !== true || !d.by || !d.tester || !d.verdict || d.feedback?.length || d.round !== task.round ||
+      !d.code || !d.build || !d.evidence || d.code !== task.code || d.build !== task.build || d.evidence !== task.evidence) return false
+
+  // A delivery can survive a scope edit. Only the checks for the current
+  // scope count, and different reviewers can cover different terms.
+  const scope = req.scopeRevision ?? 1
+  const last = d.checks?.at(-1)
+  if (last?.pass !== true || last.scopeRevision !== scope || last.by !== d.tester || last.build !== d.build ||
+      last.verdict !== d.verdict) return false
+  const assigned = task.criteria?.length ? task.criteria : req.criteria ?? []
+  const required = new Set<string>([...assigned, ...(d.extraCriteria ?? d.criteria ?? [])])
+  if (!required.size) required.add('整体复核')
+  for (const check of d.checks) {
+    if (check.scopeRevision !== scope) continue
+    if (check.pass !== true || check.build !== d.build || !check.by || !check.verdict ||
+        check.by === d.by || check.by === task.owner || (check.byId && check.byId === d.byId)) return false
+    for (const criterion of check.criteria ?? []) required.delete(criterion)
+  }
+  return required.size === 0
 }
 export function relevantBugs(ctx: Context, scope: Row[]): Row[] {
   const reqs = new Set(scope.map(r => r.id))
@@ -43,10 +60,8 @@ export function gate(ctx: Context, version: Row, scope = planned(ctx, version)) 
   const tasks: Row[] = scope.flatMap(r => r.tasks ?? [])
   const waiting = new Set(ctx.data.decisions.filter(d => d.state === '待决策').map(d => d.req))
   const pending = scope.filter(r => !accepted(r) || waiting.has(r.id)).map(r => r.id)
-  const missing = [
-    ...scope.filter(r => !r.tasks?.length).map(r => r.id),
-    ...tasks.filter(t => !verified(t)).map(t => t.id),
-  ]
+  const missing = scope.flatMap(r => r.tasks?.length
+    ? r.tasks.filter((t: Row) => !verified(r, t)).map((t: Row) => t.id) : [r.id])
   const related = relevantBugs(ctx, scope)
   const blocked = related.filter(b => b.block && !['已关闭', '已撤销'].includes(b.state)).map(b => b.id)
   const unsigned = missingSignatures(ctx, version)
