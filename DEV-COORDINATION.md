@@ -1,6 +1,6 @@
 # DevFlow 并行开发 · 共享契约
 
-用户已明确启动开发，五条线共用本机 DevFlow 目录，无 Git。中文对接，先实现再验证。每个对话按用户要求调用 goals.create_goal 设定自己完整目标并持续到验收；不要另开对话。不要修改其他线的文件、不要自行安装依赖或改根配置、不要连接 5432、不要发布或操作外部仓库。协调人管依赖、基础服务、启动、联调、专项主文档、最终验收。各线以独立 docs/交付/<序号>.md 记接口、进度、验证和接续，契约优先于口头假设。
+当前已建立独立 Git 仓库。本文保留五线并行开发时的目录归属和早期接口约定。现行规则以 [实现架构](docs/DF-研发协作平台/技术选型与架构.md)、[接口与验收](docs/交付/整体验收.md) 为准。协调线负责项目基础设施、跨模块集成、发布包、迁移、验收、文档和统一 Git 提交。
 
 ## 分工
 
@@ -12,7 +12,7 @@
 
 ## 所有前端
 
-像素参考 docs/UXD-*/设计稿/设计源文件/DevFlow-页面源码.html、页面规范.css、交互设计稿及 public/design/page.html，采用当前场景数据.js 的通用化「协作空间」列表导出场景，去除专用商业指标。不要自己写入原始设计源和导出产物。根负责把页面规范.css 引入产品，配置 Vite 别名、title、主题、React 挂载、共享 client 及 UI 导出。直接 import {Button,Select,SearchField,Input,Textarea,Dialog,DialogContent,Segmented,Tabs,TabsList,TabsTrigger,Checkbox,Progress,Avatar,Alert,Toast,DataTableStatus,KanbanBoard,theme,t} from '../ui'，图标 lucide-react。可加仅自己前缀的 CSS，布局以现有 CSS 为准。App 在 ClientProvider 内，无需自己初始化。不要虚构成功、不要硬编码线上数据。后端统一动作，下文为精确契约。React 19 + TS strict，类型统一在 src/types.ts（根提供，可用 any 处理扩展字段）。
+像素参考 docs/交付/通用设计/设计源文件/DevFlow-页面源码.html、页面规范.css、交互设计稿及 public/design/page.html，采用当前场景数据.js 的通用化「协作空间」列表导出场景，去除专用商业指标。不要自己写入原始设计源和导出产物。根负责把页面规范.css 引入产品，配置 Vite 别名、title、主题、React 挂载、共享 client 及 UI 导出。直接 import {Button,Select,SearchField,Input,Textarea,Dialog,DialogContent,Segmented,Tabs,TabsList,TabsTrigger,Checkbox,Progress,Avatar,Alert,Toast,DataTableStatus,KanbanBoard,theme,t} from '../ui'，图标 lucide-react。可加仅自己前缀的 CSS，布局以现有 CSS 为准。App 在 ClientProvider 内，无需自己初始化。不要虚构成功、不要硬编码线上数据。后端统一动作，下文为精确契约。React 19 + TS strict，类型统一在 src/types.ts（根提供，可用 any 处理扩展字段）。
 
 useDevflow() 返回 {user,projects,project,data,loading,error,login,logout,switchProject,createProject,createMember,issueAgent,revokeAgent,act,refresh,notify,navigate,page,id,dark,setDark}。user 为 null 或 {id,name,role,kind:'human'|'agent'}，role 取 admin/pm/dev/qa/release/member/agent。project 为 null 或 {id,name,prefix,role}，projects 同形数组；data 非空且始终有下述数组。函数均返回 Promise，失败 throw Error 带 code/status，成功刷新状态。login(username,password)，logout()，switchProject(projectId)，createProject(name,prefix)，createMember({username,password,name,role})，issueAgent({name,capabilities:string[],expiresAt:ISO}) 返回 {token,agent}，revokeAgent(id)，act(type:string,payload?:any) 返回命令 result，refresh()。notify(message:string) 由根管 toast。navigate(page:string,id?:string)、setDark(bool) 同步，page 默认 board，id 空串。初始本机样例账号 demo，密码由根随机生成，登录页面用 GET /api/bootstrap 返回的 {localDemo:boolean}，为 true 时可显示「进入本地工作区」调用 login('demo','')，本地隔离模式专用。一般刷新不重置页面。
 
@@ -43,4 +43,4 @@ Node 24 原生 TS，禁止 enum、参数属性等需转译语法，import 相对
 
 API 5197 和 Web 5196 由协调线启动。登录和项目接口已就绪。操作记录支持按主体查询，version.preview/skill.stats 为只读，顶层与内部 dispatch 使用原引用，已通过真实 PG 与 MCP 采纳、拆分、返工及复盘联测。其他同时打开的项目对话如承担了通用化设计工作，可专注参考稿、设计源与独立通用化核对清单，避免改在建产品页面及协调人管理的项目入口、Git 与 API。设计导出已移除对 index.html 的覆盖。
 
-requirement.list、proposal.list、bug.list、version.list、skill.list 及版本、技能只读查询已纳入只读集。页面支持 ?project=<项目 UUID>#detail/<编号> 隔离项目直链。协调人下一步在个人中心接入密码变更与既有账号加入项目，1 请保留相关代码。
+requirement.list、proposal.list、bug.list、version.list、skill.list 及版本、技能只读查询已纳入只读集。页面支持 ?project=<项目 UUID>#detail/<编号> 隔离项目直链。个人中心已接入密码变更、既有账号加入项目、项目记忆和角色管理。

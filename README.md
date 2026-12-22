@@ -1,0 +1,49 @@
+# DevFlow
+
+DevFlow 是给产品、研发和测试共用的项目工作区。PM 把目标、版本与验收条件写在需求里，成员和获授权的外部 Agent 在同一张看板领取、协作、返工和交付。没有 Agent 时可以走完人工流程。项目无需配置推理模型。
+
+[专项导航](docs/文档导航.md) · [技术架构](docs/DF-研发协作平台/技术选型与架构.md) · [验收与边界](docs/交付/整体验收.md) · [接入外部执行端](connector/README.md) · [通用设计总览](docs/交付/通用设计/DevFlow-设计总览.html)
+
+## 本机体验
+
+本机开发入口为 [工作区](http://127.0.0.1:5196/)，[设计总览](http://127.0.0.1:5196/design/index.html#board&mode=both) 只使用静态样例。演示库首次进入选择「进入本地工作区」。在「协作空间」打开 PM-84 可查看列表导出需求，沿 P-018、PM-118、BUG-03 和 1.7.0 查看关联。想从空白开始，可在顶栏选择「新项目」。
+
+- **产品**　在需求池创建需求，或在 AI 提案中采纳入池，安排版本，给出验收条件。到「我的任务」查看待决策问题，个人中心可回查决定、交付与复盘。
+- **研发和测试**　从迭代记录拆分、领取、求助、提交构建，在不同身份下复核。按需求产品验收，按整版检查阻塞与签收。版本管理只登记已发生的发布事实。
+- **外部 Agent**　在「个人中心 → Agent 授权与运行」按项目、能力和期限分别授权。默认纯人工。混合模式可按编号领取，全自动模式由运行中的客户端持续取活。连接器当前只访问本机 HTTP(S) 服务，平台不启动桌面会话。交付者不能自行完成独立复测。
+
+本机演示写入会保留。样例中的成员与助手只用于展示。修改 demo 密码会关闭免密入口。新项目用于隔离业务数据，需要独立账户体系时应使用单独的空库。
+
+## 工程环境
+
+使用 Node.js 24.12+、npm、PostgreSQL 17 和 macOS 或 Linux。Node 直接运行 TypeScript 服务。安装使用锁文件，前端构建在 `dist/client/`。数据库程序目录可通过 DEVFLOW_PG_BIN 指定。配置见 [.env.example](.env.example)，密钥应由进程环境提供，不入库。
+
+| 命令 | 用途 |
+|---|---|
+| `npm ci` | 从 package-lock.json 安装固定依赖 |
+| `npm run dev` | 开发服务与 API。默认端口 5196、5197，仅监听 127.0.0.1。新建本机库会放入样例 |
+| `npm run build` | 输出浏览器包和 Sites 静态资源 Worker |
+| `npm start` | 用一个 Fastify 进程提供构建后的产品与 API。使用 DEVFLOW_API_PORT，默认 5197。此命令默认关闭免密登录 |
+| `npm run db:stop` | 关闭当前项目私有 PostgreSQL 集群。只在本项目所有服务和测试停止后使用 |
+| `npm run test:all` | 类型检查、设计源校验、构建、项目测试、浏览器回归、服务冷启动。需系统 Chrome 或已安装的 Playwright Chromium。运行后打开 .runtime/qa/index.html 对比八个模块的截图 |
+| `npm run test:sites` | 在构建后检查静态托管契约。Sites Worker 只处理资源请求，完整产品还需要 Node 服务和数据库 |
+| `npm run design` | 从通用设计源重新生成画册、交互稿、预览副本和新库样例，原始参考与现有数据库保持原样 |
+
+### 数据与上线边界
+
+1. 开发环境默认将集群放在 `.devflow/db17`，用项目目录内的 Unix 套接字连接，编号 55497。未启用 PostgreSQL TCP 监听。操作系统用户需能运行 initdb、pg_ctl、psql 和 createdb。自动化测试使用独立临时 schema，冷启动另建临时集群。不要把正式连接交给测试进程。
+2. 正式模式需 NODE_ENV=production、DEVFLOW_DATABASE_URL 和 HTTPS 的 DEVFLOW_ORIGIN。专用库名用 devflow 或 devflow_、devflow- 开头的名称，连接地址不带查询参数。首次空库以 DEVFLOW_ADMIN_USER、DEVFLOW_ADMIN_PASSWORD 初始化，显示名可设 DEVFLOW_ADMIN_NAME。密码长度 10～128。完成首次初始化后移除引导密码。禁止对外暴露免密开发服务。
+3. 运行时保留 server/、scripts/database.mjs、src/types.ts、package.json、生产依赖与 dist/client/。由同机反向代理终止 TLS，保留外部 Host，允许 /api/projects/ 下的事件流持续传输。健康检查 GET /api/health 同时访问数据库。构建和 CI 本机验收见 [记录](docs/交付/整体验收.md)。
+4. 数据库升级前备份专用库，在隔离库演练恢复与迁移。服务启动会依次执行 [迁移](server/migrations/)，已执行文件有摘要校验。新增改动用新序号。恢复时同时核对账号、项目、事件和操作回执，禁止把演示库直接切成团队共用库。
+
+## 代码与设计
+
+| 目录 | 责任 |
+|---|---|
+| [src/work](src/work/)、[src/extra](src/extra/) | 八个业务入口、协作和授权。共用 [请求与实时更新](src/client.tsx) 和 [ZELO 组件入口](src/ui.tsx) |
+| [server](server/) | 身份、项目、事务和 HTTP。业务规则分为 [工作项](docs/交付/work接口.md)、[提案与质量](docs/交付/extra接口.md)、[自动化](docs/交付/automation接口.md) |
+| [connector](connector/) | MCP stdio、CLI、常驻或定时客户端，适配器由执行方提供 |
+| [tests](tests/) | 真实数据库、跨角色、进程中断、产物与浏览器测试，前端单元和工作台回归也在 src 下 |
+| [docs/交付/通用设计](docs/交付/通用设计/) | 通用画面、源稿与样例。原始设计归档在 [UXD](docs/UXD-前端设计与工作体验/设计稿/) |
+
+项目使用独立 Git 仓库，默认分支 main。依赖、数据库、环境文件、日志和浏览器证据均保存在 Git 之外。组件来源和许可见 [尺寸与映射](docs/UXD-前端设计与工作体验/组件与尺寸.md) 和 [vendor/zelo](vendor/zelo/)。
