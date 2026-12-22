@@ -1,0 +1,32 @@
+name: DevFlow
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      DEVFLOW_PG_BIN: /usr/lib/postgresql/17/bin
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Check PostgreSQL tools
+        run: |
+          if ! test -x "$DEVFLOW_PG_BIN/initdb"; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-17
+          fi
+          "$DEVFLOW_PG_BIN/initdb" --version
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:all
+      - run: npm run test:sites
+      - name: Stop private test database
+        if: always()
+        run: npm run db:stop

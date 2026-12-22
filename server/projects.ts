@@ -40,7 +40,14 @@ export async function scope(conn:Connection,req:FastifyRequest,write=false){
   if(access.project_id && access.project_id!==id)fail(404,'项目不可用','NOT_FOUND')
   const {rows:[row]}=await conn.query('SELECT p.id,p.name,p.prefix,p.state,p.revision,m.role FROM df_project p JOIN df_member m ON p.id=m.project_id WHERE p.id=$1 AND m.principal_id=$2 AND m.active'+(write?' FOR UPDATE OF p':''),[id,access.id])
   if(!row)fail(404,'项目不可用','NOT_FOUND')
-  if(write)await session(conn,req)
+  if(write){
+    // A writer may have waited behind a role change. Read both grants again
+    // after taking the project lock, before dispatching any privileged operation.
+    await session(conn,req)
+    const {rows:[member]}=await conn.query('SELECT role FROM df_member WHERE project_id=$1 AND principal_id=$2 AND active',[id,access.id])
+    if(!member)fail(404,'项目不可用','NOT_FOUND')
+    row.role=member.role
+  }
   const user:Actor={id:access.id,name:access.name,kind:access.kind,role:row.role}
   if(access.kind==='agent'){
     const grant=row.state.agents.find((a:Actor)=>a.id===user.id)

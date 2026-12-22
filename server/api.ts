@@ -1,3 +1,4 @@
+import fastifyStatic from '@fastify/static'
 import Fastify, {type FastifyRequest} from 'fastify'
 import {z} from 'zod'
 import {transaction,type Database} from './db.ts'
@@ -5,7 +6,7 @@ import {fail} from './core.ts'
 import {digest,session,secret,username,password,createProject,projectBody,projectList,matches,hashPassword,sessionDigest} from './identity.ts'
 import {execute,operationResult,snapshot,scope,membership,accessChange} from './projects.ts'
 
-export function createApi(db:Database,{localDemo=false,secure=false,allowedOrigins=[]}:{localDemo?:boolean;secure?:boolean;allowedOrigins?:string[]}={}){
+export function createApi(db:Database,{localDemo=false,secure=false,allowedOrigins=[],client}:{localDemo?:boolean;secure?:boolean;allowedOrigins?:string[];client?:string}={}){
   const api=Fastify({bodyLimit:2*1024*1024,logger:false,forceCloseConnections:true})
   const dummy=hashPassword(secret())
   const attempts=new Map<string,{reset:number;count:number}>()
@@ -28,6 +29,17 @@ export function createApi(db:Database,{localDemo=false,secure=false,allowedOrigi
     console.error('DevFlow request error',req.id,req.routeOptions?.url,e.code??e.name,e.stack?.split('\n').slice(1,3))
     return reply.code(500).send({code:'INTERNAL',error:'服务暂时不可用，请稍后再试',requestId:req.id})
   })
+  if(client){
+    // Only product assets are served by this process. The isolated design
+    // gallery remains available in development and in the Sites build.
+    api.register(fastifyStatic,{root:client,serve:false})
+    for(const path of ['/','/index.html'])api.get(path,async(_req,reply)=>reply
+      .header('Referrer-Policy','no-referrer').header('X-Frame-Options','DENY').sendFile('index.html'))
+    for(const folder of ['assets','brand'])api.get('/'+folder+'/:file',async(req,reply)=>{
+      const {file}=z.object({file:z.string().regex(/^[a-zA-Z0-9_-]+[.](?:js|css|svg|woff2?)$/)}).parse(req.params)
+      return reply.sendFile(folder+'/'+file)
+    })
+  }
   api.get('/api/health',async()=>{await db.query('SELECT 1');return {ok:true}})
   api.get('/api/bootstrap',async()=>({localDemo:localDemo&&!!(await db.query('SELECT 1 FROM df_principal WHERE local_demo')).rowCount}))
   api.post('/api/login',async(req,reply)=>{
@@ -44,7 +56,11 @@ export function createApi(db:Database,{localDemo=false,secure=false,allowedOrigi
     if(!valid||!user)fail(401,'用户名或密码不正确','BAD_LOGIN')
     attempts.delete(key)
     const token=secret()
-    await db.query("INSERT INTO df_session (digest,principal_id,expires_at) VALUES($1,$2,now()+interval '12 hours')",[digest(token),user.id])
+    await transaction(db,async conn=>{
+      const current=await conn.query('SELECT 1 FROM df_principal WHERE id=$1 AND password_hash=$2 FOR SHARE',[user.id,user.password_hash])
+      if(!current.rowCount)fail(401,'登录信息已更新，请重试','BAD_LOGIN')
+      await conn.query("INSERT INTO df_session (digest,principal_id,expires_at) VALUES($1,$2,now()+interval '12 hours')",[digest(token),user.id])
+    })
     reply.header('set-cookie',cookie(token,43200))
     return {id:user.id,name:user.name,kind:user.kind}
   })
