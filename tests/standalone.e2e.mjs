@@ -16,7 +16,16 @@ test('Web · 同源发布包、独立登录、HTTPS Cookie 与关闭演示入口
   assert.equal(page.statusCode,200)
   const links=Array.from(page.body.matchAll(/(?:src|href)="(\/(?:assets|brand)\/[^"\s]+)"/g),m=>m[1])
   assert.ok(links.some(h=>h.endsWith('.js'))&&links.some(h=>h.endsWith('.css')))
-  for(const url of links){const r=await request(url);assert.equal(r.statusCode,200,url);assert.ok(r.body.length>0)}
+  assert.match(page.headers['content-type'],/^text\/html/)
+  assert.equal(page.headers['x-frame-options'],'DENY')
+  for(const url of links){
+    const r=await request(url)
+    assert.equal(r.statusCode,200,url);assert.ok(r.body.length>0)
+    if(url.endsWith('.js'))assert.match(r.headers['content-type'],/javascript/)
+    if(url.endsWith('.css'))assert.match(r.headers['content-type'],/^text\/css/)
+    if(url.endsWith('.svg'))assert.match(r.headers['content-type'],/^image\/svg/)
+  }
+  assert.equal((await request('/assets/missing.js')).statusCode,404)
   assert.equal((await request('/design/page.html')).statusCode,404)
   assert.deepEqual((await request('/api/bootstrap')).json(),{localDemo:false})
   const username='local-test',password=randomUUID()

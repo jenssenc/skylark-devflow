@@ -1,5 +1,5 @@
-import fastifyStatic from '@fastify/static'
-import Fastify, {type FastifyRequest} from 'fastify'
+import send from '@fastify/send'
+import Fastify, {type FastifyReply,type FastifyRequest} from 'fastify'
 import {z} from 'zod'
 import {transaction,type Database} from './db.ts'
 import {fail} from './core.ts'
@@ -32,12 +32,18 @@ export function createApi(db:Database,{localDemo=false,secure=false,allowedOrigi
   if(client){
     // Only product assets are served by this process. The isolated design
     // gallery remains available in development and in the Sites build.
-    api.register(fastifyStatic,{root:client,serve:false})
-    for(const path of ['/','/index.html'])api.get(path,async(_req,reply)=>reply
-      .header('Referrer-Policy','no-referrer').header('X-Frame-Options','DENY').sendFile('index.html'))
+    const productFile=async(req:FastifyRequest,reply:FastifyReply,path:string)=>{
+      const file=await send(req.raw,path,{root:client,cacheControl:false})
+      if(file.type==='directory')return reply.callNotFound()
+      return reply.code(file.statusCode).headers(file.headers).send(file.stream)
+    }
+    for(const path of ['/','/index.html'])api.get(path,async(req,reply)=>{
+      reply.header('Referrer-Policy','no-referrer').header('X-Frame-Options','DENY')
+      return productFile(req,reply,'index.html')
+    })
     for(const folder of ['assets','brand'])api.get('/'+folder+'/:file',async(req,reply)=>{
       const {file}=z.object({file:z.string().regex(/^[a-zA-Z0-9_-]+[.](?:js|css|svg|woff2?)$/)}).parse(req.params)
-      return reply.sendFile(folder+'/'+file)
+      return productFile(req,reply,folder+'/'+file)
     })
   }
   api.get('/api/health',async()=>{await db.query('SELECT 1');return {ok:true}})
