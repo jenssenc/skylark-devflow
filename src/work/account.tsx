@@ -1,6 +1,6 @@
 import {useEffect,useState} from 'react'
 import {Bell,Blocks,Bot,Check,ChevronDown,Folder,LogOut,Moon,Plus,Sun,UserPlus,Users} from 'lucide-react'
-import {Alert,Avatar,Input,Segmented} from '../ui'
+import {Alert,Avatar,Input,Segmented,Checkbox,Select} from '../ui'
 import {useDevflow} from '../client'
 import type {Role} from '../types'
 import {Btn,Count,Fact,Link,Sheet,Tool,Unread,Who,options} from './controls'
@@ -87,9 +87,12 @@ function Notifications(){
   </Sheet>
 }
 export function Account({kind}:{kind:string}){
-  const {project,projects,user,data,open,close,go,dark,setDark,logout,switchProject,createProject,createMember,confirmLeave,notify}=useWork()
+  const {project,projects,user,data,open,close,go,dark,setDark,logout,switchProject,createProject,createMember,changeAccess,changePassword,confirmLeave,notify}=useWork()
   const [name,setName]=useState(''),[prefix,setPrefix]=useState(''),[username,setUsername]=useState(''),[password,setPassword]=useState('')
   const [role,setRole]=useState<Role>('member')
+  const [existing,setExisting]=useState(false)
+  const [current,setCurrent]=useState('')
+  const [confirm,setConfirm]=useState('')
   const [switching,setSwitching]=useState(false)
   async function change(id:string){
     if(project?.id===id)return close()
@@ -97,21 +100,47 @@ export function Account({kind}:{kind:string}){
     setSwitching(true)
     try{await switchProject(id);go('board')}catch(e:any){notify(e.message)}finally{setSwitching(false)}
   }
+  const editable=data.members.filter(m=>m.kind==='human'&&!m.example&&m.role!=='admin')
+  const [selected,setSelected]=useState('')
+  const [remove,setRemove]=useState(false)
+  const person=editable.find(m=>m.id===selected)
+  const rolePicker=<Fact label="项目角色"><Segmented label="项目角色" className="segments" options={['member','pm','dev','qa','release'].map(value=>({value,label:roles[value]}))} value={role} onValueChange={v=>setRole(v as Role)}/></Fact>
   switch(kind){
+    case 'password':return <Sheet title={user.localDemo?'设置登录密码':'修改密码'} close={close} label="保存密码" submit={async()=>{
+      if(password!==confirm)throw Error('两次输入的密码不一致')
+      await changePassword(current,password);close();notify('登录密码已更新，其他会话已退出')
+    }}>
+      {user.localDemo?<Alert tone="warning" title="设置后关闭本地免密入口">以后请使用用户名 demo 和新密码登录。</Alert>:<Input type="password" autoComplete="current-password" label="当前密码" value={current} onChange={e=>setCurrent(e.target.value)} required/>}
+      <Input type="password" autoComplete="new-password" label="新密码" value={password} minLength={10} maxLength={128} placeholder="至少 10 位" onChange={e=>setPassword(e.target.value)} required/>
+      <Input type="password" autoComplete="new-password" label="确认新密码" value={confirm} onChange={e=>setConfirm(e.target.value)} required/>
+    </Sheet>
+    case 'access':return <Sheet title="管理项目成员" close={close} danger={remove} disabled={!person||(!remove&&person.role===role)} label={remove?'确认移出项目':'更新角色'} submit={async()=>{
+      if(!person)return
+      await changeAccess(remove?{action:'remove',id:person.id,previous:person.role}:{action:'role',id:person.id,previous:person.role,role})
+      open({kind:'members'});notify('项目权限已更新')
+    }}>
+      <Fact label="成员"><Select label="成员" value={selected} options={editable.map(m=>({value:m.id,label:m.name+' · '+roles[m.role]}))} onValueChange={v=>{setSelected(v);setRole(editable.find(m=>m.id===v)?.role||'member');setRemove(false)}}/></Fact>
+      {!remove&&rolePicker}
+      <Checkbox label="移出当前项目" checked={remove} onCheckedChange={v=>setRemove(v===true)}/>
+      {person&&(remove||person.role==='pm'&&role!=='pm')&&<Alert tone="warning" title="将同时撤销该成员在本项目的 Agent 委托">操作保留贡献历史和其他项目的成员关系。</Alert>}
+    </Sheet>
     case 'notifications':return <Notifications/>
     case 'project':return <Sheet title="项目切换" close={close}>{projects.map(p=><button type="button" key={p.id} className="row projectrow" disabled={switching} onClick={()=>void change(p.id)}><Folder size={21} className="blue"/><b>{p.name}</b><small>{p.prefix} · {roles[p.role]}</small><span className="grow"/>{project?.id===p.id&&<Check size={18} className="blue"/>}</button>)}<Btn icon={Plus} onClick={()=>open({kind:'newProject'})}>新建项目</Btn></Sheet>
     case 'newProject':return <Sheet title="新建项目" close={close} label="创建项目" submit={async()=>{if(!confirmLeave())return;await createProject(name.trim(),prefix.trim().toUpperCase());go('board');notify('已创建项目')}}>
       <Input label="项目名称" value={name} maxLength={40} required onChange={e=>setName(e.target.value)}/><Input label="编号前缀" placeholder="如 PM" description="2 至 10 位英文字母或数字，以字母开头" required pattern="[A-Za-z][A-Za-z0-9]{1,9}" value={prefix} onChange={e=>setPrefix(e.target.value)}/></Sheet>
     case 'members':return <Sheet title="项目成员" close={close} other={user.role==='admin'&&<Btn variant="primary" icon={UserPlus} onClick={()=>open({kind:'member'})}>添加成员</Btn>}>
       {data.members.map(m=><div className="row" key={m.id}><Who name={m.name}/>{m.id===user.id&&<small>本人</small>}{m.example&&<small>样例</small>}<span className="grow"/><span>{roles[m.role]}</span></div>)}
+      {user.role==='admin'&&editable.length>0&&<Link icon={Users} onClick={()=>open({kind:'access'})}>管理项目成员</Link>}
       <Link icon={Bot} onClick={()=>go('agents')}>Agent 授权与运行</Link></Sheet>
-    case 'member':return <Sheet title="添加成员" close={close} label="添加成员" submit={async()=>{await createMember({name:name.trim(),username:username.trim(),password,role});setPassword('');open({kind:'members'});notify('已添加项目成员')}}>
+    case 'member':return <Sheet title="添加成员" close={close} label="添加成员" submit={async()=>{if(existing)await changeAccess({action:'link',username:username.trim(),name:name.trim(),role});else await createMember({name:name.trim(),username:username.trim(),password,role});setPassword('');open({kind:'members'});notify('已添加项目成员')}}>
+      <Segmented label="账号来源" className="segments" options={options(['新建账号','已有账号'])} value={existing?'已有账号':'新建账号'} onValueChange={v=>{setExisting(v==='已有账号');setPassword('')}}/>
       <Input label="姓名" maxLength={32} required value={name} onChange={e=>setName(e.target.value)}/><Input label="用户名" required minLength={3} maxLength={40} placeholder="3 至 40 位英文、数字、点、下划线或短横线" autoComplete="off" value={username} onChange={e=>setUsername(e.target.value)}/>
-      <Input type="password" label="初始密码" autoComplete="new-password" required minLength={10} maxLength={128} placeholder="至少 10 位" value={password} onChange={e=>setPassword(e.target.value)}/>
+      {!existing&&<Input type="password" label="初始密码" autoComplete="new-password" required minLength={10} maxLength={128} placeholder="至少 10 位" value={password} onChange={e=>setPassword(e.target.value)}/> }
       <Fact label="项目角色"><Segmented label="项目角色" className="segments" options={['member','pm','dev','qa','release'].map(value=>({value,label:roles[value]}))} value={role} onValueChange={v=>setRole(v as Role)}/></Fact></Sheet>
     default:return <Sheet title="个人中心" close={close} label="完成" submit={close} other={<Link icon={LogOut} onClick={()=>{if(confirmLeave())void logout().catch((e:Error)=>notify(e.message))}}>退出登录</Link>}>
       <div className="row"><Avatar name={user.name} size="lg" src="/brand/profile.svg"/><div><h2>{user.name}</h2><small>{roles[user.role]} · {project?.name}</small></div></div>
       <Fact label="界面外观"><Segmented label="外观" className="segments" value={dark?'深色':'浅色'} options={options(['浅色','深色'])} onValueChange={v=>setDark(v==='深色')}/></Fact>
+      <Fact label="账号安全"><Link onClick={()=>open({kind:'password'})}>{user.localDemo?'设置登录密码':'修改密码'}</Link></Fact>
       {project&&<><Fact label="项目成员"><Link icon={Users} onClick={()=>open({kind:'members'})}>成员与角色 <Count n={data.members.length}/></Link></Fact>
         <Fact label="通知"><Link icon={Bell} onClick={()=>open({kind:'notifications'})}>未读讨论与项目动态</Link></Fact>
         <Fact label="技能授权"><Link icon={Blocks} onClick={()=>go('skills')}>查看 Skill 管理</Link></Fact>

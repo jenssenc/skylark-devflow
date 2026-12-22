@@ -2,8 +2,8 @@ import Fastify, {type FastifyRequest} from 'fastify'
 import {z} from 'zod'
 import {transaction,type Database} from './db.ts'
 import {fail} from './core.ts'
-import {digest,session,secret,username,createProject,projectBody,projectList,matches,hashPassword,sessionDigest} from './identity.ts'
-import {execute,operationResult,snapshot,scope,membership} from './projects.ts'
+import {digest,session,secret,username,password,createProject,projectBody,projectList,matches,hashPassword,sessionDigest} from './identity.ts'
+import {execute,operationResult,snapshot,scope,membership,accessChange} from './projects.ts'
 
 export function createApi(db:Database,{localDemo=false,secure=false,allowedOrigins=[]}:{localDemo?:boolean;secure?:boolean;allowedOrigins?:string[]}={}){
   const api=Fastify({bodyLimit:2*1024*1024,logger:false,forceCloseConnections:true})
@@ -29,7 +29,7 @@ export function createApi(db:Database,{localDemo=false,secure=false,allowedOrigi
     return reply.code(500).send({code:'INTERNAL',error:'服务暂时不可用，请稍后再试',requestId:req.id})
   })
   api.get('/api/health',async()=>{await db.query('SELECT 1');return {ok:true}})
-  api.get('/api/bootstrap',async()=>({localDemo}))
+  api.get('/api/bootstrap',async()=>({localDemo:localDemo&&!!(await db.query('SELECT 1 FROM df_principal WHERE local_demo')).rowCount}))
   api.post('/api/login',async(req,reply)=>{
     const p=z.strictObject({username,password:z.string().max(128)}).parse(req.body)
     const key=req.ip+'/'+p.username
@@ -38,8 +38,8 @@ export function createApi(db:Database,{localDemo=false,secure=false,allowedOrigi
     const rate=a&&a.reset>Date.now()?a:{reset:Date.now()+60000,count:0}
     attempts.set(key,rate)
     if(++rate.count>12)fail(429,'尝试过于频繁，请稍后再试','RATE_LIMIT')
-    const {rows:[user]}=await db.query('SELECT id,name,kind,password_hash FROM df_principal WHERE username=$1',[p.username])
-    const demo=localDemo && p.username==='demo' && !p.password
+    const {rows:[user]}=await db.query('SELECT id,name,kind,password_hash,local_demo FROM df_principal WHERE username=$1',[p.username])
+    const demo=localDemo && user?.local_demo && p.username==='demo' && !p.password
     const valid=demo||await matches(p.password,user?.password_hash??await dummy)
     if(!valid||!user)fail(401,'用户名或密码不正确','BAD_LOGIN')
     attempts.delete(key)
@@ -48,13 +48,28 @@ export function createApi(db:Database,{localDemo=false,secure=false,allowedOrigi
     reply.header('set-cookie',cookie(token,43200))
     return {id:user.id,name:user.name,kind:user.kind}
   })
+  api.post('/api/password',async req=>{
+    const {current,replacement}=z.strictObject({current:z.string().max(128),replacement:password}).parse(req.body)
+    const a=await session(db,req)
+    if(a.kind!=='human')fail(403,'仅限成员修改密码','FORBIDDEN')
+    if(current===replacement)fail(400,'新密码需与当前密码不同','INVALID_INPUT')
+    const {rows:[owner]}=await db.query('SELECT password_hash,local_demo FROM df_principal WHERE id=$1',[a.id])
+    if(!(localDemo&&owner.local_demo&&!current)&&!await matches(current,owner.password_hash))fail(403,'当前密码不正确','FORBIDDEN')
+    const value=await hashPassword(replacement)
+    return transaction(db,async conn=>{
+      const result=await conn.query('UPDATE df_principal SET password_hash=$1,local_demo=false WHERE id=$2 AND password_hash=$3',[value,a.id,owner.password_hash])
+      if(!result.rowCount)fail(409,'密码已更改，请重新登录','CHANGED')
+      await conn.query('DELETE FROM df_session WHERE principal_id=$1 AND digest<>$2',[a.id,a.digest])
+      return {ok:true}
+    })
+  })
   api.post('/api/logout',async(req,reply)=>{
     await db.query('DELETE FROM df_session WHERE digest=$1 AND project_id IS NULL',[sessionDigest(req)])
     reply.header('set-cookie',cookie('',0));return {ok:true}
   })
   api.get('/api/session',async req=>{
     const a=await session(db,req),projects=await projectList(db,a)
-    return {user:{id:a.id,name:a.name,kind:a.kind,role:projects[0]?.role??'member'},projects}
+    return {user:{id:a.id,name:a.name,kind:a.kind,role:projects[0]?.role??'member',localDemo:localDemo&&!!(await db.query('SELECT 1 FROM df_principal WHERE id=$1 AND local_demo',[a.id])).rowCount},projects}
   })
   api.post('/api/projects',async req=>{
     const a=await session(db,req)
@@ -66,6 +81,7 @@ export function createApi(db:Database,{localDemo=false,secure=false,allowedOrigi
   api.post('/api/projects/:id/commands',req=>execute(db,req))
   api.get('/api/projects/:id/operations/:operationId',req=>operationResult(db,req))
   api.post('/api/projects/:id/members',req=>membership(db,req,'member'))
+  api.post('/api/projects/:id/access',req=>accessChange(db,req))
   api.post('/api/projects/:id/agents',req=>membership(db,req,'grant'))
   api.delete('/api/projects/:id/agents/:agentId',req=>membership(db,req,'revoke'))
   api.get('/api/projects/:id/events',async(req,reply)=>{
@@ -79,7 +95,7 @@ export function createApi(db:Database,{localDemo=false,secure=false,allowedOrigi
       if(checking)return
       checking=true
       try{
-        const {rows:[row]}=await db.query('SELECT p.revision FROM df_session s JOIN df_member m ON m.principal_id=s.principal_id JOIN df_project p ON m.project_id=p.id WHERE s.digest=$1 AND m.project_id=$2 AND s.principal_id=$3 AND s.revoked_at IS NULL AND s.expires_at>now()',[sessionDigest(req),project.id,user.id])
+        const {rows:[row]}=await db.query('SELECT p.revision FROM df_session s JOIN df_member m ON m.principal_id=s.principal_id AND m.active JOIN df_project p ON m.project_id=p.id WHERE s.digest=$1 AND m.project_id=$2 AND s.principal_id=$3 AND s.revoked_at IS NULL AND s.expires_at>now()',[sessionDigest(req),project.id,user.id])
         if(!row){reply.raw.end();return}
         const n=Number(row.revision)
         if(n!==last){send(n);last=n}

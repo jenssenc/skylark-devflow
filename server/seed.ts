@@ -34,7 +34,7 @@ export async function initialize(db:Database,localDemo:boolean){
     const name=localDemo?'林悦':display.parse(process.env.DEVFLOW_ADMIN_NAME??'管理员')
     const key=localDemo?secret():password.parse(process.env.DEVFLOW_ADMIN_PASSWORD)
     const actor:Actor={id:uid(),kind:'human',role:'admin',name}
-    await conn.query('INSERT INTO df_principal (id,name,kind,username,password_hash) VALUES($1,$2,$3,$4,$5)',[actor.id,name,actor.kind,login,await hashPassword(key)])
+    await conn.query('INSERT INTO df_principal (id,name,kind,username,password_hash,local_demo) VALUES($1,$2,$3,$4,$5,$6)',[actor.id,name,actor.kind,login,await hashPassword(key),localDemo])
     await createProject(conn,actor,'协作空间','PM',localDemo?await sample():emptyData())
     if(localDemo)await createProject(conn,actor,'新项目','NEW')
   })

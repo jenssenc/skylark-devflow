@@ -18,6 +18,13 @@ async function request<T>(path:string,body?:unknown,signal?:AbortSignal,method=b
   if(!response.ok||!data)throw new ApiError(response.status,data?.code??'SERVICE_ERROR',data?.error??'服务暂时不可用，请重试')
   return data
 }
+const projectInUrl=()=>new URL(location.href).searchParams.get('project')
+function rememberProject(id:string){
+  const url=new URL(location.href)
+  if(id){url.searchParams.set('project',id);sessionStorage.setItem('devflow.project',id)}
+  else {url.searchParams.delete('project');sessionStorage.removeItem('devflow.project')}
+  history.replaceState(null,'',url)
+}
 const route=()=>{
   const [page,id]=window.location.hash.slice(1).split('/')
   try{return {page:page||'board',id:id?decodeURIComponent(id):''}}catch{return {page:'board',id:''}}
@@ -27,7 +34,7 @@ function useService(){
   const [address,setAddress]=useState(route)
   const [dark,setDarkState]=useState(()=>localStorage.getItem('devflow.theme')==='dark')
   const [message,setMessage]=useState({text:'',idx:0})
-  const [chosen,setChosen]=useState(()=>sessionStorage.getItem('devflow.project')||'')
+  const [chosen,setChosen]=useState(()=>projectInUrl()??sessionStorage.getItem('devflow.project')??'')
   const notify=useCallback((text:string)=>setMessage(m=>({text,idx:m.idx+1})),[])
   const closeToast=useCallback((open:boolean)=>{if(!open)setMessage(m=>({...m,text:''}))},[])
   const navigate=useCallback((page:string,id?:string)=>{
@@ -41,8 +48,11 @@ function useService(){
     try{return await request<Session>('/session',undefined,signal)} catch(e){if(e instanceof ApiError&&e.status===401)return null;throw e}
   }})
   const projects=session.data?.projects??[]
-  const project=projects.find(p=>p.id===chosen)??projects[0]??null
+  const unavailable=!!(chosen&&projectInUrl()&&session.data&&!projects.some(p=>p.id===chosen))
+  const project=projects.find(p=>p.id===chosen)??(unavailable?null:projects[0]??null)
   const projectId=project?.id??''
+  useEffect(()=>{if(projectId)rememberProject(projectId)},[projectId])
+  useEffect(()=>{const back=()=>setChosen(projectInUrl()??'');window.addEventListener('popstate',back);return ()=>window.removeEventListener('popstate',back)},[])
   const base='/projects/'+projectId
   const key=['project',session.data?.user.id,projectId]
   const view=useQuery({queryKey:key,enabled:!!projectId,queryFn:({signal})=>request<View>(base,undefined,signal),refetchInterval:45000})
@@ -57,6 +67,7 @@ function useService(){
     return ()=>es.close()
   },[base,client,projectId,userId])
   useEffect(()=>{
+    if(view.error instanceof ApiError&&[403,404].includes(view.error.status)){void client.invalidateQueries({queryKey:['session']})}
     if(view.error instanceof ApiError&&view.error.status===401){client.setQueryData(['session'],null);client.removeQueries({queryKey:['project']})}
   },[view.error,client])
   async function login(username:string,password:string){
@@ -68,11 +79,11 @@ function useService(){
   async function logout(){
     await request('/logout',{})
     await client.cancelQueries();client.setQueryData(['session'],null);client.removeQueries({queryKey:['project']})
-    setChosen('');sessionStorage.removeItem('devflow.project');navigate('board')
+    setChosen('');rememberProject('');navigate('board')
   }
   async function switchProject(id:string){
     await client.cancelQueries({queryKey:['project']})
-    client.removeQueries({queryKey:['project']});setChosen(id);sessionStorage.setItem('devflow.project',id);navigate('board')
+    client.removeQueries({queryKey:['project']});setChosen(id);rememberProject(id);navigate('board')
   }
   async function createProject(name:string,prefix:string){
     const created=await request<Project>('/projects',{name,prefix})
@@ -85,6 +96,12 @@ function useService(){
   const changed=async()=>{await client.invalidateQueries({queryKey:key})}
   async function createMember(input:{username:string;password:string;name:string;role:Role|string}){
     const member=await request<Actor>(base+'/members',input);await changed();return member
+  }
+  async function changePassword(current:string,replacement:string){
+    await request('/password',{current,replacement});await session.refetch()
+  }
+  async function changeAccess(input:Record<string,string>){
+    await request(base+'/access',input);await changed()
   }
   async function issueAgent(input:{name:string;capabilities:string[];expiresAt:string}){
     const issued=await request<{token:string;agent:Actor&{capabilities:string[];expiresAt:string}}>(base+'/agents',input);await changed();return issued
@@ -105,8 +122,8 @@ function useService(){
       throw e
     }
   }
-  const user=view.data?.user??session.data?.user??null
-  return {user,project,projects,data:view.data?.data??fresh,loading:session.isLoading||view.isLoading,error:session.error?.message??view.error?.message??'',login,logout,switchProject,createProject,createMember,issueAgent,revokeAgent,act,refresh,notify,navigate,...address,dark,setDark,message,closeToast}
+  const user=view.data?.user?{...view.data.user,localDemo:session.data?.user.localDemo}:session.data?.user??null
+  return {user,project,projects,data:view.data?.data??fresh,loading:session.isLoading||view.isLoading,error:unavailable?'当前项目不可用':session.error?.message??view.error?.message??'',login,logout,changeAccess,changePassword,switchProject,createProject,createMember,issueAgent,revokeAgent,act,refresh,notify,navigate,...address,dark,setDark,message,closeToast}
 }
 const Client=createContext<ReturnType<typeof useService>|null>(null)
 function State({children}:{children:ReactNode}){

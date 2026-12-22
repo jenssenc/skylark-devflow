@@ -114,3 +114,33 @@ test('PG · 授权撤回与人工接管使旧执行权失效，空轮询无写�
   await call(base+'/operations/ticket-1',undefined,h,401)
   await command('automation.renew',ticket(ticket1),h,401)
 })
+
+test('PG · 跨项目角色隔离、收回 PM 委托、关闭本机免密和其他登录会话',async t=>{
+  const {call,login,pm,base,view,grant,projects,command}=await fixture(t)
+  const user={name:'跨项目成员',username:'multi-project-dev',role:'pm',password:crypto.randomUUID()}
+  const {id}=(await call(base+'/members',user,pm)).json
+  const linked=await login(user.username,user.password)
+  const first='/projects/'+projects[0].id
+  const link={action:'link',username:user.username,name:user.name,role:'dev'}
+  await call(first+'/access',link,pm)
+  await call(first+'/access',link,pm,409)
+  const roles=(await call('/session',undefined,linked)).json.projects.map(x=>x.role)
+  assert.deepEqual(roles,['dev','pm'])
+  const newAgent=(await call(base+'/agents',{name:'受托维护',capabilities:['maintain'],expiresAt:new Date(Date.now()+60000).toISOString()},linked)).json
+  await call(base+'/access',{id,action:'role',role:'qa',previous:'pm'},pm)
+  await call(base,undefined,{authorization:'Bearer '+newAgent.token},401)
+  await command('automation.policy',{id:'default',mode:'auto',revision:0},linked,403)
+  await call(base+'/access',{id,action:'remove',previous:'pm'},pm,409)
+  await call(base+'/access',{id,action:'remove',previous:'qa'},pm)
+  await call(base,undefined,linked,404)
+  assert.equal((await call(first,undefined,linked)).json.user.role,'dev')
+  const second=await login('demo','')
+  const replacement=crypto.randomUUID()
+  await call('/password',{current:'',replacement},pm)
+  assert.equal((await call('/bootstrap')).json.localDemo,false)
+  await call('/login',{username:'demo',password:''},{},401)
+  await call('/session',undefined,second,401)
+  await login('demo',replacement)
+  const data=JSON.stringify((await view()).data)
+  for(const value of [replacement,newAgent.token,user.password])assert.ok(!data.includes(value))
+})

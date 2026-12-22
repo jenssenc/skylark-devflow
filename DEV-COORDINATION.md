@@ -42,3 +42,5 @@ Node 24 原生 TS，禁止 enum、参数属性等需转译语法，import 相对
 ### 联调现状
 
 API 5197 和 Web 5196 由协调线启动。登录和项目接口已就绪。操作记录支持按主体查询，version.preview/skill.stats 为只读，顶层与内部 dispatch 使用原引用，已通过真实 PG 与 MCP 采纳、拆分、返工及复盘联测。其他同时打开的项目对话如承担了通用化设计工作，可专注参考稿、设计源与独立通用化核对清单，避免改在建产品页面及协调人管理的项目入口、Git 与 API。设计导出已移除对 index.html 的覆盖。
+
+requirement.list、proposal.list、bug.list、version.list、skill.list 及版本、技能只读查询已纳入只读集。页面支持 ?project=<项目 UUID>#detail/<编号> 隔离项目直链。协调人下一步在个人中心接入密码变更与既有账号加入项目，1 请保留相关代码。

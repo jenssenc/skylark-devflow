@@ -3,7 +3,7 @@ import {useDevflow} from '../client'
 import {normalize, queue, scheduled, selectItem, selectVersion, type Entity, type Filters, type Person, type Requirement, type Snapshot, type Task} from './model'
 
 export type Panel =
-  | {kind:'account'|'project'|'newProject'|'members'|'member'|'create'|'notifications'}
+  | {kind:'account'|'project'|'newProject'|'members'|'member'|'password'|'access'|'create'|'notifications'}
   | {kind:'evaluate'|'reject'|'restore'|'schedule'|'edit'|'split'|'claim'|'accept'|'decision'|'move'|'preview', req:Requirement, stage?:string, task?:Task, decision?:Entity}
   | {kind:'task',req:Requirement,task:Task}
   | {kind:'resolve',req:Requirement,decision:Entity}
@@ -33,8 +33,9 @@ function useWorkspace() {
   const selected = (page==='detail'||page==='pool') && id ? selectItem(snapshot.requirements,id) : undefined
   const version=selectVersion(snapshot.versions,selected?.req?.version || versionName)
   const versionRows=snapshot.requirements.filter(r=>scheduled(r)&&r.version===version?.name)
-  const members=snapshot.members.filter(m=>m.kind==='human'||snapshot.agents.some(a=>a.id===m.id&&!a.revokedAt&&Date.parse(a.expiresAt)>Date.now()))
+  const members=snapshot.members.filter(m=>!m.example&&(m.kind==='human'||snapshot.agents.some(a=>a.id===m.id&&!a.revokedAt&&Date.parse(a.expiresAt)>Date.now())))
   const assignees=members.map(m=>m.name)
+  const coordinators=members.filter(m=>m.kind==='agent'?snapshot.agents.some(a=>a.id===m.id&&a.capabilities?.includes('plan')):['admin','pm','dev'].includes(m.role)).map(m=>m.name)
   const hasDraft=Object.values(drafts).some(v=>v.trim())
   useEffect(()=>{
     if(!hasDraft)return
@@ -55,7 +56,7 @@ function useWorkspace() {
     client.navigate(next,key)
   }
   function show(r: Requirement, section=0) {
-    if(!scheduled(r)) {go('pool',r.id);setTab(section);return}
+    if(!scheduled(r)) {go('pool',r.id);setTab(section);if(page==='pool'&&id===r.id)setDialog({kind:'evaluate',req:r});return}
     if(page==='board'||page==='list') {
       setReturnView(page)
       const rail = document.querySelector<HTMLElement>('.rental-kanban [class*="kanban-board_scroller"],.board>.panel:not(.summary)')
@@ -84,10 +85,10 @@ function useWorkspace() {
       chooseVersion(req.version)
       if(task)setDialog({kind:'task',req,task})
     }
-  },[page,id,selected?.req?.id,selected?.task?.id,selected?.req?.state])
+  },[page,id,selected?.req?.id,selected?.task?.id])
   return { ...client,user:actor,data:snapshot,items,version,versionRows,chooseVersion,boardFilters,setBoardFilters,
     poolFilters,setPoolFilters,dialog,open:setDialog,close,go,show,locate,tab,setTab,mineTab,setMineTab,
-    drafts,setDrafts,assignees,confirmLeave,returnView,scroll,selected }
+    drafts,setDrafts,assignees,coordinators,confirmLeave,returnView,scroll,selected }
 }
 export function Workspace({children}:{children:ReactNode}) {
   const value=useWorkspace()

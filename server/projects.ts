@@ -10,6 +10,7 @@ import type {FastifyRequest} from 'fastify'
 
 const nameParams=z.object({id:z.uuid()})
 const operation=z.string().regex(/^[A-Za-z0-9:_.-]{1,128}$/)
+const readCommands=new Set(['requirement.list','proposal.list','bug.list','version.list','skill.list','version.lookup','version.check','version.preview','skill.check','skill.stats'])
 const command=z.strictObject({type:z.string().regex(/^[a-z]+\.[a-zA-Z]+$/),payload:z.record(z.string(),z.unknown()).default({}),operationId:operation})
 const person=z.strictObject({username,password,name:display,role:z.enum(['pm','dev','qa','release','member'])})
 const agent=z.strictObject({name:display,capabilities:z.array(z.enum(automation.CAPABILITIES)).min(1).max(6),expiresAt:z.iso.datetime({offset:true})})
@@ -37,7 +38,7 @@ export async function scope(conn:Connection,req:FastifyRequest,write=false){
   const {id}=nameParams.parse(req.params)
   const access=await session(conn,req)
   if(access.project_id && access.project_id!==id)fail(404,'项目不可用','NOT_FOUND')
-  const {rows:[row]}=await conn.query('SELECT p.id,p.name,p.prefix,p.state,p.revision,m.role FROM df_project p JOIN df_member m ON p.id=m.project_id WHERE p.id=$1 AND m.principal_id=$2'+(write?' FOR UPDATE OF p':''),[id,access.id])
+  const {rows:[row]}=await conn.query('SELECT p.id,p.name,p.prefix,p.state,p.revision,m.role FROM df_project p JOIN df_member m ON p.id=m.project_id WHERE p.id=$1 AND m.principal_id=$2 AND m.active'+(write?' FOR UPDATE OF p':''),[id,access.id])
   if(!row)fail(404,'项目不可用','NOT_FOUND')
   if(write)await session(conn,req)
   const user:Actor={id:access.id,name:access.name,kind:access.kind,role:row.role}
@@ -94,12 +95,12 @@ export async function execute(db:Database,req:FastifyRequest){
   const {type,payload,operationId}=command.parse(req.body)
   const hash=digest(JSON.stringify([type,stable(payload)]))
   return transaction(db,async conn=>{
-    const {ctx,revision:initial}=await scope(conn,req,true)
+    const readOnly=readCommands.has(type)
+    const {ctx,revision:initial}=await scope(conn,req,!readOnly)
     const prior=await previous(conn,ctx,req,operationId,hash)
     if(prior)return prior
     const res=ctx.dispatch(type,payload)
     const result=res??null
-    const readOnly=['version.lookup','version.check','version.preview','skill.check','skill.stats'].includes(type)
     if(readOnly || (type==='automation.next'&&result===null))return {revision:initial,result}
     const revision=await store(conn,ctx,type,payload.id??result?.id??result?.run?.workId)
     await conn.query('INSERT INTO df_operation(project_id,principal_id,operation_id,command,fingerprint,result,revision) VALUES($1,$2,$3,$4,$5,$6,$7)',[ctx.projectId,ctx.actor.id,operationId,type,hash,JSON.stringify(ctx.actor.kind==='agent'?sealReceipt(req,operationId,result):result),revision])
@@ -149,5 +150,51 @@ export async function membership(db:Database,req:FastifyRequest,action:'member'|
     ctx.emit(type,publicMember)
     await store(conn,ctx,type,id)
     return result
+  })
+}
+
+const memberRole=z.enum(['pm','dev','qa','release','member'])
+const accessPayload=z.discriminatedUnion('action',[
+  z.strictObject({action:z.literal('link'),username,name:display,role:memberRole}),
+  z.strictObject({action:z.literal('role'),id:z.uuid(),role:memberRole,previous:memberRole}),
+  z.strictObject({action:z.literal('remove'),id:z.uuid(),previous:memberRole}),
+])
+export async function accessChange(db:Database,req:FastifyRequest){
+  const input=accessPayload.parse(req.body)
+  return transaction(db,async conn=>{
+    const {ctx,user,project}=await scope(conn,req,true)
+    if(user.kind!=='human'||user.role!=='admin')fail(403,'只有项目管理员可以管理成员','FORBIDDEN')
+    const data=ctx.data
+    let id:string
+    if(input.action==='link'){
+      const {rows:[target]}=await conn.query("SELECT id,name,kind FROM df_principal WHERE kind='human' AND username=$1 AND name=$2",[input.username,input.name])
+      if(!target)fail(404,'未找到姓名与用户名均匹配的账号','NOT_FOUND')
+      if(data.members.some(m=>m.id===target.id||m.name===target.name))fail(409,'项目中已有此成员或同名记录','CONFLICT')
+      id=target.id
+      await conn.query('INSERT INTO df_member(project_id,principal_id,role,name) VALUES($1,$2,$3,$4) ON CONFLICT(project_id,principal_id) DO UPDATE SET role=excluded.role,active=true',[project.id,id,input.role,target.name])
+      data.members.push({...target,role:input.role})
+    }else{
+      id=input.id
+      const member=data.members.find(m=>m.id===id)
+      if(!member||member.kind!=='human'||member.example||member.role==='admin'||member.id===user.id)fail(403,'该成员不支持此操作','FORBIDDEN')
+      if(member.role!==input.previous)fail(409,'项目角色已变更，请重新核对','REVISION_CONFLICT')
+      const remove=input.action==='remove'
+      if(remove&&data.versions.some(v=>v.state!=='已上线'&&v.signers?.includes(member.name)))fail(409,'该成员仍是待发布版本的指定签收人','SIGNER_REQUIRED')
+      if(remove&&[...data.requirements.flatMap(r=>r.stage==='已上线'?[]:[r,...r.tasks]),...data.bugs,...data.maintenance].some(i=>(i.owner===member.name||i.helper===member.name)&&!['已完成','已关闭','已撤销'].includes(i.state)))fail(409,'请先交接该成员的在办工作','HANDOFF_REQUIRED')
+      const role=remove?member.role:input.role
+      await conn.query('UPDATE df_member SET active=$1,role=$2 WHERE project_id=$3 AND principal_id=$4',[!remove,role,project.id,id])
+      if(remove){
+        data.members=data.members.filter(m=>m.id!==id)
+        for(const row of data.installs.filter(i=>i.userId===id&&i.state==='已安装'))Object.assign(row,{state:'已撤销',revision:row.revision+1,revokedAt:ctx.now})
+      }else member.role=role
+      if(remove||role!=='pm')for(const a of data.agents.filter(a=>a.issuedBy===id&&!a.revokedAt)){
+        a.revokedAt=ctx.now
+        await conn.query('UPDATE df_session SET revoked_at=now() WHERE project_id=$1 AND principal_id=$2',[project.id,a.id])
+        automation.revokeRuns(ctx,a.id)
+      }
+    }
+    const type='member.'+input.action
+    ctx.emit(type,{id});await store(conn,ctx,type,id)
+    return {id,action:input.action}
   })
 }
