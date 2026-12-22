@@ -58,6 +58,17 @@ export function periodCounts(items:Proposal[],memberships:Map<string,Set<string>
 export function reviewable(i:Proposal,user:{id:string;name:string},role:string) {
   return can(role,'pm') && !(i.authorId ? i.authorId===user.id : i.author===user.name)
 }
+type Release = {
+  id:string; versionId:string; version:string; build:string; visibleAt?:string | null; audience?:string
+  requirements?:string[]; details?:{id:string;source?:string}[]
+}
+export function proposalRelease(idea:Pick<Proposal,'id'|'req'|'release'>,releases:Release[]) {
+  const {req,release}=idea
+  if (!req || !release) return
+  // The release snapshot, including the original source, is the basis for review.
+  return releases.find(r=>r.id===release && r.requirements?.includes(req) &&
+    r.details?.some(item=>item.id===req && item.source===idea.id))
+}
 export function ideaList(items: Proposal[], f: typeof blankFilters, memberships?:Map<string, Set<string>>) {
   const selected = items.filter(item => f.state === '全部' || item.state === f.state)
   const rows = selected.filter(i => matches(f.q,i.id,i.title,i.desc,i.author,i.tag,i.source) &&

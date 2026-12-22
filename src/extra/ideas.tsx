@@ -3,7 +3,7 @@ import { CircleCheck, CircleDot, CircleMinus, FileText, FileUp, Inbox, Layers, P
 import { useDevflow } from '../client'
 import { Alert, Checkbox, Input, Textarea } from '../ui'
 import { Btn, Choice, Empty, Fact, Filter, Link, Missing, Modal, Pill, Reference, ReqLink, SearchBox, Seg, Status, Table, Who, errorText, type Dismiss } from './common'
-import { blankFilters, costs, dateTime, ideaList, ideaStates, levels, parseProposals, periodCounts, periodLabel, periodMembers, priorities, ref, reviewable, sources, terms, unique, type Proposal, type Revision } from './model'
+import { blankFilters, costs, dateTime, ideaList, ideaStates, levels, parseProposals, periodCounts, periodLabel, periodMembers, priorities, proposalRelease, ref, reviewable, sources, terms, unique, type Proposal, type Revision } from './model'
 
 const icons = [CircleDot,Search,Inbox,Rocket,CircleCheck,CircleMinus,Layers]
 const hues = ['blue','jade','orange','violet','green','muted','']
@@ -166,10 +166,10 @@ function Review({current,close}:Dismiss & {current:Proposal}) {
   const reviewer = reviewable(idea,user!,project!.role)
   const pending = ['待审核','待调研'].includes(idea.state) && !idea.req
   const review = reviewer && pending
-  const retro = reviewer && idea.state==='待复盘'
+  const release = proposalRelease(idea,data.releases)
+  const retro = reviewer && idea.state==='待复盘' && !!release
   const req = data.requirements.find(r=>r.id===idea.req)
   const files = data.files.filter(f=>f.ids?.includes(idea.id))
-  const release = data.releases.find(r=>r.id===idea.release || r.requirements?.includes(idea.req))
   const base = {revision:idea.revision,current:current.revision,onReload:()=>{setIdea(current);setAdopt(false);setReason('')}}
   if (adopt) return <Modal key="adopt" {...base} title="采纳入池" close={()=>setAdopt(false)} submit="确认入池" onSubmit={async f=>{
     const result = await act('proposal.adopt',{...ref(idea),...f,reason,ends:terms(f.ends || '')})
@@ -206,6 +206,9 @@ function Review({current,close}:Dismiss & {current:Proposal}) {
     {idea.req && <Fact label="关联需求"><ReqLink id={idea.req} full/></Fact>}
     {release && <Fact label="发布记录"><Link arrow onClick={()=>navigate('versions',release.versionId)}>{release.version} · {release.build}</Link><small>{release.visibleAt?'用户可见 '+dateTime(release.visibleAt):'用户可见时间未记录'}{release.audience && ' · '+release.audience}</small></Fact>}
     {!release && req?.version && <Fact label="版本"><Link arrow onClick={()=>navigate('versions',req.version)}>{req.version}</Link></Fact>}
+    {idea.state==='待复盘' && !release && <Alert tone="warning" title="暂时无法提交复盘">
+      {idea.req?'发布登记未能匹配本提案和关联需求。':'此提案缺少关联需求。'}请联系项目负责人核对需求来源和发布登记。
+    </Alert>}
     {pending && !reviewer && <small>{idea.author===user!.name?'需由其他产品负责人或管理员审核。':'仅产品负责人或管理员可审核。'}</small>}
     {review && <Textarea label="原因" value={reason} onChange={e=>setReason(e.target.value)} rows={3} placeholder="说明当前判断和后续建议"/>}
     {idea.req && <details open={idea.state==='待复盘'}><summary>复盘目标</summary>

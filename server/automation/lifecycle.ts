@@ -133,7 +133,7 @@ export function manage(ctx: Context, type: string, p: Row) {
   const take = type === 'automation.takeover'
   const work = findWork(ctx,r)
   const status = reviewStatus(ctx,r,work.item)
-  if (status?.state === '已交回') conflict('接管对应的验证轮次已结束，请核对当前构建')
+  if (status?.state === '已交回') conflict(status.reason)
   if (status) Object.assign(r,status)
   if (r.state === '已接管' && (take || (r.takenBy !== ctx.actor.name && !manager(ctx)))) deny()
   if (![running,...frozen,'已接管','已失败','等待中'].includes(r.state)) conflict('此轮次已经结束')

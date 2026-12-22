@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { fixture, ref, ticket } from './fixture.mjs'
-import { blankFilters, bugRights, costFields, ideaList, installed, installRequest, parseProposals, periodCounts, periodMembers } from '../src/extra/model.ts'
+import { blankFilters, bugRights, costFields, ideaList, installed, installRequest, parseProposals, periodCounts, periodMembers, proposalRelease } from '../src/extra/model.ts'
 
 // Each test uses the coordinator's disposable schema, migrations and HTTP API.
 // Never run these project-specific checks against an external service.
@@ -163,6 +163,7 @@ test('PG · 真实竞争领取、独立复测、重查阻塞、签收并发登�
   const after = await view()
   assert.equal(after.data.releases.length, 1)
   assert.equal(after.data.proposals[0].state, '待复盘')
+  assert.equal(proposalRelease(after.data.proposals[0], after.data.releases)?.id, one.result.id)
   assert.equal(after.data.requirements[0].stage, '已上线')
   assert.deepEqual(after.data.bugs[0].rounds.map(r => r.pass), [false, true])
   assert.equal(after.data.events.filter(e => e.type === 'version.release').length, 1)
@@ -170,6 +171,8 @@ test('PG · 真实竞争领取、独立复测、重查阻塞、签收并发登�
   assert.equal((await act('version.lookup', { code: 'csv-2' })).matches[0].release, one.result.id)
   const final = await act('proposal.review', { ...ref(after.data.proposals[0]), actual: 0, decision: '调整', result: '没有增长' })
   assert.equal(final.reviews[0].actual, 0)
+  assert.equal(final.reviews[0].release, one.result.id)
+  assert.equal(final.reviews[0].req, adopted.req)
   const { rows } = await db.query('SELECT count(*) AS n FROM df_event WHERE command=$1', ['bug.claim'])
   assert.equal(Number(rows[0].n), 1)
 })
@@ -215,7 +218,13 @@ test('PG · 授权分项目与主体，技能升级立即失效，真实 Agent �
 
 test('PG · 设计场景与页面模型实际对接，文件原文、复测、安装、改进回放及历史成本', local, async t => {
   const { act, command, view, pm } = await scenario(t, { sample: true })
-  const { data, user } = await view()
+  const { data, user, revision } = await view()
+  // Legacy examples can have a review status without a matching release.
+  // A display label alone must never allow a review or create an event.
+  for (const p of data.proposals.filter(p => p.state === '待复盘' && !proposalRelease(p, data.releases))) {
+    await command('proposal.review', { ...ref(p), result: '核对尚无依据的复盘' }, pm, p.author === user.name ? 403 : 409)
+  }
+  assert.equal((await view()).revision, revision)
   const sample = data.bugs.find(b => b.id === 'BUG-03')
   assert.ok(bugRights(sample, user.role, user.name).retest)
   const current = sample.rounds.at(-1)
@@ -315,6 +324,14 @@ test('PG · 待我处理同步真人领取、验证租约和接管，重开后�
   await mine(dev, [b.id])
   const again = await act('bug.claim', ref(reopened), dev)
   const next = await act('bug.fix', { ...ref(again), ...fix, build: 'csv-2' }, dev)
+  // Use the actual project view. Stored takeover history is intentionally
+  // retained, but the old verifier has no exclusive right to this new round.
+  const previous = (await view(author)).data.runs.find(r => r.id === task.run.id)
+  assert.equal(previous.state, '已交回')
+  assert.equal(previous.takenBy, '独立测试')
+  await mine(author, [b.id])
+  await mine(qa, [b.id])
+  await mine(dev, [])
   await command('bug.retest', { ...pass, ...ref(next) }, author, 409)
   const done = await act('bug.retest', { ...pass, ...ref(next), round: 2, build: 'csv-2' }, author)
   assert.equal(done.rounds.length, 2)

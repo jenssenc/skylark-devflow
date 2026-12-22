@@ -4,7 +4,7 @@ import { CAPABILITIES, defaults, type Action, type Kind, type Policy } from './c
 
 export type Row = Record<string, any>
 export type Work = { kind: Kind, item: Row, req?: Row, task?: Row }
-export type Candidate = Work & { action: Action, reason: string, last?: Row, priority: number, autoAfter?: string }
+export type Candidate = Work & { action: Action, reason: string, last?: Row, nextRound: number, priority: number, autoAfter?: string }
 export const running = '运行中'
 export const frozen = ['已暂停', '状态未知', '已撤销']
 export const now = (ctx: Context) => Date.parse(ctx.now)
@@ -86,8 +86,16 @@ export function verificationKey(item: Row) {
   const current = item.rounds?.at(-1)
   return digest(JSON.stringify([current?.round, current?.build, current?.code, current?.invalidations?.length ?? 0]))
 }
+// Each bug transition (including an ownership transfer) appends one log entry
+// and increments revision. Only an explicit reopen starts a new repair cycle.
+// Check the suffix since this run, even if transitions share a timestamp.
+function reopenedSince(run: Row, item: Row): boolean {
+  if (run.kind !== 'bug' || run.state === running || frozen.includes(run.state)) return false
+  const changes = item.revision - run.workRevision
+  return changes > 0 && !!item.logs?.slice(-changes).some((entry:Row)=>entry.action === 'bug.reopen')
+}
 export function takenOver(run: Row, item: Row) {
-  if (run.state !== '已接管') return false
+  if (run.state !== '已接管' || reopenedSince(run,item)) return false
   if (run.action !== 'verify') return true
   const state = item.resumeState || item.previousState || item.state
   return ['待联调','待测试','待复测'].includes(state) && (!run._verification || run._verification === verificationKey(item))
@@ -100,6 +108,9 @@ export function lostOwner(ctx: Context, item: Row) {
 // Reconcile human decisions with the latest execution record on the detached
 // view and on management commands. Stored history is unchanged until review.
 export function reviewStatus(ctx: Context, r: Row, item: Row) {
+  if (['已失败','已接管'].includes(r.state) && reopenedSince(r,item)) {
+    return {state:'已交回',reason:'缺陷已重开，原执行轮次已结束',retryAt:''}
+  }
   if (['已完成','已接管','已失败'].includes(r.state) && lostOwner(ctx,item)) {
     const reason = '返工负责人的授权已失效，请核对后交回队列'
     if (r.action === 'verify') return {state:'已失败',outcome:'驳回',reason,retryAt:''}
@@ -168,11 +179,11 @@ export function candidates(ctx: Context): Candidate[] {
   const latest = lastRuns(ctx)
   // Back off per actor, including when several clients successively give the
   // same item back. Manual claims and a fresh human requeue remain immediate.
-  const yielded = new Map<string,string>()
+  const yielded = new Map<string,Row>()
   for (const r of ctx.data.runs) {
     const key = workKey(r.kind,r.workId)
     if (!r.autoAfter) yielded.delete(key)
-    else if (r.agentId === ctx.actor.id && Date.parse(r.autoAfter) > now(ctx)) yielded.set(key,r.autoAfter)
+    else if (r.agentId === ctx.actor.id && Date.parse(r.autoAfter) > now(ctx)) yielded.set(key,r)
   }
   const active = [...latest.values()].filter(r => r.state === running && Date.parse(r.expiresAt) > now(ctx)).length
   const queue: Candidate[] = []
@@ -182,10 +193,13 @@ export function candidates(ctx: Context): Candidate[] {
     if (!action || !capabilities.includes(action) || !inScope(w, rules)) continue
     if (kind !== 'bug' && req && (req.state !== '已排期' || !req.version || ['已验收','已上线'].includes(req.stage))) continue
     const key = workKey(kind,item.id)
-    const last = latest.get(key)
+    const prior = latest.get(key)
+    const last = prior && !reopenedSince(prior,item) ? prior : undefined
+    const released = yielded.get(key)
+    const autoAfter = released?.action === action && !reopenedSince(released,item) ? released.autoAfter : undefined
     const reason = blocked(ctx, w, action, last, rules, active)
     const priority = item.block ? 0 : item.priority === '高' || req?.urgent ? 1 : item.priority === '低' ? 3 : 2
-    queue.push({ ...w, action, reason, last, priority, autoAfter:last?.action === action ? yielded.get(key) : undefined })
+    queue.push({ ...w, action, reason, last, priority, autoAfter, nextRound:(prior?.round ?? 0) + 1 })
   }
   return queue.sort((a,b) => a.priority - b.priority ||
     String(a.item.dueAt ?? a.item.updated ?? '').localeCompare(String(b.item.dueAt ?? b.item.updated ?? '')) ||

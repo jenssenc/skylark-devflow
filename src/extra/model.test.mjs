@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { agentState, blankFilters, bugRights, closed, costFields, dateTime, defaultPolicy, ideaList, installed, installRequest, iso, parseProposals, periodCounts, periodMembers, ref, reviewable, runRights, terms, versionSelection } from './model.ts'
+import { agentState, blankFilters, bugRights, closed, costFields, dateTime, defaultPolicy, ideaList, installed, installRequest, iso, parseProposals, periodCounts, periodMembers, proposalRelease, ref, reviewable, runRights, terms, versionSelection } from './model.ts'
 
 test('提案文件支持数组和对象，禁止把状态、作者、权限作为提案字段提交',()=>{
   const item={title:'  导出  ',desc:'列顺序',author:'伪造',revision:99,state:'已采纳',externalId:'A1',cost:null}
@@ -108,6 +108,18 @@ test('评审禁止本人，历史记录按名字兼容，新记录使用唯一�
   assert.equal(reviewable({author:'甲'},user,'pm'),false)
   assert.equal(reviewable({author:'乙'},user,'qa'),false)
   assert.equal(reviewable({author:'乙'},user,'pm'),true)
+})
+test('复盘只使用该提案明确关联的发布登记，需求范围与来源需在同一条明细中匹配',()=>{
+  const idea={id:'P-1',req:'PM-2',release:'r2'}
+  const entry={id:'r2',requirements:['PM-2','PM-3'],details:[{id:'PM-2',source:'P-1'}],visibleAt:null}
+  const other={...entry,id:'r1'}
+  assert.equal(proposalRelease(idea,[other,entry]),entry)
+  assert.equal(proposalRelease(idea,[other]),undefined)
+  assert.equal(proposalRelease({id:'P-7',req:''},[entry]),undefined)
+  assert.equal(proposalRelease({...idea,release:undefined},[entry]),undefined)
+  assert.equal(proposalRelease(idea,[{...entry,requirements:['PM-3']}]),undefined)
+  assert.equal(proposalRelease(idea,[{...entry,details:undefined}]),undefined)
+  assert.equal(proposalRelease(idea,[{...entry,details:[{id:'PM-2',source:'P-3'},{id:'PM-3',source:'P-1'}]}]),undefined)
 })
 test('打开的版本不会随登记上线、其他成员新建版本而漂移，深链不存在时不选错对象',()=>{
   const v={id:'one',name:'1.8.1',state:'进行中'}

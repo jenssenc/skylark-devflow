@@ -59,7 +59,7 @@ function claim(ctx: Context, p: Row, automatic: boolean) {
   const run = {
     id:uid(), revision:1, kind, workId:item.id, workRevision:item.revision, title:item.title, action,
     agentId:ctx.actor.id, agent:ctx.actor.name, issuedBy:agent.issuedBy ?? '', policyRevision:rules.revision,
-    round:(last?.round ?? 0) + 1, state:running, startedAt:ctx.now, updated:ctx.now, heartbeatAt:ctx.now,
+    round:selected.nextRound, state:running, startedAt:ctx.now, updated:ctx.now, heartbeatAt:ctx.now,
     deadline:iso(deadline), expiresAt:iso(Math.min(deadline,now(ctx) + rules.leaseSeconds * 1000)),
     failures:last?.failures ?? 0, rejections:last?.rejections ?? 0, workspace:p.workspace ?? '', resources,
     conflicts:overlaps(ctx,resources,visible), cost:null, progress:'', next:'', reason:'', risk:'',
