@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "target":"ES2023", "module":"ESNext", "moduleResolution":"bundler", "jsx":"react-jsx", "skipLibCheck":true, "strict":true,"resolveJsonModule":true, "types":["vite/client","node"],"paths":{
+      "@rental-os/platform-contracts":["./vendor/zelo/radii.ts"],"@/lib/motion-tokens":["./vendor/zelo/packages/ui-arc/vendor/registry/motion-tokens.ts"],"@admin/*":["./vendor/zelo/packages/platform-admin/src/*"],"@arc/*":["./vendor/zelo/packages/ui-arc/vendor/registry/components/*"],"next/image":["./src/image.ts"]
+    }
+  },
+  "include":["src/**/*.ts","src/**/*.tsx","vendor/zelo/packages/platform-admin/config/*.ts"]
+}
