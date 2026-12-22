@@ -1,7 +1,7 @@
 import React from 'react'
 import * as icons from 'lucide-react'
 import {renderToStaticMarkup} from 'react-dom/server'
-import {readFileSync as read,writeFileSync as write,mkdirSync,readdirSync,copyFileSync} from 'node:fs'
+import {readFileSync as read,writeFileSync as write,readdirSync} from 'node:fs'
 import {Script} from 'node:vm'
 const album = 'docs/UXD-前端设计与工作体验/设计稿/', source=album+'设计源文件/'
 const readText=file=>read(source+file,'utf8');
@@ -26,6 +26,6 @@ const sourceShell=bundle('DevFlow-画册源码.html');
 const glyphs=Object.fromEntries([...sourceShell.matchAll(/data-ic="(.*?)"/g)].map(([,name])=>[name,renderToStaticMarkup(React.createElement(icons[name],{size:16,strokeWidth:1.75,'aria-hidden':true}))]));
 write(source+'资源/画册图标.js','window.albumIcons='+JSON.stringify(glyphs));
 const shell=sourceShell.replace('/*ICONS*/{}',()=>JSON.stringify(glyphs));write(album+review,shell)
-mkdirSync('public/design',{recursive:true});copyFileSync(album+design,'public/design/page.html')
-write('public/design/index.html',shell.replaceAll(design,'page.html'))
+
+
 console.log('HTML 设计稿与总览已导出')

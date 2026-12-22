@@ -1,0 +1,42 @@
+// 所有路径以此脚本为准。只更新独立评审副本，不改产品入口和原设计稿。
+import {readFileSync,writeFileSync,readdirSync} from 'node:fs'
+import {Script} from 'node:vm'
+import {strict as assert} from 'node:assert'
+import {fileURLToPath} from 'node:url'
+import {join} from 'node:path'
+const base=fileURLToPath(new URL('.',import.meta.url))
+const src=join(base,'设计源文件')
+const read=f=>readFileSync(join(src,f),'utf8')
+const readBrand=f=>'data:image/svg+xml;base64,'+readFileSync(join(src,'资源/brand',f)).toString('base64')
+const assets=Object.fromEntries(readdirSync(join(src,'资源/brand')).filter(n=>n.endsWith('.svg')).map(n=>[n,readBrand(n)]))
+const page='DevFlow-交互设计稿.html', gallery='DevFlow-设计总览.html'
+function bundle(name){
+ let text=read(name)
+  .replaceAll('资源/brand/zelo-icon-white.svg',assets['zelo-icon-white.svg'])
+  .replaceAll("brand+'profile.svg'","assets['profile.svg']").replaceAll("brand+'zelo-icon-white.svg'","assets['zelo-icon-white.svg']")
+  .replaceAll("brand+'assistant-'+portraits[i]+'.svg'","assets['assistant-'+portraits[i]+'.svg']")
+  .replace("const brand='资源/brand/';",()=> 'const assets='+JSON.stringify(assets)+';')
+  .replaceAll('DevFlow-页面源码.html',page)
+ for(const file of ['资源/zelo-ui.css','页面规范.css']) text=text.replaceAll('<link rel="stylesheet" href="'+file+'">',()=>'<style>'+read(file)+'</style>')
+ for(const file of ['资源/zelo-ui.js','画面目录.js','场景数据.js','资源/画册图标.js']){
+  const content=read(file);new Script(content,{filename:file})
+  text=text.replaceAll('<script src="'+file+'"></script>',()=>'<script>'+content.replaceAll('</script','<'+String.fromCharCode(92)+'/script')+'</script>')
+ }
+ for(const js of text.matchAll(/<script>([^]*?)<[/]script>/g))new Script(js[1],{filename:name})
+ assert(!text.includes('<script src=')&&!text.includes('href="资源/')&&!text.includes('src="资源/'))
+ assert(!text.match(/星舟|海岬|上架|支付|买家|消费者|开发者|结算|订阅|续费|计费|天花板|估值|Tier [123]|先查|充值|客单|四个因子|XZ-|提案收益|把握度|复购率|付费率|覆盖基数|Capafy/),'检查残留业务文案 '+name)
+ return text
+}
+const main=bundle('DevFlow-页面源码.html'),album=bundle('DevFlow-画册源码.html')
+const screens=JSON.parse(read('画面目录.js').split(' = ')[1].trim().slice(0,-1))
+assert.equal(screens.length,45);assert.equal(new Set(screens.map(x=>x[0])).size,45)
+const index=['# 45 屏通用设计索引','','点击画面编号进入浅深对照，点击标题打开交互稿。每个画面均来自同一份 [HTML 源文件](设计源文件/DevFlow-页面源码.html)。','','| 编号 | 模块 | 交互稿 | 对照重点 |','|---|---|---|---|']
+screens.forEach(([key,group,title,note],i)=>{
+ assert(main.includes("'"+key+"'") && album.includes('"'+key+'"'),key)
+ index.push('| ['+String(i+1).padStart(2,'0')+']('+gallery+'#'+key+'&mode=both) | '+group+' | ['+title+']('+page+'#'+key+') | '+note+' |')
+})
+for(const [path,text] of [[page,main],[gallery,album],['画面索引.md',index.join(String.fromCharCode(10))+String.fromCharCode(10)]]){
+ if(process.argv.includes('--check'))assert.equal(readFileSync(join(base,path),'utf8')===text,true,path+' 与源码不同步')
+ else writeFileSync(join(base,path),text)
+}
+console.log('45 个唯一画面，通用文案、脚本语法、离线资源、总览及索引校验通过')
