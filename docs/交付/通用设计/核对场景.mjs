@@ -23,6 +23,8 @@ for(const r of work){
 for(const b of bugs){const parent=find(work,b.req);if(b.task)find(parent.tasks,b.task)}
 const current=requirements.filter(r=>r.version==='1.7.0')
 assert.equal(current.length,22);assert.equal(current.filter(r=>r.stage<9).length,19)
+const counts=Object.fromEntries(data.stages.map((label,i)=>[label,current.filter(row=>row.stage===i).length]))
+assert.deepEqual(counts,{待领取:5,待完善:1,进行中:6,待协作:1,待发起人确认:1,受阻:1,待讨论:1,联调中:1,待测试:2,已验收:2,已上线:1},'请同步核对清单中 1.7.0 各看板列的数量')
 assert.deepEqual(bugs.filter(b=>b.block&&current.some(r=>r.id===b.req)).map(b=>b.id),['BUG-03'])
 assert.equal(find(bugs,'BUG-03').task,'PM-118')
 assert.equal(find(ideas,'P-018').req,'PM-84')

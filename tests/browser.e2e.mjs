@@ -74,10 +74,22 @@ test('Web · 八个模块、项目切换、主题、窄屏及跨角色交付', {
     await click(p,'协作空间');await click(dialog(p),/^新项目/);await text(p,'这个项目还没有需求').waitFor();assert.equal(await text(p,'PM-84').count(),0)
     await click(p,'新项目');await click(dialog(p),/^协作空间/);await text(p,'PM-84').waitFor()
     await click(p,'切换深色');await button(p,'切换浅色').waitFor();await screen(p,'dark')
-    await p.setViewportSize({width:390,height:844})
-    for(const [key,name] of [['board','需求看板'],...pages]){
-      await click(p,name);await p.locator('.canvas').waitFor();await screen(p,'mobile-'+key)
-      assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),key+' 宽度溢出')
+    for(const width of [1536,390]){
+      await p.setViewportSize({width,height:width===390?844:960})
+      for(const [key,name,marker] of [['board','需求看板','PM-84'],['detail','迭代记录','验收条件'],...pages]){
+        await click(p,name);await p.locator('.canvas').getByText(marker,{exact:false}).first().waitFor({state:'attached'})
+        await screen(p,(width===390?'mobile-':'dark-')+key)
+        assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),key+' 宽度溢出 '+width)
+        if(width===390&&key==='board'){
+          await click(p,'定位列');await dialog(p).getByRole('button',{name:/待测试/}).waitFor();await close(p)
+        }
+        if(width===390&&key==='ideas'){
+          const filter=button(p,/影响高、成本中/)
+          await filter.click();assert.equal(await filter.getAttribute('aria-pressed'),'true')
+          assert.equal(await p.locator('.ideaRows .ideaRow').count(),2)
+          await filter.click();assert.equal(await filter.getAttribute('aria-pressed'),'false')
+        }
+      }
     }
     await p.setViewportSize({width:1536,height:960});await click(p,'切换浅色')
     await click(p,'需求池');await click(p,'新建需求');await fill(dialog(p),'需求标题','验收会话 · 导出列序');await fill(dialog(p),'需求说明','按当前可见顺序输出')

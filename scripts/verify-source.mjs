@@ -31,4 +31,5 @@ for(const req of [...sample.requirements,...sample.pool])for(const item of [req,
 }
 for(const source of ['vendor/zelo/LICENSE','vendor/zelo/packages/ui-arc/LICENSE','vendor/zelo/packages/platform-admin/src/components/kanban-board/SOURCE.md','vendor/zelo/packages/platform-admin/src/components/kanban-board/archive/provenance.json'])assert(existsSync(resolve(root,source)),source)
 assert(read('index.html').includes('/src/main.tsx'))
+assert(read('src/main.tsx').includes(source+'页面规范.css'),'前端样式入口应沿用通用设计规范')
 console.log('已核对本机画册、通用样例、编号、图标、组件来源文件和产品入口')
