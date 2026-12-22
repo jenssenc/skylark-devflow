@@ -57,9 +57,9 @@ export function Tools({kind,rows,f,change,version,onVersion}:{kind:'board'|'pool
   const {data}=useDevflow()
   const patch = (p:Filters)=>change({...f,...p})
   return <>
-    <SearchBox value={f.q} onChange={q=>patch({q})} label={kind==='board'?undefined:'搜索需求、提出人或 Agent'}/>
+    <SearchBox value={f.q} onChange={q=>patch({q})} label={kind==='board'?undefined:'搜索需求、提出人或协作者'}/>
     {onVersion && <Pick label="选择版本" all={false} values={data.versions.map(v=>v.name)} value={version} onChange={onVersion} width={100}/>}
-    {kind==='board' && <Pick label="全部端" values={[...ends,...rows.flatMap(r=>r.ends)]} value={f.end} onChange={end=>patch({end})} width={98}/>}
+    {kind==='board' && <Pick label="全部方向" values={[...ends,...rows.flatMap(r=>r.ends)]} value={f.end} onChange={end=>patch({end})} width={108}/>}
     {kind!=='pool' && <Pick label="全部标签" values={[...tags,...rows.map(r=>r.tag)]} value={f.tag} onChange={tag=>patch({tag})}/>}
     {kind==='board' ? <Pick label="负责人" values={rows.flatMap(r=>[r.owner||'未指派',...r.tasks.map(t=>t.owner)])} value={f.owner} onChange={owner=>patch({owner})} width={128}/> : <>
       <Pick label="提出人" values={rows.map(r=>r.author)} value={f.by} onChange={by=>patch({by})} width={120}/>
