@@ -64,6 +64,10 @@ test('Web · 八个模块、项目切换、主题、窄屏及跨角色交付', {
     const pages=[['ideas',/^AI 提案/,'提案池'],['pool','需求池','编号'],['mine',/^我的任务/,'全部待办'],['bugs','Bug 管理','BUG-03'],['versions','版本管理','发布须知'],['skills','Skill 管理','分支与环境核对']]
     for(const [key,name,marker] of pages){
       await click(p,name);await p.locator('.canvas').getByText(marker,{exact:false}).first().waitFor();await screen(p,key)
+      if(key==='ideas'){
+        const codes=await p.locator('.ideaRows .ideaId').allTextContents()
+        assert.deepEqual(codes.map(s=>s.trim()),['P-026','P-027','P-016','P-025','P-032','P-034','P-013','P-020','P-023','P-033','P-031','P-035'])
+      }
       if(key==='versions'||key==='skills'){
         const buttons=key==='versions'?['发布检查','新建版本','编辑发布须知','代码反查','版本预演']:['类型管理','创建 Skill']
         for(const label of buttons){await click(p,label);await dialog(p).waitFor();await close(p)}

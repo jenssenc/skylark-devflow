@@ -18,10 +18,15 @@ async function sample(){
     return {...r,unread:undefined,tasks,comments,reads:{},revision:1,scopeRevision:1,stage:source.stages[r.stage],version:r.version||'',updated:now,state:r.version?'已排期':r.state,logs:[{by:r.author,action:'创建需求',time:now}],criteria:r.id==='PM-84'?['筛选条件在导出后保持一致','只导出有权访问的可见列','导出列顺序与列表一致']:[]}
   })
   data.bugs=source.bugs.map((b:any)=>({...b,task:b.task??'',updated:now,revision:1,...(b.id==='BUG-03'?{fix:'对导出列应用可见性过滤',code:'e84a93c',build:'example-1.7.0',round:1,rounds:[{round:1,fix:'对导出列应用可见性过滤',code:'e84a93c',build:'example-1.7.0',evidence:'演示数据，待独立复测',by:b.owner,time:now}]}:{rounds:[]})}))
-  data.proposals=source.ideas.map((p:any)=>({...p,impact:source.levels[p.impact]??'',cost:source.costs[p.cost]??'',priority:source.priorities[p.priority],source:source.sources[p.from],state:source.ideaStates[p.state],revision:1,period:String(p.period),time:now,updated:now}))
+  // The design supplies local month/day and time in the year of its active version.
+  const year=source.versions[0].date.slice(0,4)
+  data.proposals=source.ideas.map((p:any)=>{
+    const time=new Date(year+'-'+p.time.replace(' ','T')+':00+08:00').toISOString()
+    return {...p,impact:source.levels[p.impact]??'',cost:source.costs[p.cost]??'',priority:source.priorities[p.priority],source:source.sources[p.from],state:source.ideaStates[p.state],revision:1,period:String(p.period),time,updated:time}
+  })
   data.files=Array.from(new Set(data.proposals.map(p=>p.period))).map(period=>{
     const items=data.proposals.filter(p=>p.period===period)
-    return {id:uid(),name:'项目建议 · 第 '+period+' 期',author:'宋知夏',period,time:now,count:items.length,ids:items.map(p=>p.id),content:items.map(p=>p.title).join('\n')}
+    return {id:uid(),name:'项目建议 · 第 '+period+' 期',author:'宋知夏',period,time:items[0].time,count:items.length,ids:items.map(p=>p.id),content:items.map(p=>p.title).join('\n')}
   })
   data.skills=source.skills.map((s:any)=>({...s,id:uid(),scope:s.scope==='全局'?'全局':'项目',permissions:['读取项目公开说明'],revision:1,updated:now}))
   return data
