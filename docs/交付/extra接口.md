@@ -79,6 +79,7 @@
 
 - 按第 2 线页面的 periodMembers，proposal.list 的 period 同时匹配首发期和导入文件关联期。按提案编号去重后排序、计数、分页。支持同页面 matrix（如 高/中）和 star（布尔值，勾选时仅高优先级）。首发期和原文不改。批量采纳、调研和拒绝的参数沿用上表。
 - bug.list 可传 state='待我处理'。结果根据调用人的实际角色、领取与复测责任和最新运行计算，groups 保留各缺陷原状态。待我处理不作为可写入的缺陷状态。
+- 缺陷管理命令与项目快照共用最新执行权状态。真人复测驳回后，若原修复 Agent 的委托失效且运行显示已撤销，旧表单提交 bug.suspend 或 bug.cancel 返回 409。需先核对成果并通过 automation.requeue 交回，再按缺陷最新修订处理。交回不清除原修复证据或解除阻塞。
 - bug.reopen 清空当前修复说明、提交、构建、自测、复测结论、复测人及领取人，历史 rounds 保留，下一轮编号接续递增。接管验证仅锁定当前被接管的构建轮次。页面使用项目快照中的最新运行，已结束的验证接管显示已交回，takenBy 保留供追溯。
 - version.check 与 version.release 沿用六类检查。evidence 读取任务最后交付轮次的 checks，核对当前需求 scopeRevision、交付构建、独立验证人和条款覆盖。分次验证可由不同测试人完成。缺少明细或仍待复验时不放行。
 - proposal.review 以同项目发布归档的 requirements 与 details[].source 校验原需求和提案。页面用 proposalRelease 检查同一发布记录的编号、需求范围和来源。关联缺失时提示核对并隐藏提交，有权评审者直接提交返回 409。nextReview 可空或填有效 YYYY-MM-DD，错误日期返回 400。reviews[] 记录 req、release、visibleAt。实测缺失、无证据或未记录用户可见时间均标为证据不足，保留 0 与人工决定，不从登记时间推算观察期。

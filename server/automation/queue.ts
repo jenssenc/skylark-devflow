@@ -86,19 +86,42 @@ export function verificationKey(item: Row) {
   const current = item.rounds?.at(-1)
   return digest(JSON.stringify([current?.round, current?.build, current?.code, current?.invalidations?.length ?? 0]))
 }
-// Each bug transition (including an ownership transfer) appends one log entry
-// and increments revision. Only an explicit reopen starts a new repair cycle.
-// Check the suffix since this run, even if transitions share a timestamp.
-function reopenedSince(run: Row, item: Row): boolean {
-  if (run.kind !== 'bug' || run.state === running || frozen.includes(run.state)) return false
+// Each bug transition, including an ownership transfer, appends one log entry
+// and increments revision. The suffix also covers equal timestamps.
+function bugActionSince(run: Row, item: Row, action: 'bug.reopen' | 'bug.fix'): boolean {
+  if (run.kind !== 'bug' || !Number.isSafeInteger(run.workRevision) || run.workRevision < 1) return false
   const changes = item.revision - run.workRevision
-  return changes > 0 && !!item.logs?.slice(-changes).some((entry:Row)=>entry.action === 'bug.reopen')
+  return changes > 0 && !!item.logs?.slice(-changes).some((entry:Row)=>entry.action === action)
 }
-export function takenOver(run: Row, item: Row) {
-  if (run.state !== '已接管' || reopenedSince(run,item)) return false
-  if (run.action !== 'verify') return true
-  const state = item.resumeState || item.previousState || item.state
-  return ['待联调','待测试','待复测'].includes(state) && (!run._verification || run._verification === verificationKey(item))
+function reopenedSince(run: Row, item: Row): boolean {
+  return run.state !== running && !frozen.includes(run.state) && bugActionSince(run,item,'bug.reopen')
+}
+function sameVerification(run: Row, item: Row, events?: Row[]) {
+  const state = item.resumeState || (item.state === '已挂起' ? item.previousState : item.state)
+  if (!['待联调','待测试','待复测'].includes(state)) return false
+  if (run._verification) return run._verification === verificationKey(item)
+
+  // Older runs had no verification key. A revision bump alone could be a
+  // partial check, integration or suspend/resume. Require a later submission
+  // or an explicit recheck. Never release a hold from missing evidence.
+  if (!Number.isSafeInteger(run.workRevision) || run.workRevision < 1 || !(item.revision > run.workRevision)) return true
+  if (bugActionSince(run,item,'bug.fix')) return false
+  const delivery = item.rounds?.at(-1)
+  const end = Date.parse(run.checkedAt || run.endedAt || run.updated)
+  if (Date.parse(delivery?.time) > end || Date.parse(delivery?.invalidations?.at(-1)?.time) > end) return false
+  // Project activity is capped. It can prove a transition within the same
+  // millisecond, but its absence says nothing about the original assignment.
+  return !events?.some(e => e.subject === item.id && e.revision > run.workRevision && e.revision <= item.revision &&
+    (e.type === 'task.deliver' || e.type === 'task.invalidate'))
+}
+export function takenOver(run: Row, item: Row, events?: Row[]) {
+  return run.state === '已接管' && !reopenedSince(run,item) && (run.action !== 'verify' || sameVerification(run,item,events))
+}
+// A failed verifier may be replaced by a human verdict on the submitted
+// build. Escalated rejections still require explicit human review.
+function endedVerification(run: Row, item: Row, events: Row[]) {
+  return run.action === 'verify' && (run.state === '已接管' || (run.state === '已失败' && run.outcome !== '驳回')) &&
+    !sameVerification(run,item,events)
 }
 export function lostOwner(ctx: Context, item: Row) {
   if (!item.owner || !['待返工','复测驳回'].includes(item.state)) return false
@@ -111,13 +134,16 @@ export function reviewStatus(ctx: Context, r: Row, item: Row) {
   if (['已失败','已接管'].includes(r.state) && reopenedSince(r,item)) {
     return {state:'已交回',reason:'缺陷已重开，原执行轮次已结束',retryAt:''}
   }
-  if (['已完成','已接管','已失败'].includes(r.state) && lostOwner(ctx,item)) {
+  // A human may reject a delivery after the verifier already handed it back.
+  // Keep the original assignment frozen but give managers a review action.
+  const returnedReview = r.state === '已交回' && r.action === 'verify' && !reopenedSince(r,item)
+  if ((returnedReview || ['已完成','已接管','已失败'].includes(r.state)) && lostOwner(ctx,item)) {
     const reason = '返工负责人的授权已失效，请核对后交回队列'
     if (r.action === 'verify') return {state:'已失败',outcome:'驳回',reason,retryAt:''}
     if (r.agent === item.owner) return {state:'已撤销',reason}
   }
-  if (r.state === '已接管' && r.action === 'verify' && !takenOver(r,item)) {
-    return {state:'已交回',reason:'接管的验证轮次已结束'}
+  if (endedVerification(r,item,ctx.data.events)) {
+    return {state:'已交回',reason:'原验证轮次已结束',retryAt:''}
   }
   return undefined
 }
@@ -161,7 +187,7 @@ function blocked(ctx: Context, w: Work, action: Action, last: Row | undefined, r
   if (rules.paused || rules.mode === 'manual') return '项目自动化已暂停'
   if (last && [running, ...frozen].includes(last.state)) return last.state === running && Date.parse(last.expiresAt) > now(ctx) ? '执行权已占用' : '等待人工核对'
   if (lostOwner(ctx,w.item)) return '等待人工核对'
-  if (last?.action === action && takenOver(last,w.item)) return '人工已接管'
+  if (last?.action === action && takenOver(last,w.item,ctx.data.events)) return '人工已接管'
   if (last?.state === '已失败' && (!last.retryAt || last.failures > rules.maxRetries)) return '等待人工处理'
   if (last?.retryAt && Date.parse(last.retryAt) > now(ctx)) return '故障退避中'
   const { item } = w
@@ -194,9 +220,15 @@ export function candidates(ctx: Context): Candidate[] {
     if (kind !== 'bug' && req && (req.state !== '已排期' || !req.version || ['已验收','已上线'].includes(req.stage))) continue
     const key = workKey(kind,item.id)
     const prior = latest.get(key)
-    const last = prior && !reopenedSince(prior,item) ? prior : undefined
+    let last = prior && !reopenedSince(prior,item) ? prior : undefined
+    if (last && endedVerification(last,item,ctx.data.events)) {
+      // Carry the rejection count across rework. A technical failure belongs
+      // to the previous verification and cannot delay the next assignment.
+      last = {...last,state:'已交回',failures:0,retryAt:''}
+    }
     const released = yielded.get(key)
-    const autoAfter = released?.action === action && !reopenedSince(released,item) ? released.autoAfter : undefined
+    const autoAfter = released?.action === action && !reopenedSince(released,item) &&
+      (action !== 'verify' || sameVerification(released,item,ctx.data.events)) ? released.autoAfter : undefined
     const reason = blocked(ctx, w, action, last, rules, active)
     const priority = item.block ? 0 : item.priority === '高' || req?.urgent ? 1 : item.priority === '低' ? 3 : 2
     queue.push({ ...w, action, reason, last, priority, autoAfter, nextRound:(prior?.round ?? 0) + 1 })

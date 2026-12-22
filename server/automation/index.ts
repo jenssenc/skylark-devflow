@@ -5,7 +5,7 @@ import { agentCommands, commands, management, type Command } from './contract.ts
 import { dispatch } from './guard.ts'
 import { change, completeMaintenance, event, handoff, manage, transfer } from './lifecycle.ts'
 import { baseline, candidates, checkRevision, conflict, deny, digest, findWork, invalid, iso, liveReason,
-  now, policy, rights, running, type Row, type Work } from './queue.ts'
+  now, policy, rights, running, verificationKey, type Row, type Work } from './queue.ts'
 import { itemView, overlaps, pick, runView } from './view.ts'
 export { CAPABILITIES } from './contract.ts'
 export { guard } from './guard.ts'
@@ -64,6 +64,7 @@ function claim(ctx: Context, p: Row, automatic: boolean) {
     failures:last?.failures ?? 0, rejections:last?.rejections ?? 0, workspace:p.workspace ?? '', resources,
     conflicts:overlaps(ctx,resources,visible), cost:null, progress:'', next:'', reason:'', risk:'',
     _leaseHash:digest(lease), _baseline:baseline(selected),
+    ...(action === 'verify' ? {_verification:verificationKey(item)} : {}),
   }
   ctx.data.runs.push(run)
   event(ctx,'automation.claim',run)

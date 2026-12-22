@@ -1,5 +1,5 @@
 import { nextId, type Context } from '../core.ts'
-import { activeAgent, frozen, lastRuns, running, takenOver, workKey } from '../automation/queue.ts'
+import { activeAgent, frozen, lastRuns, reviewStatus, running, takenOver, workKey } from '../automation/queue.ts'
 import { bool, change, choice, conflict, denied, entity, event, expected, human, invalid, isSelf, optional, required, stamp, state, unsupported, type Row } from './shared.ts'
 
 const capabilities = new Map([
@@ -12,11 +12,19 @@ function canRetest(ctx: Context, bug: Row) {
   return ctx.actor.kind === 'agent' || ['qa', 'admin'].includes(ctx.actor.role) || isSelf(ctx, bug.authorId, bug.author)
 }
 
+// A completed repair can require manual handoff if the assigned agent loses
+// its grant after a human rejects the fix. Use the same status as the project view.
+function locked(ctx: Context, bug: Row, run?: Row) {
+  if (!run) return false
+  const status = reviewStatus(ctx, run, bug)?.state ?? run.state
+  return status === running || frozen.includes(status)
+}
+
 export function myBugs(ctx: Context, rows: Row[]) {
   const latest = lastRuns(ctx)
   return rows.filter(b => {
     const run = latest.get(workKey('bug', b.id))
-    if (run && (run.state === running || frozen.includes(run.state))) return false
+    if (locked(ctx, b, run)) return false
     if (b.state === '待复测') {
       if (run?.action === 'verify' && takenOver(run, b) && run.takenBy !== ctx.actor.name) return false
       return canRetest(ctx, b)
@@ -78,7 +86,7 @@ export function bugCommand(ctx: Context, type: string, p: Row) {
   if (['bug.suspend', 'bug.resume', 'bug.cancel', 'bug.reopen'].includes(type)) {
     human(ctx, 'pm', 'qa')
     const run = data.runs.findLast(r => r.kind === 'bug' && r.workId === bug.id)
-    if (run && (run.state === running || frozen.includes(run.state))) conflict('请先核对并交回当前执行权')
+    if (locked(ctx, bug, run)) conflict('请先核对并交回当前执行权')
   }
   const by = actor.name
   const rounds: Row[] = bug.rounds ?? []

@@ -338,3 +338,42 @@ test('PG · 待我处理同步真人领取、验证租约和接管，重开后�
   assert.deepEqual(done.rounds.map(r => r.tester), ['独立测试', '缺陷报告人'])
   assert.equal((await act('version.lookup', { code: fix.code })).matches.length, 2)
 })
+
+
+test('PG · 真人退回后修复端被撤权，管理命令和页面按同一冻结状态等待核对', local, async t => {
+  const { act, view, newUser, grant, command, pm, base, call } = await scenario(t)
+  const qa = await newUser('review-repair', '复测成员', 'qa')
+  const fixer = await grant('字段修复端', ['fix'])
+  await act('automation.policy', { id: 'default', revision: 0, mode: 'auto' })
+  const bug = await act('bug.create', report, qa)
+  const lease = await act('automation.next', {}, fixer.headers)
+  assert.equal(lease.item.id, bug.id)
+  const build = 'fields-1'
+  await act('automation.execute', { ...ticket(lease), command: 'bug.fix', payload: {
+    ...ref(lease.item), build, code: 'csv-01', fix: '使用可见列', evidence: '首屏导出正常',
+  } }, fixer.headers)
+  const first = (await view()).data.bugs[0]
+  const rejected = await act('bug.retest', { ...ref(first), build, round: 1, pass: false, verdict: '翻页后仍包含隐藏列' }, qa)
+  await call(base + '/agents/' + fixer.agent.id, undefined, pm, 200, 'DELETE')
+  const before = await view(qa)
+  const run = before.data.runs.at(-1)
+  assert.equal(run.state, '已撤销')
+  assert.equal(bugRights(rejected, before.user.role, before.user.name, run).manage, false)
+  for (const type of ['bug.suspend', 'bug.cancel']) {
+    await command(type, { ...ref(rejected), reason: '另一窗口仍保留旧的管理表单' }, qa, 409)
+  }
+  const unchanged = await view()
+  assert.equal(unchanged.revision, before.revision)
+  assert.deepEqual(unchanged.data.bugs[0], rejected)
+  await act('automation.requeue', { ...ref(run), checked: true, reason: '已核对离线成果，交由替补继续' })
+  const returned = (await view()).data.bugs[0]
+  assert.equal(returned.owner, '')
+  assert.equal(returned.state, '待领取')
+  const paused = await act('bug.suspend', { ...ref(returned), reason: '核对复现条件' }, qa)
+  const resumed = await act('bug.resume', ref(paused), qa)
+  const assigned = await act('bug.claim', ref(resumed))
+  assert.deepEqual(assigned.rounds, rejected.rounds)
+  assert.equal(assigned.rounds[0].byId, fixer.agent.id)
+  assert.equal(assigned.rounds[0].testerId, before.user.id)
+  assert.equal(assigned.block, true)
+})

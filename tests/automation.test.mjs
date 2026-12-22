@@ -23,7 +23,7 @@ const bug = { title:'隐藏列导出', desc:'切换列后导出，隐藏字段�
 function fixture({mode='auto', ...limits} = {}) {
   const data = emptyData()
   const ctx = { data, actor:admin, projectId:'project', prefix:'DF', now:'2031-01-01T00:00:00.000Z',
-    emit(type,detail) { data.events.push({type,detail}) },
+    emit(type,detail) { data.events.push({type,subject:detail.id ?? detail.workId,revision:detail.revision,time:ctx.now}) },
     dispatch(type,p) {
       automation.guard(ctx,type,p)
       if (/^(task|requirement|decision)[.]/.test(type)) return work(ctx,type,p)
@@ -460,4 +460,119 @@ test('挂起和恢复不能解除人工接管，撤销并重开后原接管仅�
   assert.equal(claimed.run.round,2)
   assert.equal(claimed.item.owner,b.name)
   assert.equal(f.data.runs[0].takenBy,dev.name)
+})
+
+test('验证故障仅约束当前交付，人工部分通过不解锁，换轮次后不能用旧故障接管',()=>{
+  const f=fixture()
+  const r=planned(f)
+  const task=f.act(admin,'task.create',{req:r.id,revision:r.revision,end:'前端',title:'字段检查',owner:dev.name,criteria:['顺序','分页']})
+  const deliver=item=>f.act(dev,'task.deliver',{...ref(item),code:'change',build:'candidate',evidence:'检查通过'})
+  const sent=deliver(task)
+  const held=f.next(b)
+  const error=f.act(b,'automation.fail',{...lease(held),reason:'测试机故障'})
+  const partial=f.act(qa,'task.verify',{...ref(sent),pass:true,criteria:['顺序'],evidence:'列顺序通过'})
+  assert.equal(f.next(b),null)
+  assert.equal(f.view(admin).runs.at(-1).state,'已失败')
+  const failed=f.act(qa,'task.verify',{...ref(partial),pass:false,criteria:['分页'],evidence:'跨页失败'})
+  const next=deliver(failed)
+  assert.equal(next.round,2)
+  assert.throws(()=>f.act(qa,'automation.takeover',{...ref(error),reason:'旧轮次',checked:true}),code(409))
+  const second=f.next(b)
+  assert.equal(second.item.round,2)
+  assert.equal(second.run.failures,0)
+  const failure=f.act(b,'automation.fail',{...lease(second),reason:'无法访问构建'})
+  const passed=f.act(qa,'task.verify',{...ref(second.item),pass:true,evidence:'人工复测通过'})
+  assert.equal(f.view(admin).runs.at(-1).state,'已交回')
+  f.act(admin,'task.invalidate',{...ref(passed),reason:'补验分页',criteria:['分页']})
+  assert.throws(()=>f.act(qa,'automation.takeover',{...ref(failure),reason:'过时请求',checked:true}),code(409))
+  const recheck=f.next(b)
+  assert.equal(recheck.item.round,2)
+  assert.deepEqual(recheck.item.needsReview,['分页'])
+})
+
+test('复测端主动交回后只跳过同一轮，新修复提交可以立即再次验证',()=>{
+  const f=fixture()
+  f.act(qa,'bug.create',bug)
+  const fix=item=>f.act(dev,'bug.fix',{...ref(item),fix:'仅导出可见列',build:'candidate',code:'candidate'})
+  const first=fix(f.act(dev,'bug.claim',ref(f.data.bugs[0])))
+  const verify=f.next(b)
+  f.act(b,'automation.release',{...lease(verify),reason:'请同事先核对一遍'})
+  assert.equal(f.next(b),null)
+  const rejected=f.act(qa,'bug.retest',{...ref(first),pass:false,verdict:'隐藏列仍存在'})
+  fix(rejected)
+  const second=f.next(b)
+  assert.equal(second.item.round,2)
+  assert.equal(second.run.round,2)
+  assert.equal(second.item.rounds[0].tester,qa.name)
+})
+
+test('验证端已交回后真人驳回，原开发者已撤权时仍能核对并重新分配',()=>{
+  const f=fixture()
+  f.act(dev,'bug.create',bug)
+  const first=f.next(a)
+  const delivered=f.exec(a,first,'bug.fix',{...ref(first.item),fix:'导出筛选',build:'v1',code:'c1',evidence:'单页通过'})
+  const v=f.next(b)
+  f.act(b,'automation.release',{...lease(v),reason:'需要人工核对'})
+  f.data.agents[0].revokedAt=f.ctx.now
+  automation.revokeRuns({...f.ctx,actor:admin},a.id)
+  f.act(qa,'bug.retest',{...ref(delivered.result),pass:false,verdict:'仍能复现'})
+  const pending=f.view(admin).runs.at(-1)
+  assert.equal(pending.state,'已失败')
+  assert.equal(pending.outcome,'驳回')
+  assert.equal(f.next(b),null)
+  f.act(admin,'automation.requeue',{...ref(pending),reason:'已核对原修复与复测现场',checked:true})
+  const again=f.next(b)
+  assert.equal(again.item.id,first.item.id)
+  assert.equal(again.item.owner,b.name)
+  assert.equal(again.item.rounds[0].tester,qa.name)
+  assert.equal(again.item.rounds[0].by,a.name)
+})
+
+test('旧验证接管缺少轮次标识，同一毫秒的 Bug 挂起恢复保留接管，再次提交则解除',()=>{
+  const f=fixture()
+  const created=f.act(qa,'bug.create',bug)
+  const fix=item=>f.act(dev,'bug.fix',{...ref(item),fix:'列序检查',build:'same',code:'same'})
+  const first=fix(f.act(dev,'bug.claim',ref(created)))
+  const v=f.next(b)
+  const taken=f.act(qa,'automation.takeover',{...ref(v.run),reason:'原执行端已退出',checked:true})
+  delete f.data.runs[0]._verification
+  const hold=f.act(qa,'bug.suspend',{...ref(first),reason:'等样例'})
+  const back=f.act(qa,'bug.resume',ref(hold))
+  const reject={...ref(back),round:1,pass:false,verdict:'字段缺失'}
+  assert.throws(()=>f.act(admin,'bug.retest',reject),code(409))
+  assert.equal(f.next(b),null)
+  const second=fix(f.act(qa,'bug.retest',reject))
+  assert.equal(second.rounds[1].time,first.rounds[0].time)
+  assert.equal(f.view(admin).runs[0].state,'已交回')
+  assert.throws(()=>f.act(qa,'automation.requeue',{...ref(taken),checked:true,reason:'旧接管'}),code(409))
+  const v2=f.next(b)
+  assert.equal(v2.item.round,2)
+  assert.equal(v2.item.rounds[0].tester,qa.name)
+})
+
+test('旧任务验证按交付和复验记录区分新轮次，同毫秒部分通过保留限制，证据不足时等待核对',()=>{
+  const f=fixture()
+  const r=planned(f)
+  const task=f.act(admin,'task.create',{req:r.id,revision:r.revision,end:'前端',title:'核对列序',owner:dev.name,criteria:['分页','列序']})
+  const sent=f.act(dev,'task.deliver',{...ref(task),code:'candidate',evidence:'已自测'})
+  const v=f.next(b)
+  const taken=f.act(qa,'automation.takeover',{...ref(v.run),checked:true,reason:'接替原测试'})
+  delete f.data.runs[0]._verification
+  const testing=f.act(qa,'task.integrate',ref(sent))
+  const partial=f.act(qa,'task.verify',{...ref(testing),pass:true,criteria:['列序'],evidence:'列序相同'})
+  assert.equal(f.view(admin).runs[0].state,'已接管')
+  assert.equal(f.next(b),null)
+  const passed=f.act(qa,'task.verify',{...ref(partial),pass:true,evidence:'跨页通过'})
+  const verify=f.act(admin,'task.invalidate',{...ref(passed),reason:'换样本复核',criteria:['分页']})
+  const check={...ref(verify),pass:true,evidence:'新样本通过'}
+  const activity=f.data.events
+  f.data.events=[]
+  assert.equal(f.next(b),null)
+  assert.throws(()=>f.act(admin,'task.verify',check),code(409))
+  f.data.events=activity
+  assert.equal(verify.rounds[0].invalidations[0].time,taken.checkedAt)
+  assert.equal(f.view(admin).runs[0].state,'已交回')
+  assert.equal(f.view(b).queue[0].claimable,true)
+  assert.throws(()=>f.act(qa,'automation.requeue',{...ref(taken),checked:true,reason:'旧窗口'}),code(409))
+  assert.equal(f.act(admin,'task.verify',check).state,'已完成')
 })
