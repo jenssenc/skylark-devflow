@@ -1,0 +1,36 @@
+.ex-fieldset { margin:0; padding:0; min-width:0; border:0 }
+.ex-extra { order:-1 }
+.ex-page .ex-matrix { grid-template-columns:50px repeat(3,minmax(0,1fr)) }
+.ex-page .ex-sources { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)) }
+.ex-page .facets button, .ex-page .subject, .ex-modal .ref, .ex-page .notice, .ex-modal .fact { overflow-wrap:anywhere }
+.ex-page .periods button { height:auto; min-height:32px; text-align:left }
+.ex-page .ideaId, .ex-page .ideaText .pill, .ex-page .skillcard .pill, .ex-page .who { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.ex-page .skillcard .pill { max-width:34% }
+.ex-page .strip, .ex-page .strip [role=tablist] { overflow-x:auto; scrollbar-width:thin }
+.ex-page .strip button[role=tab] { flex-shrink:0; min-width:max-content }
+.ex-page .ex-signatures { margin-top:10px }
+.ex-page .ex-record, .ex-modal .ex-record { display:grid; gap:8px; margin:12px 0; overflow-wrap:anywhere }
+.ex-page summary, .ex-modal summary { cursor:pointer; color:var(--text-secondary); font-size:13px; padding-block:6px }
+.ex-page summary:hover, .ex-modal summary:hover { color:var(--blue) }
+.ex-modal details[open]>summary { margin-bottom:8px }
+.ex-modal .pair>*, .ex-modal .fields>*, .ex-modal .ref>*, .ex-page .intro>div { min-width:0 }
+.ex-modal .fact>div, .ex-modal .fields p, .ex-notes p { white-space:pre-wrap }
+.ex-notes { overflow-wrap:anywhere }
+.ex-notes h3 { margin-top:18px; font-size:14px }
+.ex-notes h3:not(:first-child) { padding-top:18px; border-top:1px solid var(--border) }
+.ex-modal .ex-notes p { margin-block:10px }
+.ex-modal .ex-notes pre, .ex-original { display:block; padding:12px; background:var(--surface-muted); color:var(--ux-body); font-size:13px; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere; border-radius:var(--control); overflow:auto; max-height:36dvh }
+.ex-modal ol.ex-original { padding-inline-start:34px }
+.ex-modal .ex-cases { overflow:auto; max-height:32dvh }
+.ex-modal .fields [role=combobox] { max-width:100%; white-space:nowrap }
+.ex-modal .fields [role=combobox] span { overflow:hidden; text-overflow:ellipsis }
+.ex-modal .fact { align-items:baseline }
+.ex-page .link,.ex-modal .link { overflow-wrap:anywhere }
+@media (max-width:760px) {
+  .ex-page .ex-matrix { grid-template-columns:76px repeat(3,minmax(0,1fr)) }
+  .ex-page .heading { gap:10px }
+  .ex-page .notice .row .grow { flex:1 1 auto }
+  .ex-page .intro .tile { flex-shrink:0 }
+  .ex-page .batch button { white-space:nowrap }
+  .ex-modal .ex-extra { flex-basis:100% }
+}

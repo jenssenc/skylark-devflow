@@ -1,0 +1,65 @@
+import {useState} from 'react'
+import {Alert} from '../ui'
+import {Checks,Fact,Link,Reference,Sheet,Status,useFields} from './controls'
+import {useWork} from './context'
+import {blockers,canPlan,closed,dependencies,isPM,lines,stamp,type Entity,type Requirement,type Task} from './model'
+import {iso,useRevision} from './revision'
+
+export function Decision({r,task,previous}:{r:Requirement,task?:Task,previous?:Entity}) {
+  const {user,data,act,close,notify}=useWork()
+  const rev=useRevision(r,data.requirements.find(x=>x.id===r.id))
+  const {values:v,field}=useFields({title:previous?.title||'',options:previous?.options?.join('\n')||''})
+  const choices=rev.base.tasks.filter(t=>t.state!=='已完成'&&(canPlan(user,rev.base)||t.owner===user.name))
+  const [ids,setIds]=useState<string[]>(task?[task.id]:choices.filter(t=>previous?.tasks?.includes(t.id)).map(t=>t.id))
+  async function submit(){
+    if(lines(v.options).length<2)throw Error('请填写至少两个不同方案，每行一条')
+    await act('decision.create',{req:r.id,revision:rev.base.revision,title:v.title,tasks:ids,options:lines(v.options),reason:v.reason,against:v.against,evidence:v.evidence,dueAt:iso(v.dueAt),supersedes:previous?.id})
+    close();notify('已提交产品决策请求')
+  }
+  return <Sheet title={previous?'重新提请决策':'请求决策'} close={close} label="提交决策请求" submit={submit} disabled={rev.changed||(!canPlan(user,r)&&!ids.length)}>
+    {rev.notice}<Reference item={rev.base}/>{previous&&<Fact label="原决定">{previous.id} · {previous.answer}</Fact>}
+    {field('title','需要决定什么','描述需要裁决的产品问题','text',true)}{field('options','备选方案','每行一个，写明方案和代价','area',true)}
+    <Checks label="等待此决定的任务" items={choices.map(t=>({id:t.id,label:t.id+' · '+t.title}))} value={ids} onChange={setIds}/>
+    {!ids.length&&<small>{canPlan(user,r)?'未选择任务时，整条需求将等待答复。':'请选择自己负责的任务。'}</small>}
+    {field('reason','背景与目标')}{field('against','反对意见')}{field('evidence','依据与证据版本')}{field('dueAt','最晚答复时间（北京时间）','','datetime-local')}
+  </Sheet>
+}
+export function Resolve({r,decision}:{r:Requirement,decision:Entity}) {
+  const {user,data,act,close,notify,open,show}=useWork()
+  const live=data.requirements.find(x=>x.id===r.id)??r
+  const rev=useRevision(decision,data.decisions.find(d=>d.id===decision.id))
+  const [result,setResult]=useState<Entity>()
+  const d=result||rev.base, solved=d.state==='已解决', pm=isPM(user)
+  const {field,values:v,choice}=useFields()
+  const affected=live.tasks.filter(t=>d.tasks?.length?d.tasks.includes(t.id):t.state!=='已完成')
+  const outstanding=blockers(live,data.bugs)
+  async function submit(){
+    if(!v.answer)throw Error('请选择一个方案')
+    const reply=await act('decision.resolve',{...rev.ref,answer:v.answer,reason:v.reason,evidence:v.resolutionEvidence,review:v.review})
+    setResult(reply);notify('已保存决定')
+  }
+  const resolve=pm&&!solved&&!closed(live)
+  return <Sheet title={resolve?'等待我决策':'产品决策'} close={close} submit={resolve?submit:close} label={resolve?'确认答复':'完成'} disabled={resolve&&rev.changed}
+    other={pm&&solved&&!d.supersededBy&&!closed(live)&&<Link onClick={()=>open({kind:'decision',req:live,decision:d})}>重新提请决策</Link>}>
+    {!solved&&rev.notice}<Reference item={{id:d.id,title:d.title}}><Status s={d.state}/></Reference>
+    <Fact label="所属需求"><Link onClick={()=>show(live)}>{r.id} · {live.title}</Link></Fact>
+    <Fact label="发起人">{d.by} · {stamp(d.time,true)}</Fact>
+    <Fact label="目标与背景">{d.reason||live.desc||'未填写'}</Fact><Fact label="反对意见">{d.against||'未提供'}</Fact><Fact label="决策依据">{d.evidence||'未提供'}</Fact>
+    <Fact label="截止时间">{stamp(d.dueAt,true)}</Fact>
+    {d.supersedes&&<Fact label="原决定">{d.supersedes}</Fact>}{d.supersededBy&&<Alert tone="warning" title={'已被 '+d.supersededBy+' 替代'}/>}
+    <Fact label="备选方案"><div className="noteText">{d.options.join('\n')}</div></Fact>
+    {solved?<>
+      <Fact label="最终答复">{d.answer} · {d.resolvedBy} · {stamp(d.resolvedAt,true)}</Fact><Fact label="理由">{d.rationale||'未填写'}</Fact>
+      <Fact label="证据与复看">{[d.resolutionEvidence,d.review].filter(Boolean).join(' · ')||'未填写'}</Fact>
+      <Fact label="可继续">{d.ready?.join('、')||'无'}</Fact><Fact label="仍受阻">{d.blocked?.join('、')||'无'}</Fact>
+      <small>以上为答复时的依赖检查结果。执行端是否收到或开工，请核对运行记录。</small>
+    </>:<>
+      <h3>影响范围 · {affected.length} 项</h3>
+      {affected.map(t=>{
+        const reasons=[live.hold?.reason,t.helper&&'等待 '+t.helper,...dependencies(live,t),...(live.pendingDecisions||[]),...(t.pendingDecisions||[]),...outstanding.filter(b=>!b.task||b.task===t.id).map(b=>b.id)].filter(s=>s&&s!==d.id)
+        return <Fact label={t.id} key={t.id}>{t.title}<small>{reasons.length?'仍需处理 '+reasons.join('、'):'答复后预计可继续'}</small></Fact>
+      })}
+      {resolve&&<>{choice('answer','选择方案',d.options)}{field('reason','裁决理由','解释选择与取舍','area',true)}{field('resolutionEvidence','证据版本')}{field('review','复看条件')}</>}
+    </>}
+  </Sheet>
+}

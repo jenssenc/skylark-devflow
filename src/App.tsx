@@ -1,0 +1,68 @@
+import {useEffect} from 'react'
+import {CloudOff, Folder, LoaderCircle, LockKeyhole} from 'lucide-react'
+import {useDevflow} from './client'
+import Extra from './extra/index'
+import {Workspace, useWork} from './work/context'
+import {Account, Header, Login} from './work/account'
+import {Empty, Unknown} from './work/controls'
+import {Board} from './work/Board'
+import {Editor, Pool, RequirementDialog} from './work/requirements'
+import {Iteration} from './work/Iteration'
+import {Mine} from './work/Mine'
+import {Split, TaskDialog} from './work/tasks'
+import {Decision, Resolve} from './work/decisions'
+import {Preview} from './work/preview'
+import './work/work.css'
+
+function Overlay(){
+  const {dialog:p}=useWork()
+  if(!p)return null
+  if(!('req' in p))return p.kind==='create'?<Editor/>:<Account key={p.kind} kind={p.kind}/>
+  switch(p.kind){
+    case 'task':return <TaskDialog key={p.task.id} r={p.req} task={p.task}/>
+    case 'split':return <Split r={p.req}/>
+    case 'edit':return <Editor req={p.req}/>
+    case 'decision':return <Decision r={p.req} task={p.task} previous={p.decision}/>
+    case 'resolve':return <Resolve r={p.req} decision={p.decision}/>
+    case 'preview':return <Preview r={p.req} task={p.task}/>
+    default:return <RequirementDialog key={p.kind} panel={p}/>
+  }
+}
+function Loading(){return <div className="skeleton" role="status" aria-busy="true"><LoaderCircle className="work-spin" size={20}/>正在读取需求…</div>}
+function Main(){
+  const {page,go,project,open,error,refresh,notify,loading}=useWork()
+  if(loading)return <Board state={<Loading/>}/>
+  if(error){
+    const denied=/无权|不可用|无权限|拒绝|无.*访问|已失效/.test(error)&&!error.includes('暂时')
+    return <Board state={denied?<Empty title="当前项目不可访问" detail="请切换到你已加入的项目。" action="切换项目" icon={LockKeyhole} onClick={()=>open({kind:'project'})}/>:<Empty title="需求暂时无法加载" detail="筛选条件已保留，请检查网络后重试。" action="重新加载" icon={CloudOff} onClick={()=>void refresh().catch(e=>notify(e.message))}/>}/>
+  }
+  if(!project)return <Empty title="尚未加入项目" detail="可以新建项目以开始协作。" action="新建项目" icon={Folder} onClick={()=>open({kind:'newProject'})}/>
+  switch(page){
+    case 'board':case 'list':return <Board/>
+    case 'pool':return <Pool/>
+    case 'detail':return <Iteration/>
+    case 'mine':return <Mine/>
+    case 'agents':case 'ideas':case 'bugs':case 'versions':case 'skills':return <Extra key={page} page={page}/>
+    default:return <Unknown onClick={()=>go('board')}/>
+  }
+}
+function Shell(){
+  const {page,dialog,error}=useWork()
+  useEffect(()=>{
+    const focusSearch=(event:KeyboardEvent)=>{
+      if(event.key!=='/'||event.ctrlKey||event.metaKey||event.altKey||event.isComposing||document.querySelector('[role=dialog],[role=listbox]'))return
+      if(event.target instanceof Element&&event.target.closest('input,textarea,[contenteditable]'))return
+      const search=document.querySelector<HTMLInputElement>('.canvas .search input')
+      if(search){event.preventDefault();search.focus()}
+    }
+    window.addEventListener('keydown',focusSearch)
+    return ()=>window.removeEventListener('keydown',focusSearch)
+  },[])
+  return <><Header/><div className="canvas" key={page==='list'?'board':page}><Main/></div>{(!error||dialog?.kind==='project'||dialog?.kind==='account'||dialog?.kind==='newProject')&&<Overlay/>}</>
+}
+export function App(){
+  const {user,loading,project}=useDevflow()
+  if(!user)return loading?<Loading/>:<Login/>
+  return <Workspace key={user.id+'/'+(project?.id||'')}><Shell/></Workspace>
+}
+export default App

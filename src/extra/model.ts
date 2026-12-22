@@ -1,0 +1,113 @@
+export type Revision = {id: string; revision: number}
+export const ref = ({id, revision}: Revision) => ({id, revision})
+export const unique = (values: (string | undefined)[]) => [...new Set(values.filter((x): x is string => !!x))]
+export const terms = (text: string) => unique(text.split(/[,，、\n]+/).map(x => x.trim()))
+export const matches = (q: string, ...fields: unknown[]) => fields.join(' ').toLowerCase().includes(q.trim().toLowerCase())
+export const can = (role: string, ...roles: string[]) => role === 'admin' || roles.includes(role)
+export const dateTime = (value?: string) => {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (!Number.isFinite(date.getTime())) return value
+  return new Intl.DateTimeFormat('zh-CN', {year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false, timeZone:'Asia/Shanghai'}).format(date)
+}
+export function iso(value: string) {
+  const date = new Date(value + '+08:00')
+  if (!Number.isFinite(date.getTime())) throw new Error('请填写有效的北京时间')
+  return date.toISOString()
+}
+export const ideaStates = ['待审核','待调研','已采纳','待复盘','已结案','未采纳','全部']
+export const levels = ['高','中','低']
+export const costs = ['小','中','大']
+export const priorities = [...levels,'待评估']
+export const sources = ['用户反馈','团队建议','问题复盘','数据分析']
+export const periodLabel = (period?: string) => period ? (/^\d+$/.test(period) ? '第 ' + period + ' 期' : period) : '未分期'
+export type Proposal = Revision & {
+  title:string; desc:string; author:string; state:string; source:string; period:string
+  impact?:string; cost?:string; priority?:string; tag?:string; reason?:string; req?:string
+  observation?:string; evidence?:string; suggestion?:string; time?:string; created?:string; updated?:string
+  baseline?:string; target?:string; window?:string; guardrail?:string
+  reviews?:Record<string,string>[]
+}
+export const blankFilters = {state:'待审核', q:'', author:'', tag:'', matrix:'', priority:'', source:'', period:'', star:false, sort:'按优先级'}
+export function ideaList(items: Proposal[], f: typeof blankFilters) {
+  const selected = items.filter(item => f.state === '全部' || item.state === f.state)
+  const rows = selected.filter(i => matches(f.q,i.id,i.title,i.desc,i.author,i.tag,i.source) &&
+    (!f.author || f.author === i.author) && (!f.tag || f.tag === i.tag) &&
+    (!f.matrix || f.matrix === i.impact + '/' + i.cost) && (!f.priority || f.priority === (i.priority || '待评估')) &&
+    (!f.source || i.source === f.source) && (!f.period || f.period === String(i.period ?? '')) &&
+    (!f.star || i.priority === '高'))
+  const rank = (i: Proposal) => priorities.indexOf(i.priority || '待评估')
+  const time = (i: Proposal) => Date.parse(i.created || i.time || i.updated || '') || 0
+  rows.sort((a,b) => (f.sort === '按优先级' && rank(a) - rank(b)) || time(b) - time(a) || b.id.localeCompare(a.id, 'zh', {numeric:true}))
+  return {selected,rows}
+}
+
+// Preserve original file text separately. Parsed items never set authors, states or revisions.
+export function parseProposals(original: string) {
+  let raw: unknown
+  try { raw = JSON.parse(original.replace(/^\uFEFF/,'')) } catch { throw new Error('无法读取 JSON，请检查文件格式') }
+  const doc = raw as {items?: unknown; period?: unknown}
+  const items = Array.isArray(raw) ? raw : doc?.items
+  if (!Array.isArray(items) || !items.length) throw new Error('请提供包含提案的数组或含 items 数组的对象')
+  const fields = ['title','desc','source','impact','cost','priority','tag','evidence','observation','suggestion','externalId']
+  return {period:String(doc?.period ?? ''), items:items.map((item,index) => {
+    const out: Record<string,string> = {}
+    for (const field of fields) {
+      const value = item?.[field]
+      if (value == null || value === '') continue
+      if (typeof value !== 'string') throw new Error('第 ' + (index+1) + ' 条的 ' + field + ' 应为文本')
+      out[field] = value.trim()
+    }
+    if (!out.title || !out.desc) throw new Error('第 ' + (index+1) + ' 条需要填写 title 和 desc')
+    return out
+  })}
+}
+
+export const closed = (state: string) => ['已关闭','已撤销'].includes(state)
+export const bugStates = ['全部','待我处理','待领取','修复中','待复测','复测驳回','已关闭','已挂起','已撤销']
+export type Bug = Revision & {
+  title:string; desc:string; expect:string; state:string; priority:string; block:boolean; author:string
+  owner?:string; req?:string; task?:string; updated?:string; fix?:string; verdict?:string; code?:string
+  reportedBuild?:string; reportEvidence?:string; previousState?:string; logs?: {by:string;time:string;to:string;reason?:string}[]
+  reason?:string; build?:string; evidence?:string; rounds?: {round:number; fix:string; code?:string; build?:string; evidence?:string; by:string; time:string; pass?:boolean; verdict?:string; tester?:string; testedAt?:string}[]
+}
+export function bugRights(b: Bug, role: string, me: string) {
+  const claim = b.state === '待领取' && can(role,'dev')
+  const fix = ['修复中','复测驳回'].includes(b.state) && b.owner === me
+  const retest = b.state === '待复测' && b.owner !== me && b.rounds?.at(-1)?.by !== me && (can(role,'qa') || b.author === me)
+  return {claim,fix,retest,mine:claim || fix || retest, manage:can(role,'pm','qa') && !closed(b.state)}
+}
+export const capabilities: Record<string,string> = {plan:'拆分需求',develop:'开发任务',fix:'修复 Bug',verify:'独立验证',maintain:'执行维护',report:'报告 Bug'}
+export const modes: Record<string,string> = {manual:'纯人工',mixed:'混合协作',auto:'全自动'}
+export const defaultPolicy = {id:'default',revision:0,mode:'manual',paused:false,leaseSeconds:120,maxMinutes:60,maxConcurrent:4,maxRetries:2,capabilities:Object.keys(capabilities),versions:[] as string[],ends:[] as string[]}
+export const capabilityNames = (list?:string[])=>list?.map(c=>capabilities[c] || c).join('、') || '无'
+export const agentState = (agent:{expiresAt:string;revokedAt?:string},now=Date.now())=>agent.revokedAt?'已撤销':Date.parse(agent.expiresAt)>now?'已授权':'已过期'
+export type Run = Revision & {state:string;workId:string;kind:string;agent:string;agentId:string;action:string;takenBy?:string;[k:string]:any}
+export function runRights(r:Run,runs:Run[],role:string,me:string) {
+  const latest = runs.findLast(x=>x.kind===r.kind && x.workId===r.workId)
+  const manager=can(role,'pm')
+  const permitted = latest?.id===r.id && (manager || role===(r.action==='verify'?'qa':'dev'))
+  const pause = permitted && r.state==='运行中'
+  const take = permitted && ['运行中','已撤销','状态未知','已暂停','等待中','已失败'].includes(r.state)
+  const requeue = (take || (permitted && r.state==='已接管')) && (manager || r.takenBy===me)
+  return {pause,take,requeue}
+}
+export type Skill = Revision & {
+  name:string;slug:string;scope:string;type:string;desc:string;version:string;author:string;authorId?:string
+  source?:string;state?:string;permissions?:string[];icon?:string;hue?:string;history?:any[];suggestions?:any[]
+}
+export type Install = Revision & {skill:string;user:string;userId?:string;kind?:string;state:string;version:string;permissions?:string[];time?:string;grantedById?:string;grantedBy?:string}
+export function mine(install:Install,user:{id:string;name:string}) {
+  return install.userId ? install.userId===user.id : install.user===user.name
+}
+export function installed(skill:Skill,installs:Install[],user:{id:string;name:string}) {
+  return installs.find(i=>i.skill===skill.id && mine(i,user) && i.state==='已安装' && i.version===skill.version && skill.state!=='已下架')
+}
+export function installRequest(s:Skill,agentId?:string) {
+  return {...ref(s),version:s.version,permissions:[...(s.permissions || [])],...(agentId?{agentId}:{})}
+}
+export function costFields(cost:string,costUnit:string) {
+  if (!cost) return {}
+  if (Number(cost)<0 || !Number.isFinite(Number(cost)) || !costUnit.trim()) throw new Error('成本需为非负数，并注明单位')
+  return {cost:Number(cost),costUnit:costUnit.trim()}
+}

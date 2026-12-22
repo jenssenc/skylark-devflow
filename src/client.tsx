@@ -1,0 +1,117 @@
+import {createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode} from 'react'
+import {QueryClient, QueryClientProvider, useQuery, useQueryClient} from '@tanstack/react-query'
+import {emptyData,type Actor,type Project,type Role,type ProjectData} from './types'
+import {Toast,theme} from './ui'
+
+interface Session {user:Actor;projects:Project[]}
+interface View {user:Actor;project:Project;data:ProjectData;revision:number}
+const fresh=emptyData()
+const cache = new QueryClient({defaultOptions:{queries:{retry:false,staleTime:15000}}})
+class ApiError extends Error {
+  status:number
+  code:string
+  constructor(status:number,code:string,message:string){super(message);this.status=status;this.code=code}
+}
+async function request<T>(path:string,body?:unknown,signal?:AbortSignal,method=body===undefined?'GET':'POST'):Promise<T>{
+  const response=await fetch('/api'+path,{method,body:body===undefined?undefined:JSON.stringify(body),headers:body===undefined?{}:{'Content-Type':'application/json'},credentials:'same-origin',signal})
+  const data=await response.json().catch(()=>null)
+  if(!response.ok||!data)throw new ApiError(response.status,data?.code??'SERVICE_ERROR',data?.error??'服务暂时不可用，请重试')
+  return data
+}
+const route=()=>{
+  const [page,id]=window.location.hash.slice(1).split('/')
+  try{return {page:page||'board',id:id?decodeURIComponent(id):''}}catch{return {page:'board',id:''}}
+}
+function useService(){
+  const client=useQueryClient()
+  const [address,setAddress]=useState(route)
+  const [dark,setDarkState]=useState(()=>localStorage.getItem('devflow.theme')==='dark')
+  const [message,setMessage]=useState({text:'',idx:0})
+  const [chosen,setChosen]=useState(()=>sessionStorage.getItem('devflow.project')||'')
+  const notify=useCallback((text:string)=>setMessage(m=>({text,idx:m.idx+1})),[])
+  const closeToast=useCallback((open:boolean)=>{if(!open)setMessage(m=>({...m,text:''}))},[])
+  const navigate=useCallback((page:string,id?:string)=>{
+    window.location.hash=page+(id?'/'+encodeURIComponent(id):'')
+    setAddress(route())
+  },[])
+  const setDark=useCallback((value:boolean)=>{localStorage.setItem('devflow.theme',value?'dark':'light');setDarkState(value)},[])
+  useEffect(()=>{document.documentElement.dataset.theme=dark?'dark':'light';theme(dark)},[dark])
+  useEffect(()=>{const change=()=>setAddress(route());window.addEventListener('hashchange',change);return ()=>window.removeEventListener('hashchange',change)},[])
+  const session=useQuery({queryKey:['session'],queryFn:async({signal}):Promise<Session|null>=>{
+    try{return await request<Session>('/session',undefined,signal)} catch(e){if(e instanceof ApiError&&e.status===401)return null;throw e}
+  }})
+  const projects=session.data?.projects??[]
+  const project=projects.find(p=>p.id===chosen)??projects[0]??null
+  const projectId=project?.id??''
+  const base='/projects/'+projectId
+  const key=['project',session.data?.user.id,projectId]
+  const view=useQuery({queryKey:key,enabled:!!projectId,queryFn:({signal})=>request<View>(base,undefined,signal),refetchInterval:45000})
+  const revision=useRef(0)
+  revision.current=view.data?.revision??0
+  const userId=session.data?.user.id
+  useEffect(()=>{
+    if(!projectId)return
+    const es=new EventSource('/api'+base+'/events')
+    es.onmessage=e=>{if(JSON.parse(e.data).revision>revision.current)void client.invalidateQueries({queryKey:['project',userId,projectId]})}
+    es.onerror=()=>{void client.invalidateQueries({queryKey:['session']})}
+    return ()=>es.close()
+  },[base,client,projectId,userId])
+  useEffect(()=>{
+    if(view.error instanceof ApiError&&view.error.status===401){client.setQueryData(['session'],null);client.removeQueries({queryKey:['project']})}
+  },[view.error,client])
+  async function login(username:string,password:string){
+    await request('/login',{username,password})
+    client.removeQueries({queryKey:['project']})
+    const result=await session.refetch({throwOnError:true})
+    if(!result.data)throw new Error('无法建立登录会话')
+  }
+  async function logout(){
+    await request('/logout',{})
+    await client.cancelQueries();client.setQueryData(['session'],null);client.removeQueries({queryKey:['project']})
+    setChosen('');sessionStorage.removeItem('devflow.project');navigate('board')
+  }
+  async function switchProject(id:string){
+    await client.cancelQueries({queryKey:['project']})
+    client.removeQueries({queryKey:['project']});setChosen(id);sessionStorage.setItem('devflow.project',id);navigate('board')
+  }
+  async function createProject(name:string,prefix:string){
+    const created=await request<Project>('/projects',{name,prefix})
+    await session.refetch({throwOnError:true});await switchProject(created.id);return created
+  }
+  async function refresh(){
+    if(!projectId){await session.refetch({throwOnError:true});return}
+    await view.refetch({throwOnError:true})
+  }
+  const changed=async()=>{await client.invalidateQueries({queryKey:key})}
+  async function createMember(input:{username:string;password:string;name:string;role:Role|string}){
+    const member=await request<Actor>(base+'/members',input);await changed();return member
+  }
+  async function issueAgent(input:{name:string;capabilities:string[];expiresAt:string}){
+    const issued=await request<{token:string;agent:Actor&{capabilities:string[];expiresAt:string}}>(base+'/agents',input);await changed();return issued
+  }
+  async function revokeAgent(id:string){await request(base+'/agents/'+encodeURIComponent(id),undefined,undefined,'DELETE');await changed()}
+  async function act(type:string,payload:Record<string,any>={}):Promise<any>{
+    const op={type,payload,operationId:crypto.randomUUID()}
+    try{
+      const call=()=>request<{result:any;revision:number}>(base+'/commands',op)
+      const reply=await call().catch((e:unknown)=>{if(e instanceof TypeError)return call();throw e})
+      if(reply.revision>revision.current)await changed()
+      return reply.result
+    }catch(e){
+      if(e instanceof ApiError){
+        if(e.status===409)await changed()
+        if(e.status===401){client.setQueryData(['session'],null);client.removeQueries({queryKey:['project']})}
+      }
+      throw e
+    }
+  }
+  const user=view.data?.user??session.data?.user??null
+  return {user,project,projects,data:view.data?.data??fresh,loading:session.isLoading||view.isLoading,error:session.error?.message??view.error?.message??'',login,logout,switchProject,createProject,createMember,issueAgent,revokeAgent,act,refresh,notify,navigate,...address,dark,setDark,message,closeToast}
+}
+const Client=createContext<ReturnType<typeof useService>|null>(null)
+function State({children}:{children:ReactNode}){
+  const api=useService()
+  return <Client.Provider value={api}>{children}{api.message.text&&<Toast key={api.message.idx} open title={api.message.text} onOpenChange={api.closeToast} duration={3600}/>}</Client.Provider>
+}
+export function ClientProvider({children}:{children:ReactNode}){return <QueryClientProvider client={cache}><State>{children}</State></QueryClientProvider>}
+export function useDevflow(){const state=useContext(Client);if(!state)throw Error('缺少项目上下文');return state}

@@ -1,0 +1,210 @@
+import { useEffect, useState } from 'react'
+import { Bot, CirclePause, ClipboardCopy, Eye, EyeOff, HandHelping, KeyRound, Plus, RotateCcw, Settings2, Wrench } from 'lucide-react'
+import { useDevflow } from '../client'
+import { Alert, Input, Textarea } from '../ui'
+import { Btn, Choice, Empty, Fact, Filter, Link, Missing, Modal, Pill, Reference, Refresh, SearchBox, Status, Strip, Table, Tick, Who, type Dismiss } from './common'
+import { agentState, can, capabilities, capabilityNames, dateTime, defaultPolicy, iso, matches, modes, ref, runRights, terms, unique, type Run } from './model'
+
+const tabs=['Agent 授权','运行记录','维护任务']
+const actions: Record<string,string>={pause:'暂停运行',takeover:'人工接管',requeue:'交回队列'}
+const kinds: Record<string,string>={task:'子任务',requirement:'需求',bug:'Bug',maintenance:'维护'}
+type Agent = {id:string;name:string;capabilities:string[];expiresAt:string;issuedByName?:string;revokedAt?:string;clientMode?:string;lastSeen?:string}
+type Popup = 'issue'|'policy'|'maintenance'|Agent|null
+export default function Agents() {
+  const {data,project,id,navigate} = useDevflow()
+  const agents = data.agents as Agent[]
+  const runs = data.runs as Run[]
+  const tasks = data.maintenance
+  const policy = {...defaultPolicy,...data.policies[0]}
+  const [popup,open] = useState<Popup>(null)
+  const [tab,show] = useState(tasks.some(m=>m.id===id)?tabs[2]:id?tabs[1]:tabs[0])
+  const [q,search] = useState('')
+  const [name,filter] = useState('')
+  const [state,choose] = useState('')
+  const [now,time] = useState(Date.now)
+  useEffect(()=>{const timer=setInterval(()=>time(Date.now()),10000);return ()=>clearInterval(timer)},[])
+  const mgr = can(project!.role,'pm')
+  const maintain = can(project!.role,'pm','dev')
+  const reset=()=>{search('');filter('');choose('')}
+  const switchTab=(next:string)=>{reset();show(next)}
+  const openRecord=(key:string)=>navigate('agents',key)
+  const close=()=>{open(null);if(id) navigate('agents')}
+  const current = runs.find(r=>r.id===id)
+  const item = tasks.find(m=>m.id===id)
+  const ag = agents.find(a=>a.id===id)
+  const runList=runs.toReversed().filter(r=>matches(q,r.agent,r.title,r.workId,r.progress,r.reason,r.takenBy) && (!name || r.agent===name) && (!state || r.state===state))
+  const maintenance=tasks.toReversed().filter(t=>matches(q,t.id,t.title,t.source,t.key,t.owner,t.version,t.end) && (!state || t.state===state))
+  const grants=agents.filter(a=>matches(q,a.name,a.issuedByName,capabilityNames(a.capabilities)) && (!state || agentState(a,now)===state))
+  const states = tab===tabs[0]?['已授权','已过期','已撤销']:unique((tab===tabs[1]?runs:tasks).map(i=>i.state))
+  const empty = <Empty onClick={reset}/>
+  return <main className="workspace ex-page">
+    <div className="heading"><h1>外部 Agent <span className="counter">{agents.length}</span></h1><div className="row wrap">
+      {mgr && <Btn icon={Settings2} onClick={()=>open('policy')}>自动化规则</Btn>}
+      {mgr && <Btn icon={KeyRound} variant="primary" onClick={()=>open('issue')}>授权 Agent</Btn>}
+    </div></div>
+    <section className="panel intro row wrap"><span className="tile violet"><Bot size={24}/></span><div><h3>{modes[policy.mode]} · {policy.paused?'已暂停':policy.mode==='manual'?'停止新取活':policy.mode==='mixed'?'按编号领取':'执行端主动取活'}</h3>
+      <small>项目并发 {policy.maxConcurrent} · 单轮 {policy.maxMinutes} 分钟 · 重试 {policy.maxRetries} 次 · 运行中 {runs.filter(r=>r.state==='运行中').length}</small>
+      <small>自动取活需要常驻或定时运行的外部客户端。授权不会启动客户端。</small></div><span className="grow"/>
+      {maintain && <Btn icon={Plus} onClick={()=>open('maintenance')}>新建维护任务</Btn>}
+    </section>
+    <section className="panel inset"><Strip items={tabs} counts={[agents.length,runs.length,tasks.length]} value={tab} onChange={switchTab}/>
+      <div className="toolbar"><SearchBox label={tab===tabs[0]?'搜索名称、授权人或能力':'搜索编号、标题或执行者'} value={q} onChange={search}/>
+        <Filter label="全部状态" items={states} value={state} onChange={choose} width={134}/>
+        {tab===tabs[1] && <Filter label="执行端" items={unique(runs.map(r=>r.agent))} value={name} onChange={filter} width={144}/>}
+        <span className="grow"/><Refresh/></div>
+      {tab===tabs[0]?<Table cols={['Agent','授权能力','授权人','状态','到期时间','操作']} empty={agents.length?empty:<Empty icon={Bot} title="还没有授权 Agent" detail="为每个执行端单独指定能力和到期时间。" onClick={mgr?()=>open('issue'):undefined} action="授权 Agent"/>}>
+        {grants.map(a=><tr key={a.id}><td><Who name={a.name}/></td><td className="subject">{capabilityNames(a.capabilities)}</td><td>{a.issuedByName || '—'}</td><td><Status state={agentState(a,now)}/></td>
+          <td>{dateTime(a.expiresAt)}</td><td><Link onClick={()=>open(a)}>查看授权</Link></td></tr>)}
+      </Table>:tab===tabs[1]?<Table cols={['工作项','执行端','操作','状态','进展与下一步','上次心跳','执行权到期']} empty={runs.length?empty:<Empty icon={Bot} title="还没有运行记录" detail="授权的外部客户端领取工作后，运行和接续会显示在这里。"/>}>
+        {runList.map(r=><tr key={r.id}><td className="summaryCol"><button className="textbtn" onClick={()=>openRecord(r.id)}>{r.title || r.workId}</button><small>{r.workId} · 第 {r.round} 轮</small></td><td><Who name={r.agent}/></td><td>{capabilities[r.action]}</td><td><Status state={r.state}/></td>
+          <td className="subject">{r.progress || r.reason || '尚未报告进展'}<small>{r.next}</small></td><td>{dateTime(r.heartbeatAt)}</td><td>{dateTime(r.expiresAt)}</td></tr>)}
+      </Table>:<Table cols={['编号','维护任务','来源','计划时间','状态','执行者','更新']} empty={tasks.length?empty:<Empty icon={Wrench} title="还没有维护任务" detail="使用来源和问题标识关联同一项维护工作。" action="新建维护任务" onClick={maintain?()=>open('maintenance'):undefined}/>}>
+        {maintenance.map(t=><tr key={t.id}><td>{t.id}</td><td className="subject"><button className="textbtn" onClick={()=>openRecord(t.id)}>{t.title}</button><small>{[t.end,t.version].filter(Boolean).join(' · ')}</small></td><td>{t.source}<small>{t.key}</small></td><td>{dateTime(t.dueAt)}</td><td><Status state={t.state}/></td><td><Who name={t.owner}/></td><td>{dateTime(t.updated)}</td></tr>)}
+      </Table>}
+    </section>
+    {popup==='issue' && <Issue close={()=>{close();switchTab(tabs[0])}}/>}
+    {popup==='maintenance' && <NewMaintenance close={close} done={()=>{close();switchTab(tabs[2])}}/>}
+    {popup==='policy' && <Policy current={policy} close={close}/>}
+    {current?<RunDetail key={id} current={current} close={close}/>:item?<Maintenance key={id} current={item} close={close}/>:ag || (popup && typeof popup==='object')?
+      <Grant agent={ag || popup as Agent} close={close} manager={mgr} runs={()=>{close();switchTab(tabs[1]);filter((ag || popup as Agent).name)}}/>:id?<Missing close={close}/>:null}
+  </main>
+}
+function Capabilities({initial=[]}:{initial?:string[]}) {
+  return <div className="pair">{Object.entries(capabilities).map(([name,label])=><Tick key={name} name="capabilities" value={name} label={label} initial={initial.includes(name)}/>)}</div>
+}
+function Issue({close}:Dismiss) {
+  const {issueAgent,project}=useDevflow()
+  const [grant,set] = useState<Awaited<ReturnType<typeof issueAgent>>>()
+  const [shown,reveal]=useState(false)
+  const [copied,mark]=useState('')
+  if (grant) return <Modal key="issued" title="Agent 已授权" cancel="完成" close={close}>
+    <Reference id={project!.name} title={grant.agent.name}><Pill hue="violet">{dateTime(grant.agent.expiresAt)} 到期</Pill></Reference>
+    <Fact label="项目编号">{project!.id}</Fact><Fact label="已授权">{capabilityNames(grant.agent.capabilities)}</Fact>
+    <Alert title="令牌仅本次可见" tone="warning">仅交给受托执行端，关闭后无法再查看。请勿写入工作项、聊天或公开日志。</Alert>
+    {shown && <code className="ex-original">{grant.token}</code>}
+    <div className="row wrap"><Btn icon={shown?EyeOff:Eye} onClick={()=>reveal(!shown)}>{shown?'隐藏':'显示令牌'}</Btn><Btn icon={ClipboardCopy} onClick={async()=>{
+      try {await navigator.clipboard.writeText(grant.token);mark('已复制')} catch {mark('无法写入剪贴板，可显示后手动复制')}
+    }}>复制令牌</Btn><small role="status">{copied}</small></div>
+  </Modal>
+  return <Modal title="授权 Agent" close={close} submit="确认授权" onSubmit={async (f,_,form)=>{
+    const selected=form.getAll('capabilities').map(String)
+    if (!selected.length) throw new Error('请至少选择一项能力')
+    const expiresAt=iso(f.expiresAt)
+    if (Date.parse(expiresAt)<=Date.now() || Date.parse(expiresAt)>Date.now()+90*86400000) throw new Error('授权需在未来 90 天内到期')
+    set(await issueAgent({name:f.name,capabilities:selected,expiresAt}))
+  }}>
+    <Fact label="授权项目">{project!.name}</Fact><Input label="执行端名称" name="name" required maxLength={32} placeholder="可识别且不与已有成员重名"/>
+    <Input type="datetime-local" label="到期时间（北京时间，90 天内）" name="expiresAt" required/>
+    <b>允许执行的动作</b><Capabilities/>
+    <Alert title="仅限本项目">执行端还需满足自动化规则和当前工作范围。独立验证不可验证本人的变更。此授权不包含产品签收、发布或部署。</Alert>
+  </Modal>
+}
+function Grant({agent,close,manager,runs}:Dismiss & {agent:Agent;manager:boolean;runs:()=>void}) {
+  const {revokeAgent,notify,data} = useDevflow()
+  const a = data.agents.find(row=>row.id===agent.id) as Agent|undefined
+  const [confirm,ask]=useState(false)
+  if (!a) return <Missing close={close}/>
+  const valid=agentState(a)==='已授权'
+  return <Modal title={confirm?'撤销授权':'Agent 授权'} close={confirm?()=>ask(false):close} submit={valid && manager?(confirm?'确认撤销':'撤销授权'):''} danger extra={!confirm && <Link onClick={runs}>查看运行记录</Link>} onSubmit={async ()=>{
+    if (!confirm) return ask(true)
+    await revokeAgent(a.id);notify('已撤销 '+a.name+' 的授权');close()
+  }}>
+    <Reference id="外部执行端" title={a.name}><Status state={agentState(a)}/></Reference>
+    <Fact label="委托人">{a.issuedByName || '—'}</Fact><Fact label="授权能力">{capabilityNames(a.capabilities)}</Fact>
+    <Fact label="客户端">{a.clientMode==='daemon'?'常驻':a.clientMode==='scheduled'?'定时':a.clientMode==='interactive'?'仅交互调用':'尚未报告模式'}</Fact>
+    <Fact label="最近联系">{dateTime(a.lastSeen)}<small>最近联系只反映心跳，实际进展以工作记录为准。</small></Fact>
+    <Fact label="到期时间">{dateTime(a.expiresAt)}</Fact>{a.revokedAt && <Fact label="撤销时间">{dateTime(a.revokedAt)}</Fact>}
+    {confirm && <Alert title="请核对正在执行的工作" tone="warning">撤权会冻结执行权，但无法确认外部进程已停止，也不会回滚外部变更。请从运行记录核对并接续。</Alert>}
+  </Modal>
+}
+function Policy({current,close}:Dismiss & {current:typeof defaultPolicy}) {
+  const {act,notify,data}=useDevflow()
+  const [policy,set]=useState(current)
+  const [mode,switchMode]=useState(policy.mode)
+  const versions=unique([...data.versions.map(v=>v.name),...policy.versions])
+  return <Modal key={policy.revision} title="自动化规则" close={close} submit="保存规则" revision={policy.revision} current={current.revision} onReload={()=>{set(current);switchMode(current.mode)}} onSubmit={async (f,_,form)=>{
+    const result=await act('automation.policy',{id:'default',revision:policy.revision,mode,paused:!!f.paused,leaseSeconds:Number(f.leaseSeconds),maxMinutes:Number(f.maxMinutes),maxConcurrent:Number(f.maxConcurrent),maxRetries:Number(f.maxRetries),versions:form.getAll('versions'),ends:terms(f.ends),capabilities:form.getAll('capabilities')})
+    notify('规则已更新 · 修订 '+result.revision);close()
+  }}>
+    <Choice label="协作模式" name="mode" items={Object.entries(modes).map(([value,label])=>({value,label}))} value={mode} onChange={switchMode}/>
+    <small>{mode==='manual'?'停止外部执行端取活，保留人工流程。':mode==='mixed'?'执行端仅能按工作编号领取，人和 Agent 可协作。':'允许已授权的常驻或定时执行端主动取活并继续下一项。'}</small>
+    <Tick initial={policy.paused} name="paused" label="暂停项目自动取活并冻结当前运行"/>
+    <b>允许的动作</b><Capabilities initial={policy.capabilities}/><small>只在每位 Agent 已获授权的范围内生效。全不选将禁用所有自动动作。</small>
+    {!!versions.length && <details><summary>限定版本 · 不选表示不限</summary><div className="pair">{versions.map(v=><Tick key={v} name="versions" value={v} label={v} initial={policy.versions.includes(v)}/>)}</div></details>}
+    <Input label="限定交付端" name="ends" defaultValue={policy.ends.join('、')} placeholder="多个端用逗号分隔，留空不限"/>
+    <div className="pair"><Input label="租约（秒）" name="leaseSeconds" type="number" required min={5} max={3600} defaultValue={policy.leaseSeconds}/>
+      <Input label="单轮时长（分钟）" name="maxMinutes" type="number" min={1} max={1440} defaultValue={policy.maxMinutes} required/>
+      <Input label="项目并发上限" name="maxConcurrent" type="number" min={1} max={128} defaultValue={policy.maxConcurrent} required/>
+      <Input label="重试上限" name="maxRetries" type="number" min={0} max={20} defaultValue={policy.maxRetries} required/></div>
+    <Alert tone="warning" title="规则会影响当前运行">暂停或收紧授权可能冻结已有执行权。恢复后需核对旧进程和未提交成果，再交回队列。</Alert>
+  </Modal>
+}
+function NewMaintenance({close,done}:Dismiss & {done:()=>void}) {
+  const {data,act,notify}=useDevflow()
+  return <Modal title="新建维护任务" close={close} submit="提交维护任务" onSubmit={async f=>{
+    const item=await act('automation.maintenance',{...f,dueAt:f.dueAt?iso(f.dueAt):undefined})
+    notify('已关联维护任务 '+item.id);done()
+  }}>
+    <Input label="任务标题" name="title" maxLength={128} required/>
+    <Textarea label="维护说明" name="desc" maxLength={2000} rows={3} placeholder="目标、范围、验证步骤与停止条件"/>
+    <div className="pair"><Input label="来源" name="source" maxLength={128} required placeholder="例如 定期检查"/><Input label="问题标识" name="key" maxLength={128} required/></div>
+    <small>相同来源和问题标识会复用已有记录。</small>
+    <Choice label="所属版本" name="version" items={data.versions.filter(v=>v.state!=='已上线').map(v=>v.name)} empty="不限版本"/>
+    <Input label="交付端" name="end" maxLength={128}/><Input type="datetime-local" label="计划时间（北京时间，留空立即到期）" name="dueAt"/>
+  </Modal>
+}
+function Maintenance({current,close}:Dismiss & {current:any}) {
+  const {user,act,notify,data,navigate} = useDevflow()
+  const [m,set]=useState(current)
+  const owned = m.state==='进行中' && m.owner===user!.name
+  const runs = data.runs.filter(r=>r.workId===m.id)
+  return <Modal title="维护任务" close={close} submit={owned?'完成维护':''} key={m.revision} revision={m.revision} current={current.revision} onReload={()=>set(current)} onSubmit={async f=>{
+    await act('automation.complete',{...ref(m),evidence:f.evidence});notify('维护任务已完成');close()
+  }}>
+    <Reference id={m.id} title={m.title}><Status state={m.state}/></Reference><p>{m.desc}</p>
+    <Fact label="来源">{m.source} · {m.key}</Fact><Fact label="计划时间">{dateTime(m.dueAt)}</Fact><Fact label="执行者"><Who name={m.owner}/></Fact>
+    {m.evidence && <Fact label="完成证据">{m.evidence}</Fact>}
+    {runs.map(r=><Link arrow key={r.id} onClick={()=>navigate('agents',r.id)}>第 {r.round} 轮 · {r.agent} · {r.state}</Link>)}
+    {owned && <Textarea name="evidence" label="完成依据" rows={4} required maxLength={4000} placeholder="记录变更、验证结果和证据引用"/>}
+  </Modal>
+}
+function RunDetail({current,close}:Dismiss & {current:Run}) {
+  const {data,act,notify,user,project,navigate}=useDevflow()
+  const [action,choose]=useState('')
+  const [selected,freeze]=useState(current)
+  const r = action?selected:current
+  const permitted=runRights(r,data.runs,project!.role,user!.name)
+  const handoffs=data.handoffs.filter(h=>h.runId===r.id)
+  const agent=data.agents.find(a=>a.id===r.agentId)
+  const reference=<Reference id={r.workId+' · 第 '+r.round+' 轮'} title={r.title || kinds[r.kind]}><Status state={r.state}/></Reference>
+  function start(key:string) {freeze(current);choose(key)}
+  const jump=()=>navigate(r.kind==='bug'?'bugs':r.kind==='maintenance'?'agents':'detail',r.workId)
+  if (action) return <Modal key={action+r.revision} title={actions[action]} close={()=>choose('')} submit={'确认'+actions[action]} revision={r.revision} current={current.revision} onReload={()=>choose('')} onSubmit={async f=>{
+    if (action!=='pause' && !f.checked) throw new Error('请先核对原进程、工作区和未提交成果')
+    const res=await act('automation.'+action,{...ref(r),reason:f.reason,...(action==='pause'?{}:{checked:true,summary:f.summary,next:f.next})})
+    notify(r.workId+' · '+res.state);choose('')
+  }}>
+    {reference}<Fact label="执行端">{r.agent}</Fact><Fact label="工作区">{r.workspace || '未提供'}</Fact>
+    <Alert title="外部进程状态需人工核对" tone="warning">冻结执行权无法保证外部客户端已停止。{action==='requeue'?'交回后可由其他执行端领取。':action==='takeover'?'接管后由本人继续处理，保留原交付与验证记录。':''}</Alert>
+    <Textarea name="reason" rows={2} label="原因" required maxLength={4000}/>
+    {action!=='pause' && <><Textarea label="接续摘要" name="summary" defaultValue={r.progress} placeholder="已做、未做、变更与风险" maxLength={2000}/>
+      <Input label="下一步" name="next" defaultValue={r.next} maxLength={2000}/><Tick label="已核对原进程、工作区和未提交成果" name="checked" required/></>}
+  </Modal>
+  return <Modal title="运行与接续" close={close} cancel="返回" extra={<>
+    {permitted.pause && <Btn icon={CirclePause} onClick={()=>start('pause')}>暂停</Btn>}
+    {permitted.requeue && <Btn icon={RotateCcw} onClick={()=>start('requeue')}>交回队列</Btn>}
+    {permitted.take && <Btn icon={HandHelping} variant="primary" onClick={()=>start('takeover')}>人工接管</Btn>}
+  </>}>
+    {reference}<Link arrow onClick={jump}>查看{kinds[r.kind]} {r.workId}</Link>
+    <Fact label="执行端">{r.agent} · {capabilities[r.action]}</Fact>
+    <Fact label="委托人">{agent?.issuedByName || data.members.find(m=>m.id===r.issuedBy)?.name || '未记录'} · 规则修订 {r.policyRevision}</Fact>
+    {r.takenBy && <Fact label="接管人">{r.takenBy}</Fact>}
+    <Fact label="开始时间">{dateTime(r.startedAt)}</Fact><Fact label="最后心跳">{dateTime(r.heartbeatAt)}</Fact>
+    <Fact label="执行权到期">{dateTime(r.expiresAt)}</Fact><Fact label="工作区">{r.workspace || '未提供'}</Fact>
+    {!!r.resources?.length && <Fact label="声明范围">{r.resources.join('、')}</Fact>}
+    {!!r.conflicts?.length && <Alert tone="warning" title="存在重叠范围，请核对协作顺序">{r.conflicts.map((c:any)=>[c.workId,c.agent,c.resources?.join('、')].filter(Boolean).join(' · ')).join('，')}</Alert>}
+    <Fact label="最近进展">{r.progress || '尚未报告进展'}</Fact><Fact label="下一步">{r.next || '未提供'}</Fact>
+    {r.risk && <Fact label="风险">{r.risk}</Fact>}{r.reason && <Fact label="原因">{r.reason}</Fact>}
+    {handoffs.map(h=><section key={h.id} className="ref"><b>交接 · {h.by}</b><small>{dateTime(h.time)}</small><p>{h.summary}</p>{h.next && <Fact label="下一步">{h.next}</Fact>}{h.risk && <Fact label="风险">{h.risk}</Fact>}</section>)}
+  </Modal>
+}

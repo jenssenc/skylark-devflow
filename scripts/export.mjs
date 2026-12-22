@@ -28,5 +28,4 @@ write(source+'资源/画册图标.js','window.albumIcons='+JSON.stringify(glyphs
 const shell=sourceShell.replace('/*ICONS*/{}',()=>JSON.stringify(glyphs));write(album+review,shell)
 mkdirSync('public/design',{recursive:true});copyFileSync(album+design,'public/design/page.html')
 write('public/design/index.html',shell.replaceAll(design,'page.html'))
-write('index.html',shell.replaceAll(design,'design/page.html'))
 console.log('HTML 设计稿与总览已导出')

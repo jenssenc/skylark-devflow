@@ -1,0 +1,121 @@
+import {useEffect,useState} from 'react'
+import {Bell,Blocks,Bot,Check,ChevronDown,Folder,LogOut,Moon,Plus,Sun,UserPlus,Users} from 'lucide-react'
+import {Alert,Avatar,Input,Segmented} from '../ui'
+import {useDevflow} from '../client'
+import type {Role} from '../types'
+import {Btn,Count,Fact,Link,Sheet,Tool,Unread,Who,options} from './controls'
+import {useWork} from './context'
+import {inTab,roles,selectItem,stamp} from './model'
+import {Blocks as Skills,Bug,Columns3,Files,GitBranch,Inbox,Sparkles,SquareCheck} from 'lucide-react'
+
+const nav=[['board','需求看板',Columns3],['ideas','AI 提案',Sparkles],['pool','需求池',Inbox],['detail','迭代记录',Files],['mine','我的任务',SquareCheck],['bugs','Bug 管理',Bug],['versions','版本管理',GitBranch],['skills','Skill 管理',Skills]] as const
+const Brand=()=> <><img src="/brand/zelo-icon-white.svg" alt=""/>DevFlow</>
+export function Login(){
+  const {login,error,dark,setDark}=useDevflow()
+  const [local,setLocal]=useState(false)
+  const [username,setUsername]=useState('')
+  const [password,setPassword]=useState('')
+  const [problem,setProblem]=useState('')
+  const [busy,setBusy]=useState('')
+  const [attempt,setAttempt]=useState(0)
+  useEffect(()=>{
+    const controller=new AbortController()
+    fetch('/api/bootstrap',{signal:controller.signal,cache:'no-store'}).then(async r=>{
+      if(!r.ok)throw Error('初始化失败')
+      setLocal((await r.json()).localDemo===true)
+    }).catch(()=>{if(!controller.signal.aborted)setProblem('无法连接工作区，请重试。')})
+    return ()=>controller.abort()
+  },[attempt])
+  async function enter(demo=false){
+    if(busy)return
+    setBusy(demo?'demo':'password');setProblem('')
+    try{await login(demo?'demo':username.trim(),demo?'':password)}catch(e:any){setProblem(e.message)}finally{setBusy('')}
+  }
+  return <main className="work-login"><section className="panel"><div className="heading"><h1 className="brand"><Brand/></h1><Tool label={dark?'切换浅色':'切换深色'} icon={dark?Sun:Moon} onClick={()=>setDark(!dark)}/></div>
+    <form className="fields" onSubmit={e=>{e.preventDefault();void enter()}}>
+      <Input label="用户名" autoComplete="username" required value={username} onChange={e=>setUsername(e.target.value)}/>
+      <Input type="password" label="密码" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/>
+      {(problem||error)&&<div role="alert"><Alert tone="danger" title={problem||String(error)}/><Link onClick={()=>{setProblem('');setAttempt(a=>a+1)}}>重试连接</Link></div>}
+      <Btn variant="primary" type="submit" loading={busy==='password'} disabled={!!busy}>登录</Btn>
+      {local&&<Btn icon={Folder} onClick={()=>void enter(true)} disabled={!!busy} loading={busy==='demo'}>进入本地工作区</Btn>}
+    </form></section></main>
+}
+export function Header(){
+  const {project,user,data,items,page,go,open,dark,setDark}=useWork()
+  const active=page==='list'?'board':page
+  const unread=data.requirements.reduce((n,r)=>n+r.unread,0)
+  useEffect(()=>{
+    document.querySelector('.topnav .active')?.scrollIntoView({block:'nearest',inline:'nearest'})
+    const title=nav.find(([name])=>name===active)?.[1]||'Agent 管理'
+    document.title=[page==='list'?'需求列表':title,project?.name,'DevFlow'].filter(Boolean).join(' · ')
+  },[page,project?.name])
+  function item([key,name,Icon]:typeof nav[number]) {
+    const n=key==='ideas'?data.proposals.filter(p=>p.state==='待审核').length:key==='mine'?items.filter(x=>inTab(x,0)).length:null
+    return <button key={key} className={'navitem '+(active===key?'active':'')} aria-current={active===key?'page':undefined} onClick={()=>go(key)}><Icon size={17} strokeWidth={1.75}/>{name}{n!==null&&<Count n={n}/>}</button>
+  }
+  return <header className="topbar work-header"><button className="brand" onClick={()=>go('board')}><Brand/></button>
+    <button className="project" title={project?.name} onClick={()=>open({kind:'project'})}><Folder className="blue" size={16}/><span>{project?.name||'选择项目'}</span><ChevronDown size={14}/></button>
+    <nav className="topnav" aria-label="项目导航">{project&&nav.slice(0,7).map(item)}</nav><div className="account">{project&&item(nav[7])}<i className="divider"/>
+      {project&&<button className="work-bell" aria-label={'通知，'+unread+' 条未读讨论'} title="通知" onClick={()=>open({kind:'notifications'})}><Bell size={16}/><Unread n={unread}/></button>}
+      <Tool label={dark?'切换浅色':'切换深色'} icon={dark?Sun:Moon} onClick={()=>setDark(!dark)}/>
+      <button className="person" aria-label="个人中心" onClick={()=>open({kind:'account'})}><Avatar name={user.name} src="/brand/profile.svg" size="sm"/><span>{user.name}</span><ChevronDown size={14}/></button></div>
+  </header>
+}
+const events:Record<string,string>={'requirement.create':'新建需求','requirement.edit':'更新需求','requirement.schedule':'排期','requirement.move':'调整阶段','requirement.accept':'产品验收','requirement.reject':'否决需求','requirement.restore':'恢复评估','requirement.claim':'领取需求','requirement.comment':'发表讨论','task.create':'拆分任务','task.claim':'领取任务','task.deliver':'提交联调','task.feedback':'预览退回','task.integrate':'完成联调','task.verify':'提交验证结论','task.invalidate':'要求复验','task.assist':'请求协助','task.resume':'解除协助','decision.create':'请求决策','decision.resolve':'答复决策','bug.create':'提交缺陷','bug.fix':'提交修复','bug.retest':'复测','version.release':'登记发布','proposal.adopt':'采纳提案'}
+function Notifications(){
+  const {data,show,open,close,go,items,setMineTab}=useWork()
+  const pending=items.filter(x=>x.tab===11)
+  const unread=data.requirements.filter(r=>r.unread)
+  const recent=data.events.filter(e=>events[e.type]).slice(-40).reverse()
+  return <Sheet title="通知" close={close}>
+    {pending.length>0&&<Link onClick={()=>{go('mine');setMineTab(11)}}>等我决定 · {pending.length}</Link>}
+    <h3>未读讨论</h3>{!unread.length&&<small>没有未读讨论</small>}
+    {unread.map(r=><button type="button" key={r.id} className="row projectrow" onClick={()=>show(r,1)}><b>{r.id}</b><span>{r.title}</span><span className="grow"/><Unread n={r.unread}/></button>)}
+    <h3>项目动态</h3>{!recent.length&&<small>暂无新动态</small>}
+    {recent.map(e=>{
+      const decision=data.decisions.find(d=>d.id===e.subject)
+      const {req,task}=selectItem(data.requirements,decision?.req||e.subject)
+      const route=e.type.startsWith('bug.')?'bugs':e.type.startsWith('proposal.')?'ideas':e.type.startsWith('version.')?'versions':''
+      const view=()=>{
+        if(decision&&req)open({kind:'resolve',req,decision})
+        else if(task&&req)open({kind:'task',req,task})
+        else if(req)show(req,e.type==='requirement.comment'?1:0)
+        else if(route)go(route,route==='versions'?data.versions.find(v=>v.id===e.subject)?.id:e.subject)
+      }
+      return <button type="button" key={e.id} className="row projectrow" disabled={!req&&!route} onClick={view}><span>{e.by} · {events[e.type]} {e.subject?.length<20?e.subject:''}</span><span className="grow"/><small>{stamp(e.time)}</small></button>
+    })}
+  </Sheet>
+}
+export function Account({kind}:{kind:string}){
+  const {project,projects,user,data,open,close,go,dark,setDark,logout,switchProject,createProject,createMember,confirmLeave,notify}=useWork()
+  const [name,setName]=useState(''),[prefix,setPrefix]=useState(''),[username,setUsername]=useState(''),[password,setPassword]=useState('')
+  const [role,setRole]=useState<Role>('member')
+  const [switching,setSwitching]=useState(false)
+  async function change(id:string){
+    if(project?.id===id)return close()
+    if(!confirmLeave()||switching)return
+    setSwitching(true)
+    try{await switchProject(id);go('board')}catch(e:any){notify(e.message)}finally{setSwitching(false)}
+  }
+  switch(kind){
+    case 'notifications':return <Notifications/>
+    case 'project':return <Sheet title="项目切换" close={close}>{projects.map(p=><button type="button" key={p.id} className="row projectrow" disabled={switching} onClick={()=>void change(p.id)}><Folder size={21} className="blue"/><b>{p.name}</b><small>{p.prefix} · {roles[p.role]}</small><span className="grow"/>{project?.id===p.id&&<Check size={18} className="blue"/>}</button>)}<Btn icon={Plus} onClick={()=>open({kind:'newProject'})}>新建项目</Btn></Sheet>
+    case 'newProject':return <Sheet title="新建项目" close={close} label="创建项目" submit={async()=>{if(!confirmLeave())return;await createProject(name.trim(),prefix.trim().toUpperCase());go('board');notify('已创建项目')}}>
+      <Input label="项目名称" value={name} maxLength={40} required onChange={e=>setName(e.target.value)}/><Input label="编号前缀" placeholder="如 PM" description="2 至 10 位英文字母或数字，以字母开头" required pattern="[A-Za-z][A-Za-z0-9]{1,9}" value={prefix} onChange={e=>setPrefix(e.target.value)}/></Sheet>
+    case 'members':return <Sheet title="项目成员" close={close} other={user.role==='admin'&&<Btn variant="primary" icon={UserPlus} onClick={()=>open({kind:'member'})}>添加成员</Btn>}>
+      {data.members.map(m=><div className="row" key={m.id}><Who name={m.name}/>{m.id===user.id&&<small>本人</small>}{m.example&&<small>样例</small>}<span className="grow"/><span>{roles[m.role]}</span></div>)}
+      <Link icon={Bot} onClick={()=>go('agents')}>Agent 授权与运行</Link></Sheet>
+    case 'member':return <Sheet title="添加成员" close={close} label="添加成员" submit={async()=>{await createMember({name:name.trim(),username:username.trim(),password,role});setPassword('');open({kind:'members'});notify('已添加项目成员')}}>
+      <Input label="姓名" maxLength={32} required value={name} onChange={e=>setName(e.target.value)}/><Input label="用户名" required minLength={3} maxLength={40} placeholder="3 至 40 位英文、数字、点、下划线或短横线" autoComplete="off" value={username} onChange={e=>setUsername(e.target.value)}/>
+      <Input type="password" label="初始密码" autoComplete="new-password" required minLength={10} maxLength={128} placeholder="至少 10 位" value={password} onChange={e=>setPassword(e.target.value)}/>
+      <Fact label="项目角色"><Segmented label="项目角色" className="segments" options={['member','pm','dev','qa','release'].map(value=>({value,label:roles[value]}))} value={role} onValueChange={v=>setRole(v as Role)}/></Fact></Sheet>
+    default:return <Sheet title="个人中心" close={close} label="完成" submit={close} other={<Link icon={LogOut} onClick={()=>{if(confirmLeave())void logout().catch((e:Error)=>notify(e.message))}}>退出登录</Link>}>
+      <div className="row"><Avatar name={user.name} size="lg" src="/brand/profile.svg"/><div><h2>{user.name}</h2><small>{roles[user.role]} · {project?.name}</small></div></div>
+      <Fact label="界面外观"><Segmented label="外观" className="segments" value={dark?'深色':'浅色'} options={options(['浅色','深色'])} onValueChange={v=>setDark(v==='深色')}/></Fact>
+      {project&&<><Fact label="项目成员"><Link icon={Users} onClick={()=>open({kind:'members'})}>成员与角色 <Count n={data.members.length}/></Link></Fact>
+        <Fact label="通知"><Link icon={Bell} onClick={()=>open({kind:'notifications'})}>未读讨论与项目动态</Link></Fact>
+        <Fact label="技能授权"><Link icon={Blocks} onClick={()=>go('skills')}>查看 Skill 管理</Link></Fact>
+        <Fact label="自动化"><Link icon={Bot} onClick={()=>go('agents')}>Agent 授权与运行</Link></Fact></>}
+    </Sheet>
+  }
+}

@@ -1,0 +1,95 @@
+import {createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode} from 'react'
+import {useDevflow} from '../client'
+import {normalize, queue, scheduled, selectItem, selectVersion, type Entity, type Filters, type Person, type Requirement, type Snapshot, type Task} from './model'
+
+export type Panel =
+  | {kind:'account'|'project'|'newProject'|'members'|'member'|'create'|'notifications'}
+  | {kind:'evaluate'|'reject'|'restore'|'schedule'|'edit'|'split'|'claim'|'accept'|'decision'|'move'|'preview', req:Requirement, stage?:string, task?:Task, decision?:Entity}
+  | {kind:'task',req:Requirement,task:Task}
+  | {kind:'resolve',req:Requirement,decision:Entity}
+
+type Work = ReturnType<typeof useWorkspace>
+const Context = createContext<Work|null>(null)
+export function useWork() {
+  const value=useContext(Context)
+  if (!value) throw new Error('当前项目未就绪')
+  return value
+}
+function useWorkspace() {
+  const client=useDevflow()
+  const {page,id,project,user,data}=client
+  const actor:Person={...user!,role:project?.role??user!.role}
+  const snapshot:Snapshot=useMemo(()=>({...data,requirements:normalize(data.requirements,user!)}),[data,user])
+  const items=useMemo(()=>queue(snapshot,actor),[snapshot,actor.id,actor.role,actor.name])
+  const [dialog,setDialog]=useState<Panel|null>(null)
+  const [versionName,chooseVersion]=useState('')
+  const [boardFilters,setBoardFilters]=useState<Filters>({})
+  const [poolFilters,setPoolFilters]=useState<Filters>({})
+  const [tab,setTab]=useState(0)
+  const [mineTab,setMineTab]=useState(0)
+  const [drafts,setDrafts]=useState<Record<string,string>>({})
+  const [returnView,setReturnView]=useState('board')
+  const scroll=useRef({left:0,top:0,id:'',view:''})
+  const selected = (page==='detail'||page==='pool') && id ? selectItem(snapshot.requirements,id) : undefined
+  const version=selectVersion(snapshot.versions,selected?.req?.version || versionName)
+  const versionRows=snapshot.requirements.filter(r=>scheduled(r)&&r.version===version?.name)
+  const members=snapshot.members.filter(m=>m.kind==='human'||snapshot.agents.some(a=>a.id===m.id&&!a.revokedAt&&Date.parse(a.expiresAt)>Date.now()))
+  const assignees=members.map(m=>m.name)
+  const hasDraft=Object.values(drafts).some(v=>v.trim())
+  useEffect(()=>{
+    if(!hasDraft)return
+    const prevent=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=true}
+    window.addEventListener('beforeunload',prevent)
+    return ()=>window.removeEventListener('beforeunload',prevent)
+  },[hasDraft])
+  function confirmLeave(){return !hasDraft||window.confirm('还有未发布的讨论。确定放弃草稿并离开当前项目吗？')}
+  function close(){
+    setDialog(null)
+    if(page==='pool' && id)client.navigate('pool')
+    if(page==='detail' && selected?.task)client.navigate('detail',selected.req?.id)
+  }
+  function go(next:string,key?:string) {
+    setDialog(null)
+    if(next!=='detail'||key!==id)setTab(0)
+    if(next==='mine' && page!=='mine')setMineTab(0)
+    client.navigate(next,key)
+  }
+  function show(r: Requirement, section=0) {
+    if(!scheduled(r)) {go('pool',r.id);setTab(section);return}
+    if(page==='board'||page==='list') {
+      setReturnView(page)
+      const rail = document.querySelector<HTMLElement>('.rental-kanban [class*="kanban-board_scroller"],.board>.panel:not(.summary)')
+      const inner=rail?.querySelector('.tableScroll')
+      scroll.current={left:inner?.scrollLeft||rail?.scrollLeft||0,top:rail?.scrollTop||0,id:r.id,view:page}
+    }
+    chooseVersion(r.version)
+    go('detail',r.id)
+    setTab(section)
+  }
+  function locate(r: Requirement) {
+    setBoardFilters({}); setPoolFilters({})
+    chooseVersion(r.version||'')
+    scroll.current={left:0,top:0,id:r.id,view:'locate'}
+    go(scheduled(r)?'board':'pool')
+  }
+  // A deep link is resolved only inside the freshly selected project.
+  useEffect(()=>{
+    setDialog(null)
+    if(!id||!selected?.req)return
+    const {req,task}=selected
+    if(page==='pool' && scheduled(req)) {client.navigate('detail',req.id);return}
+    if(page==='detail' && !scheduled(req)) {client.navigate('pool',req.id);return}
+    if(page==='pool')setDialog({kind:'evaluate',req})
+    if(page==='detail'){
+      chooseVersion(req.version)
+      if(task)setDialog({kind:'task',req,task})
+    }
+  },[page,id,selected?.req?.id,selected?.task?.id,selected?.req?.state])
+  return { ...client,user:actor,data:snapshot,items,version,versionRows,chooseVersion,boardFilters,setBoardFilters,
+    poolFilters,setPoolFilters,dialog,open:setDialog,close,go,show,locate,tab,setTab,mineTab,setMineTab,
+    drafts,setDrafts,assignees,confirmLeave,returnView,scroll,selected }
+}
+export function Workspace({children}:{children:ReactNode}) {
+  const value=useWorkspace()
+  return <Context.Provider value={value}>{children}</Context.Provider>
+}

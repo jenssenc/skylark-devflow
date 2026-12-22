@@ -1,0 +1,140 @@
+import {useState} from 'react'
+import {Bug,Eye,HandHelping} from 'lucide-react'
+import {Alert} from '../ui'
+import {Btn,Checks,Fact,Link,Reference,Sheet,Status,Who,useFields} from './controls'
+import {useWork} from './context'
+import {canDevelop,canPlan,canTest,closed,dependencies,ends,isPM,lines,overlaps,stamp,unique,type Requirement,type Task} from './model'
+import {iso,useRevision} from './revision'
+
+function Prerequisites({tasks,ids,set}:{tasks:Task[],ids:string[],set:(v:string[])=>void}) {
+  return <Checks label="前置任务" items={tasks.map(t=>({id:t.id,label:t.id+' · '+t.title+' · '+t.state}))} value={ids} onChange={set}/>
+}
+function Resources({value,id=''}:{value:string,id?:string}) {
+  const {data}=useWork()
+  const conflicts=overlaps(data.requirements,id,lines(value))
+  return conflicts.length?<Alert title="存在相同工作范围，请先与负责人核对" tone="warning">{conflicts.map(c=>c.task.id+' · '+c.task.owner+' · '+c.common.join('、')).join('，')}</Alert>:null
+}
+export function Split({r}:{r:Requirement}){
+  const {user,data,assignees,close,act,notify}=useWork()
+  const rev=useRevision(r,data.requirements.find(item=>item.id===r.id))
+  const [dependsOn,setDepends]=useState<string[]>([])
+  const [key]=useState(()=>crypto.randomUUID())
+  const {field,choice,values:v}=useFields({owner:'待领取',end:r.ends[0]||ends[0]})
+  const developers=data.members.filter(m=>assignees.includes(m.name)&&(canDevelop(m)||m.kind==='agent'&&data.agents.some(a=>a.id===m.id&&a.capabilities.includes('develop'))))
+  async function submit(){
+    if(!v.title.trim())throw Error('请填写子任务名称')
+    const result=await act('task.create',{key,req:r.id,revision:rev.base.revision,title:v.title,desc:v.desc,end:v.end,owner:v.owner==='待领取'?'':v.owner,dependsOn,criteria:lines(v.criteria),resources:lines(v.resources)})
+    close();notify('已添加子任务 '+result.id)
+  }
+  return <Sheet title="拆分子任务" label="添加子任务" close={close} disabled={rev.changed||!canPlan(user,rev.base)} submit={submit}>
+    {rev.notice}<Reference item={rev.base}/>{field('title','子任务名称','说明具体交付内容','text',true)}
+    <div className="pair">{choice('end','涉及端',[...ends,...r.ends])}{choice('owner','指派给',['待领取',...developers.map(m=>m.name)])}</div>
+    {field('desc','验收说明','列出完成条件和所需证据','area')}
+    <details className="work-more"><summary>依赖、验收条款与工作范围</summary><div className="fields">
+      <Prerequisites tasks={rev.base.tasks} ids={dependsOn} set={setDepends}/>
+      {field('criteria','验收条款','每行一条，留空沿用需求条款','area')}{field('resources','工作范围','每行一个工作树别名、模块、接口、表、组件或业务规则','area')}<Resources value={v.resources}/>
+    </div></details>
+  </Sheet>
+}
+export function Evidence({t}:{t:Task}) {
+  if(!t.rounds?.length)return t.code?<Fact label="提交标识">{t.code} · {t.evidence||'缺少验证记录'}</Fact>:null
+  return <div className="work-evidence">{t.rounds.toReversed().map((d,i)=><details key={d.round} open={i===0}>
+    <summary>第 {d.round} 轮 · {d.build} · {d.by}</summary>
+    <div className="fields"><Fact label="提交标识">{d.repo} {d.code} · {stamp(d.time,true)}</Fact>
+      <Fact label="自测说明"><span className="noteText">{d.evidence}</span></Fact>
+      {d.environment&&<Fact label="环境">{d.environment}</Fact>}{d.risk&&<Fact label="遗留风险">{d.risk}</Fact>}
+      {d.checks?.map((c:any,j:number)=><Fact key={j} label={c.pass?'验证通过':'验证驳回'}>{c.by} · {stamp(c.time,true)}<p>{c.verdict}</p><small>{c.criteria?.join('、')}</small></Fact>)}
+      {!d.checks?.length&&d.verdict&&<Fact label="验证记录">{d.tester} · {d.verdict}</Fact>}
+      {d.feedback?.map((f:any,j:number)=><Fact key={j} label="退回反馈">{f.by} · {f.reason}<small>{[f.path,f.device,f.criterion,f.region].filter(Boolean).join(' · ')}</small></Fact>)}
+      {d.invalidations?.map((f:any,j:number)=><Fact key={j} label="复验原因">{f.reason}<small>{f.criteria?.join('、')}</small></Fact>)}
+    </div>
+  </details>)}</div>
+}
+type Mode = 'claim'|'deliver'|'assist'|'resume'|'verify'|'integrate'|'invalidate'|'dependencies'|'view'
+const labels:Record<Mode,[string,string]>={claim:['任务领取','确认领取'],deliver:['提交联调','提交联调'],assist:['请求协助','发送协助请求'],resume:['处理协助请求','解除协助'],verify:['独立验证','提交验证结论'],integrate:['联调提测','完成联调并提测'],invalidate:['要求复验','确认复验'],dependencies:['调整前置任务','保存依赖'],view:['任务详情','']}
+export function TaskDialog({r,task}:{r:Requirement,task:Task}) {
+  const {data,user,assignees,open,close,act,notify,show,go,page,setMineTab}=useWork()
+  const req=data.requirements.find(x=>x.id===r.id)??r
+  const self=task.owner===user.name
+  const latestRun=data.runs.findLast(run=>run.workId===task.id)
+  const locked=latestRun&&['运行中','已撤销','已暂停','状态未知'].includes(latestRun.state)
+  const editable=!closed(req)&&!locked
+  const missing=dependencies(req,task)
+  const blocked=!!(req.hold||req.pendingDecisions?.length||task.pendingDecisions?.length||task.helper||missing.length)
+  const canClaim=editable&&canDevelop(user)&&task.state==='待领取'&&(!task.owner||self)&&!blocked
+  const canDeliver=editable&&self&&['进行中','待返工'].includes(task.state)&&!blocked
+  const canResume=editable&&task.helper&&(self||task.helper===user.name||isPM(user))
+  const canVerify=editable&&canTest(user)&&!self&&task.rounds?.at(-1)?.by!==user.name&&!blocked&&['待联调','待测试'].includes(task.state)
+  const canIntegrate=editable&&!blocked&&task.state==='待联调'&&['dev','qa','pm','admin'].includes(user.role)
+  const canRecheck=req.stage!=='已上线'&&task.state==='已完成'&&(canTest(user)||isPM(user))
+  const [mode,setMode]=useState<Mode>(canClaim?'claim':canDeliver?'deliver':canResume?'resume':canVerify?'verify':canIntegrate?'integrate':'view')
+  const rev=useRevision(task,req.tasks.find(t=>t.id===task.id),mode==='claim')
+  const t=rev.base
+  const {field,choice,values:v}=useFields({resources:task.resources?.join('\n')||'',helper:assignees.find(n=>n!==user.name)||'',verdict:'通过'})
+  const [dependsOn,setDepends]=useState<string[]>(t.dependsOn||[])
+  const d=t.rounds?.at(-1)
+  const pending:string[]=t.needsReview?.length?t.needsReview:d?.criteria?.length?d.criteria:['整体复核']
+  const [criteria,setCriteria]=useState<string[]>(pending)
+  const [invalid,setInvalid]=useState<string[]>([])
+  const [title,label]=labels[mode]
+  const stage=['claim','view','deliver','verify','integrate','resume'].includes(mode)
+  async function submit(){
+    const build={round:d?.round,code:d?.code,build:d?.build}
+    let payload:Record<string,unknown>={}
+    switch(mode){
+      case 'claim':payload={resources:lines(v.resources),resourceUntil:iso(v.resourceUntil)};break
+      case 'deliver':payload={code:v.code,evidence:v.evidence,repo:v.repo,build:v.build,environment:v.environment,preview:v.preview,expiresAt:iso(v.expiresAt),path:v.path,device:v.device,risk:v.risk};break
+      case 'assist':payload={helper:v.helper,reason:v.help};break
+      case 'resume':payload={reason:v.result};break
+      case 'integrate':payload={evidence:v.integration};break
+      case 'verify':payload={...build,pass:v.verdict==='通过',evidence:v.test,criteria};break
+      case 'invalidate':payload={...build,reason:v.reason,criteria:invalid};break
+      case 'dependencies':payload={dependsOn};break
+      case 'view':return close()
+    }
+    const reply=await act('task.'+mode,{...rev.ref,...payload})
+    close();notify(t.id+' · '+reply.state)
+    if(page==='mine'&&mode==='claim')setMineTab(2)
+  }
+  const currentCriteria:string[]=t.criteria?.length?t.criteria:req.criteria??[]
+  return <Sheet title={title} close={close} label={label} submit={submit} disabled={rev.changed||mode==='verify'&&!criteria.length||mode==='assist'&&!v.helper} other={<>
+    {mode==='deliver'&&<Btn icon={HandHelping} onClick={()=>setMode('assist')}>请求协助</Btn>}
+    {mode==='assist'&&<Link onClick={()=>setMode('deliver')}>返回交付</Link>}
+    {canIntegrate&&mode==='verify'&&<Btn onClick={()=>setMode('integrate')}>仅提测</Btn>}
+    {canVerify&&mode==='integrate'&&<Link onClick={()=>setMode('verify')}>独立验证</Link>}
+    {canRecheck&&mode==='view'&&<Btn onClick={()=>setMode('invalidate')}>要求复验</Btn>}
+  </>}>
+    {rev.notice}<Reference item={t}><Status s={t.state}/></Reference>
+    {stage&&<><Fact label="所属需求"><Link onClick={()=>show(req)}>{r.id} · {req.title}</Link></Fact>
+      {mode!=='deliver'&&<><Fact label="版本与端">{req.version} · {t.end}</Fact><Fact label="负责人"><Who name={t.owner}/></Fact></>}
+      {t.desc&&<Alert title="交付要求">{t.desc}</Alert>}
+      {currentCriteria.length>0&&<Fact label="验收条款">{currentCriteria.join('、')}</Fact>}
+      {t.dependsOn?.length?<Fact label="前置任务">{t.dependsOn.join('、')}<small>{missing.length?'未完成 '+missing.join('、'):'已全部完成'}</small></Fact>:null}
+      {req.hold&&<Alert tone="warning" title={req.hold.stage}>{req.hold.owner} · {req.hold.reason}</Alert>}
+      {t.helper&&<Fact label="协助请求">{t.helper} · {t.reason}</Fact>}
+      {data.decisions.filter(dec=>(t.pendingDecisions||[]).includes(dec.id)||req.pendingDecisions?.includes(dec.id)).map(dec=><Link key={dec.id} onClick={()=>open({kind:'resolve',req,decision:dec})}>等待决策 · {dec.title}</Link>)}
+      {latestRun&&<Link onClick={()=>go('agents',latestRun.id)}>{latestRun.agent} · {latestRun.state} · 查看运行与交接</Link>}
+    </>}
+    {mode==='claim'&&<><details className="work-more"><summary>声明工作范围</summary><div className="fields">{field('resources','工作范围','每行一个模块、表、接口、状态规则或工作树别名','area')}{field('resourceUntil','预计占用截止（北京时间）','','datetime-local')}</div></details><Resources id={t.id} value={v.resources}/></>}
+    {mode==='deliver'&&<>{field('code','提交标识','例如 e84a93c','text',true)}{field('evidence','自测说明','说明测试环境、过程与结果','area',true)}
+      <details className="work-more"><summary>候选构建、预览和风险</summary><div className="fields">
+        {field('build','候选构建','留空使用提交标识')}{field('preview','预览地址','HTTPS 或本机地址','url')}{field('expiresAt','预览有效期（北京时间）','','datetime-local')}
+        {field('repo','仓库')}{field('environment','测试环境')}{field('path','操作路径')}{field('device','设备尺寸')}{field('risk','遗留风险')}
+      </div></details></>}
+    {mode==='assist'&&<>{choice('helper','协作人',assignees.filter(n=>n!==user.name))}{!v.helper&&<small>请先添加其他项目成员。</small>}{field('help','需要对方做什么','描述阻塞原因和需要的帮助','area',true)}</>}
+    {mode==='resume'&&field('result','处理结果','记录已解决的问题或仍需确认的事项','area')}
+    {mode==='dependencies'&&<Prerequisites tasks={req.tasks.filter(item=>item.id!==t.id)} ids={dependsOn} set={setDepends}/>}
+    {stage&&<><Evidence t={t}/>
+      {t.assists?.length>0&&<details><summary>协助记录 · {t.assists.length}</summary>{t.assists.map((a:any,i:number)=><p key={i}>{a.by} → {a.helper} · {a.reason}　{a.resolvedBy} {a.result}</p>)}</details>}
+      <div className="row wrap">
+        {d&&<Link icon={Eye} onClick={()=>open({kind:'preview',req,task:t})}>预览交付</Link>}
+        {editable&&t.state!=='已完成'&&(canPlan(user,req)||self)&&<Link onClick={()=>open({kind:'decision',req,task:t})}>请求决策</Link>}
+        {editable&&canPlan(user,req)&&t.state==='待领取'&&req.tasks.length>1&&<Link onClick={()=>setMode('dependencies')}>调整依赖</Link>}
+        <Link icon={Bug} onClick={()=>go('bugs','new-'+t.id)}>提交关联 Bug</Link>
+      </div></>}
+    {mode==='integrate'&&field('integration','联调说明','记录各端联调过程与结果','area')}
+    {mode==='verify'&&<><Checks label="本次覆盖条款" value={criteria} onChange={setCriteria} items={pending.map(id=>({id,label:id}))}/>
+      {choice('verdict','验证结论',['通过','退回返工'])}{field('test','验证证据','填写独立测试环境、结果和依据','area',true)}</>}
+    {mode==='invalidate'&&<><Checks label="复验范围（留空为全部）" value={invalid} onChange={setInvalid} items={unique([...currentCriteria,...(d?.criteria??[])]).map(id=>({id,label:id}))}/>{field('reason','复验原因','说明接口、环境或条款的变化','area',true)}</>}
+  </Sheet>
+}

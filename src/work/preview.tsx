@@ -1,0 +1,97 @@
+import {useEffect,useRef,useState,type PointerEvent} from 'react'
+import {Eye,SquareDashedMousePointer} from 'lucide-react'
+import {Alert,Select} from '../ui'
+import {Btn,External,Fact,Sheet,useFields} from './controls'
+import {useWork} from './context'
+import {isPM,previewURL,stamp,type Requirement,type Task} from './model'
+import {useRevision} from './revision'
+
+type Choice={value:string,label:string,url:string,expiresAt?:string,task?:Task,round?:Record<string,any>}
+type Point={x:number,y:number}
+function View({item,mark}:{item:Choice,mark?:(region:string,device:string)=>void}){
+  const [loaded,setLoaded]=useState(false)
+  const [drawing,setDrawing]=useState(false)
+  const [area,setArea]=useState<{left:number,top:number,width:number,height:number}>()
+  const [now,setNow]=useState(Date.now)
+  const start=useRef<Point|null>(null)
+  const url=previewURL(item.url)
+  const expired=item.expiresAt && !(Date.parse(item.expiresAt)>now)
+  useEffect(()=>{
+    if(!item.expiresAt||expired)return
+    const timer=setTimeout(()=>setNow(Date.now()),Math.min(2_147_483_647,Math.max(1,Date.parse(item.expiresAt)-Date.now())))
+    return ()=>clearTimeout(timer)
+  },[expired,item.expiresAt,now])
+  function draw(e:PointerEvent<HTMLDivElement>){
+    const rect=e.currentTarget.getBoundingClientRect()
+    const x=Math.max(0,Math.min(rect.width,e.clientX-rect.left)), y=Math.max(0,Math.min(rect.height,e.clientY-rect.top))
+    if(e.type==='pointerdown'){e.currentTarget.setPointerCapture(e.pointerId);start.current={x,y};setArea(undefined)}
+    const origin=start.current
+    if(!origin)return
+    const box={left:Math.min(x,origin.x),top:Math.min(y,origin.y),width:Math.abs(x-origin.x),height:Math.abs(y-origin.y)}
+    setArea(box)
+    if(e.type==='pointerup'){
+      start.current=null
+      mark?.('左上角 ('+Math.round(box.left)+', '+Math.round(box.top)+')，宽高 '+Math.round(box.width)+' × '+Math.round(box.height)+' px',Math.round(rect.width)+' × '+Math.round(rect.height)+' px')
+      setDrawing(false)
+    }
+  }
+  return <div className="work-view">
+    {expired?<Alert title="此预览已过期" tone="warning">仍可查阅构建和验证记录。</Alert>:url?<>
+      <div className="row wrap"><External url={url}>单独打开</External><small>{new URL(url).host}</small><span className="grow"/>
+        <Btn icon={Eye} size="sm" onClick={()=>setLoaded(!loaded)}>{loaded?'关闭预览':'加载预览'}</Btn>
+        {mark&&loaded&&<Btn size="sm" icon={SquareDashedMousePointer} onClick={()=>setDrawing(!drawing)}>{drawing?'取消圈选':'圈选问题'}</Btn>}</div>
+      {loaded&&<div className="work-frame"><iframe title={item.label} sandbox="allow-scripts" src={url} referrerPolicy="no-referrer"/>
+        {drawing&&<div className="work-draw" onPointerDown={draw} onPointerMove={draw} onPointerUp={draw} onPointerCancel={()=>{start.current=null;setDrawing(false)}}/>}
+        {area&&<span style={area}/>}</div>}
+    </>:<small>此构建未提供可用预览地址</small>}
+    {item.round&&<div className="work-proof"><small>{item.round.by} · {stamp(item.round.time,true)} · 提交 {item.round.code} · 需求修订 {item.round.reqRevision||'—'}</small>
+      <p className="noteText">{item.round.evidence}</p>
+      <small>{[item.round.environment,item.round.path,item.round.device,item.round.risk].filter(Boolean).join(' · ')}</small>
+      {item.round.checks?.map((c:any,i:number)=><p key={i}>{c.by} · {c.pass?'验证通过':'验证驳回'} · {c.verdict}</p>)}
+      {item.round.feedback?.map((c:any,i:number)=><p key={i}>{c.by} · {c.reason} · {c.region}</p>)}
+      {item.round.invalidations?.map((c:any,i:number)=><p key={i}>需复验 · {c.reason} · {c.criteria?.join('、')}</p>)}
+    </div>}
+  </div>
+}
+function choices(r:Requirement){
+  const entries:Choice[]=[]
+  for(const t of r.tasks)for(const d of t.rounds?.toReversed()||[])entries.push({value:t.id+'/'+d.round,label:t.id+' · '+d.build+' · 第 '+d.round+' 轮',url:d.preview,task:t,round:d,expiresAt:d.expiresAt})
+  if(r.baseline)entries.push({value:'baseline',label:'线上基线',url:r.baseline})
+  if(r.design)entries.push({value:'design',label:'设计稿',url:r.design})
+  return entries
+}
+export function Preview({r,task}:{r:Requirement,task?:Task}){
+  const {close,user}=useWork()
+  const all=choices(r)
+  const [selected,setSelected]=useState(all.find(c=>c.task?.id===task?.id)?.value||all[0]?.value)
+  const [against,setAgainst]=useState('none')
+  const current=all.find(c=>c.value===selected)
+  const compare=all.find(c=>c.value===against&&c!==current)
+  if(!current)return <Sheet title="预览交付" close={close}>暂无候选构建或参考链接。</Sheet>
+  const t=current.task
+  const canReturn=isPM(user)&&r.stage!=='已上线'&&t&&['待联调','待测试','已完成'].includes(t.state)&&current.round===t.rounds?.at(-1)
+  return <Comparison key={current.value} r={r} item={current} compare={compare} target={canReturn?t:undefined} selectors={<div className="pair">
+    <Select label="当前预览" options={all} value={current.value} onValueChange={s=>{if(s){setSelected(s);if(s===against)setAgainst('none')}}}/>
+    <Select label="并排对照" options={[{value:'none',label:'不对照'},...all.filter(c=>c!==current)]} value={compare?.value||'none'} onValueChange={s=>{if(s)setAgainst(s)}}/>
+  </div>}/>
+}
+function Comparison({r,item,compare,target,selectors}:{r:Requirement,item:Choice,compare?:Choice,target?:Task,selectors:React.ReactNode}){
+  const {data,act,close,notify}=useWork()
+  const live=data.requirements.find(x=>x.id===r.id)
+  const rev=useRevision(target||r,target?live?.tasks.find(t=>t.id===target.id):live)
+  const d=item.round
+  const {field,set,values:v}=useFields({path:d?.path||'',device:d?.device||'',criterion:d?.criteria?.[0]||r.criteria?.[0]||''})
+  const stale=!!target && (rev.base.build!==d?.build || rev.base.rounds?.at(-1)?.round!==d?.round)
+  async function submit(){
+    await act('task.feedback',{...rev.ref,build:d?.build,code:d?.code,round:d?.round,reason:v.reason,criterion:v.criterion,path:v.path,device:v.device,region:v.region})
+    close();notify('已将 '+item.label+' 退回返工')
+  }
+  return <Sheet title="预览交付" wide close={close} label={target?'退回返工':'完成'} danger={!!target} disabled={!!target&&(rev.changed||stale)} submit={target?submit:close}>
+    <Fact label={r.id}>{r.title}</Fact>{selectors}
+    <div className={compare?'work-compare':''}><View item={item} mark={target?(area,device)=>{set('region',area);set('device',device)}:undefined}/>{compare&&<View key={compare.value} item={compare}/>}</div>
+    {target&&<>{rev.notice}{stale&&<Alert title="构建已变更，请重新查看当前交付" tone="warning"/>}
+      <small>将退回左侧当前构建 {d?.build}。可直接填写问题区域，或在预览上圈选。</small>
+      <div className="pair">{field('path','操作路径','','text',true)}{field('device','设备尺寸','','text',true)}</div>
+      <div className="pair">{field('criterion','验收条款','','text',true)}{field('region','问题区域')}</div>{field('reason','反馈说明','描述实际结果和期望行为','area',true)}</>}
+  </Sheet>
+}
