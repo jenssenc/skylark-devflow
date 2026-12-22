@@ -1,0 +1,41 @@
+import {readFile} from 'node:fs/promises'
+import {transaction,type Database} from './db.ts'
+import {createProject,hashPassword,secret,username,password,display} from './identity.ts'
+import {uid,emptyData,type Actor} from './core.ts'
+
+async function sample(){
+  const data=emptyData()
+  const source=JSON.parse(await readFile(new URL('./sample.json',import.meta.url),'utf8'))
+  const now=new Date().toISOString()
+  data.nextNumber=401
+  const people=source.members.slice(1).map((name:string,i:number)=>({name,role:['dev','release','pm','qa'][i],id:uid(),kind:'human',example:true}))
+  const helpers=source.agents.map((name:string)=>({name,id:uid(),role:'agent',kind:'agent',example:true}))
+  data.members=[...people,...helpers]
+  data.versions=source.versions.map((v:any,i:number)=>({...v,id:uid(),revision:1,noteRevision:1,confirmations:[],signers:[],date:v.date.replaceAll('/','-').replace(/\s+/,'T')+':00+08:00',note:i?'已完成上一版本的验证和发布。':source.note,updated:now}))
+  data.requirements=[...source.requirements,...source.pool].map((r:any)=>{
+    const comments=Array.from({length:r.unread},(_,i)=>({id:uid(),by:source.members[1+i],body:i?'已补充验收场景，请核对。':'请核对「'+r.title+'」的验收范围。',time:now}))
+    const tasks=r.tasks.map((t:any)=>({...t,desc:t.title,revision:1,updated:now,rounds:[],dependsOn:[],criteria:[]}))
+    return {...r,unread:undefined,tasks,comments,reads:{},revision:1,scopeRevision:1,stage:source.stages[r.stage],version:r.version||'',updated:now,state:r.version?'已排期':r.state,logs:[{by:r.author,action:'创建需求',time:now}],criteria:r.id==='PM-84'?['筛选条件在导出后保持一致','只导出有权访问的可见列','导出列顺序与列表一致']:[]}
+  })
+  data.bugs=source.bugs.map((b:any)=>({...b,task:b.task??'',updated:now,revision:1,...(b.id==='BUG-03'?{fix:'对导出列应用可见性过滤',code:'e84a93c',build:'example-1.7.0',round:1,rounds:[{round:1,fix:'对导出列应用可见性过滤',code:'e84a93c',build:'example-1.7.0',evidence:'演示数据，待独立复测',by:b.owner,time:now}]}:{rounds:[]})}))
+  data.proposals=source.ideas.map((p:any)=>({...p,impact:source.levels[p.impact]??'',cost:source.costs[p.cost]??'',priority:source.priorities[p.priority],source:source.sources[p.from],state:source.ideaStates[p.state],revision:1,period:String(p.period),time:now,updated:now}))
+  data.files=Array.from(new Set(data.proposals.map(p=>p.period))).map(period=>{
+    const items=data.proposals.filter(p=>p.period===period)
+    return {id:uid(),name:'项目建议 · 第 '+period+' 期',author:'宋知夏',period,time:now,count:items.length,ids:items.map(p=>p.id),content:items.map(p=>p.title).join('\n')}
+  })
+  data.skills=source.skills.map((s:any)=>({...s,id:uid(),scope:s.scope==='全局'?'全局':'项目',permissions:['读取项目公开说明'],revision:1,updated:now}))
+  return data
+}
+export async function initialize(db:Database,localDemo:boolean){
+  await transaction(db,async conn=>{
+    await conn.query('SELECT pg_advisory_xact_lock(714091121)')
+    if((await conn.query('SELECT 1 FROM df_principal LIMIT 1')).rowCount)return
+    const login=localDemo?'demo':username.parse(process.env.DEVFLOW_ADMIN_USER)
+    const name=localDemo?'林悦':display.parse(process.env.DEVFLOW_ADMIN_NAME??'管理员')
+    const key=localDemo?secret():password.parse(process.env.DEVFLOW_ADMIN_PASSWORD)
+    const actor:Actor={id:uid(),kind:'human',role:'admin',name}
+    await conn.query('INSERT INTO df_principal (id,name,kind,username,password_hash) VALUES($1,$2,$3,$4,$5)',[actor.id,name,actor.kind,login,await hashPassword(key)])
+    await createProject(conn,actor,'协作空间','PM',localDemo?await sample():emptyData())
+    if(localDemo)await createProject(conn,actor,'新项目','NEW')
+  })
+}

@@ -1,18 +1,22 @@
 {
   "name": "devflow",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "npm run design && vite build && node scripts/prepare-sites-build.mjs",
+    "dev": "node --env-file-if-exists=.env scripts/dev.mjs",
+    "build": "vite build && node scripts/prepare-sites-build.mjs",
     "preview": "vite preview",
     "test:sites": "node --test tests/sites-worker.test.mjs",
     "check": "tsc --noEmit",
-    "test": "node --test tests/*.test.mjs",
+    "test": "npm run build && npm run test:unit",
     "check:source": "node scripts/verify-source.mjs",
     "ui": "vite build --config ui.config.mjs",
-    "design": "npm run ui && node scripts/export.mjs"
+    "design": "npm run ui && node scripts/export.mjs",
+    "api": "node --env-file-if-exists=.env server/main.ts",
+    "db:start": "node --env-file-if-exists=.env scripts/database.mjs",
+    "db:stop": "node --env-file-if-exists=.env scripts/database.mjs stop",
+    "test:unit": "node --test tests/*.test.mjs src/work/*.test.mjs src/extra/*.test.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
@@ -40,5 +44,8 @@
     "@vitejs/plugin-react": "6.0.5",
     "typescript": "5.9.3",
     "vite": "8.2.1"
+  },
+  "engines": {
+    "node": ">=24.12.0"
   }
 }
