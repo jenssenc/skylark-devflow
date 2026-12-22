@@ -23,7 +23,7 @@ function create(ctx: Context, p: Row) {
   const note = optional(p.note, '发布须知', 64000)
   const version = {
     id: uid(), name, state: '进行中', date: instant(p.date, '计划时间'), note, noteRevision: note ? 1 : 0,
-    confirmations: [], signers, noteHistory: [], revision: 1, author: ctx.actor.name, created: ctx.now, updated: ctx.now,
+    confirmations: [], signers, noteHistory: [], revision: 1, author: ctx.actor.name, authorId: ctx.actor.id, created: ctx.now, updated: ctx.now,
   }
   ctx.data.versions.unshift(version)
   return event(ctx, 'version.create', version)
@@ -35,8 +35,8 @@ function notes(ctx: Context, v: Row, p: Row) {
   const noteRevision = (v.noteRevision ?? 0) + 1
   const noteHistory = [...(v.noteHistory ?? [])]
   if (v.noteRevision) noteHistory.push({ note: v.note, noteRevision: v.noteRevision, confirmations: v.confirmations,
-    by: v.noteBy ?? v.author, time: v.noteAt ?? v.created })
-  return change(ctx, 'version.notes', v, { note, noteRevision, noteHistory, noteBy: ctx.actor.name, noteAt: ctx.now, confirmations: [] }, { noteRevision })
+    by: v.noteBy ?? v.author, byId: v.noteById ?? v.authorId, time: v.noteAt ?? v.created })
+  return change(ctx, 'version.notes', v, { note, noteRevision, noteHistory, noteBy: ctx.actor.name, noteById: ctx.actor.id, noteAt: ctx.now, confirmations: [] }, { noteRevision })
 }
 function confirm(ctx: Context, v: Row, p: Row) {
   if (v.signers?.length) {
@@ -74,19 +74,24 @@ function release(ctx: Context, version: Row, p: Row) {
   if (!result.ready) fail(409, result.blockers.join('。'), 'RELEASE_BLOCKED')
   const visibleAt = p.visibleAt ? instant(p.visibleAt, '用户可见时间') : null
   if (visibleAt && Date.parse(visibleAt) > Date.parse(now)) invalid('用户可见时间不能晚于登记时间')
-  const bugs = relevantBugs(ctx, scope).map(b => ({ id: b.id, title: b.title, req: b.req, task: b.task, revision: b.revision,
-    block: b.block, state: b.state, fix: b.state === '已关闭' ? b.rounds?.at(-1) : undefined }))
+  // Project-wide defects block release while open. Closing one does not imply
+  // that its fix was shipped with every future version.
+  const bugs = relevantBugs(ctx, scope).filter(b => b.req || b.task).map(b => ({
+    id: b.id, title: b.title, req: b.req, task: b.task, revision: b.revision, block: b.block, state: b.state,
+    fix: b.state === '已关闭' && b.rounds?.at(-1)?.pass === true ? b.rounds.at(-1) : undefined,
+  }))
   // Snapshot only the acceptance and verification facts used for this release,
   // never references to the mutable planning records or discussion threads.
   const release = structuredClone({
     id: uid(), revision: 1, version: version.name, versionId: version.id, build, by: actor.name, byId: actor.id,
     time: now, visibleAt, audience: optional(p.audience, '覆盖人群', 1000), flags: optional(p.flags, '开关', 1000),
-    noteRevision: version.noteRevision, note: version.note, confirmations: version.confirmations,
+    noteRevision: version.noteRevision, note: version.note, confirmations: version.confirmations, signers: version.signers ?? [],
+    checks: result.checks,
     scopeRevision: result.scopeRevision, requirements: result.requirements, details: scope.map(requirementSnapshot), bugs,
   })
   data.releases.unshift(release)
   for (const r of scope) {
-    const log = { by: actor.name, action: '登记上线 ' + version.name + ' · ' + build, time: now }
+    const log = { by: actor.name, byId: actor.id, action: '登记上线 ' + version.name + ' · ' + build, time: now }
     change(ctx, 'requirement.released', r, { stage: '已上线', release: release.id, logs: [...(r.logs ?? []), log] },
       { req: r.id, stage: '已上线', release: release.id })
   }
@@ -136,7 +141,14 @@ export function versionCommand(ctx: Context, type: string, p: Row) {
   if (type === 'version.create') return create(ctx, p)
   if (type === 'version.lookup') return lookup(ctx, p)
   const v = entity(ctx.data.versions, p.id, '版本')
-  if (type === 'version.check') return gate(ctx, v)
+  if (type === 'version.check') {
+    const archived = ctx.data.releases.find(r => r.versionId === v.id && r.id === v.release)
+    if (v.state === '已上线' && archived?.checks) {
+      return { ready: false, archived: true, checks: archived.checks, blockers: ['版本已登记上线'],
+        requirements: archived.requirements, scopeRevision: archived.scopeRevision, noteRevision: archived.noteRevision }
+    }
+    return gate(ctx, v)
+  }
   if (type === 'version.preview') {
     human(ctx, 'pm', 'release')
     return preview(ctx, v, p)

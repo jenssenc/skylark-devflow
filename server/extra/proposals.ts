@@ -67,7 +67,7 @@ function importFile(ctx: Context, p: Row) {
     byId.set(proposal.id, proposal)
   }
   const file = {
-    id, revision: 1, name, period: issue, author: ctx.actor.name, time: ctx.now, sourceId, content,
+    id, revision: 1, name, period: issue, author: ctx.actor.name, authorId: ctx.actor.id, time: ctx.now, sourceId, content,
     fingerprint, items, ids: [...byId.keys()], count: byId.size,
   }
   data.files.unshift(file)
@@ -85,7 +85,7 @@ function review(ctx: Context, row: Row, p: Row) {
   const actual = metric(p.actual, '实测结果')
   const evidence = optional(p.evidence, '复盘证据')
   const review = {
-    by: ctx.actor.name, time: ctx.now, release: row.release ?? '', result: required(p.result, '复盘说明'), decision,
+    by: ctx.actor.name, byId: ctx.actor.id, time: ctx.now, release: row.release ?? '', result: required(p.result, '复盘说明'), decision,
     actual, evidence, limitations: optional(p.limitations, '观测限制'), nextReview: optional(p.nextReview, '下次复盘时间', 64),
     assessment: actual === null || !evidence ? '证据不足' : '已记录观测',
   }
@@ -108,7 +108,7 @@ function prepare(ctx: Context, type: string, p: Row): () => Row {
   if (type === 'proposal.review') return () => review(ctx, row, p)
   state(row, '待审核', '待调研')
   const reason = type === 'proposal.reject' ? required(p.reason, '未采纳原因') : optional(p.reason, '评审说明')
-  const stamp = { by: ctx.actor.name, time: ctx.now, action: type, reason }
+  const stamp = { by: ctx.actor.name, byId: ctx.actor.id, time: ctx.now, action: type, reason }
   const history = [...(row.history ?? []), stamp]
   if (type === 'proposal.research' || type === 'proposal.reject') {
     if (type === 'proposal.research') state(row, '待审核')
@@ -136,7 +136,7 @@ function prepare(ctx: Context, type: string, p: Row): () => Row {
 }
 function batch(ctx: Context, p: Row) {
   const action = choice(p.action, '批量操作', ['research', 'reject', 'adopt'])
-  if (!Array.isArray(p.items) || !p.items.length || p.items.length > 100) invalid('批量处理需选择 1 至 100 条提案')
+  if (!Array.isArray(p.items) || !p.items.length || p.items.length > 300) invalid('批量处理需选择 1 至 300 条提案')
   const results = p.items.map((raw: unknown) => {
     let apply: () => Row
     let id = ''

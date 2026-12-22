@@ -13,7 +13,10 @@ import { api } from '../connector/api.ts'
 const denied = status => error => error.status === status
 // The shared test fixture owns the disposable schema, local API and cleanup.
 async function clientSetup(t) {
-  const {url,pm:{cookie}}=await fixture(t)
+  const {url,db,pm:{cookie}}=await fixture(t)
+  const {rows:[target]}=await db.query("SELECT current_setting('server_version_num') AS version, current_schema() AS schema")
+  assert.match(target.schema,/^t_[0-9a-f]{32}$/)
+  t.diagnostic('PostgreSQL '+target.version+' · '+target.schema)
   async function admin(path,body,method=body?'POST':'GET') {
     const response=await fetch(url+'/api'+path,{method,headers:body?{cookie,'Content-Type':'application/json'}:{cookie},body:body ? JSON.stringify(body) : undefined})
     const result=await response.json()

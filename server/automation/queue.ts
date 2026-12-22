@@ -24,7 +24,7 @@ export function checkRevision(item: Row, revision: number) {
 export function activeAgent(ctx: Context, id: string): Row | undefined {
   const agent: Row | undefined = ctx.data.agents.find((a: Row) => a.id === id)
   if (!agent || agent.revokedAt || !(Date.parse(agent.expiresAt) > now(ctx))) return
-  const member = ctx.data.members.find((m: Row) => m.id === id && m.kind === 'agent')
+  const member = ctx.data.members.find((m: Row) => m.id === id && m.kind === 'agent' && m.role === 'agent')
   if (!member || member.name !== agent.name) return
   if (agent.issuedBy && !ctx.data.members.some((m: Row) => m.id === agent.issuedBy &&
     m.kind === 'human' && ['pm','admin'].includes(m.role))) return
@@ -32,7 +32,7 @@ export function activeAgent(ctx: Context, id: string): Row | undefined {
 }
 export function rights(ctx: Context) {
   const agent = activeAgent(ctx, ctx.actor.id)
-  if (ctx.actor.kind !== 'agent' || !agent || agent.name !== ctx.actor.name ||
+  if (ctx.actor.kind !== 'agent' || ctx.actor.role !== 'agent' || !agent || agent.name !== ctx.actor.name ||
       (ctx.actor.expiresAt && !(Date.parse(ctx.actor.expiresAt) > now(ctx)))) deny('委托已失效')
   const rules = policy(ctx)
   const capabilities = CAPABILITIES.filter(c => rules.capabilities.includes(c) &&
@@ -82,10 +82,13 @@ export function baseline({ item, req }: Work) {
 }
 function waiting(ctx: Context, w: Work): string {
   const { kind, req, item } = w
-  if (kind === 'maintenance') return Date.parse(item.dueAt) > now(ctx) ? '尚未到期' : ''
+  if (kind === 'maintenance') {
+    if (item.version && ctx.data.versions.some(v => v.name === item.version && v.state === '已上线')) return '维护版本已上线'
+    return Date.parse(item.dueAt) > now(ctx) ? '尚未到期' : ''
+  }
   if (kind === 'bug') return ''
   if (!req || req.state !== '已排期' || !req.version || ['已验收','已上线'].includes(req.stage) ||
-      ctx.data.versions.some((v: Row) => v.name === req.version && v.state === '已上线')) return '需求不可执行'
+      !ctx.data.versions.some((v: Row) => v.name === req.version && !['已上线','已归档','复盘','已关闭','已发布'].includes(v.state))) return '需求不可执行'
   if (['受阻','待讨论','待完善','待发起人确认'].includes(req.stage) || req.manualHold || req.hold) return '需求已暂停'
   if (req.pendingDecisions?.length || item.pendingDecisions?.length || ctx.data.decisions.some((d: Row) => d.req === req.id && d.state === '待决策' &&
       ((!d.task && !d.tasks?.length) || d.task === item.id || d.tasks?.includes(item.id)))) return '等待产品决定'
@@ -115,9 +118,9 @@ function actionFor(w: Work): Action | undefined {
 }
 function blocked(ctx: Context, w: Work, action: Action, last: Row | undefined, rules: Policy, count: number) {
   if (rules.paused || rules.mode === 'manual') return '项目自动化已暂停'
-  if (last && [running, ...frozen].includes(last.state)) return last.state === running ? '执行权已占用' : '等待人工核对'
+  if (last && [running, ...frozen].includes(last.state)) return last.state === running && Date.parse(last.expiresAt) > now(ctx) ? '执行权已占用' : '等待人工核对'
   if (last?.state === '已接管' && last.action === action) return '人工已接管'
-  if (last?.state === '已失败' && !last.retryAt) return '等待人工处理'
+  if (last?.state === '已失败' && (!last.retryAt || last.failures > rules.maxRetries)) return '等待人工处理'
   if (last?.retryAt && Date.parse(last.retryAt) > now(ctx)) return '故障退避中'
   const { item } = w
   if (w.kind === 'task' && ctx.data.bugs.some((b:Row) => b.block && !['已关闭','已撤销'].includes(b.state) &&

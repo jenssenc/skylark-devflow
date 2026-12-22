@@ -27,8 +27,8 @@ function create(ctx: Context, p: Input) {
   const title = required(p.title, '子任务名称', 256)
   const desc = text(p.desc, '验收说明')
   const end = required(p.end, '涉及端', 128)
-  const owner = member(ctx, p.owner)
-  allow(ctx.actor.kind === 'human' || !owner, '自动拆分不得指派他人')
+  allow(ctx.actor.kind === 'human' || !p.owner, '自动拆分不得指派他人')
+  const owner = member(ctx, p.owner, '开发负责人', 'develop')
   const dependsOn = list(p.dependsOn, '前置任务')
   validateDependencies(r, dependsOn)
   const terms = criteria(p.criteria)
@@ -43,9 +43,6 @@ function create(ctx: Context, p: Input) {
     return existing
   }
   const assigned = ctx.data.members.find(m => m.name === owner)
-  if (assigned) check(assigned.kind === 'agent'
-    ? ctx.data.agents.some(a => a.id === assigned.id && a.capabilities?.includes('develop'))
-    : ['dev', 'admin'].includes(assigned.role), '请指派给研发成员或开发执行端')
   const start = assigned?.kind === 'human' && dependsOn.every(id => r.tasks.some(t => t.id === id && t.state === '已完成'))
   const t: Task = { id: nextId(ctx.data, ctx.prefix), key, title, desc, end, owner, assignedTo: owner, state: start ? '进行中' : '待领取',
     revision: 1, updated: ctx.now, author: ctx.actor.name, reqRevision: r.revision, scopeRevision: r.scopeRevision ?? 1,

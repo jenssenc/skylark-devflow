@@ -44,7 +44,8 @@ export function registry(client: Api, snapshot: Json) {
     write(name,description,{...runRef,payload:commands[command]},'automation.execute',p=>({...p,command}))
   }
   read('get_project_context','读取当前项目、被授予的能力、策略、版本和本人的运行，不启动客户端。',{},
-    ()=>({project,revision,agent:find(d.agents,user.id),policy:d.policies[0],versions:d.versions,runs:d.runs}))
+    ()=>({project,revision,agent:find(d.agents,user.id),policy:d.policies[0],versions:d.versions,runs:d.runs,
+      skills:d.skills.map(({id,name,version}:Json)=>({id,name,version}))}))
   read('list_tasks','按版本、类型、动作和状态列出工作。claimable 只筛选可领性，cursor 为结果偏移。',
     {kind:z.enum(kinds).optional(),action:z.enum(actions).optional(),version:id.optional(),state:id.optional(),
       claimable:z.boolean().optional(),cursor:z.int().nonnegative().optional(),limit:z.int().min(1).max(100).optional()},p=>list(d,p))
@@ -65,7 +66,7 @@ export function registry(client: Api, snapshot: Json) {
   write('client_heartbeat','记录本客户端最近联系时间和运行方式',agentCommands['agent.heartbeat'].shape,'agent.heartbeat')
   if (!has(...actions)) return tools
   const lifecycle = [
-    ['claim_task','按原编号及修订领取一项，保存返回的 run 和 lease','automation.claim'],
+    ['claim_task','按原编号及修订领取，保存 run 和 lease。本人已收到技术协助时可传 resumeReason 说明结果并重新领取','automation.claim'],
     ['renew_execution','续期并返回新运行修订，心跳不代表进展','automation.renew'],
     ['report_progress','回写本轮已完成事实、风险和下一步','automation.progress'],
     ['write_handoff','保存可交接的工作摘要，不传对话原文和凭据','automation.handoff'],

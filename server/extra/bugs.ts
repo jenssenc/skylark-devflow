@@ -1,5 +1,5 @@
 import { nextId, type Context } from '../core.ts'
-import { bool, change, choice, conflict, denied, entity, event, expected, human, invalid, isSelf, optional, required, state, unsupported, type Row } from './shared.ts'
+import { bool, change, choice, conflict, denied, entity, event, expected, human, invalid, isSelf, optional, required, stamp, state, unsupported, type Row } from './shared.ts'
 
 const capabilities = new Map([
   ['bug.create', 'report'], ['bug.claim', 'fix'], ['bug.fix', 'fix'], ['bug.retest', 'verify'],
@@ -34,7 +34,8 @@ function create(ctx: Context, p: Row) {
   }
   const bug = {
     ...fields, id: nextId(data, 'BUG'), author: actor.name, authorId: actor.id, owner: '', state: '待领取',
-    revision: 1, created: now, updated: now, fix: '', verdict: '', round: 0, rounds: [], logs: [],
+    revision: 1, created: now, updated: now, fix: '', verdict: '', round: 0, rounds: [],
+    logs: [{ ...stamp(ctx), action: 'bug.create', from: '', to: '待领取', reason: '' }],
   }
   data.bugs.unshift(bug)
   return event(ctx, 'bug.create', bug, { req, task, block: bug.block })
@@ -53,7 +54,7 @@ export function bugCommand(ctx: Context, type: string, p: Row) {
   if (type === 'bug.create') return create(ctx, p)
   const bug = entity(data.bugs, p.id, '缺陷')
   expected(bug, p)
-  if (['bug.suspend', 'bug.cancel', 'bug.reopen'].includes(type)) {
+  if (['bug.suspend', 'bug.resume', 'bug.cancel', 'bug.reopen'].includes(type)) {
     human(ctx, 'pm', 'qa')
     const run = data.runs.findLast(r => r.kind === 'bug' && r.workId === bug.id)
     if (run && ['运行中', '已暂停', '状态未知', '已撤销'].includes(run.state)) conflict('请先核对并交回当前执行权')
@@ -62,7 +63,7 @@ export function bugCommand(ctx: Context, type: string, p: Row) {
   const rounds: Row[] = bug.rounds ?? []
   const last = rounds.at(-1)
   function transition(next: string, patch: Row = {}, reason = '') {
-    const log = { by, time: now, action: type, from: bug.state, to: next, reason }
+    const log = { ...stamp(ctx), action: type, from: bug.state, to: next, reason }
     return change(ctx, type, bug, { ...patch, state: next, reason, logs: [...(bug.logs ?? []), log] }, {
       req: bug.req, task: bug.task, state: next, round: patch.round ?? bug.round ?? rounds.length,
     })
@@ -82,7 +83,7 @@ export function bugCommand(ctx: Context, type: string, p: Row) {
       const build = optional(p.build, '修复构建', 240) || code
       const evidence = p.evidence === undefined ? fix : required(p.evidence, '修复依据')
       const round = rounds.length + 1
-      const submission = { round, fix, code, build, evidence, by, byId: actor.id, time: now }
+      const submission = { round, fix, code, build, evidence, ...stamp(ctx) }
       return transition('待复测', { fix, code, build, evidence, round, verdict: '', tester: '', rounds: [...rounds, submission] })
     }
     case 'bug.retest': {
@@ -97,23 +98,19 @@ export function bugCommand(ctx: Context, type: string, p: Row) {
       }
       const pass = bool(p.pass, '复测结论')
       const verdict = required(p.verdict, '复测结果与依据')
-      const tested = { ...last, pass, verdict, tester: by, testerId: actor.id, testedAt: now }
+      const tested = { ...last, pass, verdict, tester: by, testerId: actor.id, testedAt: now, testerIssuedBy: stamp(ctx).issuedBy }
       return transition(pass ? '已关闭' : '复测驳回', { verdict, tester: by, rounds: [...rounds.slice(0, -1), tested] })
     }
     case 'bug.suspend':
-      human(ctx, 'pm', 'qa')
       state(bug, '待领取', '修复中', '待复测', '复测驳回')
       return transition('已挂起', { previousState: bug.state }, required(p.reason, '挂起原因'))
     case 'bug.resume':
-      human(ctx, 'pm', 'qa')
       state(bug, '已挂起')
       return transition(choice(bug.previousState, '原状态', ['待领取', '修复中', '待复测', '复测驳回']), { previousState: '' })
     case 'bug.cancel':
-      human(ctx, 'pm', 'qa')
       state(bug, '待领取', '修复中', '待复测', '复测驳回', '已挂起')
       return transition('已撤销', {}, required(p.reason, '撤销原因'))
     case 'bug.reopen':
-      human(ctx, 'pm', 'qa')
       state(bug, '已关闭', '已撤销')
       return transition('待领取', { owner: '', previousState: '' }, required(p.reason, '重开原因'))
     default: return unsupported()

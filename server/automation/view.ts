@@ -5,7 +5,7 @@ export function pick(row: Row, fields: string) {
   return Object.fromEntries(fields.split(' ').filter(k => Object.hasOwn(row,k)).map(k => [k,row[k]]))
 }
 const common = 'id title desc owner state revision updated'
-const workFields = common + ' end criteria needsReview resources code build evidence preview environment risk repo round fix expect block priority req task verdict dueAt source key'
+const workFields = common + ' end criteria needsReview resources code build evidence preview environment risk repo round fix expect block priority req task verdict dueAt source key reportedBuild reportEvidence'
 export function itemView(w: Work, visible?: Set<string>): Row {
   if (w.kind === 'requirement') return pick(w.item, common + ' version stage urgent tag ends criteria')
   const result = pick(w.item, workFields)
@@ -15,7 +15,11 @@ export function itemView(w: Work, visible?: Set<string>): Row {
     result.dependsOn = deps.filter(id => visible?.has(id))
     result.hiddenDependencies = deps.length - result.dependsOn.length
   }
-  if (w.item.rounds) result.rounds = w.item.rounds.map((r: Row) => pick(r, 'round code build fix evidence by time pass verdict tester testedAt environment preview expiresAt criteria'))
+  if (w.item.rounds) result.rounds = w.item.rounds.map((r: Row) => ({
+    ...pick(r, 'round code build fix evidence by time pass verdict tester testedAt environment preview expiresAt criteria repo risk path device reqRevision scopeRevision'),
+    feedback:r.feedback?.map((f:Row)=>pick(f,'reason build path device criterion region time')),
+    invalidations:r.invalidations?.map((i:Row)=>pick(i,'reason criteria scopeRevision time')),
+  }))
   return result
 }
 export function runView(run: Row) {

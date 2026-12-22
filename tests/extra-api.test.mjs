@@ -140,7 +140,11 @@ test('PG · 授权分项目与主体，技能升级立即失效，真实 Agent �
     const t2 = await act('automation.next', {}, verify.headers)
     await act('automation.execute', { ...ticket(t2), command: 'bug.retest', payload: { ...ref(t2.item), pass: round === 2, verdict: '对照结果 ' + round, build, round } }, verify.headers)
   }
-  assert.equal((await view()).data.bugs[0].state, '已关闭')
+  const snapshot = await view()
+  const closed = snapshot.data.bugs[0]
+  assert.equal(closed.state, '已关闭')
+  assert.equal(closed.rounds[0].issuedBy, snapshot.user.id)
+  assert.equal(closed.rounds[1].testerIssuedBy, snapshot.user.id)
   assert.equal(await act('automation.next', {}, fix.headers), null)
 })
 
@@ -166,6 +170,18 @@ test('PG · 设计场景与页面模型实际对接，文件原文、复测、�
   const selected = ideaList((await view()).data.proposals, { ...blankFilters, matrix: '高/中', period: '41' })
   assert.deepEqual(selected.rows.map(p => p.id), imported.file.ids)
   assert.equal(imported.file.content, content)
+  const beforeList = (await view()).revision
+  const [ideas, bugs, versions, skills] = await Promise.all([
+    act('proposal.list', { state: '待审核', impact: '高', cost: '中', period: '41' }),
+    act('bug.list', { block: true, task: sample.task }), act('version.list', { pageSize: 1 }),
+    act('skill.list', { scope: '全局', pageSize: 1 }),
+  ])
+  assert.deepEqual(ideas.items.map(i => i.id), imported.file.ids)
+  assert.ok(bugs.items.some(b => b.id === sample.id))
+  assert.equal(versions.items.length, 1)
+  assert.equal(versions.total, data.versions.length)
+  assert.equal(Object.values(skills.groups).reduce((sum, value) => sum + value, 0), skills.total)
+  assert.equal((await view()).revision, beforeList)
   const pending = data.proposals.find(i => i.state === '待审核' && i.author !== user.name)
   const accepted = await act('proposal.adopt', { ...ref(pending), reason: '提交案例充足', ends: ['前端'] })
   assert.equal(accepted.reason, '提交案例充足')

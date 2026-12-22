@@ -19,7 +19,7 @@ function create(ctx: Context, p: Input) {
   const source = text(p.source, '需求来源', 128) || '人工'
   allow(pm(ctx) || !(version || p.owner || urgent || source !== '人工'), '仅产品负责人可排期、指派、加急或采纳提案')
   if (version) openVersion(ctx, version)
-  const owner = member(ctx, p.owner)
+  const owner = member(ctx, p.owner, '需求协调人', 'plan')
   if (source !== '人工') {
     const proposal = ctx.data.proposals.find(item => item.id === source)
     check(proposal, '请核对需求来源')
@@ -75,7 +75,7 @@ function schedule(ctx: Context, r: Requirement, p: Input) {
   ensure(r.state !== '已否决' && r.stage !== '已上线', '已否决或已上线的需求不可排期')
   const version = required(p.version, '计划版本', 128)
   openVersion(ctx, version)
-  const owner = p.owner === undefined ? r.owner : member(ctx, p.owner)
+  const owner = p.owner === undefined || p.owner === r.owner ? r.owner : member(ctx, p.owner, '需求协调人', 'plan')
   const urgent = p.urgent === undefined ? r.urgent : flag(p.urgent, '加急')
   const from = r.version
   if (owner !== r.owner) noExecution(ctx, r.id)

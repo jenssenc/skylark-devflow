@@ -317,3 +317,33 @@ test('进展记录拒绝误粘凭据，心跳不添加里程碑，接管保留�
   f.act(admin,'decision.resolve',{...ref(decision.result),answer:'CSV'})
   assert.equal(f.next().item.id,t.item.id)
 })
+
+test('技术协助释放槽位，只有本人可以显式确认收到协助后重新领取，产品决定仍独立',()=>{
+  const f=fixture(); split(f)
+  const t=f.next()
+  const assisted=f.exec(a,t,'task.assist',{...ref(t.item),helper:dev.name,reason:'核对接口约定'})
+  assert.equal(assisted.run.state,'等待中')
+  const req=f.data.requirements[0]
+  const d=f.act(admin,'decision.create',{req:req.id,revision:req.revision,task:t.item.id,title:'范围',options:['当前页','全部页']})
+  const claim=()=>f.act(a,'automation.claim',{...ref(f.data.requirements[0].tasks[0]),kind:'task',resumeReason:'接口已确认'})
+  assert.throws(claim,code(409))
+  f.act(admin,'decision.resolve',{...ref(d),answer:'全部页'})
+  assert.equal(f.next(),null)
+  const next=claim()
+  assert.equal(next.run.round,2)
+  assert.equal(next.item.state,'进行中')
+  assert.equal(f.data.requirements[0].tasks[0].assists.at(-1).result,'接口已确认')
+  assert.throws(()=>f.act(a,'automation.renew',lease(t)),code(403))
+})
+
+test('单轮运行时限不会被续租或放宽策略延长，重新授权需人工核对',()=>{
+  const f=fixture({leaseSeconds:40,maxMinutes:1}); f.add()
+  const t=f.next(); f.tick(30000)
+  f.policy({maxMinutes:60})
+  t.run=f.act(a,'automation.renew',lease(t))
+  assert.equal(t.run.expiresAt,'2031-01-01T00:01:00.000Z')
+  f.tick(30000)
+  assert.throws(()=>f.act(a,'automation.renew',lease(t)),code(409))
+  assert.equal(f.next(b),null)
+  assert.equal(f.view(b).queue[0].reason,'等待人工核对')
+})

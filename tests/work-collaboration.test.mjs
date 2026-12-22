@@ -118,6 +118,7 @@ test('实际守卫与三条业务线串联，主动拆分、等 PM、返工、�
 
 test('两执行端及人争同一修订，核对后人工接管并交回，冻结旧执行端写入', () => {
   const {ctx,act,req,task,next,exec} = project()
+  assert.throws(()=>act(pm,'requirement.schedule',{...ref(req()),version:req().version,owner:coder.name}),status(400))
   assert.throws(()=>act(pm,'task.create',{req:req().id,revision:req().revision,owner:tester.name,title:'导出',end:'后端'}),status(400))
   const t = act(pm,'task.create',{req:req().id,revision:req().revision,title:'导出',end:'后端'})
   const claim = {kind:'task',...ref(t)}

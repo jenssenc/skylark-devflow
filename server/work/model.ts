@@ -81,7 +81,9 @@ export function list(value: unknown, label: string, max = 64, size = 256): strin
 export function instant(value: unknown, label: string) {
   const s = text(value, label, 64)
   if (!s) return ''
-  check(/T.*(?:Z|[+-]\d\d:\d\d)$/.test(s) && Number.isFinite(Date.parse(s)), label + '需包含日期、时间和时区')
+  const date = s.slice(0, 10)
+  check(/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(date).toISOString().slice(0, 10) === date, label + '需包含有效日期、时间和时区')
   return new Date(s).toISOString()
 }
 export function link(value: unknown, label: string) {
@@ -93,14 +95,22 @@ export function link(value: unknown, label: string) {
     (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))), label + '需使用 HTTPS 或本机预览地址')
   return url.href
 }
-export function member(ctx: Context, value: unknown, label = '负责人') {
+export function member(ctx: Context, value: unknown, label = '负责人', duty?: 'plan' | 'develop') {
   const name = text(value, label, 128)
   if (!name) return ''
   const person = ctx.data.members.find(m => m.name === name)
   check(person, label + '不在本项目')
+  check(!person.example, label + '不能使用演示身份')
+  const agent = person.kind === 'agent' ? ctx.data.agents.find(a => a.id === person.id && a.name === name) : undefined
   if (person.kind === 'agent') {
-    const agent = ctx.data.agents.find(a => a.id === person.id)
-    check(agent && !agent.revokedAt && Date.parse(agent.expiresAt) > Date.parse(ctx.now), label + '授权不可用')
+    check(agent && !agent.revokedAt && Date.parse(agent.expiresAt) > Date.parse(ctx.now) &&
+      (!agent.issuedBy || ctx.data.members.some(m => m.id === agent.issuedBy && m.kind === 'human' && ['admin', 'pm'].includes(m.role))),
+    label + '授权不可用')
+  }
+  if (duty) {
+    const roles = duty === 'plan' ? ['dev', 'admin', 'pm'] : ['dev', 'admin']
+    check(agent ? agent.capabilities?.includes(duty) : roles.includes(person.role),
+      duty === 'plan' ? '请指派给有权协调需求的成员或执行端' : '请指派给研发成员或开发执行端')
   }
   return person.name
 }

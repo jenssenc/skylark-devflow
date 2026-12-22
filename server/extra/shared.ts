@@ -16,6 +16,10 @@ export function conflict(message: string): never {
 export function human(ctx: Context, ...roles: string[]) {
   if (ctx.actor.kind !== 'human' || (roles.length && ctx.actor.role !== 'admin' && !roles.includes(ctx.actor.role))) denied()
 }
+export function stamp(ctx: Context) {
+  const issuedBy = ctx.actor.kind === 'agent' && ctx.data.agents.find(a => a.id === ctx.actor.id)?.issuedBy
+  return { by: ctx.actor.name, byId: ctx.actor.id, time: ctx.now, ...(issuedBy ? { issuedBy } : {}) }
+}
 export function record(value: unknown): Row {
   if (!value || typeof value !== 'object' || Array.isArray(value)) invalid('参数应为对象')
   return value as Row
@@ -58,7 +62,7 @@ export function state(row: Row, ...allowed: string[]) {
   if (!allowed.includes(row.state)) conflict('当前状态不允许此操作，请刷新后核对')
 }
 export function event(ctx: Context, type: string, row: Row, detail: Row = {}) {
-  ctx.emit(type, { id: row.id, revision: row.revision, by: ctx.actor.name, ...detail })
+  ctx.emit(type, { id: row.id, revision: row.revision, ...stamp(ctx), ...detail })
   return row
 }
 export function change(ctx: Context, type: string, row: Row, patch: Row, detail: Row = {}) {

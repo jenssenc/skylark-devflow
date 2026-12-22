@@ -4,16 +4,16 @@ import { check, flag, requirements, text, type Input, type Requirement } from '.
 // Project members have access to the shared working set. Agent discovery uses
 // automation.publicData instead, with a narrower scope and queue-specific rules.
 export function listRequirements(ctx: Context, p: Input) {
-  const page = p.page ?? 1
-  const pageSize = p.pageSize ?? 50
-  check(typeof page === 'number' && Number.isSafeInteger(page) && page >= 1, '页码应为正整数')
+  const page = p.page === undefined ? 1 : p.page
+  const pageSize = p.pageSize === undefined ? 50 : p.pageSize
+  check(typeof page === 'number' && Number.isSafeInteger(page) && page >= 1 && page <= 1_000_000, '页码超出范围')
   check(typeof pageSize === 'number' && Number.isSafeInteger(pageSize) && pageSize >= 1 && pageSize <= 200, '每页应有 1 到 200 项')
   const scope = text(p.scope, '需求范围', 16) || 'all'
   check(['all', 'pool', 'scheduled'].includes(scope), '需求范围无效')
   const version = text(p.version, '版本', 128), q = text(p.q, '关键词', 256).toLowerCase()
   const stage = text(p.stage, '阶段', 32), state = text(p.state, '状态', 32)
   const end = text(p.end, '涉及端', 128), tag = text(p.tag, '标签', 128)
-  const owner = text(p.owner, '负责人', 128), by = text(p.by, '提出人', 128)
+  const owner = text(p.owner, '负责人', 128), by = text(p.author ?? p.by, '提出人', 128)
   const urgent = p.urgent === undefined ? undefined : flag(p.urgent, '加急')
   const unreadOnly = p.unread === undefined ? false : flag(p.unread, '未读')
   const start = (page - 1) * pageSize

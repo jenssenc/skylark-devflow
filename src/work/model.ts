@@ -72,7 +72,7 @@ export function dependencies(r: Requirement, t: Task) {
 }
 export function overlaps(reqs: Requirement[], id: string, resources: string[]) {
   const wanted = new Set(resources.map(r => r.trim().toLowerCase()))
-  return reqs.filter(r => scheduled(r) && !closed(r)).flatMap(r => r.tasks.filter(t => t.id !== id && t.owner && t.state !== '已完成')
+  return reqs.filter(r => scheduled(r) && !closed(r)).flatMap(r => r.tasks.filter(t => t.id !== id && t.owner && t.state !== '已完成' && (!t.resourceUntil || Date.parse(t.resourceUntil)>Date.now()))
     .map(t => ({task: t, common: (t.resources ?? []).filter(s => wanted.has(s.trim().toLowerCase()))})).filter(x => x.common.length))
 }
 export function previewURL(text: unknown) {
@@ -102,18 +102,21 @@ export function filterQueue(rows: QueueItem[], f: Filters) {
 export function queue(data: Snapshot, user: Person): QueueItem[] {
   const items: QueueItem[] = []
   const pm = isPM(user), dev = canDevelop(user), qa = canTest(user), me = user.name
-  const frozen = ['已暂停', '状态未知', '已撤销', '已失败']
+  const frozen = ['已暂停', '状态未知', '已撤销']
   const latest = new Map(data.runs.map(run => [run.workId, run]))
-  const held = (id: string) => ['运行中', ...frozen].includes(latest.get(id)?.state)
+  const held = (id: string) => {
+    const run=latest.get(id)
+    return !!run && (['运行中', ...frozen].includes(run.state)|| (run.state==='已接管'&&run.action==='verify'&&run.takenBy!==me))
+  }
   for (const req of data.requirements) {
     const own = req.owner === me, mine = req.author === me
     const add = (tab: number, type = '需求') => items.push({type, req, tab, id: req.id, title: req.title,
       owner: req.owner, updated: req.updated, state: scheduled(req) ? req.stage : req.state, sub: [req.id, req.version || '未排期', due(req)].join('　')})
     if (mine) add(10)
     if (!scheduled(req) || closed(req)) continue
-    if (req.stage === '待发起人确认' && mine) add(4)
+    if (req.hold?.owner === me || req.stage === '待发起人确认' && mine && !req.pendingDecisions?.length && !req.hold) add(4)
     else if (req.stage === '待领取' && (pm || dev) && (own || !req.owner) && !held(req.id)) add(1)
-    else if (pm && req.tasks.length && completed(req) === req.tasks.length) add(4, '产品验收')
+    else if (pm && !req.hold && !req.pendingDecisions?.length && req.tasks.length && completed(req) === req.tasks.length) add(4, '产品验收')
     else if (own && !held(req.id)) add(2)
     for (const task of req.tasks) {
       const self = task.owner === me
@@ -122,7 +125,7 @@ export function queue(data: Snapshot, user: Person): QueueItem[] {
       else if (task.state === '待协助' && (task.helper === me || self)) tab = 3
       else if (self && task.state === '进行中') tab = 2
       else if (self && task.state === '待返工') tab = 6
-      else if (task.state === '待联调' && (self || (!held(task.id) && (qa || own)))) tab = 5
+      else if (task.state === '待联调' && !held(task.id) && (self || qa || own || pm)) tab = 5
       else if (task.state === '待测试' && qa && !self && !held(task.id)) tab = 8
       if (tab) items.push({type: '开发任务', tab, req, task, id: task.id, title: task.title, state: task.state, owner: task.owner, end: task.end,
         updated: task.updated || req.updated, sub: [task.id, req.id, task.end, req.version, task.code || '未提交'].filter(Boolean).join('　')})
@@ -130,8 +133,8 @@ export function queue(data: Snapshot, user: Person): QueueItem[] {
   }
   for (const bug of data.bugs) {
     const req = data.requirements.find(r => r.id === bug.req)
-    const retest = bug.state === '待复测' && bug.owner !== me && (qa || bug.author === me)
-    const fix = bug.state === '待领取' ? dev : bug.owner === me && ['修复中', '复测驳回'].includes(bug.state)
+    const retest = bug.state === '待复测' && bug.owner !== me && bug.rounds?.at(-1)?.by !== me && (qa || bug.author === me)
+    const fix = bug.state === '待领取' ? dev && (!bug.owner || bug.owner===me) : bug.owner === me && ['修复中', '复测驳回'].includes(bug.state)
     if ((!retest && !fix) || held(bug.id)) continue
     items.push({type: retest ? '缺陷复测' : '缺陷修复', id: bug.id, title: bug.title, state: bug.state, owner: bug.owner, route: 'bugs', req,
       tab: retest ? 8 : 7, updated: bug.updated, sub: [bug.id, req?.version, bug.req, bug.task, bug.block ? '阻塞' : ''].filter(Boolean).join('　')})
@@ -147,8 +150,12 @@ export function queue(data: Snapshot, user: Person): QueueItem[] {
         updated: decision.time, sub: [req.id, ...(decision.tasks || []), decision.dueAt && '截止 ' + stamp(decision.dueAt)].filter(Boolean).join('　')})
     }
   }
+  for(const m of data.maintenance){
+    if(m.state!=='进行中'||m.owner!==me)continue
+    items.push({type:'维护任务',route:'agents',id:m.id,tab:2,title:m.title,owner:m.owner,end:m.end,version:m.version,state:m.state,updated:m.updated,sub:[m.id,m.version,m.end].filter(Boolean).join('　')})
+  }
   for (const run of latest.values()) {
-    if (run.state !== '运行中' && !frozen.includes(run.state)) continue
+    if (run.state !== '运行中' && !frozen.includes(run.state) && !(run.state==='已失败'&&!run.retryAt)) continue
     if (!pm && ![user.id, me].includes(run.issuedBy)) continue
     const {req, task} = selectItem(data.requirements, run.workId)
     items.push({type: 'Agent 运行', route: 'agents', tab: run.state === '运行中' ? 12 : 13, id: run.id, title: run.title || run.workId,

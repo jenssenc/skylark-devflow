@@ -37,7 +37,6 @@ export const commands = {
     preview: remarks, expiresAt: z.iso.datetime({offset:true}).optional(), environment: remarks, path: remarks, device: remarks, risk: remarks, repo: remarks,
     criteria: z.array(note).max(32).optional() }),
   'task.assist': z.strictObject({ ...objectRef, helper: id, reason: note }),
-  'task.resume': z.strictObject({ ...objectRef, reason: remarks }),
   'task.integrate': z.strictObject({ ...objectRef, evidence: note.optional() }),
   'task.verify': z.strictObject({ ...objectRef, ...proof, evidence: note, code: id.optional(), criteria: z.array(note).max(32).optional() }),
   'decision.create': z.strictObject({ req: id, revision, task: id.optional(), title: id,
@@ -63,7 +62,8 @@ export const management = {
 }
 export const agentCommands = {
   'agent.heartbeat': z.strictObject({ mode: z.enum(['interactive','scheduled','daemon']) }),
-  'automation.claim': z.strictObject({ ...objectRef, kind: z.enum(kinds), action: z.enum(actions).optional(), ...scope }),
+  'automation.claim': z.strictObject({ ...objectRef, kind: z.enum(kinds), action: z.enum(actions).optional(),
+    resumeReason:note.optional(), ...scope }),
   'automation.next': z.strictObject({ actions: z.array(z.enum(actions)).min(1).max(actions.length).optional(), ...scope }),
   'automation.renew': z.strictObject(runRef),
   'automation.progress': z.strictObject({ ...runRef, progress: note, next: remarks, risk: remarks }),

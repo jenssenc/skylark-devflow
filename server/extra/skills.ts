@@ -122,7 +122,7 @@ function publish(ctx: Context, type: string, skill: Row, p: Row) {
   if (type === 'skill.rollback' && !old) conflict('没有可恢复的历史版本')
   if (type !== 'skill.rollback' && old) conflict('该版本号已使用，请更新版本号或选择回退')
   const fields = definition(ctx, old ?? { ...snapshot(skill), ...p })
-  const previous = { ...snapshot(skill), by: ctx.actor.name, time: ctx.now, action: type }
+  const previous = { ...snapshot(skill), by: ctx.actor.name, byId: ctx.actor.id, time: ctx.now, action: type }
   invalidate(ctx, skill)
   return change(ctx, type, skill, { ...fields, history: [...history, previous] }, { version })
 }
@@ -167,7 +167,7 @@ function stats(ctx: Context, skill: Row, p: Row) {
 function improvement(ctx: Context, type: string, skill: Row, p: Row) {
   available(skill)
   const suggestions: Row[] = skill.suggestions ?? []
-  const stamp = { by: ctx.actor.name, time: ctx.now }
+  const stamp = { by: ctx.actor.name, byId: ctx.actor.id, time: ctx.now }
   if (type === 'skill.suggest') {
     const bugs = strings(p.bugs, '回放缺陷')
     if (!bugs.length) invalid('请关联需要改进的缺陷')

@@ -28,7 +28,7 @@ export function Pool() {
   </section></main>
 }
 export function Editor({req:r}:{req?:Requirement}) {
-  const {user,version,data,page,close,assignees,act,locate,notify}=useWork()
+  const {user,version,data,page,close,coordinators,act,locate,notify}=useWork()
   const pm=isPM(user)
   const versions=data.versions.filter(v=>!['已上线','已归档','已关闭','已发布','复盘'].includes(v.state)).map(v=>v.name)
   const {values:v,field,choice}=useFields({title:r?.title||'',desc:r?.desc||'',version:pm&&page!=='pool'&&versions.includes(version?.name)?version?.name:'暂不排期',owner:'未指派',tag:r?.tag||'',criteria:r?.criteria?.join('\n')||'',baseline:r?.baseline||'',design:r?.design||'',attachments:(r?.attachments||[]).map((a:any)=>a.name+' | '+a.url).join('\n')})
@@ -44,7 +44,12 @@ export function Editor({req:r}:{req?:Requirement}) {
       return {name:line.slice(0,index).trim(),url:line.slice(index+1).trim()}
     })
     const body={title:v.title.trim(),desc:v.desc,ends:selected,tag:v.tag,criteria:lines(v.criteria),attachments,baseline:v.baseline,design:v.design,...(pm?{urgent}:{})}
-    if(r){await act('requirement.edit',{...edit.ref,...body});close();notify('已更新 '+r.id)}
+    if(r){
+      // Send only edited fields so a confirmed retry preserves other concurrent edits.
+      const changes=Object.fromEntries(Object.entries(body).filter(([key,value])=>JSON.stringify(r[key]??(Array.isArray(value)?[]:''))!==JSON.stringify(value)))
+      if(!Object.keys(changes).length)throw Error('需求内容没有变化')
+      await act('requirement.edit',{...edit.ref,...changes});close();notify('已更新 '+r.id)
+    }
     else {
       const created=await act('requirement.create',{...body,version:v.version==='暂不排期'?'':v.version,owner:v.owner==='未指派'?'':v.owner})
       locate(created);notify(created.id+(created.version?' 已排期':' 已加入需求池'))
@@ -53,7 +58,7 @@ export function Editor({req:r}:{req?:Requirement}) {
   return <Sheet title={r?'编辑需求':'新建需求'} close={close} label={r?'保存修改':'创建需求'} disabled={edit.changed} submit={submit}>
     {edit.notice}{r&&<Fact label="需求编号">{r.id}</Fact>}
     {field('title','需求标题','简要描述需要解决的问题','text',true)}{field('desc','需求说明','使用场景、预期结果与验收条件','area')}
-    {!r&&pm&&<div className="pair">{choice('version','计划版本',['暂不排期',...versions])}{choice('owner','负责人',['未指派',...assignees])}</div>}
+    {!r&&pm&&<div className="pair">{choice('version','计划版本',['暂不排期',...versions])}{choice('owner','负责人',['未指派',...coordinators])}</div>}
     {!r&&!pm&&<small>新需求将进入需求池，等待产品负责人评估。</small>}
     <Checks label="涉及端" items={unique([...ends,...selected]).map(id=>({id,label:id}))} value={selected} onChange={setSelected}/>
     {pm&&<Checkbox label="标记为加急" checked={urgent} onCheckedChange={v=>setUrgent(v===true)}/>}
@@ -65,7 +70,7 @@ export function Editor({req:r}:{req?:Requirement}) {
   </Sheet>
 }
 export function RequirementDialog({panel}:{panel:Extract<Panel,{kind:'evaluate'|'reject'|'restore'|'schedule'|'edit'|'split'|'claim'|'accept'|'decision'|'move'|'preview'}>}) {
-  const {user,data,version,assignees,close,open,go,locate,act,notify,tab,setTab}=useWork()
+  const {user,data,version,assignees,coordinators,close,open,go,locate,act,notify,tab,setTab}=useWork()
   const {kind,req:r}=panel
   const versions=data.versions.filter(v=>!['已上线','已归档','已关闭','已发布','复盘'].includes(v.state)).map(v=>v.name)
   const live=data.requirements.find(x=>x.id===r.id)
@@ -92,15 +97,15 @@ export function RequirementDialog({panel}:{panel:Extract<Panel,{kind:'evaluate'|
         <p className="noteText">{row.desc||'暂无说明'}</p>
         {row.criteria?.length?<Fact label="验收条款">{row.criteria.join('、')}</Fact>:null}
         {row.attachments?.map((a:any)=><External key={a.url} url={a.url}>{a.name}</External>)}
-        {rejected&&<Alert title="否决原因" tone="warning">{row.reason}</Alert>}
+        {rejected&&<Alert title="否决原因" tone="warning">{row.reason||'未记录否决原因'}</Alert>}
         <Link icon={MessageCircle} onClick={()=>setTab(tab===1?0:1)}>{tab===1?'收起讨论':'讨论 · '+row.comments.length}</Link>
         {tab===1&&<Discussion r={row} compact/>}
         {rejected&&rev.notice}
       </Sheet>
     }
     case 'reject':return <Sheet title="否决与原因" {...common} label="确认否决" danger submit={()=>run('reject',{reason:v.reason},'已保留否决原因')}>{rev.notice}{head}{field('reason','原因','说明当前判断和后续建议','area',true)}<Alert title="保留原始需求" tone="warning">后续可以恢复评估。</Alert></Sheet>
-    case 'schedule':return <Sheet title="排期与加急" {...common} label={versions.length?'确认排期':'前往版本管理'} submit={()=>versions.length?run('schedule',{version:v.version,owner:v.owner==='未指派'?'':v.owner,urgent},r.id+' 已安排到 '+v.version):go('versions')}>
-      {rev.notice}{head}{versions.length?<>{choice('version','目标版本',versions)}{choice('owner','负责人',['未指派',...assignees])}<Checkbox label="在看板优先标记为加急" checked={urgent} onCheckedChange={v=>setUrgent(v===true)}/>
+    case 'schedule':return <Sheet title="排期与加急" {...common} label={versions.length?'确认排期':'前往版本管理'} submit={()=>versions.length?run('schedule',{version:v.version,owner:v.owner===(r.owner||'未指派')?undefined:v.owner==='未指派'?'':v.owner,urgent},r.id+' 已安排到 '+v.version):go('versions')}>
+      {rev.notice}{head}{versions.length?<>{choice('version','目标版本',versions)}{choice('owner','负责人',['未指派',r.owner,...coordinators])}<Checkbox label="在看板优先标记为加急" checked={urgent} onCheckedChange={v=>setUrgent(v===true)}/>
         <Fact label="计划发布">{stamp(data.versions.find(x=>x.name===v.version)?.date,true)}</Fact>
         {r.version&&v.version!==r.version&&<Alert title="改期需重新核对交付" tone="warning">已有 {r.tasks.length} 个任务，{blockers(r,data.bugs).length} 项阻塞。改期后原验收失效。</Alert>}
       </>:<Alert title="暂无可排期版本">请先在版本管理中新建版本。</Alert>}

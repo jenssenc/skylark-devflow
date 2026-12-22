@@ -63,7 +63,7 @@ function choices(r:Requirement){
 export function Preview({r,task}:{r:Requirement,task?:Task}){
   const {close,user}=useWork()
   const all=choices(r)
-  const [selected,setSelected]=useState(all.find(c=>c.task?.id===task?.id)?.value||all[0]?.value)
+  const [selected,setSelected]=useState((task && all.find(c=>c.task?.id===task.id)?.value)||all[0]?.value)
   const [against,setAgainst]=useState('none')
   const current=all.find(c=>c.value===selected)
   const compare=all.find(c=>c.value===against&&c!==current)

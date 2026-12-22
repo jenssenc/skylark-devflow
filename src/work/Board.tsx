@@ -89,6 +89,22 @@ export function Board({state}:{state?:React.ReactNode}) {
   const list=page==='list'
   const rows=matched(versionRows,f)
   const create=()=>open({kind:'create'})
+  // A matching column can be entirely offscreen, especially on a phone. Keep
+  // the search field focused, and scroll only the board, never the page.
+  useLayoutEffect(()=>{
+    if(list||state||!rows.length||scroll.current.id)return
+    const frame=requestAnimationFrame(()=>{
+      const scroller=rail()
+      if(!scroller)return
+      if(!Object.values(f).some(Boolean)) {scroller.scrollTo(0,0);return}
+      const card=scroller.querySelector<HTMLElement>('[data-card-id]')
+      if(!card)return
+      const bounds=scroller.getBoundingClientRect(), box=card.getBoundingClientRect()
+      scroller.scrollTop=0
+      if(box.left<bounds.left||box.right>bounds.right)scroller.scrollLeft+=box.left-bounds.left-9
+    })
+    return ()=>cancelAnimationFrame(frame)
+  },[f,list,version?.id])
   useLayoutEffect(()=>{
     const pos=scroll.current
     if(!rows.length||!pos.id||state)return
