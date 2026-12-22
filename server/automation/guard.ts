@@ -26,5 +26,5 @@ export function guard(ctx: Context, type: string, p: any): void {
   if (!current) return
   if (current.state === running || frozen.includes(current.state)) conflict('工作存在未交回的执行权，请先核对并接管')
   if (current.state === '已接管' && current.action === 'verify' && ['bug.retest','task.verify','task.integrate'].includes(type)
-      && ctx.actor.name !== current.takenBy && takenOver(current,findWork(ctx,current).item)) conflict('此轮验证已被其他成员接管')
+      && ctx.actor.name !== current.takenBy && takenOver(current,findWork(ctx,current).item,ctx.data.events)) conflict('此轮验证已被其他成员接管')
 }

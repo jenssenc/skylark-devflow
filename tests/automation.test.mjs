@@ -566,7 +566,8 @@ test('旧任务验证按交付和复验记录区分新轮次，同毫秒部分�
   const verify=f.act(admin,'task.invalidate',{...ref(passed),reason:'换样本复核',criteria:['分页']})
   const check={...ref(verify),pass:true,evidence:'新样本通过'}
   const activity=f.data.events
-  f.data.events=[]
+  f.data.events=[{type:'task.deliver',subject:'other',revision:verify.revision},
+    {type:'task.invalidate',subject:task.id,revision:v.item.revision}]
   assert.equal(f.next(b),null)
   assert.throws(()=>f.act(admin,'task.verify',check),code(409))
   f.data.events=activity

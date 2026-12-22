@@ -19,7 +19,7 @@
     "test:unit": "node scripts/database.mjs && node --test --test-concurrency=4 tests/*.test.mjs src/work/*.test.mjs src/extra/*.test.mjs",
     "test:browser": "npm run build && node --test tests/browser.e2e.mjs",
     "test:design": "node --test tests/design.e2e.mjs",
-    "test:all": "npm run check && npm run check:source && npm test && node --test --test-concurrency=2 tests/*.e2e.mjs src/work/*.e2e.mjs",
+    "test:all": "npm run check && npm run check:source && npm test && node --test --test-concurrency=2 tests/*.e2e.mjs src/work/*.e2e.mjs && node scripts/screen-report.mjs",
     "mcp": "node connector/mcp.ts",
     "cli": "node connector/cli.ts",
     "worker": "node connector/worker.ts",

@@ -109,9 +109,11 @@ function sameVerification(run: Row, item: Row, events?: Row[]) {
   const delivery = item.rounds?.at(-1)
   const end = Date.parse(run.checkedAt || run.endedAt || run.updated)
   if (Date.parse(delivery?.time) > end || Date.parse(delivery?.invalidations?.at(-1)?.time) > end) return false
+  if (run.kind !== 'task') return true
   // Project activity is capped. It can prove a transition within the same
   // millisecond, but its absence says nothing about the original assignment.
-  return !events?.some(e => e.subject === item.id && e.revision > run.workRevision && e.revision <= item.revision &&
+  return !events?.some(e => e.subject === item.id && Number.isSafeInteger(e.revision) &&
+    e.revision > run.workRevision && e.revision <= item.revision &&
     (e.type === 'task.deliver' || e.type === 'task.invalidate'))
 }
 export function takenOver(run: Row, item: Row, events?: Row[]) {
