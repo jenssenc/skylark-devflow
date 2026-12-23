@@ -65,7 +65,15 @@ export function executionContext(ctx:Context, run:Row, work:Work) {
   }
   // Only fixed-order projections go into these IDs. PG JSONB can reorder
   // object keys. Lease renewal changes the snapshot, never the work content.
-  const contentId=digest(JSON.stringify(body))
+  // Sibling activity updates the parent's display revision and stage. Keep
+  // these visible, but bind a task or its repair to the shared inputs only.
+  const requirement=work.task && req ? {
+    ...pick(req,'id desc criteria design baseline version scopeRevision state owner urgent tag ends'),
+    title:req.executionTitle ?? req.title,discussionCount:req.comments?.length ?? 0,
+    ...(kind==='bug' && {linkedRevision:work.task.revision,pending:req.pendingDecisions ?? [],
+      hold:req.hold ? pick(req.hold,'stage time') : null}),
+  } : body.requirement
+  const contentId=digest(JSON.stringify({...body,requirement}))
   const ref=pick(run,'id revision workId workRevision kind action expiresAt deadline')
   return structuredClone({...body,run:ref,contentId,snapshotId:digest(JSON.stringify([contentId,ref])),stale:false})
 }

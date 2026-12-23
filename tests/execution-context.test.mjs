@@ -187,3 +187,66 @@ test('接续 · 独立测试先报缺陷再写验证结论，修复端按最终�
   const refreshed=await act('automation.context',reference(fix),dev.headers)
   assert.equal(refreshed.context.contentId,fix.context.contentId)
 })
+
+test('并行开发 · 同一需求的两项独立任务可并发回报，局部等待不打断另一端',async t=>{
+  const {act,add,current,claim,dev,peer,state}=await setup(t)
+  const first=await add('客户端导出'),second=await add('导出接口'),third=await add('待确认的下载提示')
+  const left=await claim(first.id)
+  const right=await act('automation.claim',{kind:'task',...ref(second)},peer.headers)
+  const parent=await current()
+  await act('decision.create',{req:parent.id,revision:parent.revision,task:third.id,title:'提示是否展示下载位置？'})
+  for(const [job,who] of [[left,dev],[right,peer]]){
+    const next=await act('automation.context',reference(job),who.headers)
+    assert.equal(next.context.requirement.revision,(await current()).revision)
+    assert.equal(next.context.contentId,job.context.contentId,'其他任务的领取和局部等待不能使本轮依据失效')
+    assert.equal(next.stale,false)
+  }
+  await Promise.all([[left,dev],[right,peer]].map(([job,who],i)=>act('automation.report',{
+    ...report(job),code:'src-'+i,build:'build-'+i},who.headers)))
+  const snapshot=await state(),req=await current()
+  assert.deepEqual(req.tasks.slice(0,2).map(row=>[row.state,row.rounds.length,row.build]),[['待联调',1,'build-0'],['待联调',1,'build-1']])
+  assert.equal(req.tasks[2].rounds.length,0)
+  assert.deepEqual(snapshot.state.runs.map(r=>r.state),['已完成','已完成'])
+})
+
+test('并行开发 · 仅改末尾句号不打断开发，整条等待及新的共同决定阻止旧交付',async t=>{
+  const {act,command,add,current,claim,dev,state}=await setup(t)
+  const job=await claim((await add('保持列序')).id)
+  const edited=await act('requirement.edit',{...ref(await current()),title:source.title+'。'})
+  const read=()=>act('automation.context',reference(job),dev.headers)
+  const fresh=await read()
+  assert.equal(fresh.context.requirement.title,edited.title)
+  assert.equal(fresh.stale,false)
+  const d=await act('decision.create',{req:edited.id,revision:edited.revision,title:'导出时列序如何确定？'})
+  const before=await state()
+  for(const [type,payload] of [['automation.context',reference(job)],['automation.report',report(job)]]){
+    assert.equal((await command(type,payload,dev.headers,409)).code,'STALE_CONTEXT')
+  }
+  assert.deepEqual(await state(),before)
+  await act('decision.resolve',{...ref(d),answer:'按当前列序'})
+  const after=await state(),updated=await read()
+  assert.equal(updated.stale,true)
+  assert.deepEqual(updated.context.decisions.map(x=>x.answer),['按当前列序'])
+  assert.equal((await command('automation.report',report(job),dev.headers,409)).code,'STALE_CONTEXT')
+  assert.deepEqual(await state(),after)
+})
+
+test('并行修复 · 其他任务领取不打断修复，关联任务变动仍须重新核对',async t=>{
+  const {act,add,dev,peer,current,command,state}=await setup(t)
+  const linked=await add('导出文件名'),other=await add('进度条')
+  const bug=await act('bug.create',{task:linked.id,title:'文件名缺少日期',desc:'当前只有标题',expect:'后缀带当前日期',block:false})
+  const job=await act('automation.claim',{kind:'bug',...ref(bug)},dev.headers)
+  const read=()=>act('automation.context',reference(job),dev.headers)
+  const take=item=>act('automation.claim',{kind:'task',...ref(item)},peer.headers)
+  await take(other)
+  const live=await read()
+  assert.equal(live.context.requirement.revision,(await current()).revision)
+  assert.equal(live.stale,false)
+  await take(linked)
+  const before=await state()
+  assert.equal((await command('automation.context',reference(job),dev.headers,409)).code,'STALE_CONTEXT')
+  const rejected=await command('automation.execute',{...ticket(job),command:'bug.fix',payload:{
+    ...ref(job.item),code:'fix-1',build:'build-1',evidence:'核对日期',fix:'补入日期'}},dev.headers,409)
+  assert.match(rejected.error,/关联任务/)
+  assert.deepEqual(await state(),before)
+})

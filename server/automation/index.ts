@@ -73,6 +73,7 @@ function claim(ctx: Context, p: Row, automatic: boolean) {
     conflicts:overlaps(ctx,resources,visible), cost:null, costUnit:rules.costUnit, maxCost:rules.maxCost,
     progress:'', next:'', reason:'', risk:'',
     _leaseHash:digest(lease), _baseline:baseline(selected),
+    ...(kind==='bug' && selected.task && {_linkedRevision:selected.task.revision}),
     ...(action === 'verify' ? {_verification:verificationKey(item)} : {}),
   }
   ctx.data.runs.push(run)

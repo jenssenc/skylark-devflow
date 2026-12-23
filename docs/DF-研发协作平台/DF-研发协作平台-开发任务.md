@@ -492,6 +492,7 @@ DevFlow 连接已有客户端。Codex、Claude Code、本地模型所用的客�
 HTTP 统一向 `/api/projects/{projectId}/commands` 提交 type、operationId、payload，结果包装为 revision、result。MCP 和 CLI 写工具把 operationId 与参数同层传入。服务端每次重查项目成员、受托人、授权来源、工作项范围、执行权、期限和阻塞。撤权后不返回原正文。受限前置只给数量。仅回传本轮可读的关联缺陷、已解决且未被替代的决定、当前构建和有效的逐条验证。讨论、人员目录、旧审批、私有字段和执行权凭据不进入 context。
 
 - context 包含 project、version、requirement、task、dependencies、hiddenDependencies、bugs、decisions、delivery、verification、scope 和 run。需求含 revision、title、desc、criteria、design、baseline，任务含 revision、title、desc、criteria、end、state。只有当前任务进入 task。contentId 绑定执行依据，snapshotId 再绑定运行修订与租期。续租或上报进度后先核对旧依据，只有 contentId 相同且运行修订与本人回执一致才可继续。快照已失效时原领取回执裁掉内容，返回 stale，不能读取的旧运行直接拒绝。
+- 同一需求下并行工作时，其他任务的领取、局部等待或交付可以改变父项的展示修订与阶段。当前任务和绑定任务的缺陷仍核对本项及共同依据。改动标题末尾中文句号可继续，新增讨论、共同决定、验收条款和委托变化需重新核对。整条等待期间拒绝任务交付。新领取的关联缺陷还绑定对应任务修订，修订变化时拒绝旧执行端读写，转人工核对。升级前已发出的缺陷执行权沿用原校验，旧快照需重读。
 - report 传运行 id、revision、lease，实际开发所用的 workId、workRevision、snapshotId，以及可选事实 code、build、evidence、environment、progress、next、risk、tests。tests.status 可取 passed、failed、unknown，summary 可省略。执行端只需输出一条 type 为 report 的终态及事实。本机 worker 补齐引用，执行端无权指定运行或修订。缺少 code、build、evidence 任一项或自测失败时只记异常和进度，结束本轮且不自动重试。其他缺项保持未知，既不推算也不沿用上轮。
 - 成功时在同一项目事务内依次记进度、调用 task.deliver、结束本轮并保存原操作结果。运行完成仅表示本次提交结束，任务进入待联调。独立验证、缺陷拦截和产品验收仍由原规则决定。过期、失权、目标不符、旧修订或新增阻塞时拒绝写入。无法查证原操作结果时保留 OUTCOME_UNKNOWN 和原操作号，不另报失败。持锁期间只处理本地业务与数据库。
 - 先升级服务端，再升级连接器。停用自动回写可切回原 submit_delivery 或人工流程。撤回执行权前核对外部进程和未交回成果。已写入的事实保留在原交付轮次和运行记录。未接托管代码库、远程构建或部署。

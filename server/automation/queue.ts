@@ -184,6 +184,9 @@ export function liveReason(ctx: Context, run: Row, w: Work, rules=policyForWork(
   if (rules.mode === 'manual' || rules.paused || (run.automatic && rules.mode!=='auto') ||
       !permits(rules,run.agentId,run.action) || !inScope(w, rules)) return '自动化规则已收紧，须核对后交回'
   if (run._baseline !== baseline(w)) return '工作目标或修订已变化，须核对成果'
+  // A bug submission must still refer to the task reviewed at claim time.
+  // Older leases predate this field and retain their original checks.
+  if (w.kind==='bug' && run._linkedRevision!=null && run._linkedRevision!==w.task?.revision) return '关联任务已变化，须核对成果'
   return waiting(ctx, w)
 }
 function actionFor(w: Work): Action | undefined {
