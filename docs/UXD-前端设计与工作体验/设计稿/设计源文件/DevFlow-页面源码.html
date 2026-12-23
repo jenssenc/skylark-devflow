@@ -7,6 +7,9 @@
 <title>DevFlow · 需求看板</title>
 <link rel="stylesheet" href="资源/zelo-ui.css">
 <link rel="stylesheet" href="页面规范.css">
+<link rel="stylesheet" href="扩展规范.css">
+<link rel="stylesheet" href="经营.css">
+<link rel="stylesheet" href="规则.css">
 </head>
 <body>
 <div id="app"></div>
@@ -17,38 +20,38 @@
 'use strict';
 // 每个函数返回可编辑的 HTML 模板，html 标签由 htm 直接解析。只有演示状态保存在页面内存。
 const {React,createRoot,html,theme,icons,t,Button,Select,SearchField,Input,Textarea,Dialog,DialogContent,Segmented,Tabs,TabsList,TabsTrigger,Checkbox,Progress,Avatar,Alert,Toast,DataTableStatus,KanbanBoard}=DevFlowUI;
-const brand='../../../../public/brand/';
+const brand='资源/brand/';
 const params=()=>new URLSearchParams(location.hash.slice(1).split('&').slice(1).join('&'));
 const current=()=>screens.find(v=>v[0]===location.hash.slice(1).split('&')[0])||screens[0];
-const clean=()=>({q:'',tab:0,checks:[],sort:'按估值',state:0});
+const clean=()=>({q:'',tab:0,checks:[],sort:'按优先级',state:0});
 let F=clean(), page='', group='', dark=params().get('mode')==='dark', previous='', origin='', rerender;
-let project='星舟',version=versions[0],req=requirements[6],idea=ideas[0],item=pool[0],bug=bugs[0],skill=skills[0],task=tasks84[0],parentReq=req;
+let project='协作空间',version=versions[0],req=requirements[6],idea=ideas[0],item=pool[0],bug=bugs[0],skill=skills[0],task=tasks84[0],parentReq=req;
 let msg='',toastKey=0,form={},error='',result='',seed=300;
 const directModal={create:'board',locate:'board',review:'ideas',adopt:'ideas',poolitem:'pool',schedule:'pool',reject:'pool',edit:'detail',split:'detail',claim:'mine',deliver:'mine',assist:'mine',report:'bugs',bug:'bugs',retest:'bugs',newver:'versions',notes:'versions',lookup:'versions',gate:'versions',skill:'skills',install:'skills',newskill:'skills',types:'skills',project:'board',account:'board',conflict:'mine'};
 const isModal=id=>Object.hasOwn(directModal,id);
 const lookup=id=>screens.find(s=>s[0]===id);
-const navId=id=>directModal[id]||({none:'board',empty:'board',error:'board',denied:'board',loading:'board',batch:'ideas',discussion:'detail',history:'detail',focus:'detail',list:'board',files:'ideas'}[id])||id;
+const navId=id=>lookup(id)?.[4]||directModal[id]||({none:'board',empty:'board',error:'board',denied:'board',loading:'board',batch:'ideas',discussion:'detail',history:'detail',focus:'detail',list:'board',files:'ideas'}[id])||id;
 const refresh=()=>rerender?.(n=>n+1);
-function change(next){Object.assign(F,next);refresh()}
+function change(next){if(group==='ideas'&&!('checks' in next)) F.checks=[];if('star' in next) F.priority='';Object.assign(F,next);refresh()}
 function say(text){msg=text;toastKey++;refresh()}
 function reset(){F=clean();refresh()}
 function go(id,keep=false){
- if(project!=='星舟'&& !['project','account','empty'].includes(id))project='星舟';
+ if(project!=='协作空间'&& !['project','account','empty','create'].includes(id))project='协作空间';
  const old=page, target=lookup(id), layer=isModal(id);
  if(!target)return;
  if(!old||(!keep&&!layer&&navId(old)!==navId(id))){F=clean()}
  if(layer&&!isModal(old))origin=old||directModal[id];
- if(!old&&id==='deliver')task={...task,owner:members[0],state:'进行中'};
- if(!old&&id==='assist')task={...task,owner:members[0],state:'进行中'};
- if(id==='batch')F.checks=ideas.filter(x=>x.state===0).slice(0,2).map(x=>x.id);
+ if(!old&&['deliver','assist'].includes(id)){task.owner=members[0];task.state='进行中';F.tab=2;}
+
+ if(id==='batch'&&!old)F.checks=ideas.filter(x=>x.state===0).slice(0,2).map(x=>x.id);
  if(id==='none')F.q='已归档的旧版方案';
- if(id==='empty')project='海岬';
+ if(id==='empty')project='新项目';
  if(id==='discussion')req.unread=0;
  if(['detail','history','discussion','focus'].includes(id))version=versions.find(v=>v.name===req.version)||version;
  if(id==='mine'&&!keep)F=clean();
  if(id==='list'&&old==='create')F=clean();
  if(id==='newskill')form={type:skillTypes[0],scope:project};
- else if(id==='create')form={version:navId(old)==='pool'?'暂不排期':version.name,owner:'未指派',end:ends[0]};
+ else if(id==='create')form={version:navId(old)==='pool'?'暂不排期':version.state==='进行中'?version.name:'暂不排期',owner:'未指派',end:ends[0]};
  else if(id==='edit')form={title:req.title,desc:req.desc};
  else if(id==='schedule')form={owner:item.owner||members[0],version:versions.find(v=>v.state==='进行中')?.name,urgent:!!item.urgent};
  else if(id==='split')form={end:ends[0],owner:'待领取'};
@@ -59,7 +62,7 @@ function go(id,keep=false){
  else if(id==='notes')form={desc:version.note??releaseSteps.map(r=>r[0]+'。'+r[1]).join(String.fromCharCode(10,10))};
  else form={};
  previous=old;page=id;group=navId(id);error='';result='';msg='';
- if(!layer)origin='';
+ if(!layer)origin='';pmEnter(id);
  document.title=target[2]+' · '+project+' · DevFlow';
  if(window.parent!==window)window.parent.postMessage({type:'df:page',page:id,dark},'*');
  const hash='#'+id+(dark?'&mode=dark':'');
@@ -70,7 +73,7 @@ function go(id,keep=false){
 function close(){go(origin||directModal[page]||'board',true)}
 function finish(id,tip,retain=false){if(!retain)F=clean();go(id,true);say(tip)}
 function mode(value){dark=value;theme(dark);try{history.replaceState(null,'','#'+page+(dark?'&mode=dark':''))}catch{};refresh();if(window.parent!==window)parent.postMessage({type:'df:page',page,dark},'*')}
-function openReq(row){req=row;F=clean();go('detail')}
+function openReq(row){if(row===demoRow){say('新项目示例展示首次建需求，切回协作空间可浏览详情');return}req=row;F=clean();go('detail')}
 function openBug(row){bug=row;go('bug')}
 const allTasks=()=>requirements.flatMap(r=>r.tasks.map(task=>({r,task})));
 const mineTasks=()=>allTasks().filter(({task:t})=>!t.owner||t.owner===members[0]&&t.state!=='已完成');
@@ -88,11 +91,11 @@ const action=x=>typeof x==='string'?()=>go(x):x;
 function btn(label,icon,click,kind='secondary',cls='',extra={}){return html`<${Button} type="button" variant=${kind} data-rental-arc-button="" data-button-kind=${kind} className=${cls} onClick=${action(click)} ...${extra}>${ic(icon)}${label}<//>`}
 const primary=(label,click,icon='Plus')=>btn(label,icon,click,'primary');
 const tool=(label,icon,click,kind='ghost')=>btn('',icon,click,kind,'iconbtn',{title:label,'aria-label':label,size:'sm'});
-const link=(label,click,icon='')=>html`<button className="link" onClick=${action(click)}>${ic(icon,14)}${label}</button>`;
+const link=(label,click,icon='')=>html`<button type="button" className="link" onClick=${action(click)}>${ic(icon,14)}${label}</button>`;
 const pill=(text,hue='gray',icon='')=>html`<span className=${'pill '+hue}>${ic(icon,13)}${text}</span>`;
 const counter=n=>html`<span className="counter">${n}</span>`;
 function who(name,avatar=false){let i=agents.indexOf(name);return html`<span className="who">${i>=0?html`<img src=${brand+'assistant-'+portraits[i]+'.svg'} alt=""/>`:avatar&&name==='林悦'?html`<${Avatar} src=${brand+'profile.svg'} name=${name} size="sm"/>`:ic('UserRound',14)}${name||'未指派'}</span>`}
-function status(s){const kind=/已关闭|已验收|已上线|已完成|已入池|已结案/.test(s)?'success':/否决|驳回|未采纳|阻塞|失败/.test(s)?'error':/待复测|待评估|协助|待确认|待完善|先查|等待|讨论|待联调/.test(s)?'warning':/进行中|修复中|联调中/.test(s)?'active':/待领取|待审核|测试/.test(s)?'info':'neutral';return html`<${DataTableStatus} tone=${kind} variant="soft" icon=${icons[{active:'CirclePlay',success:'CircleCheck',error:'CircleX',warning:'Clock3',info:'CircleDot',neutral:'CircleDashed'}[kind]]}>${s}<//>`}
+function status(s){const kind=/已关闭|已验收|已上线|已完成|已采纳|已结案/.test(s)?'success':/否决|驳回|未采纳|阻塞|失败/.test(s)?'error':/待复测|待评估|待协作|受阻|待复盘|协助|待确认|待完善|待调研|等待|讨论|待联调/.test(s)?'warning':/进行中|修复中|联调中/.test(s)?'active':/待领取|待审核|测试/.test(s)?'info':'neutral';return html`<${DataTableStatus} tone=${kind} variant="soft" icon=${icons[{active:'CirclePlay',success:'CircleCheck',error:'CircleX',warning:'Clock3',info:'CircleDot',neutral:'CircleDashed'}[kind]]}>${s}<//>`}
 function search(placeholder='搜索编号、需求或任务'){return html`<div className="search compact"><${SearchField} label=${placeholder} placeholder=${placeholder} value=${F.q} onValueChange=${q=>{if(page==='none'){go('board');}change({q})}}/>${!F.q&&html`<kbd>/</kbd>`}</div>`}
 function pick(label,arr,value,changeValue,width=116){return html`<div className="pick compact" style=${{width}}><${Select} label=${label} options=${opt(arr)} value=${value} onValueChange=${changeValue}/></div>`}
 const filter=(key,label,arr,width)=>pick(label,[label,...arr],F[key]||label,v=>change({[key]:v===label?'':v}),width);
@@ -104,7 +107,7 @@ function empty(label='没有符合条件的记录',detail='调整关键词或筛
 function table(cols,rows,cls='',message){return html`<div className="tableScroll"><table className=${'data '+cls}><thead><tr>${cols.map((c,i)=>html`<th key=${i}>${c}</th>`)}</tr></thead><tbody>${rows}</tbody></table>${!rows.length&&(message||empty())}</div>`}
 const titleBar=(name,n,children)=>html`<div className="heading"><h1>${name}${counter(n)}</h1><div className="row gap">${children}</div></div>`;
 const right=html`<span className="grow"/>`;
-function header(){const active=navId(page),num=[null,project==='星舟'?count(ideas,x=>x.state===0):0,null,null,project==='星舟'?mineTasks().length+assignedBugs().length:0];
+function header(){const active=navId(origin||page),num=project==='协作空间'&&!['denied','error','loading'].includes(origin||page)?[null,count(ideas,x=>x.state===0),null,null,mineTasks().length+assignedBugs().length]:[];
  const nav=i=>html`<button key=${i} className=${'navitem '+(active===pages[i]?'active':'')} aria-current=${active===pages[i]?'page':undefined} onClick=${()=>{F=clean();go(pages[i])}}>${ic(navIcons[i],17)}${names[i]}${num[i]!=null&&counter(num[i])}</button>`;
  return html`<header className="topbar"><button className="brand" onClick=${()=>go('board')}><img src=${brand+'zelo-icon-white.svg'} alt=""/>DevFlow</button>
  <button className="project" onClick=${()=>go('project')}>${ic('Folder',16,'blue')}${project}${ic('ChevronDown',14)}</button>
@@ -116,15 +119,15 @@ function matched(data){return data.filter(r=>hit(r.id,r.title,r.author,r.owner,r
 const unread=n=>n?html`<span className="unread">${n}</span>`:null;
 const due=r=>r.tasks.length?'任务完成 '+completed(r)+' / '+r.tasks.length:'未拆任务';
 function toolsFor(kind){let poolView=kind==='pool',iter=kind==='detail',source=poolView?pool:rowsByVer();return html`
- ${search(kind==='board'?undefined:'搜索需求、提出人或 Agent')}
+ ${search(kind==='board'?undefined:'搜索需求、提出人或协作者')}
  ${!poolView&&vf()}
- ${!poolView&&!iter&&filter('end','全部端',ends,98)}
+ ${!poolView&&!iter&&filter('end','全部方向',ends,108)}
  ${!poolView&&filter('tag','全部标签',tags)}
  ${iter||poolView?filter('by','提出人',initials(source.map(r=>r.author)),120):filter('owner','负责人',initials(source.map(r=>r.owner)),128)}
  ${(poolView||iter)&&filter('status','全部状态',poolView?['待评估','已否决']:stages,132)}
  ${toggle('hot','只看加急','Zap')}${toggle('unread','未读 '+source.reduce((n,r)=>n+r.unread,0),'MessageCircle')}
  ${tool('重置筛选','RotateCcw',()=>{reset();if(page==='none')go('board')},'secondary')}`}
-function summary(list){const stats=[['待领取','CircleDot','blue',[0]],['进行中','CirclePlay','violet',[1,2,3,4,5,6,7]],['待 Agent 测试','Clock3','jade',[8]],['已验收','CircleCheck','green',[9]],['已上线','Rocket','blue',[10]]];return html`<div className="summary panel">
+function summary(list){const stats=[['待领取','CircleDot','blue',[0]],['进行中','CirclePlay','violet',[1,2,3,4,5,6,7]],['待测试','Clock3','jade',[8]],['已验收','CircleCheck','green',[9]],['已上线','Rocket','blue',[10]]];return html`<div className="summary panel">
  <button className="release" onClick=${()=>go('versions')}><span className="tile blue">${ic('CalendarCheck',25)}</span><div><b>${version.name} ${ic('ArrowUpRight',14)}</b><small>${version.state==='已上线'?'已发布':'计划发布'}　${version.date}</small></div></button>
  ${stats.map(([label,icon,hue,indices],index)=>{let n=count(list,r=>indices.includes(r.stage));return html`<div key=${label} className="stat"><span className=${'tile '+hue}>${ic(icon,19)}</span><div><small>${label}</small><b>${n}${index===4&&html`<em> / ${list.length}</em>`}</b></div>${index===4&&html`<${Progress} value=${n} max=${list.length||1}/>`}</div>`})}</div>`}
 function card(r){return html`<div className="cardbody"><div className="row"><span>${r.id}</span>${unread(r.unread)}${r.urgent&&ic('Zap',14,'orange')}${right}${r.version}</div><strong>${r.title}</strong>
@@ -139,52 +142,58 @@ function kanban(list){const refs=new Map(list.map(r=>[r.id,r]));const data=list.
  if(changed&&+changed.column>=9){say('验收与上线需先核对交付记录');return}
  let i=0;cards.forEach(c=>{refs.get(c.id).stage=+c.column});requirements.forEach((r,j)=>{if(refs.has(r.id))requirements[j]=refs.get(cards[i++].id)});say(changed?'已预览阶段变更':'已调整卡片顺序')}
  return html`<${KanbanBoard} bridge=${bridge} columns=${stages.map((name,i)=>({id:String(i),name}))} people=${initials(data.map(r=>r.assignee)).map(id=>({id,name:id==='none'?'未指派':id}))} cards=${data} onCardsChange=${move} title="需求看板"/>`}
-function board(view){const rows=project==='星舟'?rowsByVer():[],out=matched(rows),list=view==='list';
- const blank=()=>{switch(view){case 'denied':return empty('当前项目不可访问','请切换到你已加入的项目。','切换项目','project','LockKeyhole');case 'error':return empty('需求暂时无法加载','筛选条件已保留，请检查网络后重试。','重新加载',()=>go('board'),'CloudOff');case 'loading':return html`<div className="skeleton" aria-busy="true">${ic('LoaderCircle',20)}正在读取需求…</div>`;case 'empty':return empty('这个项目还没有需求','创建第一条需求，安排到版本或留在需求池。','新建需求','create','Inbox');default:return empty(undefined,undefined,undefined,()=>{reset();go('board')})}};
+let demoRow;
+function board(view){if(['denied','error','loading'].includes(view))return html`<main className="workspace board"><div className="heading"><h1>需求看板</h1></div><div className="panel blank">${blankState(view)}</div></main>`;const rows=project==='协作空间'?rowsByVer():demoRow?[demoRow]:[],out=matched(rows),list=view==='list';if(view==='empty'&&demoRow)view='board';
+ const blank=()=>blankState(view);
+ function blankState(view){switch(view){case 'denied':return empty('当前项目不可访问','请切换到你已加入的项目。','切换项目','project','LockKeyhole');case 'error':return empty('需求暂时无法加载','筛选条件已保留，请检查网络后重试。','重新加载',()=>go('board'),'CloudOff');case 'loading':return html`<div className="skeleton" aria-busy="true">${ic('LoaderCircle',20)}正在读取需求…</div>`;case 'empty':return empty('这个项目还没有需求','创建第一条需求，安排到版本或留在需求池。','新建需求','create','Inbox');default:return empty(undefined,undefined,undefined,()=>{reset();go('board')})}};
  return html`<main className="workspace board">${titleBar('需求看板',out.length,primary('新建需求','create'))}${summary(rows)}
  <div className="toolbar">${toolsFor('board')}${right}<div className="row tools-end">${!list&&html`<div className="locator">${tool('向左移动','ChevronLeft',()=>shiftBoard(-1))}${btn('定位列','ScanLine','locate','ghost')}${tool('向右移动','ChevronRight',()=>shiftBoard(1))}</div>`}
  ${seg(['看板','列表'],list?'列表':'看板',v=>go(v==='列表'?'list':'board',true),'显示方式')}</div></div>
- ${['empty','error','loading','denied','none'].includes(view)||!out.length?html`<div className="panel blank">${blank()}</div>`:list?html`<div className="panel">${table(['编号','需求','状态','负责人','端','子任务','更新'],out.map(r=>html`<tr key=${r.id} onClick=${()=>openReq(r)}><td>${r.id} ${unread(r.unread)}</td><td>${link(r.title,()=>openReq(r))}</td><td>${status(stages[r.stage])}</td><td>${who(r.owner)}</td><td>${r.ends.join('、')||'待拆分'}</td><td>${due(r)}</td><td>${r.updated}</td></tr>`))}</div>`:kanban(out)}
+ ${['empty','error','loading','denied','none'].includes(view)||!out.length?html`<div className="panel blank">${blank()}</div>`:list?html`<div className="panel">${table(['编号','需求','状态','负责人','方向','子任务','更新'],out.map(r=>html`<tr key=${r.id} onClick=${()=>openReq(r)}><td>${r.id} ${unread(r.unread)}</td><td>${link(r.title,()=>openReq(r))}</td><td>${status(stages[r.stage])}</td><td>${who(r.owner)}</td><td>${r.ends.join('、')||'待拆分'}</td><td>${due(r)}</td><td>${r.updated}</td></tr>`))}</div>`:kanban(out)}
  </main>`}
 // 02 · 提案证据与期次
-function proposals(view){const files=view==='files',setState=i=>change({state:i,checks:[],matrix:'',tier:0,limit:'',period:0});
+function priorityName(i){return i.priority===3?'待评估':priorities[i.priority]+'优先级'}
+function ratings(i){return i.impact==null||i.cost==null?'影响与成本待评估':'影响'+levels[i.impact]+' · 成本'+costs[i.cost]}
+function ideaTags(i){return html`${pill(sources[i.from],['blue','jade','orange','violet'][i.from])}${pill(i.tag)}${pill('第 '+i.period+' 期')}`}
+function proposals(view){const files=view==='files',setState=state=>{F={...clean(),state};refresh()};
  const selected=ideas.filter(i=>F.state===-1||i.state===F.state);
- const rows=selected.filter(i=>hit(i.id,i.title,i.author,i.desc)&&(!F.matrix||F.matrix===i.side+i.factor)&&(!F.tier||F.tier===i.tier)&&(!F.limit||i.limit===F.limit)&&(!F.period||i.period===F.period)&&(!F.star||i.star)&&(!F.tag||i.tag===F.tag)&&(!F.by||i.author===F.by)).sort((a,b)=>F.sort==='按时间'?b.period-a.period||b.id.localeCompare(a.id):b.value-a.value);
- const facet=(key,value,text,n)=>html`<button className=${F[key]===value?'selected':''} onClick=${()=>change({[key]:F[key]===value?'':value,checks:[]})}>${text}<b>${n}</b></button>`;
+ const rows=selected.filter(i=>hit(i.id,i.title,i.author,i.desc,i.tag,sources[i.from])
+  &&(!F.matrix||F.matrix===i.impact+'/'+i.cost)&&(!F.priority||F.priority===priorities[i.priority])
+  &&(!F.source||F.source===sources[i.from])&&(!F.period||i.period===F.period)&&(!F.star||i.priority===0)
+  &&(!F.tag||i.tag===F.tag)&&(!F.by||i.author===F.by)).sort((a,b)=>(F.sort==='按时间'?0:a.priority-b.priority)||b.time.localeCompare(a.time));
+ const facet=(key,value,text,n,alt=text)=>html`<button key=${value} aria-label=${alt+' · '+n+' 条'} aria-pressed=${F[key]===value} className=${F[key]===value?'selected':''} onClick=${()=>change({[key]:F[key]===value?'':value,...(key==='priority'?{star:false}:{}),checks:[]})}>${text}<b>${n}</b></button>`;
  const click=i=>{idea=i;go('review')};
  const periods=initials(ideas.map(i=>i.period));
  return html`<main className="workspace"><div className="row">${seg(['提案池','提案文件'],files?'提案文件':'提案池',v=>go(v==='提案池'?'ideas':'files'),'提案来源')}</div>
- ${files?html`<div className="panel inset">${table(['期次','提案文件','提交人','条数','时间','操作'],periods.map((n,i)=>html`<tr key=${n}><td>第 ${n} 期</td><td><b className="row">${ic('FileText',17,'blue')}星舟产品机会分析 · 第 ${n} 期.md</b></td><td>${who('产品助手')}</td><td>${count(ideas,x=>x.period===n)}</td><td>12 月 ${21-i} 日</td><td>${link('查看本期',()=>{F={...clean(),state:-1,period:n};go('ideas',true)},'ArrowUpRight')}</td></tr>`))}</div>`:html`
+ ${files?html`<div className="panel inset">${table(['期次','提案文件','提交人','条数','时间','操作'],periods.map((n,i)=>html`<tr key=${n}><td>第 ${n} 期</td><td><b className="row">${ic('FileText',17,'blue')}项目建议 · 第 ${n} 期.json</b></td><td>${who('宋知夏')}</td><td>${count(ideas,x=>x.period===n)}</td><td>12 月 ${21-i} 日</td><td>${link('查看本期',()=>{F={...clean(),state:-1,period:n};go('ideas',true)},'ArrowUpRight')}</td></tr>`))}</div>`:html`
  <div className="ideasLayout"><aside className="facets"><h4>提案池</h4>${[...ideaStates,'全部'].map((label,j)=>{const i=j===6?-1:j;return html`<button key=${j} className=${'sideitem '+(F.state===i?'selected':'')} onClick=${()=>setState(i)}>${ic(['CircleDot','Search','Inbox','Rocket','CircleCheck','CircleMinus','Layers'][j],14,['blue','jade','orange','violet','green','muted',''][j])}${label}${right}${i===-1?ideas.length:count(ideas,x=>x.state===i)}</button>`})}
- <h4>四个因子 × 两端</h4><div className="matrix"><span/>${sides.map(n=>html`<span key=${n}>${n}</span>`)}${factors.map(f=>html`<span>${f}</span>${sides.map(s=>facet('matrix',s+f,'',count(selected,i=>i.factor===f&&i.side===s)))}`)}</div>
- <h4>Tier</h4><div className="row tiles">${[1,2,3].map(tier=>facet('tier',tier,'Tier '+tier,count(selected,i=>i.tier===tier)))}</div>
- <h4>天花板</h4><div className="row tiles">${limits.map(v=>facet('limit',v,v,count(selected,i=>i.limit===v)))}</div>
+ <h4>影响 × 成本</h4><div className="matrix"><span/>${costs.map(c=>html`<span key=${c}>成本${c}</span>`)}${levels.map((label,a)=>html`<span>影响${label}</span>${costs.map((c,b)=>facet('matrix',a+'/'+b,'',count(selected,i=>i.impact===a&&i.cost===b),'影响'+label+'、成本'+c))}`)}</div>
+ <h4>优先级</h4><div className="row tiles">${priorities.map((v,k)=>facet('priority',v,v,count(selected,i=>i.priority===k),'优先级'+v))}</div>
+ <h4>来源</h4><div className="row tiles sourceGrid">${sources.map((v,k)=>facet('source',v,v,count(selected,i=>i.from===k)))}</div>
  <h4>按期筛选</h4><div className="periods">${periods.map((p,i)=>facet('period',p,'第 '+p+' 期 · 12 月 '+(21-i)+' 日',count(selected,x=>x.period===p)))}</div></aside>
- <section className="ideaMain"><div className="toolbar">${search('搜索编号、标题、提出人')}${filter('by','全部提出人',initials(ideas.map(i=>i.author)),132)}${filter('tag','全部标签',initials(ideas.map(i=>i.tag)),132)}${toggle('star','只看建议优先','Star')}${seg(['按估值','按时间'],F.sort,v=>change({sort:v}),'排序')}${right}<small>${rows.length} 条</small></div>
- ${!!F.checks.length&&html`<div className="batch row"><b>已选 ${F.checks.length} 条</b>${link('取消选择',()=>change({checks:[]}))}${right}${btn('转为先查','Search',()=>{ideas.filter(x=>F.checks.includes(x.id)&&x.state===0).forEach(x=>x.state=1);finish('ideas','已转入先查')})}</div>`}
- <div className="panel ideaRows">${rows.length?rows.map(i=>html`<div key=${i.id} className="ideaRow" data-checked=${F.checks.includes(i.id)}><${Checkbox} checked=${F.checks.includes(i.id)} disabled=${i.state!==0} aria-label=${'选择 '+i.id} onCheckedChange=${v=>change({checks:v?[...F.checks,i.id]:F.checks.filter(id=>id!==i.id)})}/><span className="ideaId">${i.id} ${i.star&&ic('Star',13,'favorite')}</span>
- <button className="ideaText" onClick=${()=>click(i)}><b>${i.title}</b><small>${i.desc}</small><div className="row tags">${pill(i.side,i.side==='消费者'?'jade':'violet')}${pill(i.factor)}${pill(i.tag)}${pill('Tier '+i.tier)}</div></button>
- <div className="estimate"><b>${i.value?'约 $'+i.value+' / 年':'未估算'}</b><small>${i.value?'把握 '+i.confidence+'% · '+i.limit:'待补样本'}</small></div>${status(ideaStates[i.state])}</div>`):empty()}</div></section></div>`}</main>`}
+ <section className="ideaMain"><div className="toolbar">${search('搜索编号、标题、提出人')}${filter('by','全部提出人',initials(ideas.map(i=>i.author)),132)}${filter('tag','全部标签',initials(ideas.map(i=>i.tag)),132)}${toggle('star','只看高优先级','Star')}${seg(['按优先级','按时间'],F.sort,v=>change({sort:v}),'排序')}${right}<small>${rows.length} 条</small></div>
+ ${!!F.checks.length&&html`<div className="batch row"><b>已选 ${F.checks.length} 条</b>${link('取消选择',()=>change({checks:[]}))}${right}${btn('转待调研','Search',()=>{ideas.filter(x=>F.checks.includes(x.id)&&x.state===0).forEach(x=>x.state=1);finish('ideas','已转为待调研')})}</div>`}
+ <div className="panel ideaRows">${rows.length?rows.map(i=>html`<div key=${i.id} className="ideaRow" data-checked=${F.checks.includes(i.id)}><${Checkbox} checked=${F.checks.includes(i.id)} disabled=${i.state!==0} aria-label=${'选择 '+i.id} onCheckedChange=${v=>change({checks:v?[...F.checks,i.id]:F.checks.filter(id=>id!==i.id)})}/><span className="ideaId">${i.id} ${i.priority===0&&ic('Star',13,'favorite')}</span>
+ <button className="ideaText" onClick=${()=>click(i)}><b>${i.title}</b><small>${i.desc}</small><div className="row tags">${ideaTags(i)}</div></button>
+ <div className="estimate"><b>${priorityName(i)}</b><small>${ratings(i)}</small></div>${status(ideaStates[i.state])}</div>`):empty()}</div></section></div>`}</main>`}
 // 03 · 需求池
 function poolView(){return html`<main className="workspace"><section className="panel inset"><div className="toolbar">${toolsFor('pool')}${right}${primary('新建需求','create')}</div>
  ${table(['编号','需求','来源','状态','操作','提出人','子任务上线','更新'],matched(pool).map(r=>{const open=()=>{item=r;go('poolitem')};return html`<tr key=${r.id}><td>${r.id} ${unread(r.unread)}</td><td className="summaryCol"><button className="textbtn" onClick=${open}>${r.title}</button><small>${r.desc}</small></td><td>${r.source.startsWith('P-')?'AI 提案':'人工提交'}</td><td>${status(r.state)}</td><td>${tool('处理 '+r.id,'Ellipsis',open,'secondary')}</td><td>${who(r.author)}</td><td>暂无子任务</td><td>${r.updated}</td></tr>`}),'poolTable')}</section></main>`}
 
 // 04 · 迭代工作区
 function openTask(r,t){parentReq=r;task=t;go(t.owner===members[0]?'deliver':'claim')}
-function documentView(r){const isSearch=r.id==='XZ-84';const cases=isSearch?[
- ['明确表达发布意图','输入“我想上架一个助手”','展示上架卡片','保留在卡片下方'],['询问上架流程','输入“如何发布自己的助手”','展示操作指南','保持原顺序'],['查找现有商品','按名称搜索某个助手','不展示','正常展示'],['模型未返回结果','识别超时或字段缺失','不展示','回退到原搜索']
- ]:[['正常路径','使用有效的项目数据','提示操作成功','关联记录同步更新'],['取消','关闭正在编辑的弹窗','保留原记录','无新增记录'],['异常恢复','模拟服务连接中断','可重新尝试','保留原有输入']];return html`<article className="prose">
+function documentView(r){const g=r.guide,cases=g?.cases||[['正常路径','使用有效的项目数据','提示操作成功','关联记录同步更新'],['取消','关闭正在编辑的弹窗','保留原记录','无新增记录'],['异常恢复','模拟服务连接中断','可重新尝试','保留原有输入']];return html`<article className="prose">
  <div className="progressnote">${r.tasks.length?r.tasks.length+' 个任务已完成 '+completed(r)+' 个，'+count(r.tasks,t=>!t.owner)+' 个待领取。':'需求尚未拆分。'} ${r.owner?'负责人为 '+r.owner+'。':'暂无负责人。'}</div>
- <blockquote>来源　${r.source.startsWith('P-')?link('AI 提案 '+r.source,()=>{idea=ideas.find(i=>i.id===r.source);go('review')},'ExternalLink'):r.source}　·　${r.author} 提出</blockquote>
+ <blockquote>来源　${r.source.startsWith('P-')?link('AI 提案 '+r.source,()=>{idea=ideas.find(i=>i.id===r.source);go('review')},'ExternalLink'):r.source}　·　${r.source.startsWith('P-')?(ideas.find(i=>i.id===r.source)?.author||r.author)+' 提案 · '+r.author+' 创建需求':r.author+' 提出'}</blockquote>
  <p>${r.desc}</p><p><b>涉及范围</b>　${r.ends.join('、')||'等待确认'}</p>
- <div className="row tags">${btn('验收清单.md','ArrowDownToLine',()=>download(r.id+'-验收清单.md',[r.title,r.desc,...cases.map(c=>c.join(' / '))].join(String.fromCharCode(10))),'secondary','filebtn')}${r.id==='XZ-84'&&link('查看关联 BUG-03',()=>openBug(bugs.find(b=>b.id==='BUG-03')),'Bug')}</div>
- <h2>为什么做</h2><p>${isSearch?'想发布助手的开发者经常把搜索框当成操作入口。当前只返回可购买的助手，用户还要再去开发者中心寻找发布入口。':'现有流程需要用户在多个页面间切换。需要在当前上下文里提供明确反馈，同时保留原有操作路径。'}</p>
- ${isSearch&&html`<ul><li>本周抽样的 128 次搜索中，有 37 次明确表达了上架意图。</li><li>用户只想查找现有助手时，搜索结果不应被干扰。</li></ul>`}
- <h2>改什么</h2><h3>1. ${isSearch?'识别搜索意图':'核对主要操作路径'}</h3>
- <p>${isSearch?'复用已有的搜索意图识别。对明确的上架请求展示引导，识别失败时照常展示结果。':'在以下三种情形中检查页面反馈与关联数据。'}</p>
- <div className="tableScroll">${table(['场景','识别条件','界面反馈','原有内容'],cases.map(c=>html`<tr key=${c[0]}>${c.map(v=>html`<td key=${v}>${v}</td>`)}</tr>`),'rules')}</div>
- <h3>2. 验收条件</h3><p>桌面端和移动端均可完成主操作。返回后恢复之前的筛选与阅读位置，原有数据完整可见。</p></article>`}
-function discussion(r){const comments=r.comments||[{by:'前端助手',body:'桌面端已完成，移动端还需要检查收起键盘后的内容位置。',time:'今天 10:32'}];return html`<article className="prose"><h2>讨论 · ${comments.length}</h2>${comments.map((c,i)=>html`<div className="comment" key=${i}><div className="row">${who(c.by,true)}<small>${c.time}</small></div><p>${c.body}</p></div>`)}<form className="reply" onSubmit=${e=>{e.preventDefault();const body=form.reply?.trim();if(!body)return;r.comments=[...comments,{body,by:members[0],time:'刚刚'}];form.reply='';say('已添加评论')}}>${field('reply','添加讨论','写下进展或需要确认的问题…','area')}<div className="row">${right}${btn('发布评论','Send',undefined,'primary','',{type:'submit',disabled:!form.reply?.trim()})}</div></form></article>`}
+ <div className="row tags">${btn('验收清单.md','ArrowDownToLine',()=>download(r.id+'-验收清单.md',[r.title,g?.why||r.desc,...cases.map(c=>c.join(' / '))].join(String.fromCharCode(10))),'secondary','filebtn')}${r.id==='PM-84'&&link('查看关联 BUG-03',()=>openBug(bugs.find(b=>b.id==='BUG-03')),'Bug')}</div>
+ <h2>为什么做</h2><p>${g?.why||'根据原始反馈核对使用场景和预期结果。'}</p>
+ ${!!g?.points.length&&html`<ul>${g.points.map(point=>html`<li key=${point}>${point}</li>`)}</ul>`}
+ <h2>改什么</h2><h3>1. ${g?.heading||'核对主要操作路径'}</h3>
+ <p>${g?.change||'在以下三种情形中检查页面反馈与关联数据。'}</p>
+ <div className="tableScroll">${table(['场景','操作条件','界面反馈','预期结果'],cases.map(c=>html`<tr key=${c[0]}>${c.map(v=>html`<td key=${v}>${v}</td>`)}</tr>`),'rules')}</div>
+ <h3>2. 验收条件</h3><p>${g?.acceptance||'完成主操作后，核对关联记录，返回页面时保留原来的筛选条件。'}</p></article>`}
+function discussion(r){const comments=r.comments||[{by:'前端助手',body:r.discussion||'已梳理需求范围，下一步核对验收条件。',time:'今天 10:32'}];return html`<article className="prose"><h2>讨论 · ${comments.length}</h2>${comments.map((c,i)=>html`<div className="comment" key=${i}><div className="row">${who(c.by,true)}<small>${c.time}</small></div><p>${c.body}</p></div>`)}<form className="reply" onSubmit=${e=>{e.preventDefault();const body=form.reply?.trim();if(!body)return;r.comments=[...comments,{body,by:members[0],time:'刚刚'}];form.reply='';say('已添加评论')}}>${field('reply','添加讨论','写下进展或需要确认的问题…','area')}<div className="row">${right}${btn('发布评论','Send',undefined,'primary','',{type:'submit',disabled:!form.reply?.trim()})}</div></form></article>`}
 function historyView(r){return html`<article className="prose"><h2>操作记录</h2>${[...(r.logs||[]),[r.owner||'林悦','更新需求状态为「'+stages[r.stage]+'」','今天 10:24'],['宋知夏','将需求排入 '+r.version,'昨天 16:40'],[r.author,'创建需求 · '+r.id,'昨天 14:30']].map(([by,line,time],i)=>html`<div className="history row" key=${i}>${ic('History',17,'blue')}<b>${by}</b>${line}${right}<small>${time}</small></div>`)}</article>`}
 function iteration(view){let list=matched(rowsByVer());const selected=list.includes(req)?req:list[0];const focus=view==='focus',tab=['detail','discussion','history'].indexOf(view),r=selected;
  return html`<main className=${'workspace iter '+(focus?'focus':'')}>
@@ -193,7 +202,7 @@ function iteration(view){let list=matched(rowsByVer());const selected=list.inclu
  <b className="row versionline">${ic('Layers',16,'blue')}${version.name}<small>${list.length} 条需求</small></b><small className="railmetrics">已上线 ${count(list,r=>r.stage===10)}　 已验收 ${count(list,r=>r.stage===9)}</small>
  <div className="reqscroll">${(F.urgentFirst?list.toSorted((a,b)=>+b.urgent-+a.urgent):list).map(x=>html`<button key=${x.id} onClick=${()=>{req=x;go('detail',true)}} className=${x===r?'selected':''} title=${x.title}><span>${x.title}</span>${x.urgent&&ic('Zap',13,'orange')}${status(stages[x.stage])}</button>`)}</div></aside>
  ${!r?html`<section className="panel">${empty()}</section>`:html`<section key=${r.id} className="detail panel"><div className="row detailTools"><b>${r.id}</b>${status(stages[r.stage])}${r.urgent&&pill('加急','orange','Zap')}${right}${tool('编辑需求','Pencil',()=>{req=r;go('edit')})}${btn('排期与加急','CalendarClock',()=>{item=r;go('schedule')},'secondary','',{size:'sm'})}${tool('提交关联 Bug','Bug',()=>{req=r;go('report')})}${tool(focus?'退出专注':'专注阅读',focus?'Minimize2':'Maximize2',()=>{req=r;go(focus?'detail':'focus',true)})}${tool('返回看板','X','board')}</div>
- <div className="row detailTitle"><h2>${r.title}</h2>${right}${who(r.author)}${strip(['详情','讨论','记录'],[null,r.comments?.length||1],Math.max(tab,0),i=>{req=r;go(['detail','discussion','history'][i],true)})}</div>
+ <div className="row detailTitle"><h2>${r.title}</h2>${right}${who(r.author)}${strip(['详情','讨论','记录'],[null,r.comments?.length??1],Math.max(tab,0),i=>{req=r;go(['detail','discussion','history'][i],true)})}</div>
  <div className="reading"><section className="bodyScroll" key=${view}>${tab===1?discussion(r):tab===2?historyView(r):documentView(r)}</section><aside className="tasksAside"><div className="row"><h3>子任务</h3>${counter(r.tasks.length)}${right}${tool('拆分子任务','Plus',()=>{req=r;go('split')})}</div>
  ${r.tasks.map(t=>html`<button className="subtask" key=${t.id} onClick=${()=>openTask(r,t)}><div className="row"><span className=${'tile '+(t.end==='后端'?'jade':'blue')}>${ic(endIcons[ends.indexOf(t.end)])}</span><div><b>${t.title}</b><small>${t.id}　/　${t.end}</small></div></div><div className="row">${who(t.owner)}${right}${status(t.state)}</div></button>`)}${!r.tasks.length&&btn('拆分子任务','Plus',()=>{req=r;go('split')})}</aside></div>
  </section>`}</div></main>`}
@@ -204,20 +213,20 @@ function myWork(){const queue=mineTasks().map(({r,task:t})=>({title:t.title,type
  const filtered=queue.filter(x=>hit(x.title,x.sub,x.owner)&&(!F.hot||x.r.urgent)&&(!F.owner||F.owner===(x.owner||'未指派'))&&(!F.version||x.r.version===F.version)&&(!F.end||x.sub.includes(F.end)));
  const category=(x,i)=>i===0?x.tab!==10:i===x.tab;
  return html`<main className="workspace"><section className="panel inset">${strip(taskTabs,taskTabs.map((_,i)=>count(filtered,x=>category(x,i))),F.tab,tab=>change({tab}))}
- <div className="toolbar">${search('搜索待办')}${filter('owner','负责人',['未指派',...members],120)}${filter('version','全部版本',versions.map(v=>v.name))}${filter('end','全部端',ends,100)}${toggle('hot','只看加急','Zap')}${right}${primary('新建需求','create')}</div>
+ <div className="toolbar">${search('搜索待办')}${filter('owner','负责人',['未指派',...members],120)}${filter('version','全部版本',versions.map(v=>v.name))}${filter('end','全部方向',ends,108)}${toggle('hot','只看加急','Zap')}${right}${primary('新建需求','create')}</div>
  ${table(['类型','事项','状态','负责人','更新',''],filtered.filter(x=>category(x,F.tab)).map(x=>html`<tr key=${x.sub} onClick=${x.open}><td><span className="row">${ic(x.tab===8?'Bug':'SquareCheck',16,'blue')}${x.type}</span></td><td className="subject"><button className="textbtn">${x.title}</button><small>${x.sub}</small></td><td>${status(x.state)}</td><td>${who(x.owner)}</td><td>${x.r.updated}</td><td>${ic('ChevronRight',15)}</td></tr>`),'taskTable',filtered.length?empty('该分组暂无事项','可以切换到其他责任分组。','查看全部待办',reset,'Inbox'):undefined)}</section></main>`}
 function issues(){const category=(b,i)=>i===0||i===1&&assignedBugs().includes(b)||b.state===bugStates[i];const rows=bugs.filter(b=>hit(b.id,b.title,b.req,b.task,b.author,b.owner,requirements.find(r=>r.id===b.req)?.version)&&(!F.priority||F.priority===b.priority)&&(!F.owner||F.owner===b.owner)&&(!F.block||b.block));
  return html`<main className="workspace"><section className="panel inset">${strip(bugStates,bugStates.map((_,i)=>count(rows,b=>category(b,i))),F.tab,tab=>change({tab}))}
- <div className="toolbar">${search('搜索 Bug、任务、版本或成员')}${filter('priority','优先级',['紧急','高','中','低'])}${filter('owner','修复人员',initials(bugs.map(b=>b.owner)),130)}${toggle('block','只看阻塞','ShieldAlert')}${right}${primary('提交 Bug','report')}</div>
- ${table(['编号','问题','关联需求或任务','优先级','状态','修复人员','提报人','更新'],rows.filter(b=>category(b,F.tab)).map(b=>{const r=requirements.find(r=>r.id===b.req);return html`<tr key=${b.id}><td>${b.id}</td><td className="subject"><button className="textbtn" onClick=${()=>openBug(b)}>${b.title}</button><small>${b.block&&pill('阻塞','red','ShieldAlert')} ${b.state==='已关闭'?'已修复 · ':''}${r?.version}</small></td><td>${link(b.task||b.req,()=>openReq(r),'ArrowUpRight')}</td><td><span className="row">${ic('ChartNoAxesColumn',16,b.priority==='高'?'red':'orange')}${b.priority}</span></td><td>${status(b.state)}</td><td>${who(b.owner)}</td><td>${who(b.author,true)}</td><td>${b.updated}</td></tr>`}),'bugTable')}</section></main>`}
+ <div className="toolbar">${search('搜索 Bug、任务、版本或成员')}${filter('priority','优先级',['高','中','低'])}${filter('owner','修复人员',initials(bugs.map(b=>b.owner)),130)}${toggle('block','只看阻塞','ShieldAlert')}${right}${primary('提交 Bug','report')}</div>
+ ${table(['编号','问题','关联需求或任务','优先级','状态','修复人员','提报人','更新'],rows.filter(b=>category(b,F.tab)).map(b=>{const r=requirements.find(r=>r.id===b.req);return html`<tr key=${b.id}><td>${b.id}</td><td className="subject"><button className="textbtn" onClick=${()=>openBug(b)}>${b.title}</button><small>${b.block&&pill('阻塞','red','ShieldAlert')} ${b.state==='已关闭'?'已修复 · ':''}${r?.version}</small></td><td>${link(b.req,()=>openReq(r),'ArrowUpRight')}${b.task&&html`<small>${b.task}</small>`}</td><td><span className="row">${ic('ChartNoAxesColumn',16,b.priority==='高'?'red':'orange')}${b.priority}</span></td><td>${status(b.state)}</td><td>${who(b.owner)}</td><td>${who(b.author,true)}</td><td>${b.updated}</td></tr>`}),'bugTable')}</section></main>`}
 // 07、08 · 发布文档与团队技能
 function releases(){const isCurrent=version.name==='1.7.0';return html`<main className="workspace"><div className="toolbar">${pick('版本',versions.map(v=>({label:v.name+' · '+v.state,value:v.name})),version.name,changeVersion,160)}${right}${btn('代码反查','Search','lookup')}${primary('新建版本','newver')}${tool('刷新','RefreshCw',()=>say('已更新版本视图'),'secondary')}</div>
  <section className="notice panel"><div className="row wrap">${ic('TriangleAlert',22,'orange')}<h1>发布须知</h1>${pill(version.state==='已上线'?'已归档':'上线前必须完成','orange')}${right}${btn('发布检查','ClipboardCheck','gate')}${version.state!=='已上线'&&btn('编辑发布须知','Pencil','notes')}</div>
- ${version.note?html`<p className="noteText">${version.note}</p>`:isCurrent?html`<p><b>本次更新涉及搜索、上架引导和订阅提醒。请按以下顺序核对，确认阻塞缺陷已关闭后再登记上线。</b></p>${releaseSteps.map(([name,desc,code],i)=>html`<section key=${i}><h3>第 ${i+1} 步　${name}</h3><p>${desc}</p>${code&&html`<pre><code>${code}</code></pre>`}</section>`)}`:html`<p>${version.state==='已上线'?'已完成支付摘要更新。已核对订单金额、收据生成和历史订单展示。':'该版本还没有发布须知，请记录部署顺序、验收方法和回退步骤。'}</p>`}</section></main>`}
+ ${version.note?html`<p className="noteText">${version.note}</p>`:isCurrent?html`<p><b>本次更新涉及列表导出、批量导入和权限校验。请按以下顺序核对，确认阻塞缺陷已关闭后再登记上线。</b></p>${releaseSteps.map(([name,desc,code],i)=>html`<section key=${i}><h3>第 ${i+1} 步　${name}</h3><p>${desc}</p>${code&&html`<pre><code>${code}</code></pre>`}</section>`)}`:html`<p>${version.state==='已上线'?'任务详情已更新。已核对常见文件类型、空附件和只读状态。':'该版本还没有发布须知，请记录部署顺序、验收方法和回退步骤。'}</p>`}</section></main>`}
 const skillIcon=x=>html`<span className=${'tile '+x.hue}>${ic(x.icon,21)}</span>`;
 function directory(){let rows=skills.filter(s=>hit(s.name,s.desc,s.slug,s.author)&&(!F.type||F.type===s.type)&&(!F.source||s.scope===F.source));return html`<main className="workspace">${titleBar('Skill 管理',rows.length,[btn('类型管理','Tags','types'),primary('创建 Skill','newskill')])}
- <section className="panel intro row wrap"><span className="tile blue">${ic('Package',24)}</span><div><h3>DevFlow 通用 Skill</h3><small>为你的 Agent 接入项目协作能力。安装前核对权限，可在个人中心管理授权。</small></div>${right}${btn('安装通用 Skill','PackagePlus',()=>{skill=commonSkill;go('install')})}</section>
- <div className="toolbar">${search('搜索名称、说明、维护人或仓库')}${filter('type','全部类型',skillTypes)}${filter('source','全部来源',['全局','星舟'])}${right}<small>全局与本项目</small>${tool('刷新','RefreshCw',()=>say('已更新技能目录'),'secondary')}</div>
+ <section className="panel intro row wrap"><span className="tile blue">${ic('Package',24)}</span><div><h3>DevFlow 通用 Skill</h3><small>外部 Agent 可在授权范围内读取需求和任务。安装前核对权限，可在个人中心管理授权。</small></div>${right}${btn('安装通用 Skill','PackagePlus',()=>{skill=commonSkill;go('install')})}</section>
+ <div className="toolbar">${search('搜索名称、说明、维护人或仓库')}${filter('type','全部类型',skillTypes)}${filter('source','全部来源',['全局','协作空间'])}${right}<small>全局与本项目</small>${tool('刷新','RefreshCw',()=>say('已更新技能目录'),'secondary')}</div>
  <div className="skillgrid">${rows.map(s=>html`<section key=${s.slug} className="panel skillcard"><button className="skillinfo" onClick=${()=>{skill=s;go('skill')}}><div className="row">${skillIcon(s)}<div className="skilltitle"><b>${s.name}</b><small>${s.scope} · ${s.slug}</small></div>${right}${pill(s.type,s.hue)}</div><p>${s.desc}</p></button><div className="row">${who(s.author)}${right}${btn(s.installed?'已预览':'安装','PackagePlus',()=>{skill=s;go('install')},'secondary','installBtn',{size:'sm'})}</div></section>`)}</div>${!rows.length&&empty()}</main>`}
 
 // 09 · 表单与状态画面。所有动作仅改当前内存，刷新还原。
@@ -232,40 +241,40 @@ function fail(s){error=s;refresh()}
 const reference=(r,x)=>html`<section className="ref"><div className="row"><b>${r.id||r.slug}</b>${x}</div><strong>${r.title||r.name}</strong></section>`;
 const relevant=()=>[...requirements,...pool].find(r=>r.id===idea.req);
 function log(r,action){r.logs=[[members[0],action,'刚刚'],...(r.logs||[])];r.updated='刚刚'}
-function makeReq(source='人工提交'){return {id:'XZ-'+seed++,title:form.title.trim(),desc:form.desc?.trim()||'待补充说明',source,state:'待评估',stage:0,ends:form.end?[form.end]:[],author:members[0],owner:form.owner==='未指派'?'':form.owner||'',tasks:[],urgent:!!form.urgent,unread:0,updated:'刚刚',tag:tags[0]}}
+function makeReq(source='人工提交'){return {id:'PM-'+seed++,title:form.title.trim(),desc:form.desc?.trim()||'待补充说明',source,state:'待评估',stage:0,ends:form.end?[form.end]:[],author:members[0],owner:form.owner==='未指派'?'':form.owner||'',tasks:[],urgent:!!form.urgent,unread:0,updated:'刚刚',tag:tags[0]}}
 function modalContent(){const x=idea,r=req,b=bug,s=skill;const openVersions=versions.filter(v=>v.state==='进行中').map(v=>v.name);
  const reason=()=>field('reason','原因','说明当前判断和后续建议','area');
  const readIdea=()=>{const row=relevant();if(!row)return fail('未找到关联需求');if(pool.includes(row)){item=row;go('poolitem')}else openReq(row)};
  const available=[...members,...agents];
  switch(page){
- case 'create':return [html`${field('title','需求标题','简要描述需要解决的问题','text',true)}${field('desc','需求说明','使用场景、预期结果与验收条件','area')}<div className="pair">${choice('version','计划版本',['暂不排期',...openVersions])}${choice('owner','负责人',['未指派',...available])}</div>${choice('end','涉及端',ends)}${check('urgent','标记为加急')}`,'创建需求',()=>{
- if(!form.title?.trim())return fail('请输入需求标题');const row=makeReq();if(form.version==='暂不排期'){pool.unshift(row);finish('pool','需求已加入需求池')}else{row.version=form.version;requirements.unshift(row);changeVersion(row.version);finish('board','已创建 '+row.id)}}];
+ case 'create':return [html`${field('title','需求标题','简要描述需要解决的问题','text',true)}${field('desc','需求说明','使用场景、预期结果与验收条件','area')}<div className="pair">${choice('version','计划版本',['暂不排期',...openVersions])}${choice('owner','负责人',['未指派',...available])}</div>${choice('end','工作方向',ends)}${check('urgent','标记为加急')}`,'创建需求',()=>{
+ if(!form.title?.trim())return fail('请输入需求标题');const row=makeReq();if(project!=='协作空间'){demoRow=row;row.id='NEW-1';row.version=version.name;finish('empty','已添加第一条样例需求');return}if(form.version==='暂不排期'){pool.unshift(row);finish('pool','需求已加入需求池')}else{row.version=form.version;row.state='已排期';requirements.unshift(row);changeVersion(row.version);finish('board','已创建 '+row.id)}}];
  case 'locate':return [html`<div className="locateGrid">${stages.map((name,i)=>html`<button key=${i} className="row" type="button" onClick=${()=>{close();requestAnimationFrame(()=>moveTo(i))}}>${ic(stageIcons[i],17,hues[i])}${name}${right}${counter(count(matched(rowsByVer()),r=>r.stage===i))}</button>`)}</div>`];
- case 'review':return [html`${reference(x,status(ideaStates[x.state]))}<div className="row tags">${pill(x.side,'violet')}${pill(x.factor)}${pill(x.tag)}${pill('Tier '+x.tier)}</div>${info('来源','第 '+x.period+' 期 · '+x.author)}${info('估值',x.value?'约 $'+x.value+' / 年， 把握 '+x.confidence+'%':'待核对样本')}<p>${x.desc}</p>${x.state<2&&reason()}`,x.req?'查看关联需求':x.state<2?'采纳入池':'返回提案池',x.req?readIdea:()=>go(x.state<2?'adopt':'ideas'),x.state<2?html`${btn('未采纳','',()=>{if(!form.reason?.trim())return fail('请先填写未采纳的原因');x.reason=form.reason;x.state=5;finish('ideas','已记录未采纳原因')},'danger')}${x.state===0&&btn('先查','',()=>{x.state=1;finish('ideas','已转入先查')})}`:null];
+ case 'review':return [html`${reference(x,status(ideaStates[x.state]))}<div className="row tags">${ideaTags(x)}</div>${info('提出人',x.author+' · '+x.time)}${info('评估',ratings(x))}${info('优先级',priorities[x.priority])}<p>${x.desc}</p>${x.reason&&info('处理原因',x.reason)}${x.state<2&&reason()}`,x.req?'查看关联需求':x.state<2?'采纳入池':'返回提案池',x.req?readIdea:()=>go(x.state<2?'adopt':'ideas'),x.state<2?html`${btn('未采纳','',()=>{if(!form.reason?.trim())return fail('请先填写未采纳的原因');x.reason=form.reason;x.state=5;finish('ideas','已记录未采纳原因')},'danger')}${x.state===0&&btn('转待调研','',()=>{x.reason=form.reason?.trim()||'';x.state=1;finish('ideas','已转为待调研')})}`:null];
  case 'adopt':return [html`${info('原提案',x.id+' · 第 '+x.period+' 期')}${field('title','需求标题','','text',true)}${field('desc','需求说明','','area')}${rule('保留原提案和提出人，之后可以从需求池安排版本。','将创建一条未排期需求')}`,'确认入池',()=>{if(x.req)return readIdea();if(!form.title?.trim())return fail('请填写标题');const row=makeReq(x.id);row.author=x.author;pool.unshift(row);x.state=2;x.req=row.id;finish('pool',row.id+' 已加入需求池')}];
- case 'poolitem':return [html`${reference(item,status(item.state))}${info('提出人',who(item.author))}${info('来源',item.source.startsWith('P-')?link(item.source,()=>{idea=ideas.find(i=>i.id===item.source);go('review')}):item.source)}<p>${item.desc}</p>${item.state==='已否决'&&rule(item.reason||'本期暂缓，待验证现有支付组件后再评估。','否决原因','warning')}`,item.state==='已否决'?'恢复评估':'排期与加急',()=>{if(item.state==='已否决'){item.state='待评估';finish('pool','已恢复评估')}else go('schedule')},item.state!=='已否决'&&btn('否决','', 'reject','danger')];
- case 'schedule':return [html`${reference(item)}${choice('version','目标版本',openVersions)}${choice('owner','负责人',available)}${check('urgent','在看板优先标记为加急')}${info('计划发布',versions.find(v=>v.name===form.version)?.date)}`,'确认排期',()=>{if(!form.version)return fail('请选择可用版本');if(pool.includes(item)){pool.splice(pool.indexOf(item),1);requirements.unshift(item)}Object.assign(item,form);log(item,'调整排期至 '+form.version);changeVersion(form.version);finish('board',item.id+' 已安排到 '+form.version)}];
+ case 'poolitem':return [html`${reference(item,status(item.state))}${info('提出人',who(item.author))}${info('来源',item.source.startsWith('P-')?link(item.source,()=>{idea=ideas.find(i=>i.id===item.source);go('review')}):item.source)}<p>${item.desc}</p>${item.state==='已否决'&&rule(item.reason||'保留按需展开，避免过长的历史评论影响首屏阅读。','否决原因','warning')}`,item.state==='已否决'?'恢复评估':'排期与加急',()=>{if(item.state==='已否决'){item.state='待评估';finish('pool','已恢复评估')}else go('schedule')},item.state!=='已否决'&&btn('否决','', 'reject','danger')];
+ case 'schedule':return [html`${reference(item)}${choice('version','目标版本',openVersions)}${choice('owner','负责人',available)}${check('urgent','在看板优先标记为加急')}${info('计划发布',versions.find(v=>v.name===form.version)?.date)}`,'确认排期',()=>{if(!form.version)return fail('请选择可用版本');if(pool.includes(item)){pool.splice(pool.indexOf(item),1);requirements.unshift(item)}Object.assign(item,form,{state:'已排期'});log(item,'调整排期至 '+form.version);changeVersion(form.version);finish('board',item.id+' 已安排到 '+form.version)}];
  case 'reject':return [html`${reference(item)}${reason()}${rule('原需求仍可查阅，后续可以恢复评估。','将通知提出人','warning')}`,'确认否决',()=>{if(!form.reason?.trim())return fail('请填写原因');item.state='已否决';item.reason=form.reason;finish('pool','已保留否决原因')}];
  case 'edit':return [html`${info('需求编号',r.id)}${field('title','需求标题','','text',true)}${field('desc','需求说明','','area')}`,'保存修改',()=>{if(!form.title?.trim())return fail('标题不能为空');Object.assign(r,form);log(r,'修改了需求说明');finish('detail','已更新需求')}];
- case 'split':return [html`${reference(r)}${field('title','子任务名称','说明具体交付内容','text',true)}<div className="pair">${choice('end','涉及端',ends)}${choice('owner','指派给',['待领取',...available])}</div>${field('desc','验收说明','列出完成条件和所需证据','area')}`,'添加子任务',()=>{if(!form.title?.trim())return fail('请填写名称');let o=form.owner==='待领取'?'':form.owner;r.tasks.push({...makeTask(seed++,form.title,form.end,o,o?'进行中':'待领取'),desc:form.desc});r.ends=initials([...r.ends,form.end]);log(r,'拆分子任务 · '+form.title);finish('detail','已添加子任务')}];
- case 'claim':return [html`${reference(task,status(task.state))}${info('所属需求',link(parentReq.id+' · '+parentReq.title,()=>openReq(parentReq)))}${info('版本与端',parentReq.version+' · '+task.end)}${info('负责人',who(task.owner))}${rule(task.desc||'完成主流程与异常场景验证，提交关联变更和自测结果。','交付要求')}`,task.owner?'查看需求':'确认领取',()=>{if(task.owner)return openReq(parentReq);task.owner=members[0];task.state='进行中';log(parentReq,'领取了 '+task.id);if(parentReq.stage===0)parentReq.stage=2;finish('mine','已领取 '+task.id);change({tab:2})}];
+ case 'split':return [html`${reference(r)}${field('title','子任务名称','说明具体交付内容','text',true)}<div className="pair">${choice('end','工作方向',ends)}${choice('owner','指派给',['待领取',...available])}</div>${field('desc','验收说明','列出完成条件和所需证据','area')}`,'添加子任务',()=>{if(!form.title?.trim())return fail('请填写名称');let o=form.owner==='待领取'?'':form.owner;r.tasks.push({...makeTask(seed++,form.title,form.end,o,o?'进行中':'待领取'),desc:form.desc});r.ends=initials([...r.ends,form.end]);log(r,'拆分子任务 · '+form.title);finish('detail','已添加子任务')}];
+ case 'claim':return [html`${reference(task,status(task.state))}${info('所属需求',link(parentReq.id+' · '+parentReq.title,()=>openReq(parentReq)))}${info('版本与方向',parentReq.version+' · '+task.end)}${info('负责人',who(task.owner))}${rule(task.desc||'完成主流程与异常场景验证，提交关联变更和自测结果。','交付要求')}`,task.owner?'查看需求':'确认领取',()=>{if(task.owner)return openReq(parentReq);task.owner=members[0];task.state='进行中';log(parentReq,'领取了 '+task.id);if(parentReq.stage===0)parentReq.stage=2;finish('mine','已领取 '+task.id);change({tab:2})}];
  case 'deliver':return [html`${reference(task,status(task.state))}${field('code','提交标识','例如 e84a93c','text',true)}${field('desc','自测说明','说明测试环境、过程与结果','area',true)}`,'提交联调',()=>{Object.assign(task,{state:'待联调',code:form.code,evidence:form.desc});log(parentReq,'提交联调 · '+task.id);finish('mine','已转为待联调')},btn('请求协助','HandHelping','assist')];
  case 'assist':return [html`${reference(task)}${choice('owner','协作人',available.filter(n=>n!==members[0]))}${field('desc','需要对方做什么','描述阻塞原因和需要的帮助','area',true)}`,'发送协助请求',()=>{task.state='待协助';log(parentReq,'向 '+form.owner+' 请求协助');finish('mine','已预览协助请求')}];
- case 'report':return [html`${field('title','问题标题','一句话说明异常','text',true)}${choice('req','关联需求',requirements.map(v=>({value:v.id,label:v.id+' · '+v.title})))}${field('desc','复现步骤与实际结果','操作环境、步骤和当前表现','area',true)}${field('expect','预期结果','正确时应该看到什么','text',true)}<div className="pair">${choice('priority','优先级',['紧急','高','中','低'])}${check('block','阻塞上线')}</div>`,'提交 Bug',()=>{bugs.unshift({...form,id:'BUG-'+String(bugs.length+1).padStart(2,'0'),author:members[0],state:'待领取',updated:'刚刚'});finish('bugs','已添加问题')}];
- case 'bug':return [html`${reference(b,status(b.state))}${info('关联需求',link(b.req,()=>openReq(requirements.find(r=>r.id===b.req)),'ArrowUpRight'))}${info('修复人员',who(b.owner))}${info('优先级',b.priority+(b.block?' · 阻塞上线':''))}${info('实际表现',b.desc)}${info('预期结果',b.expect)}${b.state==='待复测'&&rule(b.fix||'e84a93c · 调整引导卡片定位，已验证桌面端。','修复记录')}${b.verdict&&info('复测记录',b.verdict)}${['修复中','复测驳回'].includes(b.state)&&field('fix','修复说明','填写变更和验证步骤','area',true)}`,({'待复测':'开始复测','待领取':'领取修复','修复中':'提交复测','复测驳回':'重新提交复测'})[b.state]||'返回列表',()=>{if(b.state==='待复测')go('retest');else if(b.state==='已关闭')go('bugs');else{if(b.state==='待领取'){b.owner=members[0];b.state='修复中'}else{b.state='待复测';b.fix=form.fix}finish('bugs','已更新缺陷状态')}}];
+ case 'report':return [html`${field('title','问题标题','一句话说明异常','text',true)}${choice('req','关联需求',requirements.map(v=>({value:v.id,label:v.id+' · '+v.title})))}${field('desc','复现步骤与实际结果','操作环境、步骤和当前表现','area',true)}${field('expect','预期结果','正确时应该看到什么','text',true)}<div className="pair">${choice('priority','优先级',['高','中','低'])}${check('block','阻塞上线')}</div>`,'提交 Bug',()=>{bugs.unshift({...form,id:'BUG-'+String(bugs.length+1).padStart(2,'0'),author:members[0],state:'待领取',updated:'刚刚'});finish('bugs','已添加问题')}];
+ case 'bug':return [html`${reference(b,status(b.state))}${info('关联需求',link(b.req,()=>openReq(requirements.find(r=>r.id===b.req)),'ArrowUpRight'))}${b.task&&info('关联任务',b.task)}${info('修复人员',who(b.owner))}${info('优先级',b.priority+(b.block?' · 阻塞上线':''))}${info('实际表现',b.desc)}${info('预期结果',b.expect)}${b.state==='待复测'&&rule(b.fix||'e84a93c · 改用可见字段生成表头，已核对桌面端列顺序。','修复记录')}${b.verdict&&info('复测记录',b.verdict)}${['修复中','复测驳回'].includes(b.state)&&field('fix','修复说明','填写变更和验证步骤','area',true)}`,({'待复测':'开始复测','待领取':'领取修复','修复中':'提交复测','复测驳回':'重新提交复测'})[b.state]||'返回列表',()=>{if(b.state==='待复测')go('retest');else if(b.state==='已关闭')go('bugs');else{if(b.state==='待领取'){b.owner=members[0];b.state='修复中'}else{b.state='待复测';b.fix=form.fix}finish('bugs','已更新缺陷状态')}}];
  case 'retest':{const conclude=pass=>{if(!form.desc?.trim())return fail('请填写复测结果与依据');b.verdict=form.desc;b.state=pass?'已关闭':'复测驳回';b.updated='刚刚';finish('bugs',pass?'复测通过，问题已关闭':'已退回修复人')};return [html`${reference(b)}${info('预期结果',b.expect)}${field('desc','复测结果与依据','测试版本、设备、结果和证据位置','area',true)}`,'通过并关闭',()=>conclude(true),btn('退回修复','',()=>conclude(false),'danger')]}
  case 'newver':return [html`${field('name','版本号','例如 1.8.0','text',true)}${field('date','计划发布时间','','datetime-local',true)}${field('note','版本目标','本次迭代希望解决的主要问题','area')}`,'新建版本',()=>{let name=form.name.trim();if(!/^[0-9]+[.][0-9]+[.][0-9]+$/.test(name)||versions.some(v=>v.name===name))return fail('请填写未使用的三段数字版本号');version={name,state:'进行中',date:form.date.replace('T',' '),goal:form.note};versions.unshift(version);finish('versions','已新建 '+name)}];
  case 'notes':return [html`${info('当前版本',version.name)}${field('desc','发布须知','按执行顺序列出检查与回退步骤','area',true)}${rule('保存后需重新核对发布检查表。','须知将生成新修订','warning')}`,'保存须知',()=>{version.note=form.desc;finish('versions','须知已更新')}];
- case 'lookup':{const hits=allTasks().filter(({task:t})=>(t.code||(t.id==='XZ-118'?'e84a93c':'')).includes(form.code?.trim())&&form.code?.trim());return [html`${field('code','提交标识','输入提交编号','text',true)}${hits.map(({r,task:t})=>html`<div className="ref" key=${t.id}><div className="row">${ic('GitCommitHorizontal')}${t.code||'e84a93c'} ${pill(r.version,'blue')}</div><b>${t.id} · ${t.title}</b>${link(r.id+' · '+r.title,()=>openReq(r),'ArrowUpRight')}</div>`)}${!hits.length&&html`<p>未找到关联记录，请核对提交标识。</p>`}`,'完成',close]}
+ case 'lookup':{const hits=allTasks().filter(({task:t})=>(t.code||(t.id==='PM-118'?'e84a93c':'')).includes(form.code?.trim())&&form.code?.trim());return [html`${field('code','提交标识','输入提交编号','text',true)}${hits.map(({r,task:t})=>html`<div className="ref" key=${t.id}><div className="row">${ic('GitCommitHorizontal')}${t.code||'e84a93c'} ${pill(r.version,'blue')}</div><b>${t.id} · ${t.title}</b>${link('查看任务 '+t.id,()=>openTask(r,t),'ArrowUpRight')}<small>所属需求 ${r.id}</small></div>`)}${!hits.length&&html`<p>未找到关联记录，请核对提交标识。</p>`}`,'完成',close]}
  case 'gate':{const rows=rowsByVer(),blocks=bugs.filter(b=>b.block&&rows.some(r=>r.id===b.req)&&!['已关闭','已撤销'].includes(b.state)),waiting=count(rows,r=>r.stage<9);return [html`${rule('版本 '+version.name+' · '+rows.length+' 条需求',waiting||blocks.length?'仍有事项阻止发布':'核对版本范围',waiting||blocks.length?'warning':'info')}${info('待验收',waiting+' 条需求')}${info('阻塞问题',blocks.length+' 个')}${blocks.map(b=>link(b.id+' · '+b.title,()=>openBug(b),'Bug'))}${check('read','已阅读本次发布须知')}${check('rollback','已核对回退方案')}`,'返回版本',close,link('查看需求','list')]}
 
  case 'skill':return [html`${reference(s,pill(s.type,s.hue))}<p>${s.desc}</p>${info('维护人',who(s.author))}${info('来源',s.scope+' / '+s.slug)}${info('当前版本',s.version)}`,'安装 Skill',()=>go('install')];
  case 'install':return [html`${reference(s,pill(s.version,'blue'))}${info('授权项目',project)}${info('申请能力','读取本项目需求、任务和公开说明')}${rule('本地设计预览仅展示授权流程，不创建凭据，也不会连接到 Agent。','安装预览')}${check('allow','我已核对项目和申请的权限')}`,'预览安装结果',()=>{if(!form.allow)return fail('请先核对申请范围');s.installed=true;finish('skills','已完成安装预览，未实际授权')}];
  case 'newskill':return [html`${field('name','名称','团队中的显示名称','text',true)}${field('slug','来源标识','例如 release-notes','text',true)}<div className="pair">${choice('type','类型',skillTypes)}${choice('scope','范围',[project,'全局'])}</div>${field('desc','说明','用简短的描述说明用途和适用对象','area',true)}`,'创建 Skill',()=>{if(skills.some(x=>x.slug===form.slug))return fail('来源标识已存在');skills.unshift({...form,version:'1.0.0',author:members[0],hue:'blue',icon:'Blocks'});finish('skills','已创建 Skill')}];
  case 'types':return [html`${skillTypes.map(t=>info(t,count(skills,x=>x.type===t)+' 个 Skill'))}${field('name','新类型名称','例如 文档','text',true)}`,'添加类型',()=>{if(!form.name.trim()||skillTypes.includes(form.name.trim()))return fail('请输入有效且不重复的类型');skillTypes.push(form.name.trim());finish('skills','已添加类型')}];
- case 'project':return [html`${['星舟','海岬'].map((p,i)=>html`<button type="button" className="row projectrow" onClick=${()=>{project=p;F=clean();version=versions[0];go(i?'empty':'board')}} key=${p}>${ic('Folder',21,'blue')}<b>${p}</b><small>${i?'新项目':'产品研发'}</small>${right}${p===project&&ic('Check',18,'blue')}</button>`)}`];
+ case 'project':return [html`${['协作空间','新项目'].map((p,i)=>html`<button type="button" className="row projectrow" onClick=${()=>{project=p;F=clean();version=versions[0];go(i?'empty':'board')}} key=${p}>${ic('Folder',21,'blue')}<b>${p}</b><small>${i?'空白示例':'示例项目'}</small>${right}${p===project&&ic('Check',18,'blue')}</button>`)}`];
  case 'account':return [html`<div className="row"><${Avatar} name="林悦" size="lg" src=${brand+'profile.svg'}/><div><h2>林悦</h2><small>项目成员 · ${project}</small></div></div>${info('界面外观',seg(['浅色','深色'],dark?'深色':'浅色',v=>mode(v==='深色'),'外观'))}${info('技能授权',link('查看 Skill 管理','skills','Blocks'))}${skills.filter(x=>x.installed).map(x=>info(x.name,link('撤销预览',()=>{x.installed=false;refresh()})))}${info('设计评审',link('重新加载初始样例',()=>{location.replace(location.pathname+location.search+'#board');location.reload()},'RotateCcw'))}`,'完成',close];
- case 'conflict':return [html`${rule('你打开页面后，陈一舟已领取了 XZ-114。没有覆盖对方的操作。','任务已被领取','warning')}${reference(task,who('陈一舟'))}`,'刷新待办',()=>{task.owner='陈一舟';task.state='进行中';finish('mine','待办已刷新')}];
+ case 'conflict':return [html`${rule('你打开页面后，陈一舟已领取了 PM-114。没有覆盖对方的操作。','任务已被领取','warning')}${reference(task,who('陈一舟'))}`,'刷新待办',()=>{task.owner='陈一舟';task.state='进行中';finish('mine','待办已刷新')}];
  }
 }
 function overlay(){const [body,label,submit,other]=modalContent();return html`<${Dialog} open=${true} onOpenChange=${v=>{if(!v)close()}}><${DialogContent} title=${lookup(page)[2]} className="modal" aria-describedby=${undefined}><form onSubmit=${e=>{e.preventDefault();submit?.()}}><div className="fields">${body}${error&&html`<div role="alert" className="red">${error}</div>`}</div>
@@ -273,9 +282,1085 @@ function overlay(){const [body,label,submit,other]=modalContent();return html`<$
 function design(){const [tick,setTick]=React.useState(0);rerender=setTick;
  const view=isModal(page)?(origin||directModal[page]):page, currentGroup=navId(view);
  const render=({board,ideas:proposals,pool:poolView,detail:iteration,mine:myWork,bugs:issues,versions:releases,skills:directory})[currentGroup];
- return html`${header()}<div key=${currentGroup} className="canvas">${render(view)}</div>${isModal(page)&&html`<${overlay} key=${page}/>`}${msg&&html`<div className="toast"><${Toast} title=${msg} key=${toastKey} duration=${2200} onOpenChange=${v=>{if(!v){msg='';refresh()}}}/></div>`}`}
+ return html`${header()}<div key=${pmViews[view]?view:currentGroup} className="canvas">${pmViews[view]?pmContent(view):render(view)}</div>${isModal(page)&&html`<${overlay} key=${page}/>`}${msg&&html`<div className="toast"><${Toast} title=${msg} key=${toastKey} duration=${2200} onOpenChange=${v=>{if(!v){msg='';refresh()}}}/></div>`}`}
 window.addEventListener('hashchange',()=>{const id=current()[0];if(page!==id){F=clean();origin='';go(id)}mode(params().get('mode')==='dark')});
 window.addEventListener('keydown',e=>{if(e.key==='/'&&!e.ctrlKey&&!e.metaKey&&!isModal(page)&&!e.target.closest('input,textarea,[contenteditable]')){const input=document.querySelector('input[type=search]');if(input){e.preventDefault();input.focus()}}});
+// ── 46～75 · 共用交互 ──
+
+// 46～75 共用的演示状态。仅在当前文档内存在，切换专题保留，刷新后复位。
+const pmScreens=screens.filter(([id])=>id.startsWith('pm-'))
+const pmViews={}, PM={away:false,offline:false,ruleReviewed:false,choices:{},pin:'',filter:'全部',projectFilter:'全部产品',
+  activeCase:0,caseDraft:{},requests:{},revision:3,feature:0,tree:'',domain:'全部模块',featureTab:'功能说明',draft:[],
+  choice:'',trial:2,blind:false,stage:0,trialNote:'',picks:[1,2,3],branchQueue:[],
+  role:'普通成员',from:'1.6.0 线上',to:'1.7.0 候选',change:0,frame:1,receipt:'',reconnect:false}
+function pmSet(patch){Object.assign(PM,patch);refresh()}
+function pmDone(patch,text){Object.assign(PM,patch);say(text)}
+function pmJump(id,patch={},tip=''){Object.assign(PM,patch);go(id);if(tip)say(tip)}
+function pmHeading(title,sub,actions){return html`<div className="pmHeading"><div><h1>${title}</h1>${sub&&html`<div className="pmMeta">${sub}</div>`}</div><div className="row wrap">${actions}</div></div>`}
+function pmInput(label,key,placeholder='',type='text',required=false){const Tag=type==='area'?Textarea:Input;return html`<${Tag} key=${key} label=${label} type=${type==='area'?undefined:type} rows=${3} value=${PM[key]??''} required=${required} onChange=${e=>pmSet({[key]:e.target.value})} placeholder=${placeholder}/>`}
+function pmSearch(label,key){return html`<div className="search compact"><${SearchField} label=${label} placeholder=${label} value=${PM[key]||''} onValueChange=${q=>pmSet({[key]:q})}/></div>`}
+function pmCard(title,body,tail,cls=''){return html`<section className=${'panel '+cls}><div className="pmHead"><h3>${title}</h3>${right}${tail}</div>${body}</section>`}
+const pmTabs=[...new Set(pmScreens.map(s=>s[5]))]
+function pmContent(id){
+ const item=lookup(id), active=item[5], denied=id==='pm-denied';
+ const shortcuts=pmScreens.filter(s=>s[5]===active&&s[1]!=='边界与恢复');
+ const related=active==='决策工具'?[...shortcuts,lookup('pm-policy'),lookup('pm-test')]:shortcuts
+ return html`<main key=${id} className="workspace pm" data-pm=${id}>
+   <div className="pmNav"><nav aria-label="PM 专题">${pmTabs.map((label,i)=>html`<button key=${label} type="button" className=${label===active?'on':''} aria-current=${label===active?'page':null} onClick=${()=>go(pmScreens.find(s=>s[5]===label)[0])}>${i===1?ic('Layers',15):null}${label}</button>`)}</nav>${right}<small>${ic('Eye',14)}设计预览</small></div>
+   ${!denied&&related.length>1&&html`<div className="pmLocal" aria-label="专题页面">${related.map(([key],i)=>html`<button key=${key} className=${key===id?'on':''} onClick=${()=>go(key)}>${related[i][2]}</button>`)}</div>`}
+   ${pmViews[id]()}
+ </main>`
+}
+function pmEnter(id){
+ if(!id.startsWith('pm-'))return
+ if(id==='pm-down'&&!PM.reconnect)PM.offline=true
+ if(id==='pm-denied'){PM.revokedName=PM.external?.[0]||PM.revokedName||'知识库';PM.external=null;PM.projectFilter='全部产品'}
+ requestAnimationFrame(()=>{document.querySelector('.pmNav .on')?.scrollIntoView({block:'nearest',inline:'nearest'});const canvas=document.querySelector('.canvas');if(canvas)canvas.scrollTop=0})
+}
+const pmOpen84=()=>openReq(requirements.find(r=>r.id==='PM-84'))
+function pmBug(){openBug(bugs.find(b=>b.id==='BUG-03'))}
+function pmNote(label,sub,icon='CircleHelp',color='blue'){return html`<div className="pmLine"><span className=${'tile '+color}>${ic(icon,18)}</span><div><b>${label}</b><small>${sub}</small></div></div>`}
+function pmMetric(items){return html`<section className="panel pmMetrics">${items.map(([icon,label,val,hue,target],i)=>html`<button key=${label} onClick=${action(target)} disabled=${!target}><span className=${'tile '+hue}>${ic(icon,19)}</span><span><small>${label}</small><b>${val}</b></span>${target&&ic('ChevronRight',14,'pmTail')}</button>`)}</section>`}
+function pmRadio(items,value,onChange){return html`<div className="pmSelects">${items.map(([label,desc],i)=>html`<button type="button" className=${value===i?'chosen':''} aria-pressed=${value===i} key=${label} onClick=${()=>onChange(i)}>${ic(value===i?'CircleDot':'CircleDashed',17)}<span><b>${label}</b><small>${desc}</small></span></button>`)}</div>`}
+function pmMeter(percent,cl='blue'){return html`<div className="pmMeter" role="progressbar" aria-label="进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow=${percent}><i className=${cl} style=${{width:percent+'%'}}></i></div>`}
+
+
+// ── 46～47 · 今日与跨产品 ──
+
+const pmPending=()=>[
+ ['pm-diff','导出时，已勾选的记录要单独处理吗？','PM-84','前端、后端和测试对 '+(3-Object.keys(PM.choices).length)+' 个场景的预期不一致','10:30','处理分歧','MessagesSquare','orange',Object.keys(PM.choices).length===3],
+ ['pm-rule','导出前重新校验字段权限','R-07','移动端隐藏列仍需独立复验，关联 BUG-03','13:00','核对影响','ShieldAlert','red',PM.ruleReviewed],
+ ['pm-branches','选择更适合整理周报的导出方式','PM-84','一键导出、预览确认和周报模板可以体验','15:00','对比方案','GitFork','blue',!!PM.choice]
+].filter(x=>!x[8]).sort((a,b)=>(b[0]===PM.pin)-(a[0]===PM.pin))
+const pmOnline=[['前端助手','调整移动端的列选择器','PM-118','3 分钟前'],['后端助手','联调批量导入重试','PM-74','8 分钟前'],['测试助手','复测重复导入场景','PM-75','12 分钟前'],['产品助手','核对模板初始化步骤','PM-76','16 分钟前']]
+const pmMon=[1,2,2,3,4,5,5,6,6,8,10,11],pmRe=[0,0,1,1,1,1,1,2,2,2,3,3]
+function pmChart(){
+ const pts=arr=>[0,...arr].map((v,i)=>[32+55*i,119-v*8.75]);const line=arr=>pts(arr).map(x=>x.join(',')).join(' ')
+ return html`<div className="pmPlot"><svg role="img" aria-label="昨晚每小时累计，独立通过从 0 到 11，返工从 0 到 3" viewBox="0 0 716 146">
+ <defs><linearGradient id="dfArea" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="var(--blue)" stopOpacity=".16"/><stop offset="100%" stopColor="var(--blue)" stopOpacity=".01"/></linearGradient></defs>
+ ${[0,3,6,9,12].map(n=>html`<g key=${n} transform=${'translate(0,'+(119-n*8.75)+')'}><line x1="32" x2="693" stroke="var(--border)" strokeDasharray=${n?'3 4':null}/><text x="14" y="4">${n}</text></g>`)}
+ <polygon points=${line(pmMon)+' 692,119'} fill="url(#dfArea)"/>
+ ${[pmMon,pmRe].map((arr,j)=>html`<g key=${j} stroke=${j?'var(--orange)':'var(--blue)'} fill="var(--surface)"><polyline points=${line(arr)} strokeWidth="2.2" strokeLinejoin="round" fill="none"/>${pts(arr).map(([x,y],i)=>html`<circle key=${i} cx=${x} cy=${y} r=${i===12?4:2.4} strokeWidth="1.8"><title>${(21+i)%24} 时 · ${j?'返工':'独立通过'} ${arr[i-1]||0} 项</title></circle>`)}</g>`)}
+ ${['21:00','23:00','01:00','03:00','05:00','07:00','09:00'].map((v,i)=>html`<text key=${v} x=${32+i*110} y="141">${v}</text>`)}
+ </svg></div>`
+}
+function pmToday(){
+ const rows=pmPending(),soon=rows.slice().sort((a,b)=>a[4].localeCompare(b[4]))[0], focus=PM.filter==='全部'?rows:rows.filter(r=>r[0]===PM.filter)
+ return html`${pmHeading('早上好，林悦', '12 月 23 日，星期三　·　协作空间　/　1.7.0',html`${btn('昨夜交接','History','pm-brief')}${primary(PM.away?'查看离线安排':'安排离线工作',PM.away?'pm-sim':'pm-away','Moon')}`)}
+ <div className="pmSplit pmHome"><div className="pmStack">
+ ${pmCard(html`<span className="row">等我处理 ${counter(rows.length)}</span>`,html`
+ ${focus.map(([id,name,ref,note,time,label,icon,hue])=>html`<div key=${id} className="pmRow pmPriority"><span className=${'tile '+hue}>${ic(icon,19)}</span><div className="grow"><button className="textbtn" onClick=${()=>go(id)}>${name}</button><small>${ref}　·　${note}</small></div><div className="pmDue">${ic('Clock3',14)} ${time}</div>${tool(id===PM.pin?'取消置顶':'置顶 '+ref,'Star',()=>pmSet({pin:id===PM.pin?'':id}),id===PM.pin?'secondary':'ghost')}${btn(label,'',id)}</div>`)}
+ ${!focus.length&&empty(rows.length?'这组事项已处理':'今天的待办已处理','可以回看交付记录和后续复盘。',rows.length?'显示全部':'查看复盘',rows.length?()=>pmSet({filter:'全部'}):'pm-review','CheckCheck')}
+ `,pick('待办类型',[{label:'全部类型',value:'全部'},{label:'场景分歧',value:'pm-diff'},{label:'行为复验',value:'pm-rule'},{label:'方案评审',value:'pm-branches'}],PM.filter,filter=>pmSet({filter}),114))}
+ ${pmCard('昨夜交付',html`<div className="pmBody pmOvernight"><div className="pmStats">${[[14,'提交验证'],[11,'独立通过'],[3,'退回返工'],[5,'缺陷复测通过']].map(([n,t])=>html`<div key=${t}><span>${t}</span><strong>${n}</strong></div>`)}</div><div className="pmLegend"><span>12/22 21:00 – 12/23 09:00</span>${right}<i></i>累计通过<i></i>累计返工</div>${pmChart()}</div>
+ <div className="pmFoot">${ic('GitBranch',15,'blue')}<span>3 个可体验方案</span>${right}${link('查看产品变化','pm-replay','ArrowUpRight')}</div>`,link('查看交接','pm-brief','ArrowUpRight'))}
+ </div><div className="pmStack">
+ ${pmCard('下次需要你',html`<div className="pmBody pmNext"><div><strong>${soon?.[4]||'待确认'}</strong>${soon&&pill('今天','blue')}</div><p>${soon?soon[1]:'暂无待处理事项，可回查长期目标。'}</p><small>${soon?'依据项目约定的最晚答复时间，按北京时间显示。':'新请求到达后更新。'}</small></div><div className="pmFoot">${link('预演今晚的安排','pm-sim','CalendarClock')}${right}${link('查看全部产品','pm-portfolio')}</div>`,ic('AlarmClock',18,'blue'))}
+ ${pmCard('外部 Agent',html`${pmOnline.map(([a,t,id,time],i)=>html`<div key=${id} className="pmRow pmAgent"><img src=${brand+'assistant-'+portraits[i]+'.svg'} alt=""/><div className="grow"><b>${a}</b><small>${id}　${PM.offline?'等待重连':t}</small></div><small>${PM.offline?'已离线':time}</small></div>`)}<div className="pmFoot">${link(PM.offline?'核对中断':'查看运行记录',PM.offline?'pm-down':'pm-brief','Activity')}${right}${link('授权边界','pm-policy')}</div>`,PM.offline?pill('全部离线','amber'):pill('4 在线','green','Radio'))}
+ </div></div>`
+}
+const pmOther=[['知识库','PM-84','共享文档能否继承目录的访问范围？','11:30','权限变更','宋知夏',['只继承已有权限','逐篇确认']],['反馈中心','FB-32','合并重复反馈时是否通知原提交人？','14:30','通知规则','周川',['合并后通知一次','保留每条通知']],['知识库','KB-42','离线附件需要保留多少天？','16:00','存储规则','陈一舟',['保留 7 天','保留 30 天']],['团队日历','CA-18','跨时区邀请按谁的时间显示？','17:30','日程展示','程砚',['按接收人的时区','同时显示两个时区']]]
+function pmPortfolio(){
+ const all=['协作空间','知识库','反馈中心','团队日历'].filter(name=>name!==PM.revokedName), list=[...pmPending().map(r=>['协作空间',r[2],r[1],r[4],r[5],'林悦',r[0]]),...pmOther.filter((r,i)=>r[0]!==PM.revokedName&&(i<3||PM.retryLoad)&&!PM['closed'+r[0]+r[1]])].sort((a,b)=>a[3].localeCompare(b[3])),visible=list.filter(r=>PM.projectFilter==='全部产品'||r[0]===PM.projectFilter), choice=PM.external
+ return html`${pmHeading('跨产品决策','林悦可访问的 '+all.length+' 个产品　·　北京时间　·　12 月 23 日',btn('返回项目','ArrowLeft','pm-today'))}
+ <div className="pmSplit pmPortfolio"><aside className="panel pmDirectory"><div className="pmHead"><h3>我的产品</h3></div>${['全部产品',...all].map((p,i)=>html`<button key=${p} className=${PM.projectFilter===p?'selected':''} onClick=${()=>pmSet({projectFilter:p,external:null})}>${ic(i?'Folder':'Layers',17,['gray','blue','violet','jade','orange'][i])}${p}${right}${p==='团队日历'&&!PM.retryLoad?pill('待读取','amber'):counter(i?list.filter(r=>r[0]===p).length:list.length)}</button>`)}</aside>
+ <div className="pmStack">${!PM.retryLoad&&all.includes('团队日历')&&html`<div className="panel pmRow">${ic('CircleAlert',17,'orange')}<div className="grow">团队日历暂时无法读取<small>当前待办合计不含该产品。</small></div>${btn('重新读取','RefreshCw',()=>pmSet({retryLoad:true}))}</div>`}
+ ${!choice?pmCard('按最晚处理时间排列',html`${visible.map(([p,id,t,tm,k,n,to])=>html`<div className="pmRow pmProjectRow" key=${p+t}><span>${tm}</span><div className="grow"><b>${t}</b><small>${p}　/　${id}　·　${k}</small></div>${who(n)}${btn(p==='协作空间'?'进入项目':'处理','ChevronRight',p==='协作空间'?to:()=>pmSet({external:[p,id,t,tm,k,n,to],otherPick:0}))}</div>`)}${!visible.length&&empty(PM.projectFilter==='团队日历'&&!PM.retryLoad?'等待重新读取':'暂无待处理事项','查看其他有权访问的项目。','全部产品',()=>pmSet({projectFilter:'全部产品'}),'Inbox')}`,counter(visible.length)):
+ pmCard(choice[0]+'　/　'+choice[1],html`<div className="pmBody pmStack"><h2>${choice[2]}</h2><small>${choice[5]} 提出　·　今天 ${choice[3]} 前处理　·　只在${choice[0]}内记录</small>${pmRadio(choice[6].map(v=>[v,choice[4]]),PM.otherPick,n=>pmSet({otherPick:n}))}</div><div className="pmFoot">${link('模拟权限变化','pm-denied','LockKeyhole')}${right}${btn('取消','',()=>pmSet({external:null}))}${primary('确认选择',()=>pmDone({['closed'+choice[0]+choice[1]]:choice[6][PM.otherPick],external:null},choice[0]+'已记录选择'),'Check')}</div>`)}
+ ${Object.keys(PM).filter(k=>k.startsWith('closed')).map(k=>html`<div className="pmMeta" key=${k}>已处理　${k.slice(6)}　·　${PM[k]}</div>`)}
+ </div></div>`
+}
+Object.assign(pmViews,{'pm-today':pmToday,'pm-portfolio':pmPortfolio})
+
+
+// ── 48～49 · 产品地图 ──
+
+// 48 / 49 · 线上能力与尚未发布的改动按两栏呈现。数组内适用角色、证据和影响随选择变化。
+const pmFeatures=[
+ ['数据管理','列表导出','Download','按当前列表生成文件','保留所有筛选、可见列和列顺序','PM-84','待复验','林悦',['筛选查询','字段权限'],['周报整理','外部共享'],'1.6.0 可导出当前页，跨页仍需手动合并。','1.7.0 导出全部 62 行，隐藏列和权限变化单独验证。','/exports · POST','export_fields'],
+ ['数据管理','筛选查询','ListFilter','按状态、负责人筛选','增加常用视图','PM-77','待领取','宋知夏',['成员范围','状态筛选'],['列表导出','批量更新'],'筛选只在本次访问内保留。','下次打开保存的视图时恢复筛选与排序。','/views · GET','saved_filter'],
+ ['数据管理','批量导入','Files','逐行处理有效记录','只重试错误行','PM-74','进行中','程砚',['字段校验','重复检查'],['任务列表','操作记录'],'失败行需要重新整理后上传。','标明出错行号和列名，重试不会重复创建。','/imports · POST','import_rows'],
+ ['数据管理','批量更新','SquarePen','修改单条任务','跨页批量改负责人','PM-85','待领取','周川',['筛选查询','成员范围'],['消息提醒','操作记录'],'只能逐条调整任务。','提交前可排除记录，只变更最终选择。','/tasks · PATCH','assignment'],
+ ['成员管理','字段权限','ShieldCheck','按成员角色判断访问范围','收紧成员编辑范围','PM-89','待领取','林悦',['项目成员','角色'],['列表导出','文件预览'],'项目成员只可访问自己有权读取的资料。','只读成员保留阅读，移除编辑入口。','/members · GET','role_scopes'],
+ ['成员管理','申请访问','KeyRound','失效链接提示不可用','失效后可以重新申请','PM-78','待讨论','周川',['分享链接','项目成员'],['审批记录','消息提醒'],'链接失效后无法继续访问。','只向有权审批的成员发送一次申请。','/requests · POST','access_requests'],
+ ['消息通知','到期提醒','AlarmClock','仅显示任务日期','按项目启用到期提醒','PM-82','待领取','陈一舟',['任务日期','通知偏好'],['消息中心','项目概览'],'成员需要自己关注到期时间。','已完成的任务不再发送到期提醒。','/reminders · POST','reminder_rules'],
+ ['消息通知','合并消息','MessagesSquare','每次更新分别显示','按任务合并多次更新','PM-83','进行中','陈一舟',['任务更新','消息偏好'],['消息中心','未读标记'],'标题、负责人和日期分别产生通知。','合为一条，展开查看每次变更。','/events · GET','notification_group']
+]
+function pmFeatureSelect(n){pmSet({feature:n,featureTab:'功能说明',editFeature:false,tree:'',domain:'全部模块'})}
+function pmMap(){
+ const facets=[...new Set(pmFeatures.map(x=>x[0]))],list=pmFeatures.filter(f=>(!PM.tree||f.join(' ').toLowerCase().includes(PM.tree.trim().toLowerCase()))&&(PM.domain==='全部模块'||f[0]===PM.domain)), active=list.includes(pmFeatures[PM.feature])?PM.feature:pmFeatures.indexOf(list[0]);
+ const choose=i=>pmSet({feature:i,editFeature:false,featureTab:'功能说明'})
+ return html`${pmHeading('产品功能地图','协作空间　/　1.6.0 线上与 1.7.0 候选　·　8 项功能',html`${btn('变化回放','History','pm-replay')}${btn('合并与下线','Layers','pm-prune')}`)}
+ <div className="pmMap"><aside className="panel pmTree"><div className="toolbar">${pmSearch('搜索功能或编号','tree')}</div>
+ ${facets.map((g,i)=>{const nodes=list.filter(f=>f[0]===g);return !!nodes.length&&html`<div key=${g}><button className="pmFolder" onClick=${()=>pmSet({['hide'+i]:!PM['hide'+i]})} aria-expanded=${!PM['hide'+i]}>${ic(PM['hide'+i]?'ChevronRight':'ChevronDown',14)}${ic('Folder',16,'blue')}${g}${right}${counter(nodes.length)}</button>${!PM['hide'+i]&&nodes.map(f=>{const n=pmFeatures.indexOf(f);return html`<button key=${f[1]} className=${'pmLeaf '+(n===active?'selected':'')} onClick=${()=>choose(n)}>${ic(f[2],15)}${f[1]}${right}${f[6]==='待复验'&&ic('CircleAlert',14,'orange')}</button>`})}</div>`})}
+ ${!list.length&&empty('未找到功能','可以按编号或关键词查找。','清空条件',()=>pmSet({tree:''}))}</aside>
+ ${active<0?html`<section className="panel">${empty('没有匹配的功能','可以搜索 PM-84 或导出。','清空条件',()=>pmSet({tree:''}))}</section>`:pmMapDetail(active)}
+ </div>`
+}
+function pmMapDetail(i){
+ const [g,n,icon,now,next,id,state,owner,up,down,live,candidate]=pmFeatures[i]
+ const node=label=>{const dest=pmFeatures.findIndex(f=>f[1]===label);return dest<0?html`<span key=${label}>${label}</span>`:html`<button key=${label} onClick=${()=>pmFeatureSelect(dest)}>${label}${ic('ArrowUpRight',13)}</button>`}
+ return html`<div className="pmStack"><section className="panel"><div className="pmHead">${ic('Network',18,'blue')}<h3>${g}　/　${n}</h3>${right}${who(owner,true)}${btn('查看功能详情','ArrowUpRight',()=>pmJump('pm-feature',{feature:i,editFeature:false}))}</div>
+ <div className="pmNet"><div className="pmNodes"><small>依赖能力</small>${up.map(node)}</div>${pmWires(false)}<div className="pmHub"><span className="tile blue">${ic(icon,22)}</span><strong>${n}</strong><small>${id} · 1.7.0</small></div>${pmWires(true)}<div className="pmNodes"><small>影响路径</small>${down.map(node)}</div></div>
+ <div className="pmFoot">${ic('GitCommitHorizontal',16,'blue')}<span>候选改动　${next}</span>${right}${pill(state,state==='待复验'?'amber':'blue')}</div></section>
+ <div className="pmHalf">${[[now,live,'线上 1.6.0','已发布','green'],[next,candidate,'候选 1.7.0',state,'amber']].map(([title,desc,ver,state,hue])=>html`<section className="panel" key=${ver}><div className="pmHead">${ic('GitBranch',16,hue)}<b>${ver}</b>${right}${pill(state,hue)}</div><div className="pmBody pmSection"><h3>${title}</h3><p>${desc}</p></div></section>`)}</div>
+ ${pmCard('关联依据',html`<div className="pmRow">${ic('FileText',17,'blue')}${link(id+'　'+requirements.find(r=>r.id===id)?.title,()=>openReq(requirements.find(r=>r.id===id)))}${right}${pill('需求原文')}</div>${!i&&html`<div className="pmRow">${ic('Bug',17,'red')}${link('BUG-03　移动端隐藏列复验',pmBug)}${right}${pill('待复验','amber')}</div>`}`,link('查看修订',()=>pmJump('pm-feature',{feature:i,featureTab:'变更记录'})))}
+ </div>`
+}
+function pmWires(reverse){return html`<svg className=${'pmWires '+(reverse?'reverse':'')} viewBox="0 0 100 120" preserveAspectRatio="none" aria-hidden="true"><path d="M0 27 H24 Q40 27 40 43 V50 Q40 61 54 61 H100 M0 95 H24 Q40 95 40 79 V72 Q40 61 54 61" stroke="currentColor" strokeWidth="1.6" fill="none" vectorEffect="non-scaling-stroke"/><circle cx="44" cy="61" r="3" fill="currentColor"/></svg>`}
+function pmFeature(){
+ const [g,n,icon,now,next,id,state,owner,up,down,live,candidate,api,model]=pmFeatures[PM.feature], source=requirements.find(x=>x.id===id),saved=PM.draft.filter(d=>d.id===id)
+ const showChange=()=>pmSet({editFeature:true,editText:next,editType:'改造'})
+ function save(){if(!PM.editText.trim())return say('请写下希望改变的行为');pmDone({editFeature:false,draft:[...PM.draft,{id,kind:PM.editType,desc:PM.editText}]},'已保留需求草稿，线上功能不变')}
+ return html`${pmHeading(n,g+'　/　FN-0'+(PM.feature+1)+'　·　负责人 '+owner,html`${btn('返回地图','ArrowLeft','pm-map')}${primary('发起变更',showChange,'SquarePen')}`)}
+ <div className="pmSplit"><div className="pmStack">
+ ${PM.editFeature&&pmCard('变更草稿',html`<div className="pmBody pmStack">${seg(['改造','替换','拆分','下线'],PM.editType,editType=>pmSet({editType}),'变更类型')}${pmInput('希望改变的行为','editText','','area',true)}${PM.editType==='下线'&&link('先核实依赖与替代路径','pm-prune')}</div><div className="pmFoot">${right}${btn('取消','',()=>pmSet({editFeature:false}))}${primary('保留需求草稿',save,'Save')}</div>`)}
+ <section className="panel inset">${strip(['功能说明','技术依据','变更记录'],[],['功能说明','技术依据','变更记录'].indexOf(PM.featureTab),i=>pmSet({featureTab:['功能说明','技术依据','变更记录'][i]}))}
+ <div className="pmBody pmStack">${PM.featureTab==='功能说明'?html`<h2>${now}</h2><p>${live}</p><h3>为什么做</h3><p>${source?.guide?.why||source?.desc||next}</p><div className="pmCallout">${ic('GitBranch')}<div><b>1.7.0　${next}</b><p>${candidate}</p></div></div><h3>验收与局限</h3>${(source?.criteria||[next]).map(c=>html`<div className="row" key=${c}>${ic('CircleDot',14,'blue')}${c}</div>`)}${!PM.feature&&link('BUG-03　检查隐藏列复验记录',pmBug)}`:PM.featureTab==='技术依据'?html`<h3>已关联的实现</h3>${[['接口',api],['数据结构',model],['验证构建','1.7.0-rc.3'],['适用用户','有权访问该功能的项目成员'],['可追溯来源',id+' 交付清单 · 样例']].map(([k,v])=>info(k,v))}${rule('由外部执行者提交的接口映射须经维护人核实。','接口关系待核实','warning')}`:html`${[['12/23',owner+' 提交候选验证依据',next],['12/18','采纳 '+id,source?.title],['12/14','发布 1.6.0',live]].map(([time,t,n])=>html`<div className="pmRow" key=${time}>${ic('GitCommitHorizontal',18,'blue')}<span>${time}</span><div><b>${t}</b><small>${n}</small></div></div>`)}`}</div></section>
+ ${saved.map((v,i)=>html`<div className="panel pmRow" key=${i}>${pill(v.kind+'草稿','blue')}${v.desc}</div>`)}</div>
+ <aside className="pmStack">${pmCard('关联范围',html`<div className="pmBody pmStack">${info('需求',link(id,()=>openReq(source)))}${info('线上版本','1.6.0+128')}${info('本次状态',pill(state,'amber'))}${info('依赖',up.join('、'))}${info('影响',down.join('、'))}</div>`)}${!PM.feature&&pmCard('开发前先确认',html`<div className="pmBody pmStack">${link('对照三方回答','pm-diff','MessagesSquare')}${link('检查长期行为 R-07','pm-rule','ShieldCheck')}${link('体验产品分支','pm-branches','GitFork')}${link('查看承诺变化','pm-promise','BookMarked')}</div>`)}</aside>
+ </div>`
+}
+Object.assign(pmViews,{'pm-map':pmMap,'pm-feature':pmFeature})
+
+
+// ── 50～53 · 产品分支 ──
+
+// 50～53 · 共用脱敏数据，结果只在本地预览。
+const pmPlans=[
+ ['线上','当前页导出','仅导出屏幕所在页','1.6.0+128','陈一舟','历史成本未知','需手工合并 4 页','gray','Monitor'],
+ ['A','一键导出','沿用表头，直接生成文件','1.7.0-a.7','前端助手','18 分钟 · ¥6.40','生成前无法复核表头','blue','Zap'],
+ ['B','预览后导出','确认列名和行数后生成','1.7.0-b.4','周川','32 分钟 · 费用未知','增加一次操作','violet','Eye'],
+ ['C','周报模板','复用常用列与排序','1.7.0-c.2','后端助手','48 分钟 · ¥11.60','需维护模板失效规则','jade','LayoutGrid']
+]
+function pmBranches(){
+ const choose=text=>pmDone({choice:text},'已记录本次取舍，正式版本不变')
+ return html`${pmHeading('列表导出方案对比','PM-84　/　第 3 次修订　·　基准 1.6.0+128　·　预览有效至 12 月 25 日 18:00',html`${btn('体验盲评','EyeOff',pmShuffle)}${primary('创建实验分支','pm-create')}`)}
+ <div className="pmVariants">${pmPlans.map(([tag,name,hint,build,by,cost,risk,hue,icon],i)=>html`<section key=${tag} className="panel"><div className="pmHead">${pill(tag,hue)}<h3>${name}</h3>${right}${ic(icon,17,hue)}</div>
+ <div className="pmMini">${pmSketch(i,1)}</div>
+ <div className="pmBody pmStack"><div className="pmSection"><b>${hint}</b><small>${build}</small></div>${info('交付者',who(by))}${info('覆盖行数',i?'全部 62 行':'当前页 20 行')}${info('探索成本',cost)}<span className="pmRisk">${ic('CircleAlert',15,'orange')}${risk}</span></div>
+ <div className="pmFoot">${btn('直接体验','Play',()=>pmBegin(i))}${right}${PM.choice===name?pill('已选','green','Check'):link(i?'采用方案':'保留现状',()=>choose(name))}</div></section>`)}</div>
+ <section className="panel"><div className="pmRow">${pmNote(PM.choice?'已选择 · '+PM.choice:'想组合不同方案的优点？','新组合需要单独构建、检查字段权限并重新验收。','GitMerge','violet')}${right}${link('全部放弃',()=>choose('全部放弃'))}${btn('组合方案','GitMerge','pm-mix')}</div></section>
+ ${PM.blindLog&&html`<div className="panel pmRow">${ic('EyeOff',17,'blue')}${PM.blindLog}</div>`}
+ ${PM.branchQueue.length>0&&pmCard('新的探索记录',PM.branchQueue.map((q,i)=>html`<div key=${i} className="pmRow"><div className="grow"><b>${q.name}</b><small>${q.desc}</small></div>${q.draft?link('补充预算',()=>pmJump('pm-create',{branchName:q.name,purpose:q.desc,editQueue:i})):pill('待领取','blue')}</div>`))}
+ <div className="row wrap">${link('核对不可改变的产品行为','pm-rules','ShieldCheck')}${right}${link('查看投入影响','pm-cost','CalendarClock')}</div>`
+}
+function pmCreate(){
+ const ok=PM.branchName?.trim()&&PM.purpose?.trim()&&Number.isInteger(+PM.timebox)&&+PM.timebox>0&&+PM.timebox<=180&&+PM.limit>0&&+PM.limit<=100&&PM.isolate
+ const submit=()=>{
+  if(!ok)return pmSet({branchError:'请填写名称和目标，核对隔离要求。时长 1～180 分钟，预算大于 0 且不超过 ¥100。'})
+  const queue=PM.branchQueue.filter((_,i)=>i!==PM.editQueue)
+  if([...queue,...pmPlans.map(r=>({name:r[1]}))].some(b=>b.name===PM.branchName.trim()))return pmSet({branchError:'已有同名方案。'})
+  pmJump('pm-branches',{branchQueue:[...queue,{name:PM.branchName.trim(),desc:[PM.purpose,PM.executor||'前端助手',PM.timebox+' 分钟','¥'+PM.limit].join(' · ')}],branchName:'',branchError:'',purpose:'',isolate:false,editQueue:null},'已创建隔离实验记录，尚无交付')
+ }
+ return html`${pmHeading('创建实验分支','PM-84　/　列表导出时保留当前筛选条件和列顺序',btn('返回对照','ArrowLeft','pm-branches'))}
+ <div className="pmSplit"><section className="panel"><div className="pmHead"><h3>探索范围</h3></div><div className="pmBody pmForm">
+ ${pmInput('方案名称','branchName','例如，导出前只确认发生变化的列','text',true)}${pmInput('希望验证的行为','purpose','目标用户、操作和预期结果','area',true)}
+ <div className="pair"><${Select} label="执行者" options=${opt(['前端助手','后端助手','周川'])} value=${PM.executor||'前端助手'} onValueChange=${executor=>pmSet({executor})}/><div className="pmSection"><b>独立验证人</b>${who('测试助手')}</div></div>
+ <div className="pair">${pmInput('最长运行时间（分钟）','timebox','60','number',true)}${pmInput('费用上限（元）','limit','25','number',true)}</div>
+ <${Checkbox} checked=${!!PM.isolate} label="使用独立工作区与脱敏样本，不连接生产数据" onCheckedChange=${isolate=>pmSet({isolate})}/>
+ ${PM.branchError&&html`<div role="alert" className="red">${PM.branchError}</div>`}</div><div className="pmFoot">${right}${btn('取消','',()=>pmJump('pm-branches',{editQueue:null,purpose:'',branchName:'',branchError:''}))}${primary('创建分支',submit,'GitBranch')}</div></section>
+ <aside className="pmStack">${pmCard('实验基准',html`<div className="pmBody pmStack">${info('基线','1.6.0+128')}${info('需求修订','第 3 次')}${info('样本','周报列表 · 第 2 版')}${info('操作身份','普通成员')}${info('验证脚本','筛选 62 行，隐藏更新时间，导出并核对表头。')}${link('R-07 字段权限','pm-rule','ShieldCheck')}</div>`)}${rule('费用无法核实时暂停。执行端主动领取，试验结束后单独核对工作区回收结果。','预算与回收')}</aside></div>`
+}
+function pmSketch(v,step=1,role='普通成员'){
+ return html`<div className="pmSketch"><div><b>项目任务</b><span>进行中</span><em>${ic('Download',12)}导出</em></div><div className="pmMockHead"><span>任务名称</span><span>负责人</span><span>状态</span></div>
+ ${['本周计划','视觉规范','任务导入','内容校对'].map((x,i)=>html`<div className="pmMockRow" key=${x}><span>${x}</span><span>${['林悦','程砚','周川','陈一舟'][i]}</span><i></i></div>`)}
+ ${step===1&&html`<div className="pmFloat">${v===2?'确认表头':v===3?'选择模板':v?'导出 62 行':'导出本页'}<span>${v===2?'3 列 · 62 行':v===3?'每周进展':'CSV'}</span></div>`}
+ ${step===2&&html`<div className="pmFloat">${ic('FileCheck',16,'green')}文件已生成<span>${v?62:20} 行</span></div>`}</div>`
+}
+function pmShuffle(){const order=[0,1,2,3];for(let i=3;i>0;i--){const j=Math.floor(Math.random()*(i+1));[order[i],order[j]]=[order[j],order[i]]}
+ pmJump('pm-test',{blind:true,order,stage:0,trial:order[0],ranking:null,trialNote:'',tried:[],template:0,revise:''})}
+function pmBegin(trial){pmJump('pm-test',{blind:false,trial,stage:0,template:0})}
+const pmNames=['甲','乙','丙','丁']
+function pmTest(){
+ const blind=PM.blind&&!PM.ranking,order=PM.blind?PM.order:[0,1,2,3],i=PM.trial,plan=pmPlans[i],label=n=>blind?'体验 '+pmNames[order.indexOf(n)]:pmPlans[n][0]+' · '+pmPlans[n][1],done=PM.stage===2
+ const finishTrial=()=>pmSet({stage:2,tried:[...new Set([...(PM.tried||[]),i])]})
+ const confirm=()=>{if(!PM.trialNote.trim())return say('请记录体验理由');pmSet({ranking:{pick:i,note:PM.trialNote}})}
+ const adopt=()=>{if(PM.ranking&&PM.blind&&i!==PM.ranking.pick&&!PM.revise?.trim())return say('请说明改选理由');const blindLog=PM.blind?'盲评初选 '+pmPlans[PM.ranking.pick][1]+' · '+PM.trialNote+(i!==PM.ranking.pick?'　改选 '+plan[1]+' · '+PM.revise:''):PM.blindLog;pmJump('pm-branches',{choice:plan[1],blindLog,blind:false},'已记录体验选择，尚未签收')}
+ const columns=i===3&&PM.template===1?['状态','任务名称','负责人']:['任务名称','负责人','状态']
+ return html`${pmHeading(blind?'盲评 · 整理本周进展':'同任务体验','普通成员　·　每页 20 条，筛选后 62 条　·　更新时间已隐藏',html`${btn('返回对照','ArrowLeft','pm-branches')}${!blind&&btn('开始盲评','EyeOff',pmShuffle)}`)}
+ <div className="pmSplit"><section className="panel inset"><div className="pmTrialTabs">${order.map(n=>html`<button key=${n} className=${n===i?'chosen':''} aria-pressed=${n===i} onClick=${()=>pmSet({trial:n,stage:0,template:0})}>${label(n)}${PM.tried?.includes(n)&&ic('Check',14,'green')}</button>`)}</div>
+ <div className="pmBody pmStack"><div className="row wrap"><h2>本周项目任务</h2>${right}${pill('进行中','blue','Filter')}${pill('全部负责人')}${btn('导出','Download',()=>i<2?finishTrial():pmSet({stage:1}))}</div>
+ <div className="pmDemoTable">${table(['任务名称','负责人','状态'],['整理本周评审记录','更新视觉规范','核对导入结果','完成移动端联调','校对模板说明'].map((t,n)=>html`<tr key=${n}><td>${t}</td><td>${who(members[n])}</td><td>${status('进行中')}</td></tr>`))}</div>
+ <small>脱敏样本 · 仅展示第 1 页前 5 行</small>
+ ${PM.stage===1&&html`<div className="ref"><h3>${i===2?'确认导出内容':'选择周报模板'}</h3>${i===3&&seg(['当前列序','状态优先'],PM.template===1?'状态优先':'当前列序',v=>pmSet({template:v==='状态优先'?1:0}),'模板')}<p>${columns.join('　/　')}　·　62 行</p><div className="row">${right}${btn('取消','',()=>pmSet({stage:0}))}${primary('确认导出',finishTrial,'Check')}</div></div>`}
+ ${done&&html`<div className="pmCallout">${ic('FileCheck',18)}<div><b>周报.csv　·　${i?62:20} 行</b><p>${columns.join('　/　')} · 不含隐藏字段</p>${link('重新体验',()=>pmSet({stage:0}),'RotateCcw')}</div></div>`}</div></section>
+ <div className="pmStack">${pmCard(blind?'记录第一选择':'本次体验',html`<div className="pmBody pmStack"><b>导出全部筛选结果，保持列顺序</b>
+ ${blind?html`<small>已体验 ${PM.tried.length} / 4，全部试完后选中偏好的方案。</small>${pmMeter(PM.tried.length*25)}${pmInput('选择理由','trialNote','哪些操作帮助你完成了任务？','area')}${btn('选择当前体验并揭示','Eye',confirm,'primary','',{disabled:PM.tried.length<4||!PM.trialNote.trim()})}`:html`${PM.ranking&&PM.blind&&html`<div className="ref"><b>初选 · ${pmPlans[PM.ranking.pick][1]}</b><p>${PM.ranking.note}</p></div>`}${info('当前方案',plan[1])}${info('执行者',who(plan[4]))}${info('耗用',plan[5])}${info('风险',plan[6])}${PM.ranking&&PM.blind&&PM.ranking.pick!==i&&pmInput('改选理由','revise','为什么更换方案？','area')}
+ ${btn(i?'记录选择':'保留现状','Check',adopt,'primary','',{disabled:!done&&!PM.tried?.includes(i)})}${link('组合其他方案','pm-mix','GitMerge')}`}</div>`)}<div className="pmMeta">本次使用模拟文件，仅记录个人体验。正式产品验收与独立测试另行处理。</div></div></div>`
+}
+function pmMix(){const names=['发起方式','确认步骤','字段顺序'],options=[['一键生成','打开预览','选择模板'],['跳过预览','核对行数和表头','核对模板更新'],['当前可见列','手动调序','沿用周报模板']],conflict=PM.picks[0]===1&&PM.picks[1]!==1
+ const choose=(i,n)=>{const picks=[...PM.picks];picks[i]=n;pmSet({picks})}, desc=PM.picks.map((n,i)=>pmPlans[n][0]+' · '+options[i][n-1]).join(' → ')
+ return html`${pmHeading('组合新方案','来源为同一需求修订下的 3 个候选构建',btn('返回对照','ArrowLeft','pm-branches'))}
+ <div className="pmSplit"><div className="pmStack">${names.map((name,i)=>pmCard((i+1)+'　'+name,html`<div className="pmPicks">${options[i].map((o,j)=>html`<button key=${o} aria-pressed=${PM.picks[i]===j+1} className=${PM.picks[i]===j+1?'chosen':''} onClick=${()=>choose(i,j+1)}>${ic(PM.picks[i]===j+1?'CircleDot':'CircleDashed',16)}<span>${o}<small>${pmPlans[j+1][0]} · ${pmPlans[j+1][3]}</small></span></button>`)}</div>`))}</div>
+ ${pmCard('组合预览',html`<div className="pmBody pmStack"><p>${desc}</p>${conflict?rule('直接生成时无法再确认表头，请更换发起方式或跳过预览。','两个步骤冲突','warning'):rule('按 R-07 重新验证导出权限，原方案验收结果不继承。','需要独立构建与复验')}${link('核对字段权限','pm-rule','ShieldCheck')}${btn('生成组合草稿','GitMerge',()=>pmJump('pm-branches',{branchQueue:[...PM.branchQueue,{name:'组合方案 '+(PM.branchQueue.length+1),desc,draft:true}]},'已生成组合草稿，待确认预算'),'primary','',{disabled:conflict})}</div>`)}
+ </div>`
+}
+Object.assign(pmViews,{'pm-branches':pmBranches,'pm-create':pmCreate,'pm-test':pmTest,'pm-mix':pmMix})
+
+
+// ── 54～55 · 场景分歧 ──
+
+// 54 / 55 · 独立提交 → 并排核对 → 固定预期。PM.choices 也是今晚预演的输入。
+const pmCases=[
+ ['筛选后勾选 3 行','共 62 行，每页 20 行，已勾选其中 3 行。点击普通导出。',['只导出勾选的 3 行','导出全部 62 行','先询问导出范围'],['勾选代表明确选择','普通导出沿用当前筛选','两个操作需要区分'],['保留选择，不带走其余行。','另设「导出所选」，普通导出覆盖所有页。','让用户在 3 行和 62 行之间选择。']],
+ ['导出中收回字段权限','已打开预览，管理员撤销某个字段的查看权限。',['移除该列，提示后继续','终止本次导出','按新权限重新确认'],['保留其他列','旧预览已经失效','避免内容发生静默变化'],['下载只含仍有权的字段。','用户重新发起导出。','重新计算表头，用户确认后生成。']],
+ ['筛选结果为空','切换到「本周未分配」，没有符合条件的记录。',['禁用导出按钮','生成仅含表头的文件','提示调整筛选条件'],['入口保留','便于复用格式','空文件容易引起误解'],['同时显示不可用原因。','用于提供空模板，须单独确认。','不生成空文件，引导用户更改筛选。']],
+ ['仅筛选，没有勾选','每页 20 行，共 62 行，没有选择任何记录。',Array(3).fill('导出全部 62 行')]
+]
+function pmChooseCase(i){const old=PM.choices[i],draft=PM.caseDraft[i];pmJump('pm-decision',{activeCase:i,casePick:draft?.pick??old?.pick??null,caseReason:draft?.reason??old?.reason??'',caseError:'',caseAction:''})}
+const pmRemaining=()=>3-Object.keys(PM.choices).length
+function pmDiff(){
+ const n=pmRemaining(),filter=PM.casesFilter||'全部场景'
+ return html`${pmHeading('导出场景的理解分歧','PM-84　/　第 '+PM.revision+' 次修订　·　普通成员　·　三方已独立提交',html`${btn('查看原需求','FileText',pmOpen84)}${n?primary('处理下一处',()=>pmChooseCase([0,1,2].find(i=>!PM.choices[i])),'ArrowRight'):primary('查看离线预演','pm-sim','Moon')}`)}
+ <section className="panel inset"><div className="pmHead"><h3>独立回答</h3>${counter(4)}${right}${seg(['全部场景','待裁决','已确认'],filter,casesFilter=>pmSet({casesFilter}),'回答状态')}</div>
+ <div className="pmCases">${table(['操作场景',...agents.slice(0,3).map(a=>who(a)), '结论',''],pmCases.flatMap(([name,desc,answers],i)=>{
+ const old=PM.choices[i],done=i===3||old;if(filter==='待裁决'&&done||filter==='已确认'&&!done)return [];
+ return [html`<tr key=${name}><td><b>${name}</b><small>场景 0${i+1}</small></td>${answers.map((v,j)=>html`<td key=${j} className=${old?.pick===j?'pmSelected':''}>${v}${old?.pick===j&&ic('Check',15,'green')}</td>`)}<td>${i===3?pill('一致','green','CircleCheck'):old?pill('已裁决','blue','Check'):pill(PM.requests[i]||'有分歧','amber','CircleAlert')}</td><td>${i!==3?link(old?'查看决定':'裁决',()=>pmChooseCase(i)):link('看依据',()=>pmSet({basisOpen:!PM.basisOpen}))}</td></tr>`]
+ }), 'pmCaseTable',empty('当前分组没有场景','已处理的决定可以在全部场景查看。','查看全部',()=>pmSet({casesFilter:'全部场景'})))}</div>
+ ${PM.basisOpen&&html`<div className="pmFoot">${ic('FileText',16,'blue')}场景 04　·　需求原文要求保留当前筛选，跨页时导出全部 62 行。${right}${link('查看需求',pmOpen84)}</div>`}
+ <div className="pmFoot">${ic('ShieldCheck',17,'green')}所有方案都要排除已撤权字段。${right}${link('核对长期行为 R-07','pm-rule')}</div></section>
+ <div className="pmHalf">${pmCard('验收示例',html`<div className="pmBody pmStack"><div><b>无勾选时导出 62 行</b><small>场景 04　·　三方一致</small></div>${Object.entries(PM.choices).map(([i,c])=>html`<div key=${i}><b>${pmCases[i][0]}　·　${pmCases[i][2][c.pick]}</b><small>林悦　·　${c.reason}　·　${c.received?'执行端已收件':'已通知，等待收件'}</small></div>`)}${Object.values(PM.choices).some(c=>!c.received)&&link('读取样例收件回执',()=>{Object.values(PM.choices).forEach(c=>c.received=true);say('已确认收件，开工状态仍待核实')},'CheckCheck')}</div>`,counter(4-n))}
+ ${pmCard('还有哪些等待',html`<div className="pmBody pmStack"><b>${n?'还需确认 '+n+' 处，4 项工作等待共同结论':'4 项工作已解除场景等待'}</b>${pmMeter((3-n)*100/3)}<small>字段校验、导出接口、列选择、跨页测试　·　产品签收需要单独完成。</small></div><div className="pmFoot">${link('查看预演','pm-sim','Moon')}${right}${link('比较产品承诺','pm-promise')}</div>`)}
+ </div>`
+}
+function pmDecision(){
+ const i=PM.activeCase,[name,desc,answers,why,effects]=pmCases[i],prev=PM.choices[i],act=PM.caseAction
+ const remember=()=>{PM.caseDraft[i]={reason:PM.caseReason,pick:PM.casePick}}
+ const submit=()=>{const reason=PM.caseReason?.trim(),pick=PM.casePick;if(!act&&pick==null)return pmSet({caseError:'请选择一种预期。'});if(!reason)return pmSet({caseError:'请填写依据或希望补充的内容。'})
+ if(act){if(prev){PM.caseLog??=[];PM.caseLog.push({i,...prev});delete PM.choices[i]}PM.requests[i]=act==='请补证'?'补证中':'已转交';remember();return pmJump('pm-diff',{casesFilter:'全部场景'},act+'请求已记录，仍保留等待')}
+ if(prev&&(prev.reason!==reason||prev.pick!==pick)){PM.caseLog??=[];PM.caseLog.push({i,...prev})}
+ PM.choices[i]={reason,pick,revision:PM.revision};delete PM.caseDraft[i];delete PM.requests[i];pmJump('pm-diff',{casesFilter:'全部场景'},'已加入验收示例，等待收件')}
+ return html`${pmHeading(name,'PM-84　/　修订 '+PM.revision+'　·　场景 0'+(i+1)+'　·　林悦裁决',btn('返回全部场景','ArrowLeft','pm-diff'))}
+ <div className="pmSplit"><section className="panel"><div className="pmHead"><h3>${desc}</h3></div><div className="pmBody pmStack">
+ ${pmRadio(answers.map((v,j)=>[v,agents[j]+'　·　'+why[j]+'。'+effects[j]]),PM.casePick,casePick=>pmSet({casePick,caseError:'',caseAction:''}))}
+ ${i===1&&rule('已撤权的字段不得写入文件。这里仅确认如何告知用户。','长期行为 R-07')}
+ ${act&&html`<div className="ref"><b>${act} · ${act==='请补证'?'测试助手':'产品负责人宋知夏'}</b><small>12/23 10:30 前复看，原等待保留。</small></div>`}
+ ${pmInput(act?'待核实的问题':'决定理由','caseReason','说明选择依据和适用范围','area',true)}${PM.caseError&&html`<div role="alert" className="red">${PM.caseError}</div>`}</div>
+ <div className="pmFoot">${act?link('返回裁决',()=>pmSet({caseAction:''})):['请补证','转交'].map(a=>link(a,()=>pmSet({caseAction:a,caseError:''})))}${right}${btn('保留草稿','',()=>{remember();go('pm-diff')})}${primary(act?'确认'+act:prev?'保存改判':'写入验收示例',submit,'Check')}</div></section>
+ <aside className="pmStack">${pmCard('影响与依据',html`<div className="pmBody pmStack">${info('关联任务',pmRemaining()?'4 项共同等待':'等待已解除')}${info('原始提案','P-018')}${link('R-07　字段权限','pm-rule','ShieldCheck')}${prev&&html`<div className="ref">原决定　${answers[prev.pick]}<small>${prev.reason}</small></div>`}${PM.caseLog?.filter(e=>e.i===i).map(e=>html`<small>修订 ${e.revision} · ${answers[e.pick]} · ${e.reason}</small>`)}<p>改判会保留旧理由，受影响的交付需要重新验证。</p></div><div className="pmFoot">${link('模拟修订已变化',()=>{remember();go('pm-stale')},'History')}</div>`)}</aside></div>`
+}
+Object.assign(pmViews,{'pm-diff':pmDiff,'pm-decision':pmDecision})
+
+
+// ── 59～63、66～68 · 离线与经营 ──
+
+// 59–63、66–68 共用本次评审的内存。重新加载还原样例，无网络调用。
+// 多个并列的模板节点使用 Fragment，保留键盘焦点和原有 DOM 层级。
+const egHTML = (strings,...values) => {
+  const result=html(strings,...values)
+  return Array.isArray(result)?React.createElement(React.Fragment,null,...result):result
+}
+const eg = {
+  start:'21:00', end:'09:00', scopes:[true,true,true], limit:'180 分钟', retry:'2 次',
+  budget:'¥ 60', urgent:'只通知紧急阻塞', notify:'林悦', concurrent:'3 项', preview:'按当前授权', tab:'可体验', read:false,
+  route:0, step:0, review:null, feature:0, retire:{}, filter:'全部目标', goal:0
+}
+const egSet = patch => { Object.assign(eg,patch); refresh() }
+const egHead = (title,icon,tail) => egHTML`<div className="pmHead egHead">${ic(icon,17,'blue')}<h3>${title}</h3>${right}${tail}</div>`
+const egFact = (name,value) => egHTML`<div className="egFact"><span>${name}</span><strong>${value}</strong></div>`
+const egSelect = (label,items,value,onChange,disabled=false) => egHTML`<${Select} label=${label} options=${opt(items)} value=${value} onValueChange=${onChange} disabled=${disabled}/>`
+const egBtn = (label,icon,click,disabled) => btn(label,icon,click,'primary','',{disabled})
+const egCallout = (text,icon='CircleAlert',tone='amber') => egHTML`<div className=${'egCallout '+tone}>${ic(icon,16)}<div>${text}</div></div>`
+const egTime = () => 24-Number(eg.start.slice(0,2))+Number(eg.end.slice(0,2))
+const egPeriod = () => '12/23 '+eg.start+' – 12/24 '+eg.end
+const egWorkers = ['前端助手','后端助手','测试助手','产品助手']
+const egTypes = [
+  ['已确认需求','只处理已排期且范围明确的开发项',9,3],
+  ['普通缺陷','沿用原修复范围，阻塞缺陷升级给负责人',5,0],
+  ['测试与返工','修复者不能独立复测自己的提交',4,1]
+]
+function egQueue(){
+  const open = Math.max(0,3-Object.keys(PM.choices).length)
+  const rows = egTypes.filter((_,i)=>eg.scopes[i]).map(([name,,ready,hold])=>({
+    name, ready:ready+(open?0:hold), hold:open?hold:0
+  }))
+  const ready = rows.reduce((n,r)=>n+r.ready,0), hold=rows.reduce((n,r)=>n+r.hold,0)
+  return {open,rows,ready,hold,total:ready+hold+1}
+}
+function egDisarm(){
+  pmSet({away:false}); egSet({preview:'按当前授权'}); go('pm-away'); say('离线计划已取消，已有运行仍需核对')
+}
+
+// 59 · PM 离线范围
+function egAway(){
+  const {ready,hold}=egQueue()
+  const choose=(title,items,k)=>egSelect(title,items,eg[k],v=>egSet({[k]:v}),PM.away)
+  return egHTML`${pmHeading('离线设置','协作空间 · 1.7.0　仅限已获授权的常驻执行端',egHTML`
+    ${btn('上次交接','History','pm-brief')}
+    ${egBtn(PM.away?'查看计划':'预演离线安排','Play','pm-sim',!eg.scopes.some(Boolean))}`)}
+  <div className="pmSplit">
+    <div className="pmStack">
+      <section className="panel">
+        ${egHead('离线时间','Moon',pill(PM.away?'已安排':'未启用',PM.away?'green':'gray'))}
+        <div className="pmBody egFields">
+          <div className="egPair egTimes">${choose('12 月 23 日 · 周三',['18:00','19:00','20:00','21:00','22:00','23:00'],'start')}
+          ${choose('12 月 24 日 · 周四',['07:00','08:00','09:00','10:00','11:00'],'end')}</div>
+          <div className="row wrap egHint">${ic('Clock3',15)}北京时间 · 共 ${egTime()} 小时，到点停止按本计划取活。</div>
+        </div>
+      </section>
+      <section className="panel inset">
+        ${egHead('允许继续的工作','SquareCheck',link('核对授权','pm-policy'))}
+        ${egTypes.map(([name,desc,n,h],i)=>egHTML`<div key=${name} className="egScope">
+          <${Checkbox} label=${name} description=${desc} checked=${eg.scopes[i]} disabled=${PM.away}
+            onCheckedChange=${v=>egSet({scopes:eg.scopes.map((x,j)=>j===i?v:x)})}/>
+          ${pill(n+h+' 项',eg.scopes[i]?'blue':'gray')}</div>`)}
+        <div className="pmFoot">${eg.scopes.some(Boolean)?egHTML`<small>${PM.offline?'执行端已断开，所有工作都将等待重连。':'当前可取 '+ready+' 项，另有 '+(hold+1)+' 项等待确认或签收。'}</small>`:egHTML`<span role="alert" className="red">请至少选择一种工作。</span>`}</div>
+      </section>
+      <section className="panel">
+        ${egHead('运行上限','Timer')}
+        <div className="pmBody egFields"><div className="egQuad">
+          ${choose('并发上限',['1 项','2 项','3 项','4 项'],'concurrent')}
+          ${choose('每轮时长',['60 分钟','120 分钟','180 分钟'],'limit')}
+          ${choose('失败重试',['不重试','1 次','2 次'],'retry')}
+          ${choose('本次费用上限',['¥ 20','¥ 40','¥ 60'],'budget')}
+        </div><small>实际执行采用更严格的委托上限。费用无法核实时，暂停领取可能产生费用的新任务。</small></div>
+      </section>
+    </div>
+    <aside className="pmStack">
+      <section className="panel">${egHead('需要等我决定','HandHelping')}
+        <div className="pmBody egFields">
+          ${['改变产品行为或验收条件','增加访问权限或修改数据结构','正式合入、发布、回退与人工签收'].map(s=>egHTML`<div className="row egText" key=${s}>${ic('LockKeyhole',15,'gray')}${s}</div>`)}
+          ${choose('离线通知',['只通知紧急阻塞','通知所有待决策事项'],'urgent')}
+          ${choose('接收人',['林悦','林悦与项目负责人'],'notify')}
+          ${egCallout('未答复的事项保留现场，其他工作按依赖继续。','ShieldCheck','blue')}
+        </div>
+      </section>
+      <section className="panel">${egHead('外部执行端','Bot',pill(PM.offline?'全部离线':'4 个在线',PM.offline?'amber':'green'))}
+        <div className="pmBody egFields">${egWorkers.map((w,i)=>egHTML`<div key=${w} className="row">${who(w)}${right}<small>${PM.offline?'等待重连':['界面开发','接口与修复','独立复验','整理证据'][i]}</small></div>`)}
+          <small>在线仅表示收到心跳，领取记录可在交接中查看。</small></div>
+        ${PM.away&&egHTML`<div className="pmFoot">${btn('取消离线计划','CirclePause',egDisarm)}</div>`}
+      </section>
+    </aside>
+  </div>`
+}
+
+// 60 · 按依赖与场景裁决重新计算。工作项数量不表示工期。
+function egSim(){
+  const {open,rows,ready,hold,total}=egQueue()
+  const down=PM.offline||eg.preview==='模拟全部离线'
+  const free=down?0:ready, dependent=down?0:hold, paused=total-free-dependent
+  function arm(){
+    if(down||!rows.length||PM.away)return
+    pmSet({away:true}); say('样例计划已安排，领取和开工会分别记录')
+  }
+  const groups=[[free,'可领取','blue'],[dependent,'等场景裁决','amber'],[paused,down?'暂停取活':'待本人签收','gray']]
+  return egHTML`${pmHeading('离线预演',egPeriod()+'　·　'+egTime()+' 小时　·　北京时间',egHTML`
+    ${btn(PM.away?'查看设置':'调整设置','Settings2','pm-away')}
+    ${PM.away?btn('取消离线计划','CirclePause',egDisarm):egBtn('确认离线计划','Moon',arm,down||!rows.length)}`)}
+  <div className="pmSplit">
+    <div className="pmStack">
+      <section className="panel inset">
+        ${egHead('预计可推进范围','ListChecks',PM.away?pill('已安排','green'):seg(['按当前授权','模拟全部离线'],eg.preview,v=>egSet({preview:v}),'执行端状态'))}
+        <div className="pmBody egFields">
+          <div className="egStats">${groups.map(([n,title,c])=>egHTML`<div key=${title}><strong className=${c}>${n}<small>项</small></strong><span>${title}</span></div>`)}</div>
+          <div className="egBar" aria-label=${'共 '+total+' 项工作'}>${groups.map(([n,title,c])=>egHTML`<i key=${title} className=${c} style=${{width:(100*n/total)+'%'}}/>`)}</div>
+          <small>共 ${total} 项，按工作编号去重。可领取数量仅反映当前条件，完成时间取决于实际执行。</small>
+        </div>
+        ${table(['工作类型','可领取','等待','限制条件'],[...rows.map(({name,ready:n,hold:h})=>egHTML`<tr key=${name}>
+          <td><b>${name}</b></td><td>${down?0:n}</td><td>${down?n+h:h}</td><td>${down?'需重新连接':h?'待确认导出场景':'遵循当前授权'}</td></tr>`),
+          egHTML`<tr key="sign"><td><b>产品签收</b></td><td>0</td><td>1</td><td>林悦本人确认</td></tr>`],'egTable')}
+      </section>
+      <section className="panel inset">
+        ${egHead('离开前可以处理','CircleHelp')}
+        ${down?egHTML`<div className="pmBody egFields">${egCallout('离线期间无法派发新工作。重连后先核对旧运行和委托有效期。')}${link('查看中断处理','pm-down','Unplug')}</div>`:
+          egHTML`<div className="egScope">${ic(hold?'MessagesSquare':'CircleCheck',20,hold?'amber':'green')}<div className="grow">
+            <b>${hold?'PM-84 · 统一列表导出行为':'当前范围没有待裁决的场景'}</b>
+            <small>${hold?'剩余 '+open+' 处分歧，全部确认后预计再有 '+hold+' 项可领取。':'仍有 1 项需要本人签收，离线期间继续等待。'}</small></div>
+            ${link(hold?'去裁决':'回看场景','pm-diff','ArrowUpRight')}</div>`}
+      </section>
+    </div>
+    <aside className="pmStack">
+      <section className="panel">${egHead('执行条件','ShieldCheck')}
+        <div className="pmBody egFields">
+          ${egFact('当前项目','协作空间 · 1.7.0')}${egFact('可用执行端',down?'0 个':'4 个')}
+          ${egFact('并发上限',eg.concurrent)}${egFact('每轮时长',eg.limit)}${egFact('失败重试',eg.retry)}${egFact('本次费用上限',eg.budget)}
+          ${egFact('通知',eg.urgent)}${egFact('接收人',eg.notify)}
+        </div>
+      </section>
+      <section className="panel">${egHead('下次需要你','CalendarClock')}
+        <div className="pmBody egFields">
+          <h2>12 月 24 日 · ${eg.end}</h2>
+          <p className="egText">查看交接并核对个人签收。${down?'执行端已离线，实际进度未知。':'如发生紧急阻塞，将提前通知'+eg.notify+'。'}</p>
+          ${egCallout(PM.away?'计划已保存，外部执行端是否收件、开工需分别核对。':'预演不会开工。计划沿用已有授权，不能启动未运行的客户端。','CircleAlert','blue')}
+        </div>
+      </section>
+    </aside>
+  </div>`
+}
+
+// 61 · 过往交接与未来排程分开。体验项、修复项属于 14 项提交的子集。
+function egBrief(){
+  const work={
+    '可体验':pmPlans.slice(1).map(([tag,name,hint,build,by],i)=>
+      ['PM-84',tag+' · '+name,hint+'　·　'+build,by,'体验方案',()=>pmBegin(i+1)]),
+    '返工中':[
+      ['PM-118','手机预览出现已隐藏的列','第 2 轮 · 等待提交新构建','前端助手','看依据','pm-rule'],
+      ['PM-117','空筛选仍返回了空文件','第 1 轮 · 等待统一场景','后端助手','看场景','pm-diff'],
+      ['PM-114','撤权后导出范围未更新','第 1 轮 · 原构建保留为反例','后端助手','看反例','pm-check']
+    ]
+  }
+  const history=[['21:00','计划生效','林悦确认处理范围，未授予发布权限。'],['21:03','执行端确认收件','收到 4 个回执，尚未报告开工。'],['21:12','首次提交进展','前端助手已开始调整导出预览。'],['04:28','独立验证退回','手机端仍显示隐藏列，退回原任务。'],['08:50','停止新领取','收集本轮证据，准备交接。']]
+  return egHTML`${pmHeading('早间交接','12/22 21:00 – 12/23 09:00　·　协作空间　·　已结束',egHTML`
+    ${btn('今晚安排','Moon','pm-away')}${eg.read?btn('回到今日','ArrowRight','pm-today'):primary('确认收到',()=>{egSet({read:true});say('已确认收到交接，产品仍需单独签收')},'Check')}`)}
+  <div className="pmSplit"><div className="pmStack">
+    <section className="panel inset">
+      ${egHead('夜间成果','Sun',eg.read?pill('已收件','green','CheckCheck'):pill('待收件','blue'))}
+      <div className="pmBody egFields">
+        <div className="egStats">${[[14,'提交工作','blue'],[11,'独立通过','green'],[3,'退回返工','amber'],[5,'缺陷已复测','jade']].map(([n,t,c])=>egHTML`<div key=${t}><strong className=${c}>${n}</strong><span>${t}</span></div>`)}</div>
+        <small>5 项缺陷修复已计入独立通过数。产品验收和发布登记仍需负责人处理。</small>
+      </div>
+    </section>
+    <section className="panel inset">
+      ${strip(['可体验','返工中'],[3,3],eg.tab==='可体验'?0:1,i=>egSet({tab:['可体验','返工中'][i]}))}
+      ${work[eg.tab].map(([code,t,detail,owner,label,target])=>egHTML`<div key=${t} className="egScope">
+        <span className="egNum">${code}</span><div className="grow"><b>${t}</b><small>${detail}</small></div>${who(owner)}${link(label,target,'ArrowUpRight')}</div>`)}
+    </section>
+    <section className="panel inset">
+      ${egHead('还需要你','HandHelping')}
+      <div className="egScope">${ic('MessagesSquare',18,'amber')}<div className="grow"><b>PM-84 · 列表导出</b>
+      <small>${egQueue().open?'还有 '+egQueue().open+' 处场景理解不一致。':'已完成场景答复，等待新一轮验证。'}</small></div>${link('查看分歧','pm-diff')}</div>
+    </section>
+  </div><aside className="pmStack"><section className="panel">
+    ${egHead('交接记录','History')}
+    <div className="pmBody egTimeline">${history.map(([time,title,detail])=>egHTML`<div key=${time}><div className="row"><small>${time}</small><b>${title}</b></div><small>${detail}</small></div>`)}</div>
+    <div className="pmFoot">${link('查看产品变化','pm-replay','Play')}</div>
+  </section><section className="panel">${egHead('费用记录','Receipt')}
+    <div className="pmBody egFields">${egFact('执行端已回报','¥ 32.40')}${egFact('本轮上限','¥ 60.00')}<small>仅统计有回执的费用，最终金额以执行端账单为准。</small></div>
+  </section></aside></div>`
+}
+
+// 62 · 用同一项用户任务比较现状、局部改动和单独立项。
+const egOptions = [
+  ['复用现有列表','无需开发','每周重新整理文件','现有权限 · 1.6.0','给团队一份操作说明，观察手工整理是否可接受。','记录复用'],
+  ['补充导出预览','局部调整','维护表头预览与实际文件的一致性','依赖 PM-84 · 待验收','仅核对表头和总行数，将缺口关联到 PM-84 评估。','记录缺口'],
+  ['独立周报中心','单独立项','新增模板、排程和报告权限','需要另行核对数据范围','先评估定期分发的必要性，明确收件范围和撤权后的访问规则。','提交评估']
+]
+const egSteps=[
+  ['筛选本周任务','选择本周和进行中','当前列表有 62 条结果，每页显示 20 条。'],
+  ['核对负责成员','查看负责人','临时筛选可用。PM-77 仍未上线，下周需重新选择。'],
+  ['下载现有文件','导出样例','仅导出当前页的 20 行。4 页要分开下载，生成前无法核对表头。'],
+  ['手工整理周报','核对结果','4 份文件合并后共 62 行。列顺序、文件范围需额外核对，不能直接发送。']
+]
+function egReuse(){
+  const r=egOptions[eg.route], saved=eg.review, done=eg.step===egSteps.length
+  const save=()=>{
+    if(!done||!eg.why?.trim()||saved)return
+    egSet({review:{index:eg.route,reason:eg.why.trim()}}); say('已在样例中记录评估结论')
+  }
+  return egHTML`${pmHeading('需求复用评估','每周工作报告中心　·　提交人 宋知夏　·　'+(saved?'已记录':'待评估'),egHTML`${btn('功能精简','Layers','pm-prune')}${btn('产品地图','Network','pm-map')}`)}
+    <div className="pmSplit"><div className="pmStack">
+      <section className="panel inset">
+        ${egHead('在现有版本试做周报','MousePointerClick',pill(done?'已核对':'1.6.0 · 线上基线',done?'green':'blue'))}
+        <div className="pmBody egFields">
+          <p className="egText">当前成员需要一份本周任务清单。导出当前筛选内的 62 行，列顺序与列表一致，发送前能确认表头。</p>
+          <div className="egSteps">${egSteps.map(([title],i)=>egHTML`<div key=${title} className=${i<eg.step?'egDone':i===eg.step?'egCurrent':''}><i>${i<eg.step?ic('Check',14):i+1}</i>${title}</div>`)}</div>
+          <div className="egTrial"><div className="grow"><b>${done?'已走完现有路径，仍有两处要手工核对':egSteps[eg.step][0]}</b>
+            <small aria-live="polite">${eg.step?egSteps[eg.step-1][2]:'样例账号 · 普通成员 · 使用脱敏任务列表'}</small></div>
+            ${done?btn('再试一次','RotateCcw',()=>egSet({step:0})):btn(egSteps[eg.step][1],'ArrowRight',()=>egSet({step:Math.min(eg.step+1,egSteps.length)}))}</div>
+        </div>
+      </section>
+      <section className="panel inset">${egHead('比较三种做法','Columns3',pill('相同用户任务','gray'))}
+        ${table(['方案','开发投入','持续成本','使用条件'],egOptions.map(([name,cost,ops,dep],i)=>egHTML`<tr key=${name} className=${i===eg.route?'egPicked':''}>
+          <td><button type="button" className="row" aria-pressed=${i===eg.route} onClick=${()=>egSet({route:i})}>${ic(i===eg.route?'CircleDot':'CircleDashed',16,i===eg.route?'blue':'gray')}<b>${name}</b></button></td>
+          <td>${cost}</td><td className="egWrap">${ops}</td><td>${dep}</td></tr>`),'egTable')}
+        <div className="pmFoot">${ic('Clock3',15,'gray')}<small>保存筛选和按当前列表导出均未在基线版本上线，成本为定性判断。</small></div>
+      </section>
+    </div><aside className="pmStack">
+      <section className="panel">
+        ${egHead(saved?'评估记录':'我的判断','ClipboardCheck',saved&&pill('已记录','green'))}
+        <div className="pmBody egFields">
+          <b>${saved?egOptions[saved.index][0]:r[0]}</b><p className="egText">${saved?saved.reason:r[4]}</p>
+          ${!saved&&egHTML`<${Textarea} label="判断依据" required rows=${3} value=${eg.why||''} placeholder="说明可接受的成本和仍需验证的部分" onChange=${e=>egSet({why:e.target.value})}/>
+            <small>${done?'只记录评估结果，后续排期另行确认。':'请先试完现有路径，再填写判断依据。'}</small>`}
+          ${saved&&egHTML`<small>林悦 · 每周工作报告中心 · 未变更排期</small>`}
+          ${saved?btn('重新评估','RotateCcw',()=>egSet({review:null,route:saved.index})):egBtn(r[5],'Check',save,!done||!eg.why?.trim())}
+        </div>
+      </section>
+      <section className="panel">${egHead('关联能力','Link2')}
+        <div className="pmBody egFields">${egFact('PM-77','保存常用筛选')}${egFact('PM-84','按当前列表导出')}
+          ${link('体验导出方案','pm-test','Play')}</div>
+      </section>
+    </aside></div>`
+}
+
+// 63 · 低使用量只触发评估，收集依赖和迁移证据后才可提出变更。
+const egAudit = [
+  ['旧版导出入口','可能重复','列表工具栏 → 导出','32 人','8 人','2 条收藏链接','保留旧链接跳转，先核对两种文件的字段与权限。','建议合并'],
+  ['旧版筛选标签','低频使用','列表筛选 → 常用条件','4 人','2 人','6 个共享视图','替代能力 PM-77 尚未上线，先核对共享视图的可迁移范围。','等待替代'],
+  ['周报邮件提醒','缺少观测','通知设置 → 任务提醒','未采集','未采集','提醒来源未核对','补采触达和取消情况后再评估，缺少回执不能推断无人使用。','补充证据']
+]
+function egPrune(){
+  const i=eg.feature, [name,kind,path,total,sole,dependency,plan,suggest]=egAudit[i]
+  const recorded=eg.retire[i]
+  const decide=action=>{egSet({retire:{...eg.retire,[i]:action}});say('已记录精简建议，线上入口保持原样')}
+  return egHTML`${pmHeading('功能精简','过去 28 天　·　11/25 – 12/22　·　使用人数按成员去重',egHTML`${btn('需求复用','ArrowLeft','pm-reuse')}${btn('产品地图','Network','pm-map')}`)}
+    <div className="pmSplit"><div className="pmStack">
+      <section className="panel inset">${egHead('需要复核的功能','ListFilter',counter(egAudit.length))}
+        ${table(['功能','关注原因','使用人数','仅使用此入口','待核对依赖','处理意见'],egAudit.map(([n,k,,all,alone,dep],j)=>egHTML`<tr className=${i===j?'egPicked':''} key=${n}>
+          <td><button type="button" className="textbtn" aria-pressed=${i===j} onClick=${()=>egSet({feature:j})}>${n}</button></td><td>${pill(k,['violet','amber','gray'][j])}</td>
+          <td>${all}</td><td>${alone}</td><td>${dep}</td><td>${eg.retire[j]||link('评估',()=>egSet({feature:j}),'ArrowRight')}</td></tr>`),'egTable')}
+      </section>
+      <section className="panel inset">
+        ${egHead('迁移前后','Workflow',pill(kind,'gray'))}
+        <div className="pmBody egFields">
+          <div className="egMove"><div><small>当前入口</small><b>${name}</b></div>${ic('ArrowRight',19,'blue')}<div><small>拟替代路径</small><b>${path}</b></div></div>
+          ${egCallout(plan)}
+          <div className="row wrap">${link('查看相关行为','pm-rules','ShieldCheck')}${right}${link('回放历史变化','pm-replay','History')}</div>
+        </div>
+      </section>
+    </div><aside className="pmStack"><section className="panel">
+      ${egHead('评估意见','ClipboardCheck')}
+      <div className="pmBody egFields"><h2>${name}</h2>
+        ${egFact('近期使用',total)}${egFact('只使用原入口',sole)}${egFact('仍需确认',dependency)}
+        <p className="egText">提交后仅保留评审建议。迁移前还要验证替代路径、通知原用户并准备恢复方式。</p>
+        ${recorded?egHTML`${pill('已记录 · '+recorded,'green','Check')}${link('重新评估',()=>egSet({retire:{...eg.retire,[i]:null}}))}`:
+          egHTML`${primary(suggest,()=>decide(suggest),'ClipboardList')}${btn('保留现状','Archive',()=>decide('保留现状'))}`}
+      </div>
+    </section></aside></div>`
+}
+
+// 66～68 · 观测点是独立的设计样例。没有样本时不绘制曲线、不补零。
+const egGoals=[
+  {name:'首次创建项目用时降至 5 分钟',metric:'完成用时中位数',unit:'秒',audience:'首次创建项目的新成员',
+    base:'8 分 10 秒',target:'≤ 5 分钟',current:'6 分 20 秒',values:[490,462,471,412,405,389,380],line:300,
+    detail:'从打开新建页到首次创建成功。112 人进入，98 人完成，14 人未完成，未完成者单列追踪。',
+    source:'新建流程事件 · 首次成功去重',guard:'未完成占比不高于 15%',reading:'12.5%',
+    owner:'林悦',date:'12/29',stage:'观察中',activity:'引导用户直接选择默认模板',budget:'¥ 60',spent:'¥ 18.20',round:2,
+    next:'保留现有引导再观察一周。无对照样本，不能把变化直接归因于模板改动。'},
+  {name:'减少一周内重复出现的缺陷',metric:'每周重开数量',unit:'个',audience:'已关闭的普通缺陷',
+    base:'9 个',target:'≤ 3 个',current:'4 个',values:[9,8,6,7,5,3,4],line:3,period:'近 7 周',
+    detail:'同一缺陷关闭后 7 天内再次打开计一次。已关闭 38 项，其中 4 项重开。',
+    source:'缺陷历史 · 按原编号去重',guard:'平均复测等待不超过 1 天',reading:'1.4 天',
+    owner:'周川',date:'12/23',stage:'待复核',risk:true,activity:'给重复缺陷增加独立复验',budget:'¥ 40',spent:'¥ 23.00',round:3,
+    next:'复测等待已超过 1 天，暂停后续试验，先复核排队与返工原因。'},
+  {name:'改善手机端附件上传体验',metric:'上传成功率',unit:'%',audience:'使用手机上传附件的成员',
+    target:'≥ 98%',values:[],detail:'同一文件的多次重试只算一次，以文件可预览为成功。先核对断点恢复事件。',
+    source:'上传事件 · 待接入',guard:'同一附件不得重复写入',owner:'陈一舟',date:'12/26',stage:'待采集',activity:'核实手机断网后的上传情况',budget:'¥ 30',round:1,
+    next:'先收集基线和样本量，明确弱网占比后再开始实验。'},
+  {name:'减少重复的功能入口',metric:'待合并入口数量',unit:'个',audience:'协作空间的项目成员',
+    base:'8 个',target:'≤ 2 个',current:'3 个',values:[8,8,7,5,4,4,3],line:2,
+    detail:'按功能地图与人工复核结果计数，迁移前保留旧链接，已确认的重复入口才进入统计。',
+    source:'功能地图 · 入口核对记录',guard:'失效收藏链接为 0',reading:'0 条',owner:'宋知夏',date:'12/27',stage:'观察中',activity:'梳理入口与共享链接依赖',budget:'¥ 30',spent:'¥ 11.00',round:2,
+    next:'复核仍在使用旧入口的成员，准备迁移说明。'},
+  {name:'降低重复导入率',metric:'重复写入占比',unit:'%',audience:'导入同一文件的成员',
+    base:'3.8%',target:'≤ 0.5%',current:'1.2%',values:[3.8,3.6,2.7,2.8,1.6,1.5,1.2],line:0.5,
+    detail:'同一文件、同一行只保留首条。当前 1,000 条输入中有 12 条重复写入。',
+    source:'导入结果 · 脱敏去重',guard:'不得覆盖手动修改',reading:'0 次覆盖',owner:'程砚',date:'12/30',stage:'观察中',activity:'逐条核对失败重试',budget:'¥ 50',spent:'¥ 25.00',round:1,
+    next:'对比修改后重试与直接重试的差异，核查遗漏的重复行。'}
+]
+function egPlot(g,small=false){
+  if(!g.values.length)return egHTML`<small>尚无观测</small>`
+  const range=[...g.values,g.line], lo=Math.min(...range), hi=Math.max(...range)
+  const h=small?30:134,w=small?102:600, y=v=>Math.round(h-8-(v-lo)/Math.max(hi-lo,0.01)*(h-17))
+  const points=g.values.map((v,i)=>[5+i*(w-10)/(g.values.length-1),y(v)])
+  return egHTML`<svg className=${small?'egMini':'egGraph'} viewBox=${'0 0 '+w+' '+h} preserveAspectRatio="none" role="img" aria-label=${g.metric+'，依次为 '+g.values.join('、')+g.unit}>
+    ${!small&&[.08,.35,.62,.89].map(r=>egHTML`<path key=${r} d=${'M0 '+r*h+' H'+w} stroke="var(--border-subtle)"/>`)}
+    <polyline points=${points.map(p=>p.join(',')).join(' ')} fill="none" stroke=${g.risk?'var(--orange)':'var(--blue)'} strokeWidth=${small?1.6:2.4} strokeLinejoin="round" vectorEffect="non-scaling-stroke"/>
+    ${!small&&egHTML`<path d=${'M0 '+y(g.line)+' H'+w} stroke="var(--green)" strokeDasharray="6 4" strokeWidth="1.5"/>
+      ${points.map(([x,a],i)=>egHTML`<circle key=${i} cx=${x} cy=${a} r="3.6" fill="var(--surface)" stroke=${g.risk?'var(--orange)':'var(--blue)'} strokeWidth="2"><title>${g.values[i]+g.unit}</title></circle>`)}`}
+  </svg>`
+}
+const egStage = g=>g.paused?'已暂停':g.stage
+const egLabel = g=>pill(egStage(g),g.paused?'gray':g.risk?'amber':g.values.length?'blue':'violet',g.paused?'CirclePause':g.risk?'CircleAlert':g.values.length?'Activity':'Clock3')
+const egShowGoal = i=>{egSet({goal:i,resume:false});go('pm-goal')}
+function egGoalList(){
+  const rows=egGoals.filter(g=>eg.filter==='全部目标'||egStage(g)===eg.filter)
+  const n=k=>egGoals.filter(g=>egStage(g)===k).length
+  return egHTML`${pmHeading('长期目标','协作空间　·　12 月 23 日更新　·　观测以实际可用时间为起点',primary('设定目标','pm-goal-new'))}
+    <section className="panel inset">
+      ${strip(['全部目标','观察中','待复核','待采集','已暂停'],[egGoals.length,n('观察中'),n('待复核'),n('待采集'),n('已暂停')],['全部目标','观察中','待复核','待采集','已暂停'].indexOf(eg.filter),i=>egSet({filter:['全部目标','观察中','待复核','待采集','已暂停'][i]}))}
+      ${table(['目标与当前工作','状态','最新观测','目标值','最近 7 期','负责人','复盘日',''],rows.map(g=>egHTML`<tr key=${egGoals.indexOf(g)}>
+        <td className="egName"><button type="button" className="textbtn" onClick=${()=>egShowGoal(egGoals.indexOf(g))}>${g.name}</button><small>第 ${g.round} 轮 · ${g.activity}</small></td>
+        <td>${egLabel(g)}</td><td>${g.current||'未测'}<small>${g.metric}</small></td><td>${g.target}</td><td>${egPlot(g,true)}</td>
+        <td>${who(g.owner)}</td><td>${g.date}</td><td>${link('查看',()=>egShowGoal(egGoals.indexOf(g)),'ArrowRight')}</td></tr>`),'egTable',
+        egHTML`<div className="empty"><b>暂无此状态的目标</b>${link('查看全部',()=>egSet({filter:'全部目标'}))}</div>`)}
+      <div className="pmFoot"><small>共 ${rows.length} 项 · 各行显示自身量纲内的变化，未采集的指标保留为空。</small></div>
+    </section>
+    <section className="panel inset">${egHead('复盘提醒','CalendarClock',pill('今日','amber'))}
+      <div className="egScope">${ic('TriangleAlert',19,'orange')}<div className="grow"><b>复测等待超过保护上限</b>
+        <small>平均等待 1.4 天，目标上限 1 天。后续实验已暂停，需核对排队情况。</small></div>${link('检查依据',()=>egShowGoal(1),'ArrowUpRight')}</div>
+    </section>`
+}
+
+// 67 · 观测、复核和授权是独立条件。
+function egGoalView(){
+  const g=egGoals[eg.goal], measured=g.values.length>0
+  const phases=['调查','提案','批准','交付','发布','观察','复盘']
+  const position=measured?g.risk?6:5:0
+  const resume=()=>{g.paused=false;egSet({resume:false});say('已恢复目标跟踪，等待按当前授权取活')}
+  return egHTML`${pmHeading(g.name,'第 '+g.round+' 轮　·　'+g.activity,egHTML`${btn('全部目标','ArrowLeft','pm-goals')}
+    ${g.paused?btn('核对恢复条件','ShieldCheck',()=>egSet({resume:!eg.resume})):btn('暂停目标','CirclePause',()=>{g.paused=true;egSet({resume:false});say('已暂停新任务，在途工作另行核对')})}`)}
+    <div className="pmSplit"><div className="pmStack">
+      <section className="panel inset">
+        ${egHead(g.metric,'Activity',egLabel(g))}
+        <div className="pmBody egFields">
+          <div className="egStats egMeasures">
+            ${[[g.base||'未测','基线','gray'],[g.current||'未测','最新观测',g.risk?'orange':'blue'],[g.target,'目标','green']].map(([v,t,c])=>egHTML`<div key=${t}><strong className=${c}>${v}</strong><span>${t}</span></div>`)}
+          </div>
+          ${measured?egHTML`<div className="egPlot">${egPlot(g)}<div className="egAxis">${g.values.map((v,i)=>egHTML`<span key=${i}>${v}${g.unit}</span>`)}</div></div>
+            <small>${g.period||'近 7 天'} · 截至 12/22，虚线表示目标值。每期独立统计。</small>`:egCallout('还没有有效样本。先核对采集范围，再开始评估。','FileSearch','violet')}
+          <p className="egText">${g.detail}</p>
+        </div>
+      </section>
+      <section className="panel inset">
+        ${egHead('本轮进展','Workflow',pill(g.paused?'暂停推进':phases[position],'blue'))}
+        <div className="pmBody egFields"><div className="egSteps">${phases.map((s,i)=>egHTML`<div key=${s} className=${i<position?'egDone':i===position?'egCurrent':''}><i>${i<position?ic('Check',14):i+1}</i>${s}</div>`)}</div>
+          <p className="egText">${g.next}</p>
+          ${g.action&&egCallout(g.action+' · 等待负责人核对，尚未派发。','ClipboardList','blue')}
+        </div>
+        <div className="pmFoot">${link('查看复盘示例','pm-review','BookOpen')}${right}
+          ${egBtn(g.risk?'记录人工复核':measured?'提议继续观察':'记录采集任务','ClipboardCheck',()=>{g.action=g.risk?'已提出人工复核':measured?'已提议继续观察':'已记录采集任务';refresh()},g.paused||!!g.action)}</div>
+      </section>
+    </div><aside className="pmStack">
+      ${eg.resume&&g.paused&&egHTML`<section className="panel">${egHead('恢复前核对','ShieldCheck')}
+        <div className="pmBody egFields"><p className="egText">${g.risk?'保护指标已触线，等待人工复核。':PM.offline?'执行端离线，先核对在途工作。':'仅恢复目标跟踪，不扩大原委托。请核对下方额度与允许动作。'}</p>
+          ${egBtn('确认恢复','Play',resume,g.risk||PM.offline)}</div></section>`}
+      <section className="panel">${egHead('观察条件','Target')}
+        <div className="pmBody egFields">
+          ${egFact('责任人',who(g.owner))}${egFact('复盘日',g.date)}${egFact('对象',g.audience)}${egFact('来源',g.source)}${egFact('观察期',g.period||'7 天')}
+          ${egCallout(egHTML`<b>${g.guard}</b><div>当前　${g.reading||'待采集'}</div>`,'ShieldCheck',g.risk?'orange':measured?'green':'gray')}
+        </div>
+      </section>
+      <section className="panel">${egHead('执行边界','LockKeyhole')}
+        <div className="pmBody egFields">${egFact('每轮上限',g.budget)}${egFact('已回报',g.spent||'未回报')}
+          ${egFact('允许动作',g.scope||'调查、提交实验建议')}
+          <small>${g.stop||'保护指标恶化或费用到限时暂停。'} 需要新增授权时交回本人确认。</small></div>
+      </section>
+    </aside></div>`
+}
+
+// 68 · 新目标没有已测数值，创建后进入待采集，原预设目标不复用名称。
+function egExample(){return {
+  name:'缩短整理周报的时间',audience:'每周导出任务清单的成员',owner:'林悦',metric:'周报整理用时中位数',target:'≤ 3 分钟',base:'',
+  detail:'从选择本周任务到核对文件完成。按成员每周首次操作去重，另记未完成的人数。',source:'导出事件与成员回访',
+  guard:'无权字段写入文件的次数必须为 0',period:'14 天',date:'2027-01-12',scope:'调查、提交实验建议',budget:'¥ 40',
+  stop:'发现权限异常、费用到限或观察期结束时暂停，交目标负责人复核。'
+}}
+const egDraft=egExample()
+function egNewGoal(){
+  const d=egDraft
+  const update=(k,v)=>{d[k]=v;egSet({error:''})}
+  const field=(label,k,type='text',placeholder='')=>{
+    const Tag=type==='area'?Textarea:Input
+    return egHTML`<${Tag} key=${k} label=${label} rows=${type==='area'?2:undefined} type=${type==='area'?undefined:type} value=${d[k]} required=${k!=='base'} placeholder=${placeholder} min=${type==='date'?'2026-12-24':undefined} onChange=${e=>update(k,e.target.value)}/>`
+  }
+  const choice=(label,k,arr)=>egSelect(label,arr,d[k],v=>update(k,v))
+  function save(){
+    if(Object.keys(d).some(k=>k!=='base'&&!d[k].trim()))return egSet({error:'请补齐必填项。尚未观测的基线可以留空。'})
+    if(d.date<='2026-12-23')return egSet({error:'复盘日期需要晚于 12 月 23 日。'})
+    if(egGoals.some(g=>g.name===d.name.trim()))return egSet({error:'当前项目已有同名目标，请核对已有记录。'})
+    egGoals.push({...d,name:d.name.trim(),stage:'待采集',round:1,values:[],activity:'核对来源与采集范围',next:'先核对样本与基线，确认可用后再安排实验。'})
+    Object.assign(d,egExample(),{name:''});egSet({filter:'全部目标',error:''});egShowGoal(egGoals.length-1);say('样例目标已建立，等待核对采集范围')
+  }
+  return egHTML`${pmHeading('设定长期目标','协作空间　·　每轮单独评审，观察结论由负责人确认',egHTML`${btn('取消','',()=>{Object.assign(d,egExample());egSet({error:''});go('pm-goals')})}${primary('创建目标',save,'Check')}`)}
+    ${eg.error&&egHTML`<div role="alert" className="red">${eg.error}</div>`}
+    <div className="pmSplit"><div className="pmStack">
+      <section className="panel">${egHead('目标与人群','Target')}
+        <div className="pmBody egFields">
+          ${field('目标名称','name','text','希望改善什么')}
+          <div className="egPair">${field('目标人群','audience')}${choice('负责人','owner',['林悦','陈一舟','宋知夏','周川','程砚'])}</div>
+        </div>
+      </section>
+      <section className="panel">${egHead('如何判断有效','ChartNoAxesColumn')}
+        <div className="pmBody egFields">
+          <div className="egTriple">${field('主指标','metric')}${field('基线（选填）','base','text','留空先采集')}${field('目标值','target')}</div>
+          ${field('起点、终点与样本规则','detail','area')}
+          <div className="egPair">${field('数据来源','source')}${field('保护指标','guard')}</div>
+          <div className="egPair">${choice('观察期','period',['7 天','14 天','28 天'])}${field('首次复盘日期','date','date')}</div>
+          <small>从目标人群实际可用时开始观察。复盘日到达时如样本不足，记录缺口并重新约定日期。</small>
+        </div>
+      </section>
+    </div><aside className="pmStack">
+      <section className="panel">${egHead('允许持续进行的工作','ShieldCheck')}
+        <div className="pmBody egFields">
+          ${choice('允许动作','scope',['仅人工调查','调查、提交实验建议','调查、提交建议、验证样例'])}
+          ${choice('每轮费用上限','budget',['¥ 20','¥ 40','¥ 60'])}
+          ${field('停止条件','stop','area')}
+          ${egCallout('授权以项目现有委托为限。创建目标不会直接启动执行端、合入代码或发布。','LockKeyhole','blue')}
+        </div>
+      </section>
+      <section className="panel">${egHead('创建后','ListChecks')}
+        <div className="pmBody egFields">${egFact('初始状态',pill('待采集','violet'))}
+          <p className="egText">${d.base.trim()?'核实基线来源和观察窗口。':'先向负责人提交采集计划，基线仍为未测。'} 新实验需要 PM 单独确认。</p></div>
+      </section>
+    </aside></div>`
+}
+Object.assign(pmViews,{
+  'pm-away':egAway,'pm-sim':egSim,'pm-brief':egBrief,'pm-reuse':egReuse,'pm-prune':egPrune,
+  'pm-goals':egGoalList,'pm-goal':egGoalView,'pm-goal-new':egNewGoal
+})
+
+
+// ── 56～58、69～72 · 长期行为与决策工具 ──
+
+// 56–58、69–72 共用内存样例。委托、验收和发布均不写入业务系统。
+const rg = {
+  build:'1.7.0-rc.3', query:'', tab:'全部行为', area:'全部范围', draft:'', scope:'列表导出', expectation:'',
+  verifier:'测试助手', due:'2026-12-24', modal:'', selected:null, assigned:null,
+  scenario:0, grant:true, enabled:false, revokeReason:'', revoked:'', policyRun:0,
+  clause:0, marks:{}, clauseMemo:'', clauseDrafts:{}, option:0, hours:'16 小时', plan:null,
+  threshold:'3 人', minutes:'45 分钟', investigator:'宋知夏', phase:0, checkChoice:'缩小范围', checkReason:'', stop:null,
+  verdict:'证据不足', next:'2026-12-30', reflection:'', findings:[], observed:'体验样本', reviewDrafts:{},
+  low:'70', high:'80', confidence:'中等', backup:'单独提供周报模板', overturn:'若完成率低于预测下限，或出现一次越权导出，重新评审。', predictions:[]
+}
+function rgSet(patch){Object.assign(rg,{message:''},patch);refresh()}
+function rgSave(patch,message){rgSet(patch);say(message)}
+const rgPick=(key,label,items)=>html`<${Select} key=${key} label=${label} options=${opt(items)} value=${rg[key]} onValueChange=${v=>rgSet({[key]:v})}/>`
+const rgField=(key,label,placeholder='',type='text')=>{
+  const Component=type==='area'?Textarea:Input
+  return html`<${Component} key=${key} label=${label} type=${type==='area'?undefined:type} rows=${type==='area'?3:undefined} placeholder=${placeholder} value=${rg[key]} onChange=${e=>rgSet({[key]:e.target.value})}/>`
+}
+function rgBox(title,body,ok,submit){
+  const closeBox=()=>rgSet({modal:'',message:''})
+  return html`<${Dialog} open=${true} onOpenChange=${v=>!v&&closeBox()}><${DialogContent} title=${title} className="modal rgModal" aria-describedby=${undefined}>
+    <form onSubmit=${e=>{e.preventDefault();submit?.()}}><div className="fields">${body}${rg.message&&html`<small role="alert" className="red">${rg.message}</small>`}</div>
+    <div className="footer row wrap">${right}${btn(ok?'取消':'关闭','',closeBox)}${ok&&btn(ok,'',undefined,'primary','',{type:'submit'})}</div></form><//><//>`
+}
+const rgBadge=s=>pill(s,...({
+  '受影响':['amber','ShieldAlert'],'已通过':['green','CircleCheck'],'冲突':['red','CircleX'],
+  '缺证':['amber','CircleHelp'],'待确认':['gray','CircleHelp'],'已安排':['blue','CalendarClock'],'待复验':['amber','Clock3'],
+  '待领取':['blue','CircleDot'],'需复核':['amber','Eye'],'已撤回':['gray','Ban']
+}[s]||['gray','CircleDot']))
+const rgFacts=rows=>html`<dl className="rgFacts">${rows.map(([a,b])=>html`<div key=${a}><dt>${a}</dt><dd>${b}</dd></div>`)}</dl>`
+const rgHead=(label,addon=null)=>html`<div className="pmHead rgHead"><h3>${label}</h3>${right}${addon}</div>`
+const rgSection=(name,body,extra=null)=>html`<section className="panel inset">${rgHead(name,extra)}<div className="pmBody rgGrid">${body}</div></section>`
+const rgWide=(str,sub)=>html`<div className="rgSubject"><b>${str}</b><small>${sub}</small></div>`
+const rgNote=(icon,title,body,hue='blue')=>html`<div className="rgNote">${ic(icon,17,hue)}${rgWide(title,body)}</div>`
+const rgDateOK=iso=>iso>='2026-12-24'&&/^\d{4}-\d{2}-\d{2}$/.test(iso)
+
+// 56 · 目录中的状态均按当前候选构建计算。
+const rgItems=[
+  ['R-07','不得导出无权查看的字段','生成文件时，按最新成员权限重新校验。','列表导出','PM-114、PM-117','林悦','受影响','12/23 09:15'],
+  ['R-08','隐藏列不能重新出现在导出文件中','移动端收起更新时间列后，文件表头也应移除该列。','列表导出','BUG-03','宋知夏','冲突','12/23 08:42'],
+  ['R-12','跨页导出保留筛选顺序','每页显示 20 条，符合筛选的 62 条应全部按序导出。','列表导出','PM-84','林悦','已通过','12/22 17:56'],
+  ['R-10','修改成员权限后保留历史记录','可编辑改为只读，原操作记录不变。','成员管理','PM-89','陈一舟','已通过','12/22 16:10'],
+  ['R-14','重试导入只处理失败行','修复两行无效数据后，不重复写入已经成功的行。','批量导入','PM-74','周川','受影响','12/22 14:30'],
+  ['R-06','没有匹配记录时不生成空文件','筛选结果为零时提示用户调整条件。','列表导出','PM-84','宋知夏','已通过','12/21 18:24'],
+  ['R-04','再次导入同一份文件时保留手动修改','显示差异，保留人工编辑和操作历史。','批量导入','PM-75','陈一舟','已通过','12/21 16:20'],
+  ['R-03','失效链接不展示受限内容','只能向有审批权的成员发送申请。','成员管理','PM-78','周川','已通过','12/21 10:22']
+]
+const rgAreas=['列表导出','成员管理','批量导入']
+function rgList(){
+  const current=rg.build==='1.7.0-rc.3'
+  const baseline=['R-07','R-08','R-10','R-03'].map((id,i)=>{
+    const copy=rgItems.find(a=>a[0]===id).slice()
+    copy[4]='1.6.0 · 归档';copy[6]=i===1?'缺证':'已通过';copy[7]='12/14 10:0'+(i+1)
+    return copy
+  })
+  const items=(current?rgItems:baseline).filter(a=>(rg.area==='全部范围'||a[3]===rg.area)&&a.join(' ').toLowerCase().includes(rg.query.trim().toLowerCase()))
+  const tabs=current?['全部行为','受影响','冲突','已通过','待确认']:['全部行为','缺证','已通过']
+  const matches=tab=>items.filter(a=>tab===tabs[0]||a[6]===tab)
+  const rows=matches(rg.tab)
+  const open=a=>current&&a[0]==='R-07'?go('pm-rule'):rgSet({selected:a,modal:'item'})
+  const add=()=>{
+    if(!rg.draft.trim()||!rg.expectation.trim())return rgSet({message:'请补全行为和验收示例'})
+    if(rgItems.some(a=>a[1]===rg.draft.trim()))return rgSet({message:'同名行为已存在'})
+    rgItems.unshift(['R-'+(rgItems.length+7),rg.draft.trim(),rg.expectation.trim(),rg.scope,'待关联','林悦','待确认','刚刚'])
+    rgSave({modal:'',build:'1.7.0-rc.3',query:'',area:'全部范围',tab:'待确认',draft:'',expectation:''},'已保存为待确认草案')
+  }
+  const s=rg.selected
+  return html`
+    ${pmHeading('长期产品行为','协作空间 · 对照 '+rg.build+' 检查长期约定',html`${btn('决策规则','Settings2','pm-policy')}${primary('新增行为',()=>rgSet({modal:'new'}))}`)}
+    <section className="panel inset">
+      <div className="rgTabs">${strip(tabs,tabs.map(t=>matches(t).length),tabs.indexOf(rg.tab),i=>rgSet({tab:tabs[i]}))}</div>
+      <div className="toolbar"><div className="search compact"><${SearchField} label="搜索长期行为" placeholder="搜索编号、行为或负责人" value=${rg.query} onValueChange=${q=>rgSet({query:q})}/></div>
+        ${pick('对照构建',['1.7.0-rc.3','1.6.0+128'],rg.build,build=>rgSet({build,tab:'全部行为'}),136)}${pick('适用范围',['全部范围',...rgAreas],rg.area,area=>rgSet({area}),122)}${right}${link('查看承诺变化','pm-promise','GitBranch')}
+      </div>
+      ${table(['编号','必须保持的行为','适用范围','关联项','负责人','当前状态','最近核对',''],rows.map(a=>html`<tr key=${a[0]}>
+        <td>${link(a[0],()=>open(a))}</td><td><button className="rgLineName" onClick=${()=>open(a)}>${rgWide(a[1],a[2])}</button></td>
+        <td>${a[3]}</td><td>${a[4]}</td><td>${who(a[5])}</td><td>${rgBadge(a[6])}${current&&a[0]==='R-07'&&PM.ruleReviewed&&html`<small>已安排复验</small>`}</td>
+        <td>${a[7]}</td><td>${link(current&&a[0]==='R-07'?'查看影响':'详情',()=>open(a))}</td>
+      </tr>`),'rgDirectory',empty('这里没有符合条件的行为','换个关键词或检查适用范围。','清除筛选',()=>rgSet({query:'',area:'全部范围',tab:'全部行为'})))}
+      <div className="pmFoot"><small>共 ${rows.length} 条 · 新增行为经确认后才纳入后续版本检查。</small></div>
+    </section>
+    ${rg.modal==='new'&&rgBox('新增长期行为',html`${rgField('draft','必须保持的行为','用一句话描述用户可以依赖的结果')}${rgPick('scope','适用范围',rgAreas)}${rgField('expectation','验收示例','说明操作条件、预期结果与不允许发生的情况','area')}<small>负责人为林悦。草案不会直接影响发布检查。</small>`,'保存草案',add)}
+    ${rg.modal==='item'&&s&&rgBox(s[0]+' · '+s[1],html`${rgFacts([['构建',rg.build],['状态',rgBadge(s[6])],['适用范围',s[3]],['负责人',who(s[5])],['关联项',s[4]],['最近核对',s[7]]])}${rgNote('ClipboardCheck','验收示例',s[2])}`)}`
+}
+
+// 57 · 受影响的证据单独重验，保留上一次通过记录。
+function rgDetail(){
+  const booked=PM.ruleReviewed&&rg.assigned
+  const confirm=()=>{
+    if(!rgDateOK(rg.due))return rgSet({message:'请选择 12 月 23 日之后的复验日期'})
+    rgSet({assigned:{owner:rg.verifier,date:rg.due},modal:''})
+    pmSet({ruleReviewed:true});say('已安排复验，等待独立验证人领取')
+  }
+  const steps=[['PM-114','字段权限','撤回查看权后，服务器按最新授权过滤字段。','权限清单已更新'],['PM-117','导出接口','下载 62 行，逐行核对可见字段，受限列不写入表头。','接口字段有变化'],['PM-118','列选择器','未获授权的字段不可选，且不展示受限内容。','本轮验证通过']]
+  return html`
+    ${pmHeading('不得导出无权查看的字段','R-07 · 长期产品行为 · 修订 3 · 林悦负责',html`${btn('行为清单','ArrowLeft','pm-rules')}${booked?rgBadge('已安排'):primary('安排复验',()=>rgSet({modal:'retest'}),'CalendarClock')}`)}
+    <div className="pmSplit"><div className="pmStack">
+      <section className="panel inset">
+        ${rgHead('导出时重新核对成员权限',rgBadge('受影响'))}
+        <div className="pmBody rgGrid"><p>成员保存周报视图后，管理员撤销了一个字段的查看权。再次生成文件时，要提示权限变化，并排除该字段。</p>
+          <div className="rgFlow">${['打开已保存视图','撤销字段权限','导出 62 条记录','核对文件表头'].map((x,i)=>html`<span key=${x}>${i>0&&ic('ChevronRight',14)}<b>${ic(['Folder','KeyRound','Download','ClipboardCheck'][i],15,i===1?'amber':'blue')}${x}</b></span>`)}</div></div>
+        <div className="pmBody rgColumns rgExamples">
+          ${rgNote('CircleCheck','正例 · 文件只含有效字段','用户获知权限变化，62 条记录都不含被撤权的列。','green')}
+          ${rgNote('CircleX','反例 · 沿用保存时的权限','预览隐藏了列，下载文件仍附带旧字段或表头。','red')}
+        </div>
+        ${rgHead('受影响的验证',html`<small>1 项通过 · 2 项待复验</small>`)}
+        ${table(['关联任务','检查内容','依据','状态'],steps.map(([id,title,text,e],i)=>html`<tr key=${id}><td>${rgWide(id,title)}</td><td className="rgWrap">${text}</td><td>${e}</td><td>${rgBadge(i===2?'已通过':booked?'待领取':'待复验')}</td></tr>`),'rgDetails')}
+        <div className="pmFoot">${ic('ShieldAlert',16,'amber')}<span>${link('BUG-03',pmBug)} 的隐藏列问题仍需独立复测。</span>${right}${link('检查承诺变化','pm-promise','ArrowRight')}</div>
+      </section>
+      ${booked&&rgSection('复验安排',rgNote('CalendarClock',booked.owner+' · '+booked.date+' 前复验','待领取 · 两项均待独立验证，尚未解除发布阻塞。'))}
+    </div><aside className="pmStack">
+      ${rgSection('验证依据',rgFacts([['候选构建','1.7.0-rc.3'],['基线构建','1.6.0+128'],['作用范围','列表导出 · 桌面与移动端'],['关联需求',link('PM-84 · 列表导出',pmOpen84)],['验收条款','仅导出有权查看的可见列']]))}
+      ${rgSection('历史记录',html`<ol className="rgHistory"><li><b>12/23 09:15 · 重新核对</b><small>接口与权限清单变动，2 项旧证据失效。</small></li><li><b>12/22 16:40 · 验证通过</b><small>测试助手在上一候选构建完成 3 项验证。</small></li><li><b>12/21 11:24 · 修订 3</b><small>林悦补充了导出中途撤权的场景。</small></li></ol>${link('对照产品变化','pm-replay','History')}`)}
+    </aside></div>
+    ${rg.modal==='retest'&&rgBox('安排独立复验',html`${rgNote('ClipboardList','R-07 · 1.7.0-rc.3','复验 PM-114 字段权限和 PM-117 导出接口。')}${rgPick('verifier','独立验证人',['测试助手','周川'])}${rgField('due','复验截止日','','date')}<small>验证人需与提交者不同。过期证据保留在历史记录中。</small>`,'确认安排',confirm)}`
+}
+
+// 58 · PM-03 试跑只判断可否继续，撤回只改变这份样例的后续运行。
+function rgPolicy(){
+  const cases=[
+    ['命中','把「下载」改成「导出 62 条」','仅改按钮文案，复用已验收布局。','可继续文案任务'],
+    ['越界','新增可导出的成员字段','改变字段范围，必须由产品和权限负责人复核。','等待人工确认'],
+    ['过期','在有效期后修改同一处文案','已超过授权有效期，不能沿用旧规则。','等待重新授权'],
+    ['撤回','收到撤回通知后继续修改','下一次领取和提交都要复查规则状态。','停止本次委托']
+  ]
+  const trial=rg.scenario, blocked=rg.revoked||!rg.grant
+  const outcome=i=>rg.revoked?'规则已撤回':!rg.grant?'缺少委托':cases[i][3]
+  const revoke=()=>{
+    if(!rg.revokeReason.trim())return rgSet({message:'请填写撤回原因'})
+    rgSave({revoked:rg.revokeReason.trim(),modal:'',policyRun:0},'已撤回本条样例规则')
+  }
+  return html`
+    ${pmHeading('决策规则','D-03 · 本版导出文案调整 · 修订 2',html`${btn('长期行为','ArrowLeft','pm-rules')}${rg.enabled&&!rg.revoked&&btn('撤回规则','Ban',()=>rgSet({modal:'revoke'}))}${primary('试跑全部场景',()=>rgSave({policyRun:rg.policyRun+1},'已重算 4 个场景，未派发任务'),'Play')}`)}
+    <div className="pmSplit"><div className="pmStack">
+      ${rgSection('仅调整文案时可以继续',html`<div className="rgColumns">
+        ${rgNote('CircleCheck','允许继续','PM-84 导出入口仅调整文字，沿用已批准的布局、交互和字段。','green')}
+        ${rgNote('ShieldAlert','必须返回确认','更改字段、布局、权限、采集内容或出现未知项时，暂停相关步骤。','amber')}
+      </div>${rg.revoked&&rgNote('Ban','林悦已撤回规则',rg.revoked,'red')}`,rg.revoked?rgBadge('已撤回'):rg.enabled?pill('生效中','green','CircleCheck'):pill('待启用','gray','Clock3'))}
+      <section className="panel inset">
+        ${rgHead('场景试跑',html`<small aria-live="polite">${rg.policyRun?'第 '+rg.policyRun+' 次试跑':'示例预演'} · 可继续 ${blocked?0:1} / 4</small>`)}
+        <div className="rgMatrix">${cases.map(([key,title,body],i)=>html`<button type="button" key=${key} aria-pressed=${trial===i} className="rgMatrixRow" onClick=${()=>rgSet({scenario:i})}>
+          <span>${ic(trial===i?'CircleDot':'CircleDashed',16,trial===i?'blue':'gray')} ${key}</span><span>${title}</span><span>${pill(outcome(i),!blocked&&i===0?'green':'amber',!blocked&&i===0?'Check':'Clock3')}</span></button>`)}</div>
+        <div className="pmFoot">${rgNote('FileSearch',cases[trial][0]+' · '+outcome(trial),rg.revoked?'规则已撤回，不再接受新的自动决定。':!rg.grant?'执行端缺少有效委托。规则无法新增权限。':cases[trial][2])}</div>
+      </section>
+    </div><aside className="pmStack">
+      ${rgSection('适用边界',html`${rgFacts([['所属项目','协作空间'],['版本','1.7.0'],['外部执行端',who('前端助手')],['截止时间','12/28 18:00 · 北京时间'],['批准人',who('林悦')]])}<div className="rgSep"></div>
+      <${Checkbox} label="模拟执行端持有有效委托" checked=${rg.grant} onCheckedChange=${v=>rgSet({grant:!!v,policyRun:0})}/><small>试跑只影响预览。实际领取时需再次核对身份、范围和有效期。</small>
+      ${!rg.enabled&&btn('启用规则','Check',()=>rgSet({modal:'activate'}),'secondary','',{disabled:!rg.policyRun||blocked})}
+      ${!rg.enabled&&(!rg.policyRun||blocked)&&html`<small>持有有效委托并完成试跑后可启用。</small>`}`)}
+      ${rgSection('保留人工决定',html`<p>产品验收、发布签收与新增授权始终交给有权成员。撤回后须核对外部进程是否已停止。</p>${link('检查导出权限规则','pm-rule','ShieldCheck')}`)}
+    </aside></div>
+    ${rg.modal==='activate'&&rgBox('启用决策规则',html`<p>仅委托前端助手在协作空间的 1.7.0 中调整 PM-84 导出文案。到 12 月 28 日 18:00 失效，签收和发布仍需另行确认。</p>${rgNote('FileCheck','本次试跑 · 1 项可继续','越界、过期、撤回三个场景都已阻止。')}`,'确认启用',()=>rgSave({enabled:true,modal:''},'已在设计稿内启用规则'))}
+    ${rg.modal==='revoke'&&rgBox('撤回本版决策规则',html`<p>后续文案调整将返回人工确认。保留旧决定及其依据，再核对运行中的执行端。</p>${rgField('revokeReason','撤回原因','说明为什么需要重新确认','area')}`,'确认撤回',revoke)}`
+}
+
+// 69 · PM-01 逐项对照产品承诺，处理意见只追加到本次评审。
+const rgClauses=[
+  ['放宽','跨页范围','导出筛选结果的全部 62 条记录。','仅导出当前页的 20 条记录。','PM-117 · 导出接口','后端助手','原示例要求 62 条，候选说明只覆盖第一页。','amber'],
+  ['遗漏','字段权限','隐藏列不得导出，生成文件前复核字段权限。','未提及隐藏列与生成文件前的权限检查。','PM-114 · 字段权限','后端助手','约束 R-07 仍然生效。提交内容缺少撤权后的验证。','red'],
+  ['新增','空结果','未约定空结果的处理方式。','没有匹配记录时不生成文件。','PM-118 · 空列表','前端助手','与长期行为 R-06 一致，已补充空结果示例。','blue'],
+  ['措辞','表头顺序','表头按列表可见列顺序排列。','导出的列顺序与当前可见列一致。','PM-118 · 列顺序','宋知夏','比对隐藏两列并调换顺序后的文件。','gray'],
+  ['证据变化','隐藏列','移动端导出不包含隐藏字段。','要求不变。新构建仍需复测。','BUG-03 · 隐藏列','测试助手','旧构建验证失效。须提供移动端表头和最新复测记录。','violet']
+]
+function rgPromise(){
+  const i=rg.clause, row=rgClauses[i], mark=rg.marks[i]
+  const setClause=n=>{
+    rg.clauseDrafts[i]=rg.clauseMemo
+    rgSet({clause:n,clauseMemo:rg.clauseDrafts[n]||''})
+  }
+  const decide=choice=>{
+    if(!rg.clauseMemo.trim())return say('先写明本项的处理理由')
+    const marks={...rg.marks,[i]:{choice,memo:rg.clauseMemo.trim()}}
+    rgSave({marks,clauseMemo:''},'已记录评审意见，原承诺保持有效')
+  }
+  const pending=rgClauses.findIndex((_,n)=>!rg.marks[n])
+  return html`
+    ${pmHeading('产品承诺变化','P-018 → PM-84 · 周报整理者能直接导出筛选后的列表',html`${btn('长期行为','ShieldCheck','pm-rules')}${btn('场景分歧','MessagesSquare','pm-diff')}`)}
+    <div className="pmSplit"><section className="panel inset">
+      ${rgHead('逐条核对',html`<small>已处理 ${Object.keys(rg.marks).length} / ${rgClauses.length} 项</small>`)}
+      <div className="rgDiffHeader"><span>变化</span><span>已确认 · 修订 3</span><span>修订 4 · 草案</span></div>
+      ${rgClauses.map(([kind,title,old,newText,related,editor,note,hue],n)=>html`<button type="button" className="rgDiffRow" key=${title} aria-pressed=${i===n} onClick=${()=>setClause(n)}>
+        <div>${pill(kind,hue)}<small>${title}</small></div><div><span className="rgMobile">修订 3 · </span>${old}<small>${related}</small></div><div><span className="rgMobile">修订 4 · </span>${newText}<small>${rg.marks[n]?html`<span className="green">${ic('Check',14)} ${rg.marks[n].choice}</span>`:editor+' · 待核对'}</small></div>
+      </button>`)}
+      <div className="pmFoot"><small>只记录评审意见。候选草案尚未替换验收条款。</small>${right}${link('查看需求',pmOpen84,'ArrowUpRight')}</div>
+    </section><aside className="pmStack">
+      ${rgSection(row[1],html`${rgFacts([['提交人',who(row[5])],['关联项',row[4]]])}${rgNote('FileSearch','验收影响',row[6],row[7])}
+        ${mark?html`${rgNote('CircleCheck',mark.choice,mark.memo,'green')}<small>林悦 · 修订 4</small>${pending!==-1&&btn('核对下一项','ArrowRight',()=>setClause(pending))}`:html`
+          ${rgField('clauseMemo','处理理由','说明保留、补证或接受本项变化的依据','area')}
+          ${primary(['保留全部 62 条','要求补回条款','接受新增示例','标为等义','要求重新验证'][i],()=>decide(['保留原范围','补回原条款','接受新增','等义','重新验证'][i]),'Check')}
+          ${btn('请提交人补证','FileSearch',()=>decide('要求补证'))}`}`,pill(row[0],row[7]))}
+      ${rgSection('不可放宽',html`<p>周报文件不得包含无权查看的字段。</p>${link('核对 R-07','pm-rule','ShieldAlert')}`)}
+    </aside></div>`
+}
+
+// 70 · PM-02 固定同一验证窗口和执行者，比较最短与最长占用。
+const rgScenarios=[
+  ['直接插单','移动端先做导出，再做附件预览。',6,8,8,10,'先验导出，附件预览排在其后。','预计 6～8 小时后','需适配两端表头并维护权限回归。'],
+  ['替换原项','本版只做导出，移出附件预览。',6,8,0,0,'PM-87 整项延期，时间待排。','预计 6～8 小时后','需和使用附件的团队重新约定版本。'],
+  ['小范围试验','用脱敏数据体验导出，保留原项。',2,3,8,10,'仅体验路径，不交付正式导出功能。','预计 2～3 小时后','试验可丢弃，后续实现需独立估算。'],
+  ['维持现状','优先完成拍照与附件预览。',0,0,8,10,'PM-84 移动端导出暂不进入本轮。','本轮不验证','周报仍需在桌面端整理。']
+]
+function rgCost(){
+  const limit=parseInt(rg.hours), active=rgScenarios[rg.option]
+  const range=a=>[a[2]+a[4],a[3]+a[5]]
+  const risk=a=>{
+    const [lo,hi]=range(a)
+    return !limit?['容量未知','gray']:limit<lo?['至少超出 '+(lo-limit)+'h','red']:limit<hi?['可能超出 '+(hi-limit)+'h','amber']:['余量 ≥ '+(limit-hi)+'h','green']
+  }
+  const block=(width,cl)=>width?html`<i className=${cl} style=${{width:width*5+'%'}}></i>`:null
+  const proposed=rg.plan&&rg.plan.key===rg.option&&rg.plan.hours===rg.hours
+  return html`
+    ${pmHeading('插单的机会成本','1.7.0 · 为 PM-84 增加移动端周报导出，哪些工作会延后？',html`${btn('查看产品分支','GitBranch','pm-branches')}${primary('保存预演',()=>rgSave({plan:{key:rg.option,hours:rg.hours}},'预演已保留，实际排期未改动'),'Save')}`)}
+    <div className="pmSplit"><div className="pmStack">
+      <section className="panel inset">
+        ${rgHead('同一移动端成员的可用工时',html`<div className="row"><small>可用容量</small>${pick('剩余工时',['12 小时','16 小时','20 小时','容量未知'],rg.hours,hours=>rgSet({hours}),120)}</div>`)}
+        <div className="rgBudgetLegend"><span><i className="rgA"></i>新增 · PM-84</span><span><i className="rgB"></i>原定 · PM-87</span><span><i className="rgBand"></i>估算浮动</span>${right}<small>0～20 小时</small></div>
+        ${rgScenarios.map((a,n)=>{
+          const [lo,hi]=range(a)
+          return html`<button type="button" className="rgBudget" key=${a[0]} aria-pressed=${n===rg.option} onClick=${()=>rgSet({option:n})}>
+            <span>${ic(n===rg.option?'CircleDot':'CircleDashed',16,n===rg.option?'blue':'gray')} ${rgWide(a[0],a[1])}</span>
+            <span><div className="rgRange">${block(a[2],'rgA')}${block(a[3]-a[2],'rgA rgBand')}${block(a[4],'rgB')}${block(a[5]-a[4],'rgB rgBand')}${!!limit&&html`<i className="rgLine" style=${{left:limit*5+'%'}}></i>`}</div><small>${lo}～${hi} 小时</small></span>
+            <span>${pill(...risk(a))}</span></button>`
+        })}
+        <div className="pmFoot"><small>${limit?'竖线表示剩余 '+limit+' 小时的上限。':'缺少剩余工时，不能判断是否延期。'} 此处只比较移动端，独立验证另计。</small></div>
+      </section>
+      ${rgSection('依赖与并行',html`<div className="rgColumns">${rgNote('GitBranch','可以并行','PM-117 由后端助手核对接口，不占用移动端成员。')}
+        ${rgNote('Clock3','仍需等待','正式验收依赖 R-07 权限复验和 BUG-03 复测，暂无法推算上线日。','amber')}</div>`)}
+    </div><aside className="pmStack">
+      ${rgSection(active[0],html`${rgFacts([['执行者',who('周川')],['导出投入',active[2]?active[2]+'～'+active[3]+' 小时':'本轮不投入'],['附件预览',active[4]?'8～10 小时':'整项延期'],['可开始验证',limit?active[6]:'待补容量']])}
+        <div className="rgSep"></div>${rgWide('对原排期的影响',active[5])}${rgWide('后续代价',active[7])}${link('核对长期行为','pm-rule','ShieldCheck')}`,pill(...risk(active)))}
+      ${rg.plan&&rgSection('保存的预演',rgNote('FileCheck',rgScenarios[rg.plan.key][0]+' · '+rg.plan.hours,proposed?'与当前假设一致，尚未改动排期。':'当前比较条件已变化，可重新保存。'))}
+    </aside></div>`
+}
+
+// 71 · PM-05 先约定可能推翻方案的观察，再独立读取调查记录。
+function rgCheck(){
+  const sent=rg.phase>0, result=rg.phase===2, timedOut=rg.phase===3
+  const met=result&&parseInt(rg.threshold)<=3
+  const add=()=>{
+    if(!rg.checkReason.trim())return say('请填写本次判断的理由')
+    rgSave({stop:{choice:rg.checkChoice,reason:rg.checkReason.trim()}},'已记录本轮决定，原需求未变')
+  }
+  const evidence=[['01、02','需要管理员开放字段权限','2 人','增加模板也无法取得授权。'],['03','文件缺少跨页记录','1 人','首要问题是导出范围。'],['04、05','每周反复调整列顺序','2 人','可进一步验证模板复用。']]
+  const stop='若 5 名成员中至少 '+rg.threshold+'先遇到权限或记录缺失问题，就暂停完整模板方案。'
+  const start=()=>rgSave({phase:1},'已创建样例调查，尚无执行回执')
+  const restart=()=>rgSet({phase:0,stop:null,checkReason:''})
+  return html`
+    ${pmHeading('限时寻找反例','P-018 · 需要单独开发周报导出模板吗？',html`${btn('现有能力','Layers','pm-reuse')}${!sent?primary('发起调查',start,'Send'):timedOut?primary('重新安排调查',restart,'RotateCcw'):!result?html`${btn('模拟超时','Clock3',()=>rgSet({phase:3}))}${primary('读取样例回执',()=>rgSet({phase:2}),'Inbox')}`:btn('重置示例','RotateCcw',restart)}`)}
+    <div className="pmSplit"><div className="pmStack">
+      ${rgSection('先验证什么',html`
+        <p>原假设是整理周报时，最耗时的一步是每周重新选择列。请对照真实操作，找出模板无法解决的情况。</p>
+        ${rgNote('CirclePause','约定停止条件',stop,'amber')}
+        ${!sent&&rgPick('threshold','触发条件 · 首先遇到其他问题的成员至少有',['2 人','3 人','4 人','5 人'])}
+        ${timedOut&&rgNote('Clock3','调查超时 · 证据不足','截至约定时间仍未取得可核对的记录，样本数量未知。重新约定范围后才能继续。','amber')}
+        ${sent?rgFacts([['调查人',who(rg.investigator)],['时间上限',rg.minutes],['覆盖范围','5 名周报整理者 · 仅限本项目的脱敏记录']]):html`<div className="rgColumns">${rgPick('investigator','调查人',['宋知夏','产品助手'])}${rgPick('minutes','时间上限',['30 分钟','45 分钟','60 分钟'])}</div>
+        <small>抽取 5 名本周整理过周报的成员。仅可读取本项目已授权的脱敏记录。到时交回已有证据。</small>`}`,
+        !sent?pill('待发起'):timedOut?pill('已超时','amber','Clock3'):!result?rgBadge('待领取'):pill('已收到样例','blue','Inbox'))}
+      ${result?html`<section className="panel inset">
+        ${rgHead('调查回执 · 5 名成员',met?pill('命中停止条件','amber','CirclePause'):pill('未达停止条件','gray','CircleHelp'))}
+        ${table(['样本','首先遇到的问题','人数','反例与局限'],evidence.map(([id,x,n,note])=>html`<tr key=${id}><td>${id}</td><td>${x}</td><td>${n}</td><td className="rgWrap">${note}</td></tr>`),'rgDetails')}
+        <div className="pmFoot"><small>用时 26 分钟 · 仅有桌面端记录。样本较少，尚不清楚移动端的主要困难。</small></div>
+      </section>`:rgSection('收集方法',html`<ol className="rgHistory"><li>${rgWide('复现周报整理路径','打开已保存视图，检查 62 条记录，导出并整理文件。')}</li><li>${rgWide('按人记录首先遇到的问题','排除重复访问，保留失败记录和顺利完成的人数。')}</li><li>${rgWide('交回反例与未知项','区分权限、跨页范围和模板复用，记录未覆盖的设备。')}</li></ol>`)}
+    </div><aside className="pmStack">
+      ${result?rgSection('林悦的决定',rg.stop?rgNote('ClipboardCheck',rg.stop.choice,rg.stop.reason,'green'):html`${rgNote('CirclePause','3 / 5 人遇到其他问题',met?'暂停完整方案，保留原需求，等待你决定下一步。':'尚未达到停止条件。样本有限，仍需你确认下一步。','amber')}
+        ${rgPick('checkChoice','后续行动',['缩小范围','关闭提案','重新定义问题','补充样本'])}${rgField('checkReason','理由与后续工作','说明优先解决哪个问题','area')}
+        ${primary('记录决定',add,'Save')}`):rgSection('本轮安排',html`${rgFacts([['关联需求',link('PM-84',pmOpen84)],['提案','P-018 · 周报导出'],['复核人',who('林悦')],['复看日期','12/23 16:00']])}${rgNote('LockKeyhole','只读调查','不得联系真实用户、修改排期或自动关闭需求。')}`)}
+      ${rgSection('相关依据',html`${link('核对字段权限','pm-rule','ShieldCheck')}${link('比较实验分支','pm-branches','GitBranch')}${link('查看预测与复盘','pm-review','History')}`)}
+    </aside></div>`
+}
+
+// 72 · PM-06 使用候选构建的体验样本，区别于正式发布后的价值验证。
+function rgReview(){
+  const pilot=rg.observed==='体验样本'
+  const state=v=>{
+    rg.reviewDrafts[rg.observed]={verdict:rg.verdict,reflection:rg.reflection,next:rg.next}
+    rgSet({observed:v,...(rg.reviewDrafts[v]||{verdict:'证据不足',reflection:'',next:'2026-12-30'})})
+  }
+  const predict=()=>{
+    const low=Number(rg.low),high=Number(rg.high)
+    if(!rg.low.trim()||!rg.high.trim()||!(0<=low&&low<high&&high<=100))return rgSet({message:'请输入 0 到 100 之间递增的两个百分数'})
+    if(!rg.backup.trim()||!rg.overturn.trim())return rgSet({message:'请补充备选方案和重新评审条件'})
+    rgSave({predictions:[{low,high,confidence:rg.confidence,backup:rg.backup.trim(),overturn:rg.overturn.trim()},...rg.predictions],modal:''},'已保存下一轮预测，原预测保留')
+  }
+  const record=()=>{
+    if(!rg.reflection.trim())return say('请补充判断依据和下一步')
+    if(!rgDateOK(rg.next))return say('请选择晚于 12 月 23 日的复看日')
+    rgSave({findings:[{type:rg.verdict,why:rg.reflection.trim(),next:rg.next,source:rg.observed},...rg.findings],reflection:''},'已追加复盘意见，原预测保留')
+  }
+  const bars=[['基线','1.6.0+128',0,50,'6 / 12 · 50%'],['当时预测','林悦 · 12/21',70,80,'70%～80%'],['本次观察',pilot?'1.7.0-rc.3':'暂无发布记录',0,pilot?100*8/12:0,pilot?'8 / 12 · 66.7%':'未观测']]
+  return html`
+    ${pmHeading('预测与复盘','P-018 · PM-84 · 周报整理者能否在 2 分钟内导出正确的文件？',seg(['体验样本','上线观察'],rg.observed,state,'观察来源'))}
+    <div className="pmSplit"><div className="pmStack">
+      ${rgSection('2 分钟内完成导出的成员占比',html`
+        <div className="rgChart">${bars.map(([label,key,start,end,value],i)=>html`<div key=${label} className="rgBarRow">
+          ${rgWide(label,key)}<span className="rgBar"><i className=${['rgBase','rgExpected','rgA'][i]} style=${{width:(end-start)+'%',left:start+'%'}}></i></span><b>${value}</b></div>`)}
+          <div className="rgBarRow rgTicks"><span></span><small><span>0%</span><span>50%</span><span>100%</span></small></div></div>
+        <small>${pilot?'同一批 12 名周报整理者分别体验两个版本。':'基线来自既有体验记录，线上观测尚未开始。'}分母包含未完成导出的成员，文件行数、表头与权限均需正确。</small>
+        ${pilot?rgNote('CircleHelp','观察值低于预测下限','12/22 的体验中，8 人完成任务。样本量低于约定的 30 人，暂无法判断上线效果。','amber'):rgNote('Clock3','暂无可用的线上样本','尚未登记 1.7.0 正式发布。目标人群可用后开始 7 天观察，缺测值保留为空。','amber')}`,
+        pill(pilot?'仅供体验评审':'未观测','gray','Eye'))}
+      ${rgSection('当时的选择 · 12/21',html`<div className="rgColumns">${rgWide('先补齐跨页与列顺序','林悦 · 信心程度中等。先验证原有导出路径，保留新增周报模板的备选方案。')}
+        ${rgWide('什么会推翻这个选择','样本达到 30 人后，完成率仍低于 70%，或出现一次越权导出就重新评审。')}</div><div className="row wrap">${pill(pilot?'样本内越权导出 0 次':'线上越权次数未测','gray','ShieldCheck')}${right}${link('查看限时反例调查','pm-check','FileSearch')}</div>`,link('追加预测',()=>rgSet({modal:'predict'}),'Plus'))}
+      ${rg.predictions.length>0&&rgSection('下一轮预测',rg.predictions.map((p,n)=>html`<div key=${n}>${rgWide(p.low+'%～'+p.high+'% · 信心程度'+p.confidence,'备选方案 · '+p.backup)}<small>复看条件 · ${p.overturn}</small></div>`))}
+    </div><aside className="pmStack">
+      ${rgSection('记录本轮判断',html`${rgPick('verdict','优先核对',['证据不足','执行偏差','原假设失误','适用条件发生变化'])}${rgField('reflection','依据与后续行动','写下你的依据、未知项和下一步','area')}${rgField('next','下次复看','','date')}
+        ${primary('保存复盘意见',record,'Save')}<small>仅追加至本轮评审。正式复盘需补充真实发布与观测记录。</small>`)}
+      ${rg.findings.length?rgSection('复盘记录',rg.findings.map((x,i)=>html`<div key=${i}>${rgWide(x.type+' · '+x.source,x.why)}<small>林悦 · ${x.next} 复看</small></div>`)):rgSection('关联记录',html`${link('对照用户路径','pm-frame','History')}${link('核对长期行为','pm-rules','ShieldCheck')}`)}
+    </aside></div>
+    ${rg.modal==='predict'&&rgBox('追加下一轮预测',html`
+      <p>沿用「2 分钟内正确导出」的口径，单独记录新一轮预期。</p>
+      <div className="pair">${rgField('low','下限（%）','','number')}${rgField('high','上限（%）','','number')}</div>
+      ${rgPick('confidence','信心程度',['较低','中等','较高'])}${rgField('backup','备选方案')}${rgField('overturn','哪些观察会推翻这一判断？','','area')}`,'保存预测',predict)}`
+}
+Object.assign(pmViews,{'pm-rules':rgList,'pm-rule':rgDetail,'pm-policy':rgPolicy,'pm-promise':rgPromise,'pm-cost':rgCost,'pm-check':rgCheck,'pm-review':rgReview})
+
+
+// ── 64～65、73～75 · 回放与异常 ──
+
+// 64 / 65：构建快照，先按真实可比较的角色与构建筛选，再读逐步操作。没有联网和外部副作用。
+const pmChanges=[
+ ['列表导出','修改','20 行 → 62 行','PM-84','复验中','候选版在生成文件前增加了表头确认，筛选范围覆盖全部四页。','pm-frame'],
+ ['查看字段','权限','提交时重新校验','PM-89','待核实','候选版收紧可见范围，需单独核对权限变化后的导出行为。','pm-rule'],
+ ['多次更新合并通知','新增','3 条 → 1 条','PM-83','已关联','同一任务的多次更新聚合后可展开查看。','pm-feature'],
+ ['列表中的旧快捷入口','移除','入口不再显示','未关联','待核实','两份界面记录可比，尚无需求或决定说明移除原因。','pm-prune'],
+ ['附件预览','修改','缺少基线录制','PM-87','不可比','缺少同一角色在旧构建上的录制，只能补证。','pm-check']
+]
+function pmReplay(){
+ const role=PM.role,list=pmChanges.filter((r,i)=>!(role==='只读成员'&&i===3)&&!(role==='项目管理员'&&i===4))
+ const exact=PM.from==='1.6.0 线上'&&PM.to==='1.7.0 候选', kind=PM.changeKind||'全部类型', filtered=list.filter(r=>kind==='全部类型'||r[1]===kind)
+ const select=(key,v)=>pmSet({[key]:v,changeKind:'全部类型',change:null})
+ const cur=PM.change==null?null:pmChanges[PM.change]
+ return html`${pmHeading('产品变化回放','按实际构建和操作身份比对，同一功能只计一次。',btn('产品地图','Network','pm-map'))}
+ <div className="panel pmRow">${ic('CalendarDays',17,'blue')}<div className="pmSection">${pick('基线日期',['1.6.0 线上','1.5.0 归档'],PM.from,v=>select('from',v),150)}<small>${PM.from.startsWith('1.6')?'12/14 · 1.6.0+128':'12/01 · 缺少录制'}</small></div>
+ ${ic('ArrowRight',16,'gray')}<div className="pmSection">${pick('对照日期',['1.7.0 候选','1.6.0 线上'],PM.to,v=>select('to',v),150)}<small>${PM.to.startsWith('1.7')?'12/23 · 1.7.0-rc.3':'12/14 · 1.6.0+128'}</small></div>${right}${seg(['普通成员','只读成员','项目管理员'],role,v=>select('role',v),'操作身份')}</div>
+ ${exact?html`${pmMetric(['新增','修改','移除','权限'].map((s,i)=>[['Plus','Pencil','Archive','ShieldCheck'][i],s+'变化',list.filter(r=>r[1]===s).length,['jade','blue','gray','violet'][i],()=>pmSet({changeKind:s,change:null})]))}
+ <section className="panel inset"><div className="pmHead"><h3>变化记录</h3>${counter(filtered.length)}${right}${pick('变化类型',['全部类型','新增','修改','移除','权限'],kind,v=>pmSet({changeKind:v,change:null}),126)}</div>
+ ${table(['用户功能','类型','操作差异','关联需求','依据状态',''],filtered.map((r,i)=>html`<tr key=${r[0]}><td><b>${r[0]}</b></td><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td><td>${pill(r[4],r[4]==='已关联'?'green':'amber')}</td><td>${link(r[6]==='pm-frame'?'逐步对照':'查看差异',()=>r[6]==='pm-frame'?pmJump('pm-frame',{frame:1}):pmSet({change:pmChanges.indexOf(r)}),'ChevronRight')}</td></tr>`),'',empty('该角色没有这类变化','可以改用全部类型查看。','清除筛选',()=>pmSet({changeKind:'全部类型'})))}
+ <div className="pmFoot">${ic('CircleHelp',15,'gray')}仅代表脱敏样本中的候选差异，尚未向线上用户发布。</div></section>
+ ${cur&&pmCard(cur[0],html`<div className="pmBody pmStack"><p>${cur[5]}</p>${link(['','检查权限依据','查看功能详情','评估下线影响','记录补证任务'][PM.change],()=>pmJump(cur[6],{feature:7,featureTab:'功能说明'}),'ArrowRight')}</div>`,link('收起',()=>pmSet({change:null})))}`:
+ html`<section className="panel">${empty(PM.from===PM.to?'选择的是同一构建':'缺少同一角色的可比录制','无法确认变化范围，已停止比较。','恢复可比构建',()=>pmSet({from:'1.6.0 线上',to:'1.7.0 候选',change:null}),'History')}</section>`}`
+}
+function pmFrame(){
+ const f=PM.frame,steps=['打开筛选列表','点击导出','获取文件'], data=[['筛选后 62 行 · 每页 20 行','生成当前页文件','仅有 20 行，还需手动整理 3 页'],['筛选后 62 行 · 每页 20 行','确认 62 行及列序','文件包含 62 行，隐藏列已排除']]
+ const advance=()=>pmSet({frame:(f+1)%3})
+ return html`${pmHeading('列表导出 · 逐步对照',PM.role+'　/　周报样本第 2 版　·　桌面端　·　脱敏记录',btn('返回变化记录','ArrowLeft','pm-replay'))}
+ <section className="panel pmRow">${btn('上一步','ChevronLeft',()=>pmSet({frame:f-1}),'secondary','',{disabled:f===0})}<div className="pmTimeline">${steps.map((v,i)=>html`<button key=${i} className=${f===i?'on':''} aria-current=${i===f?'step':null} onClick=${()=>pmSet({frame:i})}><span>${i+1}</span>${v}</button>`)}</div>${primary(f<2?'下一步':'从头回放',advance,f<2?'ChevronRight':'RotateCcw')}</section>
+ <div className="pmHalf pmFrames">${['1.6.0+128','1.7.0-rc.3'].map((v,i)=>html`<section key=${v} className="panel"><div className="pmHead">${pill(i?'候选':'线上',i?'blue':'gray')}<b>${v}</b>${right}<small>${i?'12/23 08:42':'12/14 18:36'}</small></div><div className="pmMini">${pmSketch(i?2:0,f,PM.role)}</div><div className="pmFoot">${ic('MousePointerClick',16,'blue')}${data[i][f]}</div></section>`)}</div>
+ ${pmCard('这一步的差异',html`<div className="pmRow"><div className="grow"><b>${['相同角色与筛选条件','多一次确认，提前看到行数和字段','减少三次翻页和手动合并'][f]}</b><small>${PM.role}　·　${PM.role==='只读成员'?'复核只读成员的字段范围':'排除隐藏列和已撤权字段'}　·　移动端仍待复验</small></div>${link('PM-84 需求原文',pmOpen84)}${btn('核对行为 R-07','ShieldCheck','pm-rule')}</div>`,pill('第 '+(f+1)+' / 3 步','blue'))}`
+}
+function pmDenied(){return html`${pmHeading('访问范围已更新','跨产品决策')}<section className="panel">${empty('已退出这条记录','你的访问权限已变化。请从当前可用的产品继续。','返回跨产品决策',()=>pmJump('pm-portfolio',{external:null,revoked:true,projectFilter:'全部产品'}),'LockKeyhole')}</section>`}
+function pmStale(){const i=PM.activeCase, draft=PM.caseDraft[i], line=pmCases[i][0]
+ const next=()=>pmJump('pm-decision',{revision:PM.revision+1,casePick:null,caseReason:draft?.reason||PM.caseReason||'普通导出应延续筛选范围。',caseAction:'',caseError:''},'已保留理由，请按新修订重新选择')
+ return html`${pmHeading('修订已变化','PM-84　/　'+line,btn('暂不处理','ArrowLeft','pm-diff'))}
+ ${rule('最新需求修改了操作范围。当前草稿仍在，旧决定没有写入。','重新核对后再提交','warning')}
+ <div className="pmHalf">${['打开时','当前'].map((name,k)=>pmCard(name+' · 修订 '+(PM.revision+k),html`<div className="pmBody pmStack"><b>${k?'普通导出与导出所选是两个动作':'用户可以导出筛选后的记录'}</b><p>${k?'需要分别确认两个入口的范围提示，继续排除已撤权字段。':'尚未定义勾选记录对导出的影响。'}</p><small>宋知夏　·　12/23　${k?'09:20':'08:10'}</small></div>`))}</div>
+ ${pmCard('保留的决定草稿',html`<div className="pmBody"><p>${draft?.reason||PM.caseReason||'普通导出应延续筛选范围。'}</p></div><div className="pmFoot">${right}${primary('核对新修订',next,'RefreshCw')}</div>`)}`}
+function pmDown(){
+ const r=PM.receipt
+ return html`${pmHeading('执行中断与核对','协作空间　/　12 月 23 日 09:12　·　最后进展 09:03',btn('离线预演','Moon','pm-sim'))}
+ ${rule(PM.reconnect?'原轮次已核对，后续执行仍需合法租约。':'外部客户端已失联。平台停止继续派活，尚未确认外部作业是否停止。',PM.reconnect?'执行端已重连':'4 个执行端离线',PM.reconnect?'info':'warning')}
+ <div className="pmSplit"><section className="panel"><div className="pmHead"><h3>待核对的操作</h3></div>
+ <div className="pmRow"><div className="grow"><b>PM-117　接口自测回执</b><small>请求 OP-1204　·　${r?'查到原提交，保持一条记录':'提交后断开连接，结果未知'}</small></div>${r?pill('已确认收件','green'):btn('查询原回执','Receipt',()=>pmSet({receipt:'OP-1204'}))}</div>
+ <div className="pmRow"><div className="grow"><b>PM-118　移动端返工通知</b><small>${PM.resent?'沿用原请求编号，等待执行端确认':'尚未发出，需等待重连'}</small></div>${PM.resent?pill('已发送','blue'):btn('重新发送','Send',()=>pmSet({resent:true}),'secondary','',{disabled:!PM.reconnect})}</div>
+ <div className="pmRow"><div className="grow"><b>PM-114　字段验证</b><small>第 2 轮　·　${PM.reconnect?'工作区与原轮次一致，进展待回报':'验证现场待核实，不重复领取'}</small></div>${pill(PM.reconnect?'已重连':'状态未知',PM.reconnect?'blue':'amber')}</div></section>
+ ${pmCard('恢复检查',html`<div className="pmBody pmStack"><p>先核对已提交的结果，再比对执行者、工作区与当前轮次。</p>${!PM.reconnect?btn('读取重连结果','RefreshCw',()=>pmDone({reconnect:true,offline:false},'模拟重连完成，尚未开始新工作'),'primary','',{disabled:!r}):link('返回 PM 今日','pm-today','ArrowRight')}</div>`)}
+ </div>`
+}
+Object.assign(pmViews,{'pm-replay':pmReplay,'pm-frame':pmFrame,'pm-denied':pmDenied,'pm-stale':pmStale,'pm-down':pmDown})
+
 theme(dark);go(current()[0]);createRoot(document.querySelector('#app')).render(html`<${design}/>`);
 </script>
 </body>

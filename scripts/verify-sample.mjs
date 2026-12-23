@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs'
 import {runInNewContext} from 'node:vm'
 import {fileURLToPath} from 'node:url'
 import {dirname,resolve} from 'node:path'
-const base=dirname(fileURLToPath(import.meta.url))
+const base=resolve(dirname(fileURLToPath(import.meta.url)),'../docs/UXD-前端设计与工作体验/设计稿')
 const read=path=>readFileSync(resolve(base,path),'utf8')
 const keys=['requirements','pool','ideas','bugs','versions','skills','members','agents','stages','levels','costs','priorities','sources','ideaStates']
 const data=structuredClone(runInNewContext(read('设计源文件/场景数据.js')+';({'+keys.join(',')+',walkthroughs,taskTabs,bugStates,tags,ends})',{}, {timeout:1000}))
@@ -39,8 +39,8 @@ console.log('样例关联通过。23 条已排期需求、3 条未排期记录�
 if(process.argv.includes('--standalone'))process.exit(0)
 const seed=JSON.parse(read('../../../server/sample.json'))
 for(const key of keys)assert.deepEqual(data[key],seed[key],key+' 与正式项目的样例不同步')
-const extra=await import('../../../src/extra/model.ts')
-const workModel=await import('../../../src/work/model.ts')
+const extra=await import('../src/extra/model.ts')
+const workModel=await import('../src/work/model.ts')
 for(const name of ['stages','tags','ends'])assert.deepEqual(workModel[name],data[name])
 assert.deepEqual(workModel.tabs,data.taskTabs)
 for(const name of ['levels','costs','priorities','sources','bugStates'])assert.deepEqual(extra[name],data[name])

@@ -1,8 +1,35 @@
 import {defineConfig} from 'vite'
 import ui from './ui.config.mjs'
+import {readFileSync} from 'node:fs'
+
+// 开发地址和静态构建复用 UXD 同一次导出，public 下无需维护另一份画册。
+const designRoot = new URL('./docs/UXD-前端设计与工作体验/设计稿/', import.meta.url)
+const designFiles = new Map([['index.html', 'DevFlow-设计总览.html'], ['page.html', 'DevFlow-交互设计稿.html']])
+function designFile(name) {
+  const content = readFileSync(new URL(designFiles.get(name), designRoot), 'utf8')
+  return name === 'index.html' ? content.replaceAll('DevFlow-交互设计稿.html', 'page.html') : content
+}
+const designPreview = {
+  name: 'devflow-design-preview',
+  configureServer(server) {
+    server.middlewares.use('/design', (req, res, next) => {
+      const path = req.url.split('?')[0]
+      if (/^\/pm\/(index|page)\.html$/.test(path)) {
+        res.writeHead(302, {Location: '/design/' + path.slice(4)}).end()
+        return
+      }
+      const file = path === '/' ? 'index.html' : path.slice(1)
+      if (!designFiles.has(file)) return next()
+      res.writeHead(200, {'Content-Type':'text/html; charset=utf-8', 'Cache-Control':'no-cache'}).end(designFile(file))
+    })
+  },
+  generateBundle() {
+    for (const file of designFiles.keys()) this.emitFile({type:'asset', fileName:'design/'+file, source:designFile(file)})
+  }
+}
 const local={host:'127.0.0.1',strictPort:true,port:Number(process.env.DEVFLOW_WEB_PORT??5196),proxy:{'/api':{target:'http://127.0.0.1:'+(process.env.DEVFLOW_API_PORT??5197),changeOrigin:false}}}
 export default defineConfig({
-  optimizeDeps:{entries:["index.html"]},plugins:ui.plugins,resolve:ui.resolve,
+  optimizeDeps:{entries:["index.html"]},plugins:[designPreview,...ui.plugins],resolve:ui.resolve,
   build:{outDir:'dist/client',rollupOptions:{output:{manualChunks(id){
     if(id.includes('/node_modules/framer-motion/')||id.includes('/node_modules/motion-'))return 'motion'
     if(id.includes('/node_modules/@radix-ui/'))return 'radix'

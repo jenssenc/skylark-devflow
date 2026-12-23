@@ -32,23 +32,23 @@ Error generating stack: `+e.message+`
     margin-right: ${s}px ${r};
     `,n===`padding`&&`padding-right: ${s}px ${r};`].filter(Boolean).join(``)}
   }
-  
+
   .${fE} {
     right: ${s}px ${r};
   }
-  
+
   .${pE} {
     margin-right: ${s}px ${r};
   }
-  
+
   .${fE} .${fE} {
     right: 0 ${r};
   }
-  
+
   .${pE} .${pE} {
     margin-right: 0 ${r};
   }
-  
+
   body[${HE}] {
     ${hE}: ${s}px;
   }

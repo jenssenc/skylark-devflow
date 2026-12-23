@@ -8,7 +8,7 @@ import {pathToFileURL} from 'node:url'
 import {web,session} from './workspace.fixture.mjs'
 import {ref} from '../../tests/fixture.mjs'
 
-const root='docs/交付/通用设计/'
+const root='docs/UXD-前端设计与工作体验/设计稿/'
 const source=pathToFileURL(resolve(root+'DevFlow-交互设计稿.html')).href
 const screens=JSON.parse((await readFile(root+'设计源文件/画面目录.js','utf8')).split(' = ')[1].trim().slice(0,-1))
 const button=(p,name)=>p.getByRole('button',{name,exact:typeof name==='string'})
