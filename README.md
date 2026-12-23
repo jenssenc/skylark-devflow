@@ -4,6 +4,12 @@ DevFlow 是给产品、研发和测试共用的项目工作区。PM 把目标、
 
 [专项导航](docs/文档导航.md) · [技术架构](docs/DF-研发协作平台/DF-研发协作平台-开发任务.md#architecture) · [验收与边界](docs/DF-研发协作平台/DF-研发协作平台-开发记录.md#local) · [接入外部执行端](connector/README.md) · [设计总览](docs/UXD-前端设计与工作体验/设计稿/DevFlow-设计总览.html)
 
+## 开专项与接续
+
+所有开发助手共用 [AGENTS.md](AGENTS.md#product-governance)。先查[现有专项及原任务](docs/文档导航.md#project-codes)，按[立项规则](AGENTS.md#new-project)决定补充原项或开新专项。已有专项直接读需求、开发任务和协作接续，按编号查证据。
+
+新专项用 `npm run docs:new -- 代码 "专项名称"` 创建[四册](templates/project/)并登记索引。末尾加 `--dry-run` 只预览。`npm run docs:check` 离线核对代码、命名、四册、导航、现行文档的本地链接及画面定位，已接入 `test:all`。检查不访问网络，也不判定需求归属和业务完成度。
+
 ## 本机体验
 
 [新版样例详情](http://localhost:5198/#detail/PM-84) 可直接核对多页导出、列顺序、空结果和权限变化四行示例。它在独立的本机数据库 schema 中保存账号和项目，原工作区保留已有修改。两者均可写入，测试另用一次性数据。核对范围见 [需求验收对照](docs/DF-研发协作平台/DF-研发协作平台-开发记录.md#coverage)。
