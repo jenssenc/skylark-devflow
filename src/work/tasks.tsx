@@ -17,21 +17,27 @@ function Prerequisites({tasks,ids,set}:{tasks:Task[],ids:string[],set:(v:string[
 }
 export function Split({r}:{r:Requirement}){
   const {user,data,members,close,act,notify}=useWork()
-  const rev=useRevision(r,data.requirements.find(item=>item.id===r.id))
+  const rev=useRevision(r,data.requirements.find(item=>item.id===r.id),false,true)
   const [dependsOn,setDepends]=useState<string[]>([])
   const [key]=useState(()=>crypto.randomUUID())
-  const fields=useFields({owner:'待领取',end:r.ends[0]||ends[0]})
+  const fields=useFields({owner:'待领取',end:r.ends.length===1?r.ends[0]:'通用'})
   const {field,choice,values:v}=fields
   const developers=members.filter(m=>m.kind==='agent'?data.agents.some(a=>a.id===m.id&&a.capabilities?.includes('develop')):canDevelop(m))
+  const rows=(v.title||'').split(/\r?\n/).map(line=>line.trim()).filter(Boolean).map(title=>({
+    title,end:title.match(/^(前端|后端|数据层|移动端|设计|测试|数据(?=[:：\s]))/)?.[1].replace('数据层','数据')||v.end
+  }))
   async function submit(){
-    if(!v.title?.trim())throw Error('请填写子任务名称')
-    const result=await act('task.create',{key,req:r.id,revision:rev.base.revision,title:v.title,desc:v.desc,end:v.end,owner:v.owner==='待领取'?'':v.owner,dependsOn,criteria:lines(v.criteria),...scopeInput(v)})
-    close();notify('已添加子任务 '+result.id)
+    if(!rows.length)throw Error('请填写子任务名称')
+    const result=await act('task.create',{key,req:r.id,revision:rev.base.revision,...(rows.length===1?rows[0]:{items:rows}),desc:v.desc,owner:v.owner==='待领取'?'':v.owner,dependsOn,criteria:lines(v.criteria),...scopeInput(v)})
+    close();notify(result.createdIds?'已添加 '+result.createdIds.length+' 个子任务':'已添加子任务 '+result.id)
   }
   return <Sheet title="拆分子任务" label="添加子任务" close={close} disabled={rev.changed||!canPlan(user,rev.base)} submit={submit}>
-    {rev.notice}<Reference item={rev.base}/>{field('title','子任务名称','说明具体交付内容','text',true)}
-    <div className="pair">{choice('end','涉及端',[...ends,...r.ends])}{choice('owner','指派给',['待领取',...developers.map(m=>m.name)])}</div>
-    {field('desc','验收说明','列出完成条件和所需证据','area')}
+    {rev.notice}<Reference item={rev.base}/>{field('title','子任务名称','每行一项，可用前端、后端、测试等开头','area',true)}
+    {rows.length>0&&<small aria-live="polite">{rows.length} 项 · {rows.map(row=>row.end).join('、')}</small>}
+    {!!r.criteria?.length&&<Fact label="沿用需求验收">{r.criteria.join('、')}</Fact>}
+    <details className="work-more"><summary>默认方向、指派与验收说明 · {v.end} · {v.owner}</summary><div className="fields">
+    <div className="pair">{choice('end','默认方向',['通用',...ends,'测试',...r.ends])}{choice('owner','指派给',['待领取',...developers.map(m=>m.name)])}</div>
+    {field('desc','验收说明','仅补充本次拆分共用的交付要求','area')}</div></details>
     <details className="work-more"><summary>依赖、验收条款与工作范围</summary><div className="fields">
       <Prerequisites tasks={rev.base.tasks} ids={dependsOn} set={setDepends}/>
       {field('criteria','验收条款','每行一条，留空沿用需求条款','area')}<ScopeFields fields={fields}/><ProposedScope values={v}/>

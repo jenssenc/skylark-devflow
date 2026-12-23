@@ -1,5 +1,5 @@
 import { fail, nextId, type Context } from '../core.ts'
-import { active, allow, blockers, check, decisions, dependencies, ensure, instant, list, pm, record, refreshStage,
+import { active, allow, blockers, check, contentRevision, decisions, dependencies, ensure, instant, list, pm, record, refreshStage,
   required, requirement, revision, stamp, text, touchTask, type Decision, type Input, type Requirement, type Task } from './model.ts'
 import { resume, suspend } from './tasks.ts'
 import { reviewImpact } from './evidence.ts'
@@ -11,7 +11,7 @@ function affected(r: Requirement, ids: string[]) {
 }
 function create(ctx: Context, p: Input) {
   const r = requirement(ctx, p.req)
-  revision(r, p.revision)
+  contentRevision(r, p.revision)
   active(ctx, r)
   const first = text(p.task, '关联任务', 128)
   const ids = [...new Set([first, ...list(p.tasks, '关联任务')].filter(Boolean))]
@@ -19,7 +19,10 @@ function create(ctx: Context, p: Input) {
   allow(pm(ctx) || r.owner === ctx.actor.name || (tasks.length > 0 && tasks.every(t => t.owner === ctx.actor.name)), '仅负责人可为本项请求决定')
   ensure(tasks.every(t => t.state !== '已完成'), '已完成任务请先核对复验范围')
   const options = list(p.options, '候选方案', 12, 1000)
-  check(options.length >= 2, '请提供至少两个不同的候选方案')
+  check(options.length !== 1, '直接提问可留空，提供备选时请填写至少两个不同方案')
+  check(p.informational === undefined || typeof p.informational === 'boolean', '等待范围无效')
+  const informational = p.informational === true
+  if (informational) check(!ids.length && !p.supersedes && ctx.actor.kind === 'human', '仅普通需求提问可不暂停开发')
   const supersedes = text(p.supersedes, '原决定编号', 128)
   if (supersedes) {
     allow(pm(ctx))
@@ -27,11 +30,11 @@ function create(ctx: Context, p: Input) {
     ensure(!decisions(ctx).some(d => d.supersedes === supersedes && d.state === '待决策'), '此决定已有待处理的改判请求')
   }
   const d: Decision = { ...stamp(ctx), req: r.id, task: ids[0] || '', tasks: ids, state: '待决策', revision: 1,
-    reqRevision: r.revision, scopeRevision: r.scopeRevision ?? 1, title: required(p.title, '决策问题', 256), options,
+    ...(informational ? { informational } : {}), reqRevision: r.revision, scopeRevision: r.scopeRevision ?? 1, title: required(p.title, '决策问题', 256), options,
     reason: text(p.reason, '背景'), against: text(p.against, '反对意见'), evidence: text(p.evidence, '决策证据'),
     dueAt: instant(p.dueAt, '决策截止时间'), supersedes, id: nextId(ctx.data, 'D') }
   decisions(ctx).push(d)
-  if (!tasks.length) {
+  if (!tasks.length && !informational) {
     r.pendingDecisions ??= []
     r.pendingDecisions.push(d.id)
   }
@@ -78,7 +81,7 @@ function resolve(ctx: Context, p: Input, group: boolean) {
       d.options.every(option => primary.options.includes(option))), '合并答复仅适用于问题和方案相同的请求')
   }
   const answer = required(p.answer, '所选方案', 1000)
-  check(primary.options.includes(answer), '请从当前候选方案中选择')
+  check(!primary.options.length || primary.options.includes(answer), '请从当前候选方案中选择')
   const rationale = group ? required(p.reason, '共同裁决理由') : text(p.reason, '裁决理由')
   const resolutionEvidence = text(p.evidence, '裁决依据')
   const review = text(p.review, '复看条件')
@@ -109,7 +112,7 @@ function resolve(ctx: Context, p: Input, group: boolean) {
   const ready = new Set<string>(), blocked = new Set<string>()
   for (const { d, r, tasks } of requests) {
     const available: string[] = [], held: string[] = []
-    for (const t of tasks.length ? tasks : r.tasks.filter(t => t.state !== '已完成')) {
+    for (const t of tasks.length || d.informational ? tasks : r.tasks.filter(t => t.state !== '已完成')) {
       if (canContinue(ctx, r, t)) { available.push(t.id); ready.add(t.id) }
       else { held.push(t.id); blocked.add(t.id) }
     }

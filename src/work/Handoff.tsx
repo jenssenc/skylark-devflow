@@ -27,11 +27,16 @@ export function HandoffDialog({req,task,back}:{req:Requirement,task:Task,back:()
   const rev=useRevision(task,req.tasks.find(t=>t.id===task.id))
   const t=rev.base
   const [checked,confirm]=useState(false)
-  const {field,values:v}=useFields()
   const grant=data.agents.find(a=>a.name===t.owner)
   const now=useExpiry([grant?.expiresAt])
   const allowed=task.owner===t.owner&&canHandoff(data,user,req,t)
   const wait=[req.hold?.stage,...req.pendingDecisions??[],...t.pendingDecisions??[],t.helper&&'等待 '+t.helper+' 协助',...dependencies(req,t)].filter(Boolean)
+  const last=t.rounds?.at(-1)
+  const {field,values:v}=useFields({
+    summary:[t.id+' · '+t.title,t.state,last&&'最近交付第 '+last.round+' 轮',last?.verdict].filter(Boolean).join(' · ').slice(0,4000),
+    next:wait.length?'先处理 '+wait.join('、'):t.state==='待返工'?'核对上次反馈并重新交付':'接续 '+t.title,
+    evidence:[last?.code,last?.build].filter(Boolean).join(' · '),
+  })
   async function submit(){
     const next=await act('task.handoff',{...rev.ref,checked,...v})
     close();notify(next.id+' 已交回 · '+next.state)

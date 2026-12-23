@@ -144,7 +144,7 @@ export function stamp(value?: string, year = false) {
 }
 export type QueueItem = {
   type: string, id: string, title: string, state: string, owner: string, sub: string, tab: number,
-  activity?:Activity, updated?: string, req?: Requirement, task?: Task, decision?: Entity, route?: string, version?: string, end?: string
+  blocking?:boolean, activity?:Activity, updated?: string, req?: Requirement, task?: Task, decision?: Entity, route?: string, version?: string, end?: string
 }
 export function inTab(item: QueueItem, tab: number) { return tab === 0 ? item.tab !== 10 : item.tab === tab }
 export function filterQueue(rows: QueueItem[], f: Filters) {
@@ -211,7 +211,7 @@ export function queue(data: Snapshot, user: Person, index=executionIndex(data)):
     const retest = bug.state === '待复测' && permits(user,'verify') && bug.owner !== me && bug.rounds?.at(-1)?.by !== me && bug.rounds?.at(-1)?.byId !== user.id && (qa || reporter)
     const fix = dev && (bug.state === '待领取' ? !bug.owner || bug.owner===me : bug.owner === me && ['修复中', '复测驳回'].includes(bug.state))
     if ((!retest && !fix) || held(bug.id,'bug')) continue
-    items.push({type: retest ? '缺陷复测' : '缺陷修复', id: bug.id, title: bug.title, state: bug.state, owner: bug.owner, route: 'bugs', req,
+    items.push({type: retest ? '缺陷复测' : '缺陷修复', id: bug.id, blocking:!!bug.block, title: bug.title, state: bug.state, owner: bug.owner, route: 'bugs', req,
       tab: retest ? 8 : 7, updated: bug.updated, sub: [bug.id, req?.version, bug.req, bug.task, bug.block ? '阻塞' : ''].filter(Boolean).join('　')})
   }
   if (pm&&permits(user,'decide')) {
@@ -221,7 +221,7 @@ export function queue(data: Snapshot, user: Person, index=executionIndex(data)):
     }
     for (const {decision,req,ready,due} of pendingDecisions(data,user)) {
       items.push({type:'产品决策',tab:11,id:decision.id,title:decision.title,state:decision.state,owner:decision.assignedName||decision.by,req,decision,
-        updated:decision.time,sub:[decision.pinned&&'置顶',req.id,...decision.tasks||[],Number.isFinite(due)&&'截止 '+stamp(decision.dueAt),'可解锁 '+ready+' 项'].filter(Boolean).join('　')})
+        updated:decision.time,sub:[decision.pinned&&'置顶',req.id,...decision.tasks||[],Number.isFinite(due)&&'截止 '+stamp(decision.dueAt),decision.informational?'开发可继续':'可解锁 '+ready+' 项'].filter(Boolean).join('　')})
     }
   }
   for(const m of data.maintenance){

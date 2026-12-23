@@ -74,6 +74,7 @@ export function decisionImpact(reqs: Requirement[], bugs: Entity[], decisions: E
   const rows = new Map<string, {req: Requirement, task: Task, reasons: string[]}>()
   const byId = new Map(reqs.map(req => [req.id, req]))
   for (const d of decisions) {
+    if (d.informational) continue
     const req = byId.get(d.req)
     if (!req) continue
     const tasks = d.tasks?.length ? req.tasks.filter(t => d.tasks.includes(t.id)) : req.tasks.filter(t => t.state !== '已完成')

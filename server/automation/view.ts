@@ -58,7 +58,7 @@ export function overlaps(ctx: Context, resources: string[], visible?: Set<string
 export function decisionView(d: Row, tasks: Set<string>) {
   const ids = (d.tasks ?? (d.task ? [d.task] : [])) as string[]
   if (ids.some(id => !tasks.has(id))) return []
-  return [pick(d, 'id req task tasks title options state answer reason revision time resolvedAt rationale against evidence resolutionEvidence review')]
+  return [pick(d, 'id req task tasks informational title options state answer reason revision time resolvedAt rationale against evidence resolutionEvidence review')]
 }
 // Completed prerequisites no longer appear in the queue. Apply the same
 // effective item policy when rebuilding their visibility from the parent.

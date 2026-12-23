@@ -49,7 +49,7 @@ export type Requirement = {
   authorId?: string, rejections?: (Stamp & { revision: number, recipientId?: string, reason: string, readAt?: string, restoredAt?: string })[],
   guide?: { why: string, points: string[], heading: string, change: string, cases: string[][], acceptance: string },
   state: '待评估' | '已否决' | '已排期', urgent: boolean, tag: string, ends: string[], source: string,
-  revision: number, updated: string, tasks: Task[], comments: (Stamp & { id: string, body: string })[],
+  discussionBase?: number, executionTitle?: string, revision: number, updated: string, tasks: Task[], comments: (Stamp & { id: string, body: string })[],
   logs: (Stamp & { action: string })[], reads?: Record<string, number>, reason?: string, criteria?: string[],
   claimedAt?: string, scopeRevision?: number, hold?: Stamp & { stage: Stage, from: Stage, owner: string, reason: string },
   pendingDecisions?: string[], acceptance?: Signoff, acceptances?: Signoff[],
@@ -58,7 +58,7 @@ export type Requirement = {
     'ends' | 'tag' | 'urgent' | 'baseline' | 'design' | 'attachments' | 'guide'>)[]
 }
 export type Decision = Stamp & {
-  id: string, req: string, task?: string, tasks: string[], title: string, options: string[], state: '待决策' | '已解决',
+  informational?: boolean, id: string, req: string, task?: string, tasks: string[], title: string, options: string[], state: '待决策' | '已解决',
   revision: number, scopeRevision: number, reqRevision: number, reason: string, evidence: string, against: string, dueAt: string,
   answer?: string, resolvedBy?: string, resolvedById?: string, resolvedAt?: string, rationale?: string, resolutionEvidence?: string, review?: string,
   ready?: string[], blocked?: string[], grouped?: string[], supersedes?: string, supersededBy?: string
@@ -154,6 +154,13 @@ export function revision(record: { revision: number }, value: unknown) {
   check(typeof value === 'number' && Number.isSafeInteger(value) && value > 0, '请提供当前修订号')
   ensure(record.revision === value, '内容或归属已变更，请刷新后重试', 'REVISION_CONFLICT')
 }
+// Reads still pin the exact revision. Only a contiguous tail of comments
+// may be skipped by commands that do not consume the discussion.
+export function contentRevision(r: Requirement, value: unknown) {
+  if (r.discussionBase != null && typeof value === 'number' && Number.isSafeInteger(value)
+      && value >= r.discussionBase && value <= r.revision) return
+  revision(r, value)
+}
 export function requirement(ctx: Context, id: unknown) {
   const r = requirements(ctx).find(row => row.id === id)
   if (!r) fail(404, '未找到需求', 'NOT_FOUND')
@@ -217,6 +224,8 @@ export function touchTask(ctx: Context, t: Task) {
   t.updated = ctx.now
 }
 export function record(ctx: Context, r: Requirement, type: string, action: string, detail: Input = {}) {
+  if (type === 'requirement.comment') r.discussionBase ??= r.revision
+  else delete r.discussionBase
   if (type !== 'requirement.create') r.revision++
   r.updated = ctx.now
   r.logs.push({ ...stamp(ctx), action })

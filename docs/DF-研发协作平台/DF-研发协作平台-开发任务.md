@@ -32,6 +32,18 @@ DF-01～20 的实现与验收按下表逐项核对。每一项的测试入口见
 | DF-19 | R19 | 产品 | 基线、目标、保护指标与上线观测 | 绑定发布事实，区分零与缺测，不替代线上分析 |
 | DF-20 | R20 | 联合验收 | 用本机 DevFlow 跟进项目记忆改进 | 已跑隔离项目和实际构建，未在生产团队跨周期试用 |
 
+<a id="efficiency"></a>
+### 协作提效实施顺序
+
+按[三批需求](DF-研发协作平台-需求.md#efficiency)逐批核验，沿用原任务依赖。界面见 [UXD 原工作流](../UXD-前端设计与工作体验/UXD-前端设计与工作体验-开发任务.md#efficiency)。
+
+1. 第一批 DF-02、05～07、11、14。创建保留标题和可选正文。task.create 支持真人传入 items，每行独立标题和方向，同一操作、同一父修订、同一事务，失败不留下半批。继承父条款，显式子条款优先。报错按当前关联重算可编辑预期、标题和构建，换关联清除旧推断。交接只预填可核实的事实，不代勾核对。
+2. 第一批 DF-02、05、17。连续评论保留已读校验，允许期间没有业务写入的编辑、拆分和提问继续。标题末尾中文句号变动保留验收、场景和证据。真实条款、构建或权限变化沿用原门槛。
+3. 第一批 DF-06、10、12。全部待办按阻塞、需本人处理、可领取分层，同级保留原次序。动态按对象合并展示最近动作和次数，讨论、决定、补证与否决独立计数，保留原历史。
+4. 第一批 DF-12、14、15。任务入口预选当前项，需求入口有未完成任务时默认仅提问。明确全局等待才停整条，旧调用保留原语义。验证真人、执行队列与版本预演一致，未决不得产品验收。权限、移交、回执和自动取活仍分开。
+5. 第二批依赖第一批。DF-05～08、11、12、14、18 按原消息引用、授权事件去重、差异与交接摘要顺序接入。核对重试、撤权、旧构建、离线恢复、问答引用和无外部接入的人工路径。不得从心跳推算进度或代签发布。
+6. 第三批依赖第二批。DF-03、11、15～20 先固定脱敏场景和版本，再核对跨端分歧，最后复用缺陷、回归与技能案例。相似标题不自动合并，不重放有副作用的线上操作。以独立试点核对原指标，保留缺证项。
+
 ## 已采用的规则
 
 1. 按需求产品验收，版本登记覆盖完整计划范围。未解除的阻塞不能放行。只读预演不改变排期。
@@ -284,27 +296,27 @@ DevFlow 连接已有客户端。Codex、Claude Code、本地模型所用的客�
 | 命令 | 参数、结果和权限 |
 |---|---|
 | requirement.create | {title,desc?,version?,owner?,urgent?:boolean,tag?,ends?:string[],source?,criteria?:string[]}。成员可建未排期需求，直接排期、指派和加急由 pm/admin 操作。人工来源默认「人工」，采纳传 source=提案编号。返回需求，初始 revision=1、stage=待领取，version 为空时 state=待评估，否则已排期 |
-| requirement.edit | {title?,desc?,tag?,ends?,urgent?,criteria?}。pm/admin 或待评估的提出人，只有 pm/admin 可改加急。标题、说明、涉及端、验收条款、设计或基线变更时，原 guide 归档到对应的 history 修订，当前正文和下载不再使用。单改标签或加急保留示例 |
+| requirement.edit | {title?,desc?,tag?,ends?,urgent?,criteria?}。pm/admin 或待评估的提出人，只有 pm/admin 可改加急。标题、说明、涉及端、验收条款、设计或基线变更时，原 guide 归档到对应的 history 修订，当前正文和下载不再使用。单改标签、加急或仅增删标题末尾中文句号保留示例和签收 |
 | requirement.schedule | {version,owner?,urgent?}。pm/admin 排期或改期，版本必须仍开放，已否决先恢复。owner 是需求协调人，领取子任务不覆盖 |
 | requirement.reject / restore | 未排期项由 pm/admin 否决 {reason} 或恢复评估。每次在 rejections 追加人员、时间、原因、否决修订和原提出人账号。恢复后保留 reason 和历史并记 restoredAt。按 authorId 或原创建记录确认收件人，离开项目、演示身份或无法确认主体时只保留记录 |
 | requirement.readRejection | {id, revision, rejectionRevision}。仅原收件人可标记对应轮次已读，重复操作保留第一次 readAt。不更改需求修订或讨论水位，旧修订返回冲突 |
 | requirement.claim | dev/pm/admin 或受托 plan 领取已排期、待领取的需求。已预指派仅本人可领 |
 | requirement.move | {stage,reason?,owner?}。协调人或 pm/admin 可转入 受阻、待讨论、待完善、待协作、待发起人确认，写明原因和责任人，恢复回原阶段。回退写 reason。不能拖动代替领取、交付、验收或上线 |
 | requirement.accept | pm/admin，{evidence?,note?}。仅已排期且全部子任务独立验证通过、无未决等待和未结阻塞可验收。写 acceptance 和 stage=已验收。上线仅归 4 |
-| requirement.comment / read | comment {body} 追加 comments[{id,by,body,time}]，返回需求。read 打开讨论时标记本人已读，reads[user.id] 为已读评论条数。未读计算为 comments.slice(reads?.[user.id] ?? 0) 中非本人评论数。read 不推进业务修订。logs[{by,action,time}] 按发生顺序追加 |
+| requirement.comment / read | comment {body} 追加 comments[{id,by,body,time}]，返回需求。read 打开讨论时标记本人已读，reads[user.id] 为已读评论条数。未读计算为 comments.slice(reads?.[user.id] ?? 0) 中非本人评论数。read 不推进业务修订。连续评论从 discussionBase 起允许 edit、comment、task.create、decision.create 基于该段内的父修订提交。read 仍要求精确修订，其他业务变更终止该段。logs[{by,action,time}] 按发生顺序追加 |
 
 <a id="work-3"></a>
 ### 子任务和决定
 
 | 命令 | 参数、结果和权限 |
 |---|---|
-| task.create | {req,revision:当前父需求修订,title,end,desc?,owner?,dependsOn?:string[],criteria?:string[],key?,resources?:string[]}。已排期需求 pm/admin 或协调人拆分，按项目共用编号，返回子任务。指派时保存 assignedTo 与 assignedToId。仅指派给真人且前置已满足时直接进行中，其余待领取。Agent 拆分不指派他人。dependsOn 为已存在的同需求任务编号，key 可在父项内幂等复用 |
+| task.create | {req,revision:当前父需求修订,title,end,desc?,owner?,dependsOn?:string[],criteria?:string[],key?,resources?:string[]}。已排期需求 pm/admin 或协调人拆分，按项目共用编号，返回子任务。指派时保存 assignedTo 与 assignedToId。仅指派给真人且前置已满足时直接进行中，其余待领取。Agent 拆分不指派他人。dependsOn 为已存在的同需求任务编号，key 可在父项内幂等复用。真人可用 items 数组代替 title 和 end，1～64 行各带 title、end，共用其他参数和批次 key，返回首项及 createdIds，操作重试沿用 operationId |
 | task.claim | {id:子任务编号,revision:子任务修订,resources?:string[]}。dev/admin 或受托 develop。前置完成、无其他等待才可领。待返工保留原 owner，原人可直接再交或重新领取 |
 | task.deliver | 仅执行本人 {code,evidence,build?,preview?,environment?,path?,device?,risk?,repo?,criteria?}。code 提交标识，evidence 自测说明，均必填。build 默认 code。进入待联调，可直接独立验证，可先 task.integrate 转待测试 |
 | task.assist / resume | 执行人 {helper,reason} 请求另一成员协助，保留 owner，写 helper、reason 和待协助。协作人、执行人或 pm/admin 用 resume {reason?} 解除本次求助。其他等待仍有效 |
 | task.verify | qa/admin 或受托 verify，禁止本人复测。{pass:boolean,evidence,build?,round?,code?}，可带当前构建、轮次和提交校验。通过已完成，驳回待返工。task.rounds[] 追加 {round,code,build,evidence,by,time,pass?,verdict?,tester?,testedAt?,...}，顶层 code、build、evidence 保留最近交付 |
-| decision.create | {req,revision:父需求修订,task?,tasks?:string[],title,options:string[],reason?,against?,evidence?,dueAt?}。执行人、协调人或 pm/admin 提问。可一次关联多任务。返回决定 {id,req,task?,tasks,title,options,state:'待决策',by,time,revision,...} |
-| decision.resolve | pm/admin 传 {id:决定编号,revision:决定修订,answer,reason?,evidence?,review?}，answer 为 options 之一。返回决定，state=已解决，含 answer、resolvedBy、resolvedAt、ready:string[]、blocked:string[]。仅解除该决定等待，不替执行人开工 |
+| decision.create | {req,revision:父需求修订,task?,tasks?:string[],title,informational?:boolean,options?:string[],reason?,against?,evidence?,dueAt?}。执行人、协调人或 pm/admin 提问。可一次关联多任务。返回决定 {id,req,task?,tasks,title,options,state:'待决策',by,time,revision,...} |
+| decision.resolve | pm/admin 传 {id:决定编号,revision:决定修订,answer,reason?,evidence?,review?}，没有备选时直接写 answer，否则选 options 之一。返回决定，state=已解决，含 answer、resolvedBy、resolvedAt、ready:string[]、blocked:string[]。仅解除该决定等待，不替执行人开工 |
 | decision.resolveGroup | pm/admin 传 {decisions:[{id,revision},...],answer,reason,evidence?,review?}。同一项目中选择 2 至 50 条问题、备选方案相同的待决请求，可跨需求。共同理由必填，改判须单独处理。任一请求修订过期或所属范围失效则整组拒绝。返回 {decisions,ready,blocked}，每条决定独立保留、grouped 保存整组编号，汇总按解除全部所选等待后可继续或仍受阻的任务编号去重 |
 
 - 所有子任务变更更新父需求 revision、updated 和日志。子任务 revision 单独递增，不传父修订代替。task.negotiate 仅向运行中任务附加协商记录，保留该任务的执行修订，避免协商中断客户端。每次 task.create 后重读父修订。父项按当前任务汇总为进行中、待协作、联调中、待测试。全部任务已完成时等待 PM 验收，绝不自动签字。
@@ -316,7 +328,7 @@ DevFlow 连接已有客户端。Codex、Claude Code、本地模型所用的客�
 
 - 人工暂停用 requirement.move {id,revision,stage,reason,owner?}，写 r.hold={stage,from,by,time,owner,reason}。等待责任人 owner 默认当前协调人或操作者，「待发起人确认」默认提出人。恢复传 stage=r.hold.from，服务端重算后返回实际阶段。子任务求助产生的待协作由 task.resume 解除。进入待测试可从联调中用 move 提测或逐项 task.integrate {id,revision,evidence?}。已验收回退到待测试仅 PM 填 reason。支持同列排序，pm/admin 用 move {id,revision,stage:当前列,before:下一需求编号或空串} 调整 requirements 数组相对顺序，不可跨版本、跨列插队。
 - requirement.create/edit 可传 baseline、design 预览 URL、attachments:[{name,url}]。task.deliver 可附 preview 和 expiresAt，地址限 https 或本机 http。当前预览看 task.rounds.at(-1)，历次自测、独立验证 checks、反馈 feedback、复验 invalidations 均保留。task.feedback {id,revision,build,reason,path,device,criterion,region?} 由 pm/admin 对当前构建打回待返工，旧验收同时失效。task.invalidate {id,revision,reason,criteria?:string[]} 由 pm/qa/admin 从已完成退回待测试，复验范围为 task.needsReview，省略 criteria 时复核全部。task.verify 可带 criteria 表示本次覆盖条款，默认全部待复验条款。改需求实质内容或改期会撤回签收、更新相关任务修订并要求复核。未改正文仅切加急不撤回。
-- decision.create 可提供 supersedes 指向同需求已解决决定。决定未结时，涉及任务 pendingDecisions，整条需求提问时 r.pendingDecisions。范围实质变化后需核对新决定修订再答复。
+- decision.create 可提供 supersedes 指向同需求已解决决定。决定未结时，涉及任务 pendingDecisions，整条等待写 r.pendingDecisions。真人在需求入口普通提问默认传 informational=true，不选任务时开发可继续，答复不声称解锁任何任务。不能与指定任务或改判混用。兼容旧调用，未传该标记且任务为空仍为整条等待。待决期间仍拦验收与发布。备选可不传，提供时 2～12 项且互异。范围实质变化后需核对新决定修订再答复。
 
 <a id="work-5"></a>
 ### 联调后的约束与查询

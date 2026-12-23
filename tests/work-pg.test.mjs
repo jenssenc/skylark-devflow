@@ -617,3 +617,29 @@ test('工作项 PG · 自定义角色按当前权限指派，权限收窄保留�
   assert.equal(accepted.acceptance.tasks[0].tester,'独立核验人')
   assert.equal(accepted.tasks[0].rounds[0].checks.length,3)
 })
+
+test('协作提效 PG · 批量拆分重试、精确等待与受托执行端续领',local,async t=>{
+  const {act,command,view,grant,pm}=await scenario(t)
+  const a=await grant('测试开发端',['develop'])
+  await act('automation.policy',{id:'default',mode:'auto',revision:0})
+  const v=await act('version.create',{name:'1.0',date:'2030-01-01'})
+  const r=await act('requirement.create',{title:'筛选导出',version:v.name})
+  const payload={req:r.id,revision:r.revision,key:'split',items:[{end:'后端',title:'查询'},{end:'前端',title:'列选择'}]}
+  const op=randomUUID()
+  const first=await command('task.create',payload,pm,200,op)
+  assert.deepEqual(await command('task.create',payload,pm,200,op),first)
+  const current=async()=>(await view()).data.requirements[0]
+  const [api,ui]=(await current()).tasks
+  assert.deepEqual(first.result.createdIds,[api.id,ui.id])
+  const ask=async fields=>act('decision.create',{req:r.id,revision:(await current()).revision,title:'需要选列吗',...fields})
+  await ask({informational:true})
+  const local=await ask({tasks:[ui.id]})
+  await command('automation.claim',{kind:'task',...ref((await current()).tasks[1])},a.headers,409)
+  const answer=await act('decision.resolve',{...ref(local),answer:'保留列选择'})
+  assert.deepEqual(answer.ready,[ui.id])
+  assert.equal((await current()).tasks[0].revision,api.revision)
+  const result=await act('automation.claim',{kind:'task',...ref((await current()).tasks[1])},a.headers)
+  assert.equal(result.run.workId,ui.id)
+  const inbox=await view(a.headers)
+  assert.equal(inbox.data.decisions.find(d=>d.id===local.id).answer,'保留列选择')
+})

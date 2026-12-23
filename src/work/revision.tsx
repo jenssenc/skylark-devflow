@@ -6,10 +6,11 @@ import {ref,type Entity} from './model'
 
 // Preserve the originally opened revision across SSE refreshes. Retrying against
 // a later revision always requires an explicit comparison and acknowledgement.
-export function useRevision<T extends Entity>(initial:T,current:T|undefined,claim=false) {
+export function useRevision<T extends Entity>(initial:T,current:T|undefined,claim=false,allowComments=false) {
   const {refresh,close,notify}=useWork()
   const [base,setBase]=useState(initial)
-  const changed=current?.revision!==base.revision
+  const commentsOnly=allowComments && current?.discussionBase!=null && base.revision>=current.discussionBase && base.revision<=current.revision
+  const changed=!commentsOnly && current?.revision!==base.revision
   const taken=claim && current && changed && (current.owner!==base.owner||current.state!==base.state||current.stage!==base.stage)
   const fields=['title','desc','owner','version','stage','state','urgent','tag','ends','criteria','build','code','helper','reason','tasks','options','scopeRevision','attachments','baseline','design','dependsOn','needsReview','answer','against','evidence','dueAt','worktree','resources','resourceUntil','resourceRevision','negotiations']
   const labels=['标题','说明','负责人','版本','阶段','状态','加急','标签','涉及端','验收条款','构建','提交','协作人','原因','关联任务','备选方案','范围修订','附件','线上基线','设计稿','前置任务','需复验','答复','反对意见','依据','答复期限','工作树别名','工作范围','占用截止','占用修订','协商记录']

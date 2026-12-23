@@ -1,5 +1,5 @@
 import {useState} from 'react'
-import {Alert} from '../ui'
+import {Alert,Checkbox} from '../ui'
 import {Checks,Fact,Link,Reference,Sheet,Status,useFields} from './controls'
 import {useWork} from './context'
 import {decisionImpact} from './relations'
@@ -10,21 +10,30 @@ import {iso,useRevision} from './revision'
 
 export function Decision({r,task,previous}:{r:Requirement,task?:Task,previous?:Entity}) {
   const {user,data,act,close,notify}=useWork()
-  const rev=useRevision(r,data.requirements.find(x=>x.id===r.id))
+  const rev=useRevision(r,data.requirements.find(x=>x.id===r.id),false,true)
   const {values:v,field}=useFields({title:previous?.title||'',options:previous?.options?.join('\n')||''})
   const choices=rev.base.tasks.filter(t=>t.state!=='已完成'&&(canDiscussRequirement(user,rev.base)||t.owner===user.name))
   const [ids,setIds]=useState<string[]>(task?[task.id]:choices.filter(t=>previous?.tasks?.includes(t.id)).map(t=>t.id))
+  const [whole,setWhole]=useState(!!previous&&!previous.tasks?.length&&!previous.informational)
+  const informational=!ids.length&&!whole
   async function submit(){
-    if(lines(v.options).length<2)throw Error('请填写至少两个不同方案，每行一条')
-    await act('decision.create',{req:r.id,revision:rev.base.revision,title:v.title,tasks:ids,options:lines(v.options),reason:v.reason,against:v.against,evidence:v.evidence,dueAt:iso(v.dueAt),supersedes:previous?.id})
+    if(lines(v.options).length===1)throw Error('可留空直接提问，提供备选时请填写至少两个不同方案')
+    await act('decision.create',{req:r.id,revision:rev.base.revision,title:v.title,tasks:ids,informational,options:lines(v.options),reason:v.reason,against:v.against,evidence:v.evidence,dueAt:iso(v.dueAt),supersedes:previous?.id})
     close();notify('已提交产品决策请求')
   }
-  return <Sheet title={previous?'重新提请决策':'请求决策'} close={close} label="提交决策请求" submit={submit} disabled={rev.changed||(!canDiscussRequirement(user,r)&&!ids.length)}>
+  return <Sheet title={previous?'重新提请决策':'请求决策'} close={close} label="提交决策请求" submit={submit} disabled={rev.changed||(informational&&(!canDiscussRequirement(user,r)||!!previous))}>
     {rev.notice}<Reference item={rev.base}/>{previous&&<Fact label="原决定">{previous.id} · {previous.answer}</Fact>}
-    {field('title','需要决定什么','描述需要裁决的产品问题','text',true)}{field('options','备选方案','每行一个，写明方案和代价','area',true)}
-    <Checks label="等待此决定的任务" items={choices.map(t=>({id:t.id,label:t.id+' · '+t.title}))} value={ids} onChange={setIds}/>
-    {!ids.length&&<small>{canDiscussRequirement(user,r)?'未选择任务时，整条需求将等待答复。':'请选择自己负责的任务。'}</small>}
-    {field('reason','背景与目标')}{field('against','反对意见')}{field('evidence','依据与证据版本')}{field('dueAt','最晚答复时间（北京时间）','','datetime-local')}
+    {field('title','需要决定什么','描述需要裁决的产品问题','text',true)}
+    <details className="work-more"><summary>{whole?'整条需求等待答复':ids.length?'仅 '+ids.join('、')+' 等待答复':'不暂停开发 · 验收前需答复'} · 调整范围</summary>
+      <div className="fields">
+        {canDiscussRequirement(user,r)&&<Checkbox label="整条需求等待答复" checked={whole} onCheckedChange={v=>{setWhole(v===true);setIds([])}}/>}
+        {!whole&&<Checks label="等待此决定的任务" items={choices.map(t=>({id:t.id,label:t.id+' · '+t.title}))} value={ids} onChange={setIds}/>}
+      </div>
+    </details>
+    {informational&&(!canDiscussRequirement(user,r)||previous)&&<small>请选择需要等待的范围。</small>}
+    <details className="work-more" open={previous?true:undefined}><summary>备选方案、依据与期限</summary><div className="fields">
+    {field('options','备选方案','可留空直接提问，或每行一个方案','area')}
+    {field('reason','背景与目标')}{field('against','反对意见')}{field('evidence','依据与证据版本')}{field('dueAt','最晚答复时间（北京时间）','','datetime-local')}</div></details>
   </Sheet>
 }
 export function Resolve({r,decision}:{r:Requirement,decision:Entity}) {
@@ -53,7 +62,7 @@ export function Resolve({r,decision}:{r:Requirement,decision:Entity}) {
         revisitAt:['请补证','推迟'].includes(action)?iso(v['when'+action]):undefined})
       close();notify('已保存 · '+action);return
     }
-    if(!v.answer)throw Error('请选择一个方案')
+    if(!v.answer?.trim())throw Error(d.options.length?'请选择一个方案':'请填写答复')
     const answer={answer:v.answer,reason:v.reason,evidence:v.resolutionEvidence,review:v.review}
     if(selected.length){
       const decisions=[rev.ref,...group.map(o=>({id:o.id,revision:o.revision}))]
@@ -76,14 +85,16 @@ export function Resolve({r,decision}:{r:Requirement,decision:Entity}) {
     {!solved&&rev.notice}<Reference item={{id:d.id,title:d.title}}><Status s={d.state}/></Reference>
     <Fact label="所属需求"><Link onClick={()=>show(live)}>{r.id} · {live.title}</Link></Fact>
     <Fact label="发起人">{d.by} · {stamp(d.time,true)}</Fact>
-    <Fact label="目标与背景">{d.reason||live.desc||'未填写'}</Fact><Fact label="反对意见">{d.against||'未提供'}</Fact><Fact label="决策依据">{d.evidence||'未提供'}</Fact>
-    <Fact label="截止时间">{stamp(d.dueAt,true)}</Fact>
+    {(d.reason||live.desc)&&<Fact label="目标与背景">{d.reason||live.desc}</Fact>}
+    {d.against&&<Fact label="反对意见">{d.against}</Fact>}
+    {d.evidence&&<Fact label="决策依据">{d.evidence}</Fact>}
+    {d.dueAt&&<Fact label="截止时间">{stamp(d.dueAt,true)}</Fact>}
     {d.assignedName&&<Fact label="指定裁决人">{d.assignedName}</Fact>}
     {d.supplement&&<Fact label="等待补证">{d.supplement.name} · {d.supplement.reason}</Fact>}
     {d.revisitAt&&<Fact label="复看时间">{stamp(d.revisitAt,true)}{Date.parse(d.revisitAt)<=now?' · 已到期':''}</Fact>}
     {d.followups?.map((item:any)=><Fact label={item.action} key={item.revision}>{item.by} · {stamp(item.time,true)} {item.person} {item.reason}</Fact>)}
     {d.supersedes&&<Fact label="原决定">{d.supersedes}</Fact>}{d.supersededBy&&<Alert tone="warning" title={'已被 '+d.supersededBy+' 替代'}/>}
-    <Fact label="备选方案"><div className="noteText">{d.options.join('\n')}</div></Fact>
+    {d.options.length>0&&<Fact label="备选方案"><div className="noteText">{d.options.join('\n')}</div></Fact>}
     {solved?<>
       {d.grouped&&<Fact label="共同裁决">{d.grouped.join('、')}</Fact>}
       <Fact label="最终答复">{d.answer} · {d.resolvedBy} · {stamp(d.resolvedAt,true)}</Fact><Fact label="理由">{d.rationale||'未填写'}</Fact>
@@ -91,7 +102,7 @@ export function Resolve({r,decision}:{r:Requirement,decision:Entity}) {
       <Fact label="可继续">{d.ready?.join('、')||'无'}</Fact><Fact label="仍受阻">{d.blocked?.join('、')||'无'}</Fact>
       <DecisionReceipts decision={d}/>
     </>:<>
-      <h3>影响范围 · {affected.length} 项</h3>
+      <h3>{d.informational?'未暂停开发 · 验收前需答复':'影响范围 · '+affected.length+' 项'}</h3>
       {!!affected.length&&<small>预计可继续 {affected.length-blocked} 项，仍受阻 {blocked} 项。</small>}
       {affected.map(({req,task:t,reasons})=><Fact label={t.id} key={t.id}>{req.id!==d.req&&req.id+' · '}{t.title}<small>{reasons.length?'仍需处理 '+reasons.join('、'):'答复后预计可继续'}</small></Fact>)}
       {replace&&<Alert title="原裁决人已无法处理" tone="warning">请先明确转交给有裁决权限的产品负责人。</Alert>}
@@ -104,14 +115,16 @@ export function Resolve({r,decision}:{r:Requirement,decision:Entity}) {
         {['转交','请补证'].includes(action)&&choice('person'+action,action==='转交'?'转交给':'补证责任人',recipients.map(m=>m.name))}
         {['请补证','推迟'].includes(action)&&field('when'+action,'复看时间（北京时间）','','datetime-local',true)}
         {field('reason'+action,action==='请补证'?'待核实的问题':action==='提交补证'?'补充证据':'处理理由','','area',true)}
-        <small>仅处理这一条请求。等待期间，关联任务仍保留阻塞。</small></section>}
+        <small>仅处理这一条请求。{d.informational?'开发可继续。':'等待期间，关联任务仍保留阻塞。'}</small></section>}
       {resolve&&!action&&<><Checks label="一并答复相同问题" value={selected} onChange={setSelected} items={related.map(o=>({id:o.id,label:[o.id,o.req,data.requirements.find(i=>i.id===o.req)?.title,o.by].join(' · ')}))}/>
         {group.length>=50&&<Alert tone="warning" title="一次最多答复 50 条请求"/>}
         {group.map(o=><Fact key={o.id} label={o.id}>
-          <p>{o.reason||'未提供背景'}</p><small>{[o.against,o.evidence,(o.tasks||[]).join('、')||'整条需求'].filter(Boolean).join(' · ')}</small>
+          <p>{o.reason||'未提供背景'}</p><small>{[o.against,o.evidence,o.informational?'未暂停开发':(o.tasks||[]).join('、')||'整条需求'].filter(Boolean).join(' · ')}</small>
           {data.decisions.find(x=>x.id===o.id)?.revision!==o.revision&&<Alert title="请求已变化，请取消勾选或重新打开核对" tone="warning"/>}
         </Fact>)}
-        {choice('answer','选择方案',d.options)}{field('reason','裁决理由','解释选择与取舍','area',true)}{field('resolutionEvidence','证据版本')}{field('review','复看条件')}</>}
+        {d.options.length?choice('answer','选择方案',d.options):field('answer','直接答复','写下结论','area',true)}
+        {field('reason','裁决理由',group.length?'说明共同裁决理由':'可选','text',!!group.length)}
+        <details className="work-more"><summary>证据与复看条件</summary><div className="fields">{field('resolutionEvidence','证据版本')}{field('review','复看条件')}</div></details></>}
     </>}
   </Sheet>
 }

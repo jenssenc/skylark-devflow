@@ -82,7 +82,7 @@ export function inScope(w: Work, rules: Policy): boolean {
 // objective. Pin the actual target and acceptance inputs, not the activity log.
 export function baseline({ item, req }: Work) {
   return digest(JSON.stringify([item.revision, item.owner, item.state, item.build,
-    req?.title, req?.desc, req?.version, req?.criteria, req?.ends]))
+    req?.executionTitle ?? req?.title, req?.desc, req?.version, req?.criteria, req?.ends]))
 }
 // A QA takeover covers the submitted build through integration and partial
 // checks. A new submission or an explicit demand for revalidation is new work.
@@ -170,7 +170,7 @@ function waiting(ctx: Context, w: Work): string {
   if (!versionOpen(ctx,req.version)) return '版本不可执行'
   if (kind==='task' && item.pendingImpact) return '等待人工核对交付影响范围'
   if (['受阻','待讨论','待完善','待发起人确认'].includes(req.stage) || req.manualHold || req.hold) return '需求已暂停'
-  if (req.pendingDecisions?.length || item.pendingDecisions?.length || ctx.data.decisions.some((d: Row) => d.req === req.id && d.state === '待决策' &&
+  if (req.pendingDecisions?.length || item.pendingDecisions?.length || ctx.data.decisions.some((d: Row) => d.req === req.id && !d.informational && d.state === '待决策' &&
       ((!d.task && !d.tasks?.length) || d.task === item.id || d.tasks?.includes(item.id)))) return '等待产品决定'
   if (item.state === '待协助' || item.helper) return '等待协助'
   if (item.dependsOn?.some((id: string) => !req.tasks.some((t: Row) => t.id === id && t.state === '已完成'))) return '前置任务未完成'

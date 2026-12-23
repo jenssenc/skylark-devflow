@@ -48,7 +48,7 @@ export const commands = {
   'task.integrate': z.strictObject({ ...objectRef, evidence: note.optional() }),
   'task.verify': z.strictObject({ ...objectRef, ...proof, evidence: note, code: proof.build.optional(), criteria: z.array(note).max(64).optional() }),
   'decision.create': z.strictObject({ req: id, revision, task: id.optional(), title: id,
-    options: z.array(id).min(2).max(12), reason: remarks, against: remarks, evidence: remarks, dueAt: id.optional() }),
+    options: z.array(id).max(12).optional(), reason: remarks, against: remarks, evidence: remarks, dueAt: id.optional() }),
   'requirement.comment': z.strictObject({ ...objectRef, body: note }),
   'bug.create': z.strictObject({ req: id.optional(), task: id.optional(), title: id, desc: note,
     expect: note, key: id.optional(), build: id.optional(), evidence: note.optional(), priority: z.enum(['高','中','低']).optional(), block: z.boolean().optional() }),

@@ -5,6 +5,7 @@ import {AgentFilter} from './RunStatus'
 import {useWork} from './context'
 import {Create, Empty, Fact, Pick, Reference, SearchBox, Sheet, Status, Strip, Table, Toggle, Tool, Who} from './controls'
 import {canCoordinate,canDevelop,ends,filterQueue,inTab,isPM,ownMaintenance,stamp,tabs,type Entity,type Filters,type QueueItem} from './model'
+import {prioritize} from './updates'
 import {useRevision} from './revision'
 
 // Personal maintenance never mounts the delegation console, even on a direct link.
@@ -36,10 +37,11 @@ export function Mine(){
     [2,6,7].includes(i)&&dev||i===5&&verify&&['dev','qa','admin'].includes(user.role)||
     i===8&&verify&&['qa','admin'].includes(user.role)||[9,11].includes(i)&&pm&&can('decide')||[12,13].includes(i)&&allowedPage('agents'))
   const tab=display.includes(mineTab)?mineTab:0
+  const visible=display.filter(i=>i===0||i===tab||i===10||items.some(row=>row.tab===i))
   useEffect(()=>{if(tab!==mineTab)setTab(tab)},[tab,mineTab,setTab])
   const runs=items.flatMap(x=>x.activity?[x.activity]:[])
   const filtered=filterQueue(items,f)
-  const group=filtered.filter(x=>inTab(x,tab))
+  const group=tab?filtered.filter(x=>inTab(x,tab)):prioritize(filtered.filter(x=>inTab(x,0)))
   function select(x:QueueItem){
     if(x.route)return go(x.route,x.id)
     if(!x.req)return
@@ -56,7 +58,7 @@ export function Mine(){
       <td className="subject"><button className="textbtn">{x.title}</button><small title={x.sub}>{x.sub}</small></td><td><Status s={x.state}/></td>
       <td><Who name={x.owner}/></td><td>{stamp(x.updated)}</td><td><ChevronRight size={15}/></td></tr>
   })
-  return <main className="workspace work-mine"><section className="panel inset"><Strip labels={display.map(i=>tabs[i])} counts={display.map(i=>filtered.filter(x=>inTab(x,i)).length)} active={Math.max(0,display.indexOf(tab))} onChange={i=>setTab(display[i])}/>
+  return <main className="workspace work-mine"><section className="panel inset"><Strip labels={visible.map(i=>tabs[i])} counts={visible.map(i=>filtered.filter(x=>inTab(x,i)).length)} active={Math.max(0,visible.indexOf(tab))} onChange={i=>setTab(visible[i])}/>
     <div className="toolbar"><SearchBox label="搜索待办" value={f.q} onChange={q=>set({...f,q})}/>
       <Pick label="负责人" value={f.owner} values={['未指派',...data.members.map(m=>m.name)]} onChange={owner=>set({...f,owner})} width={120}/>
       <Pick label="全部版本" value={f.version} values={data.versions.map(v=>v.name)} onChange={version=>set({...f,version})}/>

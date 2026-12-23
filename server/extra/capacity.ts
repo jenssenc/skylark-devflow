@@ -12,7 +12,7 @@ function impediment(ctx: Context, version: Row, req: Requirement, task: Task, la
   if (req.hold || ['受阻','待讨论','待完善'].includes(req.stage)) return '需求已暂停'
   if (task.pendingImpact) return '等待人工核对交付影响范围'
   if (req.pendingDecisions?.length || task.pendingDecisions?.length || ctx.data.decisions.some(d =>
-    d.req === req.id && d.state === '待决策' && ((!d.task && !d.tasks?.length) || d.task === task.id || d.tasks?.includes(task.id)))) return '等待产品决定'
+    d.req === req.id && !d.informational && d.state === '待决策' && ((!d.task && !d.tasks?.length) || d.task === task.id || d.tasks?.includes(task.id)))) return '等待产品决定'
   if (task.helper || task.state === '待协助') return '任务等待协助'
   const unmet = dependencies(req, task)
   if (unmet.length) return '前置未完成 ' + unmet.join('、')

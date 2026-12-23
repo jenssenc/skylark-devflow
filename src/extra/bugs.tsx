@@ -56,17 +56,29 @@ function Report({close,reset,req,task}:Dismiss & {reset:()=>void;req:string;task
   const choices=manager?repairCandidates(data.members,data.agents,now):[]
   const owner=choices.find(m=>m.id===ownerId)
   const unavailable=!!ownerId && !owner
-  const tasks = data.requirements.find(r=>r.id===parent)?.tasks || []
+  const [selected,setSelected]=useState(task)
+  const [description,setDescription]=useState('')
+  const [expected,setExpected]=useState<string>()
+  const [build,setBuild]=useState<string>()
+  const requirement=data.requirements.find(r=>r.id===parent)
+  const tasks = requirement?.tasks || []
+  const target=tasks.find((t:{id:string})=>t.id===selected)
+  const terms=target?.criteria?.length?target.criteria:requirement?.criteria
+  function selectTask(id:string) {
+    setSelected(id)
+    setExpected(undefined)
+    setBuild(undefined)
+  }
   return <Modal title="提交 Bug" submit="提交 Bug" close={close} disabled={unavailable} onSubmit={async ({assignee,...f})=>{
     if (assignee && !owner) throw new Error('请重新选择预指派修复人')
-    const bug = await act('bug.create',{...f,block:!!f.block,...(owner && {owner:owner.name})})
+    const bug = await act('bug.create',{...f,title:f.title||description.trim().split('\n')[0].slice(0,240),block:!!f.block,...(owner && {owner:owner.name})})
     notify('已提交 '+bug.id); reset(); close()
   }}>
-    <Input name="title" label="问题标题" required maxLength={240} placeholder="一句话说明异常"/>
-    <Choice label="关联需求" name="req" items={data.requirements.map(r=>({value:r.id,label:r.id+' · '+r.title}))} value={parent} onChange={setParent} empty="项目级问题"/>
-    {!!tasks.length && <Choice key={parent} label="关联子任务" name="task" empty="仅关联需求" initial={parent===req?task:''} items={tasks.map((t:{id:string;title:string})=>({value:t.id,label:t.id+' · '+t.title}))}/>}
-    <Textarea label="复现步骤与实际结果" name="desc" placeholder="操作环境、步骤和当前表现" rows={4} required/>
-    <Input label="预期结果" name="expect" required placeholder="正确时应该看到什么"/>
+    <Textarea label="复现步骤与实际结果" name="desc" placeholder="描述异常，首行自动作为标题" rows={3} required value={description} onChange={e=>setDescription(e.target.value)}/>
+    <Input name="title" label="问题标题" maxLength={240} placeholder={description.trim().split('\n')[0].slice(0,240)||'自动使用首行，可另填'}/>
+    <Choice label="关联需求" name="req" items={data.requirements.map(r=>({value:r.id,label:r.id+' · '+r.title}))} value={parent} onChange={id=>{setParent(id);selectTask('')}} empty="项目级问题"/>
+    {!!tasks.length && <Choice key={parent} label="关联子任务" name="task" empty="仅关联需求" value={selected} onChange={selectTask} items={tasks.map((t:{id:string;title:string})=>({value:t.id,label:t.id+' · '+t.title}))}/>}
+    <Textarea label="预期结果" name="expect" required rows={2} placeholder="正确时应该看到什么" value={expected??terms?.join('\n')??''} onChange={e=>setExpected(e.target.value)}/>
     <div className="pair"><Choice label="优先级" name="priority" items={levels} initial="中"/><Tick name="block" label="阻塞上线"/></div>
     <div className="ex-options">
       {!parent && <small>项目级问题标记阻塞后，会影响本项目所有版本。</small>}
@@ -76,7 +88,7 @@ function Report({close,reset,req,task}:Dismiss & {reset:()=>void;req:string;task
         <small>仅指定成员可领取。预指派不会启动执行端，自动领取仍须符合项目和单项授权。</small>
       </div></details>}
       {unavailable && <Alert title="预指派修复人已不可用" tone="warning">请重新选择修复人或改为开放领取。</Alert>}
-      <details><summary>报告构建与证据</summary><div className="fields"><Input label="报告构建" name="build" maxLength={240}/><Input name="evidence" label="证据引用"/></div></details>
+      <details><summary>报告构建与证据{(build??target?.build)?' · '+(build??target?.build):''}</summary><div className="fields"><Input label="报告构建" name="build" maxLength={240} value={build??target?.build??''} onChange={e=>setBuild(e.target.value)}/><Input name="evidence" label="证据引用"/></div></details>
     </div>
   </Modal>
 }
@@ -116,9 +128,9 @@ function BugDetails({current,close}:Dismiss & {current:Bug}) {
     {handoff?<Alert title={reserved?'解除预指派后将开放领取':'交回后将重新开放领取'}>真人成员或符合授权的执行端可接续同一编号。原始指派、历轮修复和复测证据会保留。{b.block && '本条仍阻塞上线。'}</Alert>:
       <Alert title="当前无法交回" tone="warning">请返回缺陷详情，核对最新负责人和执行权。</Alert>}
     <Textarea name="reason" label="交回原因" rows={2} maxLength={4000} required/>
-    <Textarea name="summary" label="接续摘要" rows={3} maxLength={4000} required placeholder="说明已做的变更、尝试和未完成部分"/>
-    <Textarea name="next" label="下一步" rows={2} maxLength={4000} required/>
-    <Textarea name="evidence" label="可分享证据" rows={2} maxLength={4000} required placeholder="填写可复核的提交、测试结果或文档位置"/>
+    <Textarea name="summary" label="接续摘要" defaultValue={[b.id,b.title,b.state,last?.fix].filter(Boolean).join(' · ').slice(0,4000)} rows={3} maxLength={4000} required placeholder="说明已做的变更、尝试和未完成部分"/>
+    <Textarea name="next" label="下一步" defaultValue={b.state==='复测驳回'?'根据复测结果继续修复':'按原问题复现并修复'} rows={2} maxLength={4000} required/>
+    <Textarea name="evidence" label="可分享证据" defaultValue={[last?.code,last?.build,b.reportedBuild,b.id+' 原始报告'].filter(Boolean).join(' · ')} rows={2} maxLength={4000} required placeholder="填写可复核的提交、测试结果或文档位置"/>
     <Input name="risk" label="风险" maxLength={2000}/>
     <small>只填写可在项目内共享的信息，请勿粘贴凭据或对话原文。</small>
     <Tick name="checked" required label="已核对现场、已有变更和未提交成果"/>

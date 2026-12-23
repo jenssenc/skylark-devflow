@@ -1,5 +1,5 @@
 import { fail, nextId, uid, type Context } from '../core.ts'
-import { active, allow, check, checkOwnerChange, dependencies, ensure, human, list, member, pm, required, requirement,
+import { active, allow, check, checkOwnerChange, contentRevision, dependencies, ensure, human, list, member, pm, required, requirement,
   revision, saveTask, stamp, taskById, text, unblocked, type Input, type Requirement, type Task } from './model.ts'
 import { changeBasis, criteria, deliver, feedback, invalidate, verify } from './evidence.ts'
 import { completeResources, declaration, negotiate, noteDeclaration, updateResources } from './resources.ts'
@@ -21,7 +21,7 @@ function validateDependencies(r: Requirement, ids: string[], target?: string) {
 function create(ctx: Context, p: Input) {
   const r = requirement(ctx, p.req)
   allow(pm(ctx) || r.owner === ctx.actor.name, '仅协调人或产品负责人可拆分任务')
-  revision(r, p.revision)
+  contentRevision(r, p.revision)
   active(ctx, r)
   unblocked(r)
   const key = text(p.key, '拆分标识', 128)
@@ -158,6 +158,27 @@ function finishAssist(ctx: Context, t: Task, p: Input) {
   resume(t)
 }
 export function handleTask(ctx: Context, type: string, p: Input) {
+  if (type === 'task.create' && p.items !== undefined) {
+    allow(ctx.actor.kind === 'human')
+    const { items, ...shared } = p
+    check(Array.isArray(items) && items.length > 0 && items.length <= 64, '每次可添加 1 至 64 个子任务')
+    const key = required(p.key, '拆分标识', 120)
+    const parent = requirement(ctx, p.req)
+    contentRevision(parent, p.revision)
+    // Stage the full batch, including events, so a bad line creates no tasks.
+    const draft = {...parent, tasks: [...parent.tasks], logs: [...parent.logs], ends: [...parent.ends]}
+    const events: [string, Input][] = []
+    const data = {...ctx.data, requirements: ctx.data.requirements.map(r => r === parent ? draft : r)}
+    const staged: Context = {...ctx, data, emit: (type, detail) => events.push([type, detail])}
+    const created = items.map((row, i) => create(staged, {...shared, revision: draft.revision,
+      title: row?.title, end: row?.end, key: key + ':' + i}))
+    // Object.assign does not propagate a deletion made by record() on the draft.
+    if (draft.discussionBase == null) delete parent.discussionBase
+    Object.assign(parent, draft)
+    ctx.data.nextNumber = data.nextNumber
+    for (const [event, detail] of events) ctx.emit(event, detail)
+    return {...created[0], createdIds: created.map(t => t.id)}
+  }
   if (type === 'task.create') return create(ctx, p)
   const { r, t } = taskById(ctx, p.id)
   revision(t, p.revision)

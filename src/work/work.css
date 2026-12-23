@@ -50,7 +50,7 @@
 .work-spin{animation:work-turn 1.2s linear infinite}
 @keyframes work-turn{to{transform:rotate(1turn)}}
 @media(prefers-reduced-motion:reduce){.work-spin{animation:none}}
-@media(max-width:760px){.work-header .project span{max-width:20vw}.work-compare{grid-template-columns:1fr}.work-header .work-bell{display:none}.work-iter .detailTitle h2{max-height:96px;overflow:auto}.work-iter .history{flex-wrap:wrap}.work-iter .history .grow{display:none}.work-checks{gap:8px}.work-iter .reqrail{min-width:0}.work-iter .iterGrid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:760px){.work-header .project span{max-width:20vw}.work-compare{grid-template-columns:1fr}.work-header .work-bell{flex:none}.work-iter .detailTitle h2{max-height:96px;overflow:auto}.work-iter .history{flex-wrap:wrap}.work-iter .history .grow{display:none}.work-checks{gap:8px}.work-iter .reqrail{min-width:0}.work-iter .iterGrid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:760px){.work-iter .work-bug-state{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}}
 @media(max-width:380px){.work-header .project span{max-width:15vw}}
 .work-relations{margin:12px 0;container-type:inline-size;overflow-wrap:anywhere}

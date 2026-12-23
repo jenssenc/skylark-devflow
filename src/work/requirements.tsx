@@ -35,9 +35,9 @@ export function Editor({req:r}:{req?:Requirement}) {
   const versions=schedulingVersions(data.versions)
   const {values:v,field,choice}=useFields({title:r?.title||'',desc:r?.desc||'',version:pm&&page!=='pool'&&versions.includes(version?.name)?version?.name:'暂不排期',owner:'未指派',tag:r?.tag||'',criteria:r?.criteria?.join('\n')||'',baseline:r?.baseline||'',design:r?.design||'',attachments:(r?.attachments||[]).map((a:any)=>a.name+' | '+a.url).join('\n')})
   const [urgent,setUrgent]=useState(!!r?.urgent)
-  const [selected,setSelected]=useState(r?r.ends:[ends[0]])
+  const [selected,setSelected]=useState<string[]>(r?.ends??[])
   const blank={id:'',revision:0}
-  const edit=useRevision(r||blank,r?data.requirements.find(x=>x.id===r.id):blank)
+  const edit=useRevision(r||blank,r?data.requirements.find(x=>x.id===r.id):blank,false,true)
   async function submit(){
     if(!v.title.trim())throw Error('请填写需求标题')
     const attachments=lines(v.attachments).map(line=>{
@@ -62,21 +62,25 @@ export function Editor({req:r}:{req?:Requirement}) {
       locate(created);notify(created.id+(created.version?' 已排期':' 已加入需求池'))
     }
   }
+  const urgentToggle=<Checkbox label="标记为加急" checked={urgent} onCheckedChange={v=>setUrgent(v===true)}/>
   const outdated=!r&&v.version!=='暂不排期'&&!versions.includes(v.version)
   return <Sheet title={r?'编辑需求':'新建需求'} close={close} label={r?'保存修改':'创建需求'} disabled={edit.changed||outdated} submit={submit}>
     {edit.notice}{r&&<Fact label="需求编号">{r.id}</Fact>}
-    {field('title','需求标题','简要描述需要解决的问题','text',true)}{field('desc','需求说明','使用场景、预期结果与验收条件','area')}
+    {field('title','需求标题','简要描述需要解决的问题','text',true)}{field('desc','需求说明','补充场景或预期结果（可选）','area')}
     {!r&&pm&&<div className="pair">{choice('version','计划版本',['暂不排期',...versions])}{choice('owner','负责人',['未指派',...coordinators])}</div>}
     {outdated&&<Alert title="计划版本已停止接收需求，请重新选择" tone="warning"/>}
     {!r&&!pm&&<small>新需求将进入需求池，等待产品负责人评估。</small>}
+    <details className="work-more"><summary>涉及端{!r&&pm?'与加急':''}{selected.length?' · '+selected.join('、'):''}{!r&&urgent?' · 加急':''}</summary><div className="fields">
     <Checks label="涉及端" items={unique([...ends,...selected]).map(id=>({id,label:id}))} value={selected} onChange={setSelected}/>
-    {pm&&<Checkbox label="标记为加急" checked={urgent} onCheckedChange={v=>setUrgent(v===true)}/>}
+    {!r&&pm&&urgentToggle}
+    </div></details>
+    {r&&pm&&urgentToggle}
     <details className="work-more"><summary>标签、验收条款与附件</summary><div className="fields">
       {choice('tag','标签',[...tags,...data.requirements.map(r=>r.tag)])}{field('criteria','验收条款','每行一条','area')}
       {field('baseline','线上基线','https://','url')}{field('design','设计稿','https://','url')}{field('attachments','附件引用','名称 | HTTPS 地址，每行一条','area')}
     </div></details>
-    {r?.guide&&<small>更改标题、说明、涉及端、验收条款或设计基线后，原场景示例将移至历史修订。</small>}
-    {r?.tasks.length?<small>改变范围会撤回已有验收，相关交付需复验。</small>:null}
+    {r?.guide&&<small>修改标题含义、说明、涉及端、验收条款或设计基线会归档原场景示例。</small>}
+    {r?.tasks.length?<small>实质范围变化会撤回验收，标题末尾的句号不影响验证。</small>:null}
   </Sheet>
 }
 export function RequirementDialog({panel}:{panel:Extract<Panel,{kind:'evaluate'|'reject'|'restore'|'schedule'|'edit'|'split'|'claim'|'accept'|'decision'|'move'|'preview'}>}) {

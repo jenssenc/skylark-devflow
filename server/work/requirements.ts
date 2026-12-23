@@ -1,6 +1,6 @@
 import { fail, nextId, uid, type Context } from '../core.ts'
 import { authorize } from '../permissions.ts'
-import { active, allow, canReceive, check, checkExecution, checkOwnerChange, ensure, flag, human, link, list, member, openVersion, pm, record, refreshStage,
+import { active, allow, canReceive, check, checkExecution, checkOwnerChange, contentRevision, ensure, flag, human, link, list, member, openVersion, pm, record, refreshStage,
   required, requirement, requirements, revision, stamp, text, touchTask, unblocked,
   type Input, type Requirement, type Stage } from './model.ts'
 import { accept, criteria, scopeChanged } from './evidence.ts'
@@ -50,12 +50,14 @@ function snapshot(ctx: Context, r: Requirement) {
 }
 // Older demo projects may still carry an example after an edit. Resolve this
 // from the saved pre-edit content, without depending on a particular demo ID.
+const titleText = (s: string) => s.replace(/。$/, '')
 export function archiveOutdatedGuide(r: Requirement) {
   if (!r.guide || !r.history?.length) return
   const keys = ['title', 'desc', 'criteria', 'ends', 'design', 'baseline'] as const
   const prior = r.history.find((old, i, history) => {
     const next = history[i+1] ?? r
-    return keys.some(key => JSON.stringify(old[key] ?? '') !== JSON.stringify(next[key] ?? ''))
+    return keys.some(key => key === 'title' ? titleText(old.title) !== titleText(next.title)
+      : JSON.stringify(old[key] ?? '') !== JSON.stringify(next[key] ?? ''))
   })
   if (prior) {
     prior.guide ??= r.guide
@@ -80,11 +82,14 @@ function edit(ctx: Context, r: Requirement, p: Input) {
   const changed = (Object.keys(patch) as (keyof typeof patch)[]).filter(k => JSON.stringify(patch[k]) !== JSON.stringify(r[k]))
   check(changed.length, '需求内容没有变化')
   snapshot(ctx, r)
+  const punctuation = titleText(patch.title) === titleText(r.title)
+  if (!punctuation) delete r.executionTitle
+  else if (changed.includes('title')) r.executionTitle ??= r.title
   Object.assign(r, patch)
   archiveOutdatedGuide(r)
-  const substantive = changed.some(k => !['urgent', 'tag'].includes(k))
+  const substantive = changed.some(k => !['urgent', 'tag'].includes(k) && !(k === 'title' && punctuation))
   if (substantive) scopeChanged(ctx, r, '需求内容已变更')
-  record(ctx, r, 'requirement.edit', substantive ? '编辑需求内容' : '调整加急或标签', { changed, scopeRevision: r.scopeRevision })
+  record(ctx, r, 'requirement.edit', substantive ? '编辑需求内容' : changed.includes('title') ? '调整标题标点' : '调整加急或标签', { changed, scopeRevision: r.scopeRevision })
 }
 function schedule(ctx: Context, r: Requirement, p: Input) {
   allow(pm(ctx))
@@ -169,7 +174,8 @@ function move(ctx: Context, r: Requirement, p: Input) {
 export function handleRequirement(ctx: Context, type: string, p: Input) {
   if (type === 'requirement.create') return create(ctx, p)
   const r = requirement(ctx, p.id)
-  revision(r, p.revision)
+  if (type === 'requirement.edit' || type === 'requirement.comment') contentRevision(r, p.revision)
+  else revision(r, p.revision)
   switch (type) {
     case 'requirement.edit': edit(ctx, r, p); break
     case 'requirement.schedule': schedule(ctx, r, p); break

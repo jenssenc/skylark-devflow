@@ -784,3 +784,68 @@ test('R14 真人移出后复验驳回只能依最新真人交付核对，不能�
   update(pm,'task.handoff',t,handoff)
   assert.deepEqual(t.rounds[0],original);assert.equal(data.handoffs[0].fromOwnerId,dev.id);assert.equal(t.state,'待领取')
 })
+
+test('协作提效 · 连续评论不打断编辑，业务变化和已读仍校验修订',()=>{
+  const {create,act,reject}=fixture(),r=create(),initial=ref(r)
+  for(const who of [dev,qa])act(who,'requirement.comment',{...initial,body:'更新进展'})
+  reject(409,pm,'requirement.read',initial)
+  act(pm,'requirement.edit',{...initial,desc:'只导出有权字段'})
+  act(dev,'requirement.comment',{...ref(r),body:'已收到'})
+  reject(409,pm,'requirement.edit',{...initial,desc:'旧草稿'})
+  assert.equal(r.comments.length,3)
+  assert.equal(r.desc,'只导出有权字段')
+})
+
+test('协作提效 · 拆分可跨过新评论，拆分后旧草稿仍须核对任务变化',()=>{
+  const {create,act,reject}=fixture(),r=create(),initial=ref(r)
+  act(dev,'requirement.comment',{...initial,body:'沿用现有导出接口'})
+  const beforeSplit=ref(r)
+  act(pm,'task.create',{req:r.id,revision:initial.revision,key:'with-comments',items:[
+    {title:'列选择',end:'前端'},{title:'筛选查询',end:'后端'}
+  ]})
+  assert.equal(r.tasks.length,2)
+  reject(409,pm,'requirement.edit',{...initial,desc:'拆分前的草稿'})
+  const afterSplit=ref(r)
+  act(dev,'requirement.comment',{...afterSplit,body:'任务已领取'})
+  reject(409,pm,'requirement.edit',{...beforeSplit,desc:'旧版本'})
+  act(pm,'requirement.edit',{...afterSplit,desc:'已核对拆分'})
+  assert.equal(r.desc,'已核对拆分')
+})
+
+test('协作提效 · 标题末尾句号不撤验，条款变更仍须复验',()=>{
+  const {create,task,claim,deliver,verify,accept,update}=fixture()
+  const r=create({criteria:['保留筛选']})
+  const rows=['前端','后端','数据'].map(end=>task(r,{end}))
+  for(const t of rows){claim(t);deliver(t);verify(t)}
+  accept(r)
+  const before=structuredClone([r.acceptance,r.scopeRevision,r.tasks])
+  update(pm,'requirement.edit',r,{title:r.title+'。'})
+  assert.deepEqual([r.acceptance,r.scopeRevision,r.tasks],before)
+  update(pm,'requirement.edit',r,{criteria:['保留筛选','权限校验']})
+  assert.equal(r.acceptance,undefined)
+  assert.ok(rows.every(t=>t.state==='待测试'&&t.needsReview.includes('权限校验')))
+})
+
+test('协作提效 · 多行拆分原子性、开放问题、局部等待与旧调用的整条暂停',()=>{
+  const {create,act,claim,reject,update,deliver,verify,accept}=fixture()
+  const r=create(),items=['前端','后端','数据'].map(end=>({title:end+'处理',end}))
+  const batch={key:'batch',req:r.id,revision:r.revision,items}
+  reject(400,pm,'task.create',{...batch,items:[items[0],{title:''}]})
+  const t=act(pm,'task.create',batch)
+  assert.deepEqual(t.createdIds,r.tasks.map(x=>x.id))
+  const ask=(opts={})=>act(pm,'decision.create',{req:r.id,revision:r.revision,title:'如何处理？',...opts})
+  const question=ask({informational:true})
+  const local=ask({tasks:[t.id]})
+  reject(409,dev,'task.claim',ref(r.tasks[0]))
+  claim(r.tasks[1])
+  const all=ask()
+  reject(409,dev,'task.claim',ref(r.tasks[2]))
+  assert.deepEqual(update(pm,'decision.resolve',local,{answer:'按可见列'}).blocked,[t.id])
+  update(pm,'decision.resolve',all,{answer:'继续'})
+  claim(r.tasks[0]);claim(r.tasks[2])
+  for(const task of r.tasks){deliver(task);verify(task)}
+  reject(409,pm,'requirement.accept',{...ref(r),note:'仍有问题'})
+  const result=update(pm,'decision.resolve',question,{answer:'保留筛选'})
+  assert.deepEqual([result.ready,result.blocked],[[],[]])
+  accept(r)
+})

@@ -8,6 +8,7 @@ import type {Role} from '../types'
 import {Btn,Count,Fact,Link,Sheet,Tool,Unread,Who,options} from './controls'
 import {useWork} from './context'
 import {canDecide,decisionAssignedTo,inTab,isPM,needsTransfer,permits,ref,roles,selectItem,stamp,unreadRejections} from './model'
+import {mergeUpdates} from './updates'
 import {ProgressSummary} from './ProgressSummary'
 import {Blocks as Skills,Bug,Columns3,Files,GitBranch,Inbox,Sparkles,SquareCheck} from 'lucide-react'
 
@@ -81,7 +82,7 @@ function Notifications(){
     decisionAssignedTo(d,user)&&(d.supplement||Date.parse(d.revisitAt)>Date.now())||
     canDecide(user)&&!decisionAssignedTo(d,user)&&needsTransfer(d,data.members)))
   const unread=data.requirements.filter(r=>r.unread)
-  const recent=data.events.filter(e=>events[e.type]).slice(-40).reverse()
+  const recent=mergeUpdates(data.events.filter(e=>events[e.type]))
   return <Sheet title="通知" close={close}>
     {rejected.length>0&&<><h3>我提出的需求 · 否决通知</h3>{rejected.map(({req,notice})=>{
       const key=req.id+'/'+notice.revision
@@ -114,17 +115,18 @@ function Notifications(){
     <h3>未读讨论</h3>{!unread.length&&<small>没有未读讨论</small>}
     {unread.map(r=><button type="button" key={r.id} className="row projectrow" onClick={()=>show(r,1)}><b>{r.id}</b><span>{r.title}</span><span className="grow"/><Unread n={r.unread}/></button>)}
     <h3>项目动态</h3>{!recent.length&&<small>暂无新动态</small>}
-    {recent.map(e=>{
+    {recent.map(({event:e,count})=>{
       const decision=data.decisions.find(d=>d.id===e.subject)
       const {req,task}=selectItem(data.requirements,decision?.req||e.subject)
       const route=e.type.startsWith('bug.')?'bugs':e.type.startsWith('proposal.')?'ideas':e.type.startsWith('version.')?'versions':''
+      const state=decision?.answer||decision?.state||task?.state||req?.stage||data.bugs.find(b=>b.id===e.subject)?.state
       const view=()=>{
         if(decision&&req)open({kind:'resolve',req,decision})
         else if(task&&req)open({kind:'task',req,task})
         else if(req)show(req,e.type==='requirement.comment'?1:0)
         else if(route)go(route,route==='versions'?data.versions.find(v=>v.id===e.subject)?.id:e.subject)
       }
-      return <button type="button" key={e.id} className="row projectrow" disabled={!req&&!route} onClick={view}><span>{e.by} · {events[e.type]} {e.subject?.length<20?e.subject:''}</span><span className="grow"/><small>{stamp(e.time)}</small></button>
+      return <button type="button" key={e.id} className="row projectrow" disabled={!req&&!route} onClick={view}><span>{e.by} · {events[e.type]} {e.subject?.length<20?e.subject:''}{state?' · '+state:''}{count>1?' · 合并 '+count+' 条':''}</span><span className="grow"/><small>{stamp(e.time)}</small></button>
     })}
   </Sheet>
 }

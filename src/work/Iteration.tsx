@@ -50,11 +50,11 @@ function DocumentView({r}:{r:Requirement}){
     </div>
     {decisions.length>0&&<><h2>产品决策</h2>{decisions.toReversed().map(d=><div className="comment" key={d.id}>
       <div className="row wrap"><Link onClick={()=>open({kind:'resolve',req:r,decision:d})}>{d.id} · {d.title}</Link><Status s={d.state}/></div>
-      <small>{d.answer||'等待答复'}　{d.resolvedBy||d.by} {d.supersededBy&&' · 已被 '+d.supersededBy+' 替代'}</small>
+      <small>{d.answer||(d.informational?'等待答复 · 开发可继续':d.tasks?.length?d.tasks.join('、')+' 等待答复':'整条需求等待答复')}　{d.resolvedBy||d.by} {d.supersededBy&&' · 已被 '+d.supersededBy+' 替代'}</small>
     </div>)}</>}
     <h2>{r.guide?'验收条款':'验收条件'}</h2>{r.criteria?.length?<ul>{r.criteria.map(c=><li key={c}>{c}</li>)}</ul>:<p>尚未单独列出验收条款。</p>}
     {!!r.tasks.length&&<><h3>任务与验证</h3><Table cls="rules" cols={['子任务','交付要求','前置任务','构建与验证']} rows={r.tasks.map(t=><tr key={t.id}>
-      <td><Link onClick={()=>open({kind:'task',req:r,task:t})}>{t.id} · {t.title}</Link></td><td>{t.criteria?.join('、')||t.desc||'—'}</td><td>{t.dependsOn?.join('、')||'无'}</td><td>{t.build||t.code||'未交付'} · {t.state}{t.pendingImpact?' · 待人工复核':!!t.needsReview?.length&&' · 需复验'}</td>
+      <td><Link onClick={()=>open({kind:'task',req:r,task:t})}>{t.id} · {t.title}</Link></td><td>{t.criteria?.join('、')||t.desc||(r.criteria?.length?'沿用需求验收':'—')}</td><td>{t.dependsOn?.join('、')||'无'}</td><td>{t.build||t.code||'未交付'} · {t.state}{t.pendingImpact?' · 待人工复核':!!t.needsReview?.length&&' · 需复验'}</td>
     </tr>)}/><DependencyView req={r}/></>}
     {r.acceptance&&<p>产品验收　{r.acceptance.by} · {stamp(r.acceptance.time,true)}　{r.acceptance.evidence}</p>}
     {released.map(v=><p key={v.id}><Link onClick={()=>go('versions',v.id)}>发布记录 · {v.version} · {v.build}</Link></p>)}

@@ -123,3 +123,12 @@ test('已移出真人仅限核对最后交付身份后的返工，拒绝仅凭�
   assert.ok(check());assert.ok(!check({issuedBy:'pm'}));assert.ok(!check({byId:''}));assert.ok(!check({by:'其他人'}))
   assert.ok(!check({},{agents:[{id:dev.id}]}));assert.ok(!check({},{members:[{...dev,name:'已更名'}]}));assert.ok(!check({},{},dev))
 })
+
+test('全部待办优先处理阻塞，通知按同类对象合并且不改原事件',async()=>{
+  const {prioritize,mergeUpdates}=await import('./updates.ts')
+  const items=[{tab:1},{tab:11},{tab:8,blocking:true},{tab:1,owner:'我'},{tab:11}]
+  assert.deepEqual(prioritize(items),[items[2],items[1],items[4],items[3],items[0]])
+  const events=['task.create','bug.create','task.claim','task.deliver'].map((type,i)=>({id:String(i),type,subject:'ABC'}))
+  assert.deepEqual(mergeUpdates(events),[{event:events[3],count:3},{event:events[1],count:1}])
+  assert.equal(events.length,4)
+})
