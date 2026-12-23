@@ -9,14 +9,19 @@ export function config(env = process.env): Config {
 export class ApiError extends Error {
   status: number
   code: string
-  constructor(status: number, code: string, message: string) {
+  operationId?: string
+  constructor(status: number, code: string, message: string, operationId?:string) {
     super(message)
     this.status = status
     this.code = code
+    this.operationId = operationId
   }
 }
+export const unknownOutcome = (operationId:string) => new ApiError(0,'OUTCOME_UNKNOWN',
+  '写入结果尚未确认，请用原 operationId 查询回执，勿重复执行',operationId)
 export function safeError(error: unknown) {
-  return error instanceof ApiError ? { error:error.message, code:error.code, status:error.status } :
+  return error instanceof ApiError ? { error:error.message, code:error.code, status:error.status,
+    ...(error.operationId && {operationId:error.operationId}) } :
     {error:'连接器处理失败，请核对本地设置和执行端协议',code:'CONNECTOR_ERROR'}
 }
 export function api(options: Config = config()) {
@@ -48,30 +53,35 @@ export function api(options: Config = config()) {
     }
     return result
   }
-  const operation = (operationId: string) => request('/operations/' + encodeURIComponent(operationId))
+  async function receipt(path:string,body?:string) {
+    const response=await request(path,body)
+    if (!response || !Object.hasOwn(response,'result')) throw new ApiError(0,'TRANSPORT','本地接口未返回有效回执')
+    return response
+  }
+  const operation = (operationId: string) => receipt('/operations/' + encodeURIComponent(operationId))
   async function command(type: string, payload: Json, operationId: string = randomUUID()) {
     // Serialize exactly once. A lost response must never reissue work under a new id.
     const body = JSON.stringify({type,payload,operationId})
-    let lookup = false
-    for (let attempt=0;;attempt++) {
-      if (lookup) {
-        try { return await operation(operationId) }
-        catch (error) {
-          if (!(error instanceof ApiError)) throw error
-          if (error.status !== 404) {
-            if ((error.status && error.status < 500) || attempt >= 2) throw error
-            await sleep(100 * 2 ** attempt)
-            continue
-          }
+    const read=type==='automation.context' || type==='memory.search'
+    let send=true
+    for (let attempt=0;attempt<3;attempt++) {
+      if (send) {
+        try { return await receipt('/commands',body) }
+        catch(error) {
+          if (!(error instanceof ApiError) || (error.status && error.status < 500 && error.code!=='OUTCOME_UNKNOWN')) throw error
+          if (read && attempt===2) throw error
         }
       }
-      try { return await request('/commands',body) }
-      catch(error) {
-        if (!(error instanceof ApiError) || (error.status && error.status < 500) || attempt >= 2) throw error
-        lookup = true
-        await sleep(100 * 2 ** attempt)
+      if (attempt<2) await sleep(100 * 2 ** attempt)
+      if (read) continue // Read commands never produce a stored operation.
+      try { return await operation(operationId) }
+      catch (lookup) {
+        if (!(lookup instanceof ApiError)) throw lookup
+        send=lookup.status===404
+        if (!send && lookup.status && lookup.status<500) break
       }
     }
+    throw unknownOutcome(operationId)
   }
   return {snapshot,command,operation,project}
 }

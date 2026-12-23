@@ -465,6 +465,25 @@ DevFlow 连接已有客户端。Codex、Claude Code、本地模型所用的客�
 
 [单轮费用 · 协调线页面和跨端测试](#automation-1) · [本轮 R14 / AF-02 · 第 2 线与协调线优先接入](#automation-2) · [前端与协调接口](#automation-3) · [服务端接口](#automation-4) · [外部客户端](#automation-5) · [已核对 3、4 的补充约定](#automation-6) · [已实现补充](#automation-7) · [持续取活和交接补充](#automation-8)
 
+<a id="execution-context"></a>
+### DF-R14 · 自动接续开发工作
+
+沿用[自动化命令](../../server/automation/contract.ts)、[工作项交付](../../server/work/evidence.ts)和[连接器工具](../../connector/tools.ts)。本节承接归并前的自动化接口文档。03 线负责交付证据与验收约束，05 线负责本机适配与回执恢复，协调线负责按运行取数、项目事务、任务详情和联测。前置为现有项目、有效授权及可执行任务。无新数据库迁移。
+
+| 时点 | HTTP 命令 | MCP 与 CLI 工具 | 结果 |
+|---|---|---|---|
+| 领取 | `automation.claim` 或 `automation.next` | `claim_task` 或 `claim_next` | 保留 run、lease、item，追加只读 context。自动取活无候选时仍返回 null |
+| 开工和续租后复核 | `automation.context` | `get_execution_context` | 传 id、lease、workId、可选的原 snapshotId。返回当前 context 和表示原快照是否过期的 stale，不写事件、修订或回执 |
+| 本轮开发结束 | `automation.report` | `report_delivery` | 仅限该任务的 develop 运行。返回 run 与 result。成功时 result 为交付任务摘要，未生成交付为 null，原因见 run.reason |
+| 结果未知 | GET /api/projects/{projectId}/operations/{operationId} | `get_operation_result` | 用原项目、本人身份、原操作号查询。重试必须保留同一操作号和载荷。不同输入占用同一号返回 409 |
+
+HTTP 统一向 `/api/projects/{projectId}/commands` 提交 type、operationId、payload，结果包装为 revision、result。MCP 和 CLI 写工具把 operationId 与参数同层传入。服务端每次重查项目成员、受托人、授权来源、工作项范围、执行权、期限和阻塞。撤权后不返回原正文。受限前置只给数量。仅回传本轮可读的关联缺陷、已解决且未被替代的决定、当前构建和有效的逐条验证。讨论、人员目录、旧审批、私有字段和执行权凭据不进入 context。
+
+- context 包含 project、version、requirement、task、dependencies、hiddenDependencies、bugs、decisions、delivery、verification、scope 和 run。需求含 revision、title、desc、criteria、design、baseline，任务含 revision、title、desc、criteria、end、state。只有当前任务进入 task。contentId 绑定执行依据，snapshotId 再绑定运行修订与租期。续租或上报进度后先核对旧依据，只有 contentId 相同且运行修订与本人回执一致才可继续。快照已失效时原领取回执裁掉内容，返回 stale，不能读取的旧运行直接拒绝。
+- report 传运行 id、revision、lease，实际开发所用的 workId、workRevision、snapshotId，以及可选事实 code、build、evidence、environment、progress、next、risk、tests。tests.status 可取 passed、failed、unknown，summary 可省略。执行端只需输出一条 type 为 report 的终态及事实。本机 worker 补齐引用，执行端无权指定运行或修订。缺少 code、build、evidence 任一项或自测失败时只记异常和进度，结束本轮且不自动重试。其他缺项保持未知，既不推算也不沿用上轮。
+- 成功时在同一项目事务内依次记进度、调用 task.deliver、结束本轮并保存原操作结果。运行完成仅表示本次提交结束，任务进入待联调。独立验证、缺陷拦截和产品验收仍由原规则决定。过期、失权、目标不符、旧修订或新增阻塞时拒绝写入。无法查证原操作结果时保留 OUTCOME_UNKNOWN 和原操作号，不另报失败。持锁期间只处理本地业务与数据库。
+- 先升级服务端，再升级连接器。停用自动回写可切回原 submit_delivery 或人工流程。撤回执行权前核对外部进程和未交回成果。已写入的事实保留在原交付轮次和运行记录。未接托管代码库、远程构建或部署。
+
 <a id="automation-1"></a>
 ### 单轮费用 · 协调线页面和跨端测试
 

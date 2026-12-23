@@ -26,6 +26,20 @@ const tools = new Map([
 ])
 async function job(session:Session, ticket:Json, local:Local, workspace:string, signal:AbortSignal) {
   let run = ticket.run
+  const basis = ticket.context
+  const changed = () => new ApiError(409,'CONTEXT_CHANGED','执行依据已变化，请核对当前任务和授权')
+  // A heartbeat or progress receipt can advance the snapshot. A read must
+  // never advance our write revision or replace the work the adapter saw.
+  async function currentContext() {
+    if (!basis?.contentId || !basis.snapshotId) throw changed()
+    const {context} = await session.call('get_execution_context',{
+      id:run.id, lease:ticket.lease, workId:run.workId, snapshotId:basis.snapshotId,
+    })
+    if (!context?.snapshotId || context.contentId!==basis.contentId || context.run?.id!==run.id ||
+        context.run.revision!==run.revision || context.run.workId!==run.workId) throw changed()
+    if (run.action==='develop' && (context.task?.id!==ticket.item.id || context.task.revision!==ticket.item.revision)) throw changed()
+    return context
+  }
   const controller = new AbortController()
   const timeout = AbortSignal.timeout(local.timeoutMs)
   const stop = AbortSignal.any([controller.signal,signal,timeout])
@@ -78,7 +92,11 @@ async function job(session:Session, ticket:Json, local:Local, workspace:string, 
   }
   async function send(event:Json) {
     const {type,...payload} = event
-    if (type === 'command') {
+    if (type === 'report') {
+      if (run.kind!=='task' || run.action!=='develop') throw new ApiError(400,'UNSUPPORTED','仅开发任务可回报交付事实')
+      const {snapshotId}=await currentContext()
+      await enqueue('report_delivery',{...payload,workId:run.workId,workRevision:ticket.item.revision,snapshotId})
+    } else if (type === 'command') {
       const name = tools.get(event.command)
       if (!name) throw new ApiError(400,'UNSUPPORTED','执行端不支持此动作')
       const body = event.payload
@@ -100,10 +118,16 @@ async function job(session:Session, ticket:Json, local:Local, workspace:string, 
       }
       await consumeDecisions(session,context.decisions,stop)
       await enqueue('renew_execution',{})
+      const execution = basis ? await currentContext() : undefined
       schedule()
       const input = { ...context, action:run.action, kind:run.kind, round:run.round, workspace,
+        ...(execution && {context:execution}),
         deadline:run.deadline, resources:run.resources, conflicts:run.conflicts,
         maxCost:run.maxCost ?? null,costUnit:run.costUnit ?? '',cost:run.cost ?? null }
+      const serialized=JSON.stringify(input)
+      if (serialized.includes(ticket.lease) || /"(?:lease|_leaseHash|token|DEVFLOW_TOKEN|authorization)":|dfa_[a-z0-9_-]{43}/i.test(serialized)) {
+        throw new ApiError(400,'PRIVATE_INPUT','执行输入包含私有字段，已停止传入适配器')
+      }
       terminal = await runAdapter(local,workspace,input,stop,send)
     } catch(error) {
       if (paused) return
@@ -126,8 +150,9 @@ async function job(session:Session, ticket:Json, local:Local, workspace:string, 
     // until timeout. This failure report is guarded by the exact same lease
     // and run revision. Unconfirmed writes, expiry and takeover stay untouched.
     if (lost || signal.aborted || !(error instanceof ApiError) || ![400,403,409,413,422].includes(error.status)
-        || error.code === 'IDEMPOTENCY_CONFLICT' || error.code === 'LEASE_ENDED') throw error
-    await write('report_failure',{retryable:false,reason:'工作项请求被拒绝（HTTP '+error.status+'），请核对当前修订、权限和本轮产物'})
+        || ['IDEMPOTENCY_CONFLICT','LEASE_ENDED','OUTCOME_UNKNOWN'].includes(error.code)) throw error
+    await write('report_failure',{retryable:false,reason:error.code==='CONTEXT_CHANGED' ? error.message :
+      '工作项请求被拒绝（HTTP '+error.status+'），请核对当前修订、权限和本轮产物'})
   }
   return {id:run.id,state:run.state,workId:run.workId,round:run.round,workspace,
     ...(run.cost!=null || run.maxCost!=null ? {cost:run.cost ?? null,costUnit:run.costUnit,maxCost:run.maxCost ?? null} : {})}
@@ -170,7 +195,7 @@ export async function loop(session:Session, local:Local, options:{ signal:AbortS
       // A single paused run loses its lease. Keep polling unrelated work only
       // after a fresh read confirms that the delegation itself is still live.
       if (error.status === 403) await session.call('get_project_context',{includeRuns:false})
-      emit({code:error.code,status:error.status})
+      emit({code:error.code,status:error.status,...(error.operationId && {operationId:error.operationId})})
     }
     const delay = Math.min(30000,pollMs * 2 ** Math.min(idle++,5))
     await sleep(delay,undefined,{signal}).catch(()=>undefined)

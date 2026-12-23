@@ -1,6 +1,7 @@
 import type { Context } from '../core.ts'
+import { liveReason, running } from '../automation/queue.ts'
 import { allow, blockers, check, checkExecution, decisions, ensure, flag, human, instant, link, list, pm, refreshStage, required,
-  stamp, text, touchTask, unblocked, type BasisChange, type Delivery, type Input, type Requirement, type Task } from './model.ts'
+  stamp, text, touchTask, unblocked, type AutomaticDelivery, type BasisChange, type Delivery, type Input, type Requirement, type Task } from './model.ts'
 import { applicable, basisFor, evidenceCurrent, overall, reviewTerms, submittedBasis, updateBasis } from './basis.ts'
 export { evidenceCurrent } from './basis.ts'
 
@@ -14,21 +15,46 @@ function current(t: Task, p: Input) {
   return d
 }
 
+// The automation dispatcher checks the lease and snapshot. Bind the report to
+// this exact task before adding its self-test facts to the delivery history.
+function reportedFacts(ctx: Context, r: Requirement, t: Task, value: unknown): AutomaticDelivery {
+  allow(ctx.actor.kind === 'agent', '仅受托开发端可自动回报交付')
+  check(value && typeof value === 'object' && !Array.isArray(value), '自动回报格式有误')
+  const facts = value as Input
+  const run = ctx.data.runs.findLast(row => row.kind === 'task' && row.workId === t.id)
+  allow(facts.source === 'automation.report' && run && run.id === facts.runId && run.agentId === ctx.actor.id &&
+    run.action === 'develop', '自动回报与本次开发运行不符')
+  ensure(run.state === running && run.workRevision === t.revision && facts.time === ctx.now &&
+    !liveReason(ctx, run, {kind:'task', item:t, task:t, req:r}), '当前执行权或任务已变化，请核对后重新提交')
+  const tests = facts.tests as Input
+  check(tests && (tests.status === 'passed' || tests.status === 'unknown'), '自测失败或结果无效，不能生成交付')
+  const summary = text(tests.summary, '自测摘要', 2000)
+  return { source:'automation.report', runId:run.id, time:ctx.now,
+    tests:{status:tests.status, ...(summary ? {summary} : {})}, next:text(facts.next, '下一步', 2000) || null,
+    risk:text(facts.risk, '遗留风险', 2000) || null, environment:text(facts.environment, '测试环境', 2000) || null }
+}
+
 export function deliver(ctx: Context, r: Requirement, t: Task, p: Input) {
   allow(t.owner === ctx.actor.name, '仅任务执行人可提交交付')
   unblocked(r, t)
   ensure(['进行中', '待返工'].includes(t.state), '请先领取任务或核对返工状态')
+  const automatic = p.automatic === undefined ? undefined : reportedFacts(ctx, r, t, p.automatic)
   const code = required(p.code, '提交标识', 256)
+  const build = automatic ? required(p.build, '候选构建', 256) : text(p.build, '候选构建', 256) || code
   const terms = criteria(p.criteria)
   const assigned = applicable(r, t)
   check(!terms.length || assigned.every(term => terms.includes(term)), '交付不能遗漏任务的验收条款')
-  const d: Delivery = { ...stamp(ctx), round: (t.rounds?.length ?? 0) + 1, code, build: text(p.build, '候选构建', 256) || code,
+  const d: Delivery = { ...stamp(ctx), round: (t.rounds?.length ?? 0) + 1, code, build,
     reqRevision: r.revision, scopeRevision: r.scopeRevision ?? 1, evidence: required(p.evidence, '自测说明'),
     criteria: terms.length ? terms : [...assigned], extraCriteria: terms.filter(term => !assigned.includes(term)),
     preview: link(p.preview, '构建预览'), expiresAt: instant(p.expiresAt, '预览有效期'),
     api: text(p.api, '接口版本'), schema: text(p.schema, '数据结构版本'),
-    environment: text(p.environment, '测试环境'), path: text(p.path, '操作路径'), device: text(p.device, '设备尺寸'),
-    risk: text(p.risk, '遗留风险'), repo: text(p.repo, '仓库', 2048), checks: [] }
+    environment: text(p.environment ?? automatic?.environment, '测试环境'), path: text(p.path, '操作路径'), device: text(p.device, '设备尺寸'),
+    risk: text(p.risk ?? automatic?.risk, '遗留风险'), repo: text(p.repo, '仓库', 2048), checks: [] }
+  if (automatic) {
+    check(d.environment === (automatic.environment ?? '') && d.risk === (automatic.risk ?? ''), '自动回报与交付的环境或风险不一致')
+    d.automatic = automatic
+  }
   d.basis = submittedBasis(d, p.basis)
   t.rounds ??= []
   t.rounds.push(d)

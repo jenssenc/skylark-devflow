@@ -2,7 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
-import { ApiError, api, config, type Config, type Json } from './api.ts'
+import { ApiError, api, config, unknownOutcome, type Config, type Json } from './api.ts'
 
 type Channel = { client: Client, transport: StdioClientTransport, ready: Promise<void> }
 const disconnected = () => new ApiError(0,'MCP_DISCONNECTED','本机 MCP 连接中断')
@@ -48,23 +48,23 @@ export async function connect(options: Config = config()) {
     const first = Array.isArray(response.content) ? response.content[0] : null
     if (!first || first.type !== 'text') throw new ApiError(0,'MCP_PROTOCOL','MCP 响应格式错误')
     const data = JSON.parse(first.text) as Json
-    if (response.isError) throw new ApiError(data.status ?? 0,data.code,data.error)
+    if (response.isError) throw new ApiError(data.status ?? 0,data.code,data.error,data.operationId)
     return data
   }
   async function write(name:string,p:Json,operationId:string=randomUUID()) {
     const input = {...structuredClone(p),operationId}
-    try { return (await call(name,input)).result }
-    catch (error) {
-      if (error instanceof ApiError && error.status && error.status < 500) throw error
-      // A missing receipt may race the original transaction. The only safe
-      // replay uses the same operation id and the exact frozen request body.
-      try { return (await call('get_operation_result',{operationId})).result }
-      catch (lookup) {
-        if (lookup instanceof ApiError && lookup.status === 404) {
-          if (error instanceof ApiError && error.code === 'MCP_DISCONNECTED') return (await call(name,input)).result
-          throw error
+    for (let attempt=0;;attempt++) {
+      try { return (await call(name,input)).result }
+      catch (error) {
+        if (error instanceof ApiError && error.status && error.status < 500 && error.code!=='OUTCOME_UNKNOWN') throw error
+        // A missing receipt may race the original transaction. Replay at most
+        // once after disconnect, with the original operation id and payload.
+        try { return (await call('get_operation_result',{operationId})).result }
+        catch (lookup) {
+          if (attempt===0 && error instanceof ApiError && error.code==='MCP_DISCONNECTED' &&
+              lookup instanceof ApiError && lookup.status===404) continue
+          throw unknownOutcome(operationId)
         }
-        throw lookup
       }
     }
   }

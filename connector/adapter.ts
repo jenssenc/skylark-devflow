@@ -25,6 +25,8 @@ const events = z.discriminatedUnion('type',[
   agentCommands['automation.handoff'].omit({id:true,lease:true,revision:true}).extend({type:z.literal('handoff')}),
   z.strictObject({type:z.literal('fail'),reason:note,retryable:z.boolean().optional()}),
   z.strictObject({type:z.literal('release'),reason:note}),
+  agentCommands['automation.report'].omit({id:true,lease:true,revision:true,workId:true,workRevision:true,snapshotId:true})
+    .extend({type:z.literal('report')}),
   z.strictObject({type:z.literal('command'),command:z.enum(Object.keys(commands) as (keyof typeof commands)[]),
     payload:z.record(z.string(),z.unknown())}),
 ])

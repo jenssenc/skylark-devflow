@@ -47,6 +47,18 @@
 - release_execution 表示已停止外部作业并交还执行权。report_failure 报告已确认的失败，只有显式 retryable 才启用限次退避。失联或停止状态不明时保留原运行，由人核对后接管或交回。
 - 超时先用 get_operation_result 携原 operationId 查回执，也可以按原内容和原标识重试。领取已结束时不再返回原 lease。空轮询无写入。不要用新标识猜测性重复交付。
 
+## 开发任务自动回写
+
+领取后读返回的 `context`。调用 `get_execution_context` 传本轮 id、lease、workId 和原 snapshotId。每次续租、上报进度后，先核对 contentId 未变，运行修订等于本端最后一次成功写入的修订，才可继续使用新快照。需求、验收依据或委托已变时停止，保留实际成果供核对。不要用新读到的修订替换执行时依据。
+
+开发端使用 `report_delivery` 一次回报，随事实传入 operationId、id、revision、lease、workId、workRevision、snapshotId。本机 worker 自动补齐这些引用，适配器只需输出一条终态。下面的标识用本轮实际产物替换。
+
+~~~jsonl
+{"type":"report","code":"提交标识","build":"候选构建","evidence":"列顺序和空表均符合预期","tests":{"status":"passed","summary":"两项检查通过"},"environment":"本机","next":"独立验证"}
+~~~
+
+缺少提交、构建或证据，或自测明确失败时，平台记录未交付原因并结束该轮。未提供自测结果时显示未知。提交成功后仍须独立验证。断线返回 OUTCOME_UNKNOWN 时只查原操作号，不能重开一单或补报失败。旧客户端仍可使用 submit_delivery。详见[接续接口与兼容约定](../docs/DF-研发协作平台/DF-研发协作平台-开发任务.md#execution-context)。
+
 ## 单轮费用
 
 可提供实际计量的执行端使用 report_progress，或由本机适配器发送 progress 事件。每次传**本轮累计金额** cost 和 costUnit。金额为非负数，可持平，不可减少。单位去除首尾空格后长度为 1～32，大小写一致。单位由上限指定，未设上限时以本轮首次费用回报为准。只有实际计量为零时才填 0。没有费用信息时省略两个字段，服务保留此前已知值，从未取得报告时显示「未知」。Skill 成本单独记录，不会自动加到本轮费用中。

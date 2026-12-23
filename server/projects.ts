@@ -15,7 +15,7 @@ import type {FastifyRequest} from 'fastify'
 
 const nameParams=z.object({id:z.uuid()})
 const operation=z.string().regex(/^[A-Za-z0-9:_.-]{1,128}$/)
-const readCommands=new Set(['requirement.list','proposal.list','bug.list','version.list','skill.list','version.lookup','version.check','version.preview','skill.check','skill.stats','memory.search'])
+const readCommands=new Set(['requirement.list','proposal.list','bug.list','version.list','skill.list','version.lookup','version.check','version.preview','skill.check','skill.stats','memory.search','automation.context'])
 const command=z.strictObject({type:z.string().regex(/^[a-z]+\.[a-zA-Z]+$/),payload:z.record(z.string(),z.unknown()).default({}),operationId:operation})
 const person=z.strictObject({username,password,name:display,role:z.enum(['pm','dev','qa','release','member'])})
 const agent=z.strictObject({name:display,capabilities:z.array(z.enum(automation.CAPABILITIES)).min(1).max(6),expiresAt:z.iso.datetime({offset:true}),memory:z.boolean().optional()})
@@ -114,6 +114,16 @@ async function previous(conn:Connection,ctx:Context,req:FastifyRequest,opId:stri
     automation.publicData(view)
     if(!view.data.runs.some(r=>r.id===run.id&&r.agentId===ctx.actor.id))fail(403,'当前授权无法读取此操作','FORBIDDEN')
     if(saved.result.lease && !view.data.runs.some(r=>r.id===run.id&&r.state==='运行中'))fail(409,'原执行权已经结束，请读取当前任务','LEASE_ENDED')
+    if(saved.result.lease && saved.result.context){
+      // A claim receipt must never replay now-hidden dependency or bug data.
+      const {lease,context:{snapshotId}}=saved.result
+      const current=ctx.dispatch('automation.context',{id:run.id,workId:run.workId,lease,snapshotId})
+      if(current.stale){
+        saved.result.context={snapshotId,stale:true}
+        saved.result.item={id:run.workId,revision:run.workRevision}
+        saved.result.run.conflicts=[]
+      }
+    }
   }
   return {result:saved.result,revision:Number(saved.revision)}
 }
@@ -131,6 +141,7 @@ export async function execute(db:Database,req:FastifyRequest){
     const readOnly=readCommands.has(type)
     const {ctx,revision:initial}=await scope(conn,req,!readOnly)
     if(type==='memory.search')return {revision:initial,result:projectMemory(ctx,payload)}
+    if(type==='automation.context')return {revision:initial,result:ctx.dispatch(type,payload)}
     // A successful transition changes the stage used to authorize it. Check
     // the receipt against the current grant before testing a new transition.
     const prior=await previous(conn,ctx,req,operationId,hash)

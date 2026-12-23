@@ -203,6 +203,10 @@ function assignment(item:Row, action:Action, name:string) {
   if (action==='verify') return item.owner===name || item.rounds?.at(-1)?.by===name ? '需要独立验证人' : ''
   return item.owner && item.owner!==name ? '已有其他负责人' : ''
 }
+export function blockedByBug(ctx:Context,w:Work) {
+  return w.kind === 'task' && ctx.data.bugs.some((b:Row) => b.block && !['已关闭','已撤销'].includes(b.state) &&
+    (b.task ? b.task === w.item.id : !b.req || b.req === w.req?.id))
+}
 function blocked(ctx: Context, w: Work, action: Action, last: Row | undefined, rules: EffectivePolicy, count: number) {
   if (rules.paused || rules.mode === 'manual') {
     const project=policy(ctx)
@@ -217,8 +221,7 @@ function blocked(ctx: Context, w: Work, action: Action, last: Row | undefined, r
   if (last?.state === '已失败' && (!last.retryAt || last.failures > rules.maxRetries)) return '等待人工处理'
   if (last?.retryAt && Date.parse(last.retryAt) > now(ctx)) return '故障退避中'
   const { item } = w
-  if (w.kind === 'task' && ctx.data.bugs.some((b:Row) => b.block && !['已关闭','已撤销'].includes(b.state) &&
-    (b.task ? b.task === item.id : !b.req || b.req === w.req?.id))) return '等待关联阻塞缺陷解除'
+  if (blockedByBug(ctx,w)) return '等待关联阻塞缺陷解除'
   if (action==='verify' && (!item.build || !item.rounds?.length)) return '缺少候选构建或交付轮次'
   if (ctx.actor.kind==='agent') {
     const reason=assignment(item,action,ctx.actor.name)
@@ -271,6 +274,13 @@ export function candidates(ctx: Context, pending:Work[]=[]): Candidate[] {
     }
     let autoAfter=access ? cooldown(ctx.actor.id) : undefined
     let reason = blocked(ctx, w, action, last, rules, active)
+    // A verifier can report the defect before committing the task verdict.
+    // Do not lease that new bug against a parent revision about to change.
+    if (!reason && kind==='bug' && action==='fix' && item.task && item.state==='待领取') {
+      const review=latest.get(workKey('task',item.task))
+      if (review?.action==='verify' && review.state===running && review.agentId===item.authorId &&
+          item.created>=review.startedAt && Date.parse(review.expiresAt)>now(ctx)) reason='等待本轮任务验证结束'
+    }
     let eligibleCount:number|undefined, availability:string|undefined
     if (!access) {
       const allowed=inScope(w,rules) ? grants.filter(a=>a.capabilities?.includes(action) && permits(rules,a.id,action)) : []

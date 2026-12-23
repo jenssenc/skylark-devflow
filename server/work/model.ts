@@ -17,11 +17,16 @@ export type BasisChange = Stamp & {
   before: Basis[], after: Basis[]
 }
 export type Verification = Stamp & { pass: boolean, verdict: string, build: string, criteria: string[], scopeRevision: number, basis?: Basis[] }
+export type AutomaticDelivery = {
+  source: 'automation.report', runId: string, time: string,
+  tests: { status: 'passed' | 'failed' | 'unknown', summary?: string },
+  next: string | null, risk: string | null, environment: string | null
+}
 export type Delivery = Stamp & {
   round: number, code: string, build: string, evidence: string, reqRevision: number, scopeRevision: number,
   criteria: string[], extraCriteria?: string[], preview: string, expiresAt: string, repo: string, environment: string, path: string,
   device: string, risk: string, checks: Verification[], pass?: boolean, verdict?: string, tester?: string, testedAt?: string,
-  api?: string, schema?: string, basis?: Basis[], basisFromCheck?: number, changes?: BasisChange[],
+  automatic?: AutomaticDelivery, api?: string, schema?: string, basis?: Basis[], basisFromCheck?: number, changes?: BasisChange[],
   feedback?: (Stamp & { reason: string, build: string, path: string, device: string, criterion: string, region: string,
     code: string, round: number, scopeRevision: number, basis: Basis, criterionNote?: string })[],
   invalidations?: (Stamp & { reason: string, criteria: string[], scopeRevision: number, afterChecks?: number })[]

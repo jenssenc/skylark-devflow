@@ -38,6 +38,17 @@ export function Split({r}:{r:Requirement}){
     </div></details>
   </Sheet>
 }
+function AutomaticFacts({facts,reason}:{facts:Record<string,any>,reason?:string}) {
+  const status=facts.tests?.status
+  const outcome=status==='passed'?'通过':status==='failed'?'失败':'未知'
+  return <Fact label="自动回写">
+    {stamp(facts.time,true)} · 执行端自测{outcome==='未知'?'结果未知':outcome}
+    {facts.tests?.summary&&<p className="noteText">{facts.tests.summary}</p>}
+    {reason&&<><Alert tone="warning" title={'未生成交付 · '+reason}/>
+      <p className="noteText">提交标识 {facts.code||'未知'} · 构建 {facts.build||'未知'} · 证据 {facts.evidence||'未知'}</p></>}
+    <small className="noteText">环境 {facts.environment||'未知'} · 下一步 {facts.next||'未知'} · 风险 {facts.risk||'未知'}</small>
+  </Fact>
+}
 export function Evidence({t}:{t:Task}) {
   if(!t.rounds?.length)return t.code?<Fact label="提交标识">{t.code} · {t.evidence||'缺少验证记录'}</Fact>:null
   return <div className="work-evidence">{t.rounds.toReversed().map((d,i)=><details key={d.round} open={i===0}>
@@ -45,7 +56,9 @@ export function Evidence({t}:{t:Task}) {
     <div className="fields"><Fact label="提交标识">{d.repo} {d.code} · {stamp(d.time,true)}</Fact>
       {d.criteria?.length>0&&<Fact label="交付条款">{d.criteria.join('、')}</Fact>}
       <Fact label="自测说明"><span className="noteText">{d.evidence}</span></Fact>
-      {d.environment&&<Fact label="环境">{d.environment}</Fact>}{d.risk&&<Fact label="遗留风险">{d.risk}</Fact>}
+      {d.automatic?<AutomaticFacts facts={d.automatic}/>:<>
+        {d.environment&&<Fact label="环境">{d.environment}</Fact>}{d.risk&&<Fact label="遗留风险">{d.risk}</Fact>}
+      </>}
       <BasisHistory round={d}/>
       {d.checks?.map((c:any,j:number)=><Fact key={j} label={c.pass?'验证通过':'验证驳回'}>{c.by} · {stamp(c.time,true)} · 范围修订 {c.scopeRevision||'—'}<p>{c.verdict}</p><small>{c.criteria?.join('、')}</small><BasisList title="验证时依据" rows={c.basis}/></Fact>)}
       {!d.checks?.length&&d.verdict&&<Fact label="验证记录">{d.tester} · {d.verdict}</Fact>}
@@ -74,8 +87,12 @@ export function TaskDialog({r,task}:{r:Requirement,task:Task}) {
   const canIntegrate=can('verify')&&editable&&!task.pendingImpact&&!blocked&&task.state==='待联调'&&['dev','qa','pm','admin'].includes(user.role)
   const canRecheck=can('verify')&&req.stage!=='已上线'&&task.state==='已完成'&&task.rounds?.length&&(canTest(user)||isPM(user))
   const [mode,setMode]=useState<Mode>(canClaim?'claim':canDeliver?'deliver':canResume?'resume':canVerify?'verify':canIntegrate?'integrate':'view')
-  const rev=useRevision(task,req.tasks.find(t=>t.id===task.id),mode==='claim')
-  const t=rev.base
+  const liveTask=req.tasks.find(t=>t.id===task.id)
+  const rev=useRevision(task,liveTask,mode==='claim')
+  // A read-only task can follow the incoming report. Keep the revision pinned
+  // for every editable mode so no draft is submitted against an unseen build.
+  const followReport=mode==='view' && liveTask?.rounds?.at(-1)?.automatic && liveTask.state==='待联调'
+  const t=followReport && liveTask ? liveTask : rev.base
   const submissionChanged=t.rounds?.at(-1)?.round!==task.rounds?.at(-1)?.round || t.build!==task.build || t.code!==task.code
   const mustReopen=!!(locked&&mode!=='view' || submissionChanged || mode!=='view'&&(task.state!==t.state||task.owner!==t.owner))
   const [scope,setScope]=useState<ScopeAction>()
@@ -145,7 +162,7 @@ export function TaskDialog({r,task}:{r:Requirement,task:Task}) {
     {canVerify&&mode==='integrate'&&<Link onClick={()=>setMode('verify')}>独立验证</Link>}
     {!!canRecheck&&mode==='view'&&<Btn onClick={()=>setMode('invalidate')}>要求复验</Btn>}
   </>}>
-    {rev.notice}{mustReopen&&!rev.changed&&<Alert tone="warning" title="状态、执行权或构建已变化">请重新打开任务，核对当前交付。</Alert>}<Reference item={t}><Status s={t.state}/></Reference>
+    {!followReport&&rev.notice}{!followReport&&mustReopen&&!rev.changed&&<Alert tone="warning" title="状态、执行权或构建已变化">请重新打开任务，核对当前交付。</Alert>}<Reference item={t}><Status s={t.state}/></Reference>
     {stage&&<>{mode!=='deliver'&&related}
       {t.dependsOn?.length?<Fact label="前置任务">{t.dependsOn.join('、')}<small>{missing.length?'未完成 '+missing.join('、'):'已全部完成'}</small></Fact>:null}
       {req.hold&&<Alert tone="warning" title={req.hold.stage}>{req.hold.owner} · {req.hold.reason}</Alert>}
@@ -158,6 +175,7 @@ export function TaskDialog({r,task}:{r:Requirement,task:Task}) {
       {t.helper&&<Fact label="协助请求">{t.helper} · {t.reason}</Fact>}
       {data.decisions.filter(dec=>(t.pendingDecisions||[]).includes(dec.id)||req.pendingDecisions?.includes(dec.id)).map(dec=><Link key={dec.id} onClick={()=>open({kind:'resolve',req,decision:dec})}>等待决策 · {dec.title}</Link>)}
       {currentRun&&allowedPage('agents')&&<div className="work-activity"><Link onClick={()=>go('agents',currentRun.run.id)}>{currentRun.agent} · {currentRun.tab===13?'待接管 · ':''}{currentRun.state} · 查看运行与交接</Link><RunDetails row={currentRun}/></div>}
+      {latestRun?.report&&<AutomaticFacts facts={latestRun.report} reason={latestRun.reason}/>}
       {queue?.reason&&!currentRun?.tab&&mode!=='deliver'&&mode!=='claim'&&<small>受托队列 · {queue.reason}</small>}
     </>}
     {mode==='claim'&&<><details className="work-more work-optional"><summary>声明工作范围</summary><div className="fields"><ScopeFields fields={fields}/></div></details><ProposedScope task={t} values={v}/></>}

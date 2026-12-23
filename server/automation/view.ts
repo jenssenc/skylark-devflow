@@ -35,7 +35,7 @@ export function itemView(w: Work, visible?: Set<string>): Row {
 export function runView(run: Row) {
   return pick(run, 'id revision kind workId workRevision title action agentId agent issuedBy policyRevision round state ' +
     'startedAt updated heartbeatAt deadline expiresAt failures rejections workspace resources conflicts cost costUnit maxCost progress next ' +
-    'reason risk endedAt takenBy checkedBy checkedAt retryAt autoAfter command outcome resultId milestones automatic limits')
+    'reason risk endedAt takenBy checkedBy checkedAt retryAt autoAfter command outcome resultId milestones automatic limits report')
 }
 export function queueView(c: Candidate) {
   const { item, action, kind, reason, req } = c
@@ -59,6 +59,18 @@ export function decisionView(d: Row, tasks: Set<string>) {
   const ids = (d.tasks ?? (d.task ? [d.task] : [])) as string[]
   if (ids.some(id => !tasks.has(id))) return []
   return [pick(d, 'id req task tasks title options state answer reason revision time resolvedAt rationale against evidence resolutionEvidence review')]
+}
+// Completed prerequisites no longer appear in the queue. Apply the same
+// effective item policy when rebuilding their visibility from the parent.
+export function visibleDependencies(ctx:Context, w:Work, access:ReturnType<typeof rights>, resolve:ReturnType<typeof policyForWork>) {
+  if (w.kind!=='task' || !w.item.dependsOn?.length) return [] as Row[]
+  return (w.req!.tasks as Row[]).filter(t => {
+    if (!w.item.dependsOn.includes(t.id)) return false
+    const work:Work={kind:'task',task:t,item:t,req:w.req}
+    const limits=resolve(work)
+    return inScope(work,access.rules) && (['develop','verify'] as const).some(action=>
+      access.capabilities.includes(action) && permits(limits,ctx.actor.id,action))
+  })
 }
 // Called only on the API's detached snapshot. Expiry never frees the object for
 // reassignment. Preserve the persisted revision for an explicit human check.
@@ -123,13 +135,7 @@ export function publicData(ctx: Context): void {
   const me = { ...agents.find((a: Row) => a.id === ctx.actor.id), capabilities }
   const tasks = queue.filter(c => c.kind === 'task')
   function taskView(c: Candidate) {
-    const deps = (c.req!.tasks as Row[]).filter(t => {
-      if (!c.item.dependsOn?.includes(t.id)) return false
-      const work:Work={kind:'task',task:t,item:t,req:c.req}
-      const limits=resolve(work)
-      return inScope(work,rules) && (['develop','verify'] as const).some(action=>
-        capabilities.includes(action) && permits(limits,ctx.actor.id,action))
-    })
+    const deps = visibleDependencies(ctx,c,access!,resolve)
     const result = itemView(c, new Set(deps.map(t=>t.id)))
     result.dependencies = deps.map(t => pick(t,'id title owner state revision build evidence code'))
     return result

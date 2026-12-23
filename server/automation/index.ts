@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import type { ZodType } from 'zod'
-import { uid, type Context } from '../core.ts'
+import { fail, uid, type Context } from '../core.ts'
+import { executionContext } from './context.ts'
 import { agentCommands, commands, management, type Command } from './contract.ts'
 import { dispatch } from './guard.ts'
 import { change, completeMaintenance, event, handoff, manage, transfer } from './lifecycle.ts'
-import { baseline, candidates, checkRevision, conflict, deny, digest, findWork, invalid, iso, liveReason,
+import { baseline, blockedByBug, candidates, checkRevision, conflict, deny, digest, findWork, invalid, iso, liveReason,
   now, policy, rights, running, verificationKey, type Row, type Work } from './queue.ts'
 import { itemView, overlaps, pick, runView } from './view.ts'
 import { costLimit, policyForWork } from './limits.ts'
@@ -76,18 +77,21 @@ function claim(ctx: Context, p: Row, automatic: boolean) {
   }
   ctx.data.runs.push(run)
   event(ctx,'automation.claim',run)
-  return { run:runView(run), lease, item:itemView(selected,visible) }
+  return { run:runView(run), lease, item:itemView(selected,visible), context:executionContext(ctx,run,selected) }
 }
-function current(ctx: Context, p: Row) {
+function current(ctx: Context, p: Row, read=false) {
   const { capabilities } = rights(ctx)
   const r = ctx.data.runs.find((r:Row) => r.id === p.id && r.agentId === ctx.actor.id)
   if (!r || !capabilities.includes(r.action) || r._leaseHash !== digest(p.lease)) deny('执行权不可用，请重新核对运行')
   if (r.state !== running) conflict('运行已结束')
-  checkRevision(r,p.revision)
+  if (p.workId!==undefined && p.workId!==r.workId) deny('工作项与执行权不一致')
+  if (!read) checkRevision(r,p.revision)
   const work = findWork(ctx,r)
   const rules = policyForWork(ctx,policy(ctx))(work)
   const reason = liveReason(ctx,r,work,rules)
+  if (reason && (read || p.snapshotId)) fail(409,reason,'STALE_CONTEXT')
   if (reason) conflict(reason)
+  if ((read || p.snapshotId) && blockedByBug(ctx,work)) fail(409,'等待关联阻塞缺陷解除','STALE_CONTEXT')
   return {r,work,rules}
 }
 function plan(ctx: Context, req: Row, p: Row) {
@@ -121,7 +125,7 @@ function plan(ctx: Context, req: Row, p: Row) {
     return pick(created,'id key title end state revision dependsOn criteria')
   })
 }
-function perform(ctx: Context, r: Row, w: Work, command: Command, payload: Row) {
+function perform(ctx: Context, r: Row, w: Work, command: Command, payload: Row, automatic?:Row) {
   const { item, req, kind } = w
   const p = parse(commands[command],payload)
   if (command === 'plan' && r.action === 'plan') return plan(ctx,item,p)
@@ -148,12 +152,14 @@ function perform(ctx: Context, r: Row, w: Work, command: Command, payload: Row) 
     (r.action === 'verify' && (kind === 'task' ? ['task.verify','task.integrate'].includes(command) : command === 'bug.retest')) ||
     (r.action === 'fix' && command === 'bug.fix')
   if (!allowed) deny('命令与本轮执行职责不匹配')
-  dispatch(ctx,command,p)
+  if (command==='task.deliver' && blockedByBug(ctx,w)) conflict('等待关联阻塞缺陷解除')
+  dispatch(ctx,command,automatic ? {...p,automatic} : p)
+  if (automatic) return pick(item,'id revision state round code build evidence')
   return itemView(w)
 }
-function execute(ctx: Context, r: Row, work: Work, p: Row) {
+function execute(ctx: Context, r: Row, work: Work, p: Row, automatic?:Row) {
   const { command, payload } = p
-  const result = perform(ctx,r,work,command,payload)
+  const result = perform(ctx,r,work,command,payload,automatic)
   const keep = ['requirement.comment','bug.create','task.integrate','skill.use'].includes(command)
   const wait = ['decision.create','task.assist'].includes(command)
   const rejected = ['task.verify','bug.retest'].includes(command) && payload.pass === false
@@ -166,8 +172,33 @@ function execute(ctx: Context, r: Row, work: Work, p: Row) {
     outcome:rejected ? '驳回' : command, resultId:result?.id ?? work.item.id }
   return { run:change(ctx,'automation.execute',r,patch), result }
 }
+function report(ctx:Context,r:Row,work:Work,p:Row) {
+  if (work.kind!=='task' || r.action!=='develop' || work.item.owner!==ctx.actor.name) deny('仅当前开发执行端可回写交付')
+  checkRevision(work.item,p.workRevision)
+  if (p.snapshotId!==executionContext(ctx,r,work).snapshotId) fail(409,'执行依据已变化，请重新核对当前工作','STALE_CONTEXT')
+  const tests=p.tests ?? {status:'unknown'}
+  const facts={source:'automation.report',runId:r.id,time:ctx.now,tests,
+    next:p.next || null,risk:p.risk || null,environment:p.environment || null}
+  const missing=[!p.code && '提交标识',!p.build && '构建',!p.evidence && '证据'].filter(Boolean)
+  const reason=[tests.status==='failed' && '自测失败',missing.length && '缺少'+missing.join('、')].filter(Boolean).join('，')
+  // Same transaction as task.deliver. Missing facts never trigger the legacy
+  // manual fallback that reuses the commit identifier as the build.
+  const progress=p.progress || (reason ? '自动回写未交付' : '已提交联调')
+  change(ctx,'automation.progress',r,{progress,next:facts.next ?? '',risk:facts.risk ?? ''})
+  if (reason) {
+    const report={...facts,code:p.code ?? null,build:p.build ?? null,evidence:p.evidence ?? null}
+    return {run:change(ctx,'automation.fail',r,{report,state:'已失败',reason,retryAt:'',failures:r.failures+1}),result:null}
+  }
+  const payload={id:r.workId,revision:p.workRevision,...pick(p,'code build evidence environment risk')}
+  return execute(ctx,r,work,{command:'task.deliver',payload},facts)
+}
 function update(ctx: Context, type: string, p: Row) {
-  const {r,work,rules} = current(ctx,p)
+  const {r,work,rules} = current(ctx,p,type==='automation.context')
+  if (type==='automation.context') {
+    const context=executionContext(ctx,r,work)
+    return {context,stale:p.snapshotId!==undefined && p.snapshotId!==context.snapshotId}
+  }
+  if (type==='automation.report') return report(ctx,r,work,p)
   if (type === 'automation.execute') return execute(ctx,r,work,p)
   if (type === 'automation.renew') {
     rights(ctx).agent.lastSeen = ctx.now

@@ -76,6 +76,11 @@ export const management = {
   'automation.complete': commands['maintenance.complete'],
 }
 export const agentCommands = {
+  'automation.context': z.strictObject({ id, lease:id, workId:id, snapshotId:id.optional() }),
+  'automation.report': z.strictObject({ ...runRef, workId:id, workRevision:revision, snapshotId:id,
+    code:proof.build.optional(), build:proof.build.optional(), evidence:note.optional(), environment:remarks,
+    tests:z.strictObject({status:z.enum(['passed','failed','unknown']),summary:remarks}).optional(),
+    progress:note.optional(),next:remarks,risk:remarks }),
   'agent.heartbeat': z.strictObject({ mode: z.enum(['interactive','scheduled','daemon']) }),
   'automation.claim': z.strictObject({ ...objectRef, kind: z.enum(kinds), action: z.enum(actions).optional(),
     resumeReason:note.optional(), ...scope }),

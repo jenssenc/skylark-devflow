@@ -97,6 +97,8 @@ export function registry(client: Api, snapshot: Json) {
   read('get_operation_result','按当前受托身份查询原操作的结果。',{operationId},p=>client.operation(p.operationId))
   write('client_heartbeat','记录本客户端最近联系时间和运行方式',agentCommands['agent.heartbeat'].shape,'agent.heartbeat')
   if (!has(...actions)) return tools
+  read('get_execution_context','按运行 id、lease 和 workId 读取当前执行上下文。传入原 snapshotId 可检查 stale。只有 contentId 未变且运行修订已核对时才可自动沿用原工作。',
+    agentCommands['automation.context'].shape,async p=>(await client.command('automation.context',p)).result)
   const lifecycle = [
     ['claim_task','按原编号及修订领取，保存 run 和 lease。本人已收到技术协助时可传 resumeReason 说明结果并重新领取','automation.claim'],
     ['renew_execution','续期并返回新运行修订，心跳不代表进展','automation.renew'],
@@ -109,6 +111,8 @@ export function registry(client: Api, snapshot: Json) {
   if (d.policies[0]?.mode === 'auto') write('claim_next','原子领取下一项就绪工作，无活返回 null',agentCommands['automation.next'].shape,'automation.next')
   if (has('plan')) execute('plan_requirement','按父修订批量拆分，dependsOn 引用本次计划内唯一的 key','plan')
   if (has('develop')) {
+    write('report_delivery','本轮开发结束后一次性回报事实。使用最新运行 revision、实际开发所依据的 workRevision 和 snapshotId。未测请留空或标 unknown，测试失败或缺少 code、build、evidence 时记录异常并结束本轮，不生成交付',
+      agentCommands['automation.report'].shape,'automation.report')
     if (d.skills.length) execute('record_skill_use','登记当前开发任务中实际使用的已授权技能版本。只记录事实并保留执行权','skill.use')
     execute('submit_delivery','按任务修订提交变更、自测证据、候选构建和预览','task.deliver')
     execute('request_assistance','保留归属，等待其他成员协助','task.assist')
