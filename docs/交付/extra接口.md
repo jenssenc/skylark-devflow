@@ -1,6 +1,30 @@
 # 第 4 线 · 提案、Bug、版本、Skill 命令
 
-供 1、2、3、5 和根接入。通过 act(type, payload) 或 ctx.dispatch(type,payload) 调用。除创建、按文件导入、类型新增、批量及查询外，均传当前对象的 {id,revision} 加下表字段。除注明外返回实体本身。? 表示可选，时间为 ISO 字符串。仅信任当前项目及真实执行者，调用方不填 author、owner、state、by、time 等。修订过期 409，权限不足 403，字段错误 400，目标不存在 404。状态及主字段沿用根契约。仅 bug 的技术命令允许有相应授权的 Agent，经第 5 线 guard。
+## R07 / R14 预指派与解除 · 已与第 2 线页面和第 5 线自动取活联通
+
+- **给第 2 线**　沿用 bug.create，新增可选 owner（成员名），留空仍公开待领取。仅 pm/admin 可指定非样例 dev/admin 真人或持有效 fix 委托的非样例 Agent。返回待领取、owner、assignedTo、assignedToId，未产生运行。已指定的待领取仅本人可领，其他人不计待我处理。自动取活仍受第 5 线项目和单项限制。
+- **交回入口**　原 bug.handoff 表单和字段不变。有 owner 且无运行的待领取预指派，pm/admin 可核对后解除，含委托已撤销、到期或原成员已不在项目的情形。修复中、复测驳回的真人维持原规则。此两状态中，负责人已离开项目，或无修复运行的失效 Agent、样例 Agent（含 BUG-03 复测驳回），pm/admin 也可核对后交回。仍持有执行权、冻结、接管、故障等走原运行核对。不要对未确认的运行放开直接交回。交回后仍待领取，清空当前 owner，保留原始指派、历轮结论、关联和阻塞。
+- **成员移除**　正式成员移除路径会拦截在办缺陷（409 HANDOFF_REQUIRED）。先交回再移除，移除后旧账号访问项目返回 404。预指派不代表授权，不写入 runs。旧数据已缺员时，交接按已有成员、授权记录、领取日志、修复轮次或原始指派保留原成员编号，无法确认时留空。交回命令不接受请求方代填原成员编号。
+
+## R07 / R14 真人交回缺陷 · 给第 2、5 线
+
+- 在缺陷详情加「交回队列」。真人修复人本人或 pm/admin 对「修复中」「复测驳回」且 owner 是真人的 Bug 调用 bug.handoff {id,revision,checked:true,reason,summary,next,evidence,risk?}。checked 表示已核对现场、已有变更和未提交成果。原因、接续摘要、下一步、可分享证据四项各为必填 1～4000 字符，可选风险最长 2000 字符。禁止把凭据或对话原文带入证据。
+- 取项目快照里 kind='bug'、workId=缺陷编号的最后一条运行。无运行或其状态为已完成、已交回时才可使用本入口。其他状态（含接管、冻结、故障和等待）保留现有 automation.requeue 等运行核对路径。有权但状态不符返回 409，非修复人且无管理权限返回 403。待复测、挂起、已关闭或已撤销均不能交回。
+- 返回更新后的缺陷，状态待领取，owner、claimedAt 置空，保留编号、关联、阻塞标记、历轮证据和 logs。data.handoffs[] 追加 {id,kind:'bug',action:'fix',runId:'',workId,workRevision,round,fromOwner,by,byId,time,checked:true,summary,next,evidence,reason,risk}。workRevision 为交回后的修订，round 为已有修复轮数（未提交为 0）。页面按 kind、workId 查看交接，runId 为空时不跳运行。第 5 线 get_work 沿用现有 action 可见范围，无须创建虚拟运行。
+
+## R03、R08、R13、R19 补充契约 · 已对接第 2、3、5 线
+
+除下列可选字段及新命令，原请求、字段与只读命令集不变。新需求排期、任务及指定版本的维护取活仅允许进行中和待发布版本。
+
+- **R03 来源与估值**　新导入文件的 itemIds[i] 对应 items[i] 的提案编号，可重复。原 ids 及 count 继续按文件去重。跨期沿用原提案，原文和逐行内容独立保存，不因后续审核改变。采纳的 history 记录 before、after 两份 {impact,cost,priority}。旧文件和历史缺少新增字段时不推算原值。
+- **R08 重新签收**　已上线后若原指定签收人离开，准备再次登记返回 409，保留已上线状态和上次签收。管理员重新关联原成员后再准备登记。不会自动替换签收人。
+- **R08 新建和阶段**　version.create 增加可选 state，取草拟或进行中，默认仍为进行中。version.transition {id,revision,state,reason?} 返回版本。pm/release/admin 可将草拟转进行中、进行中转待发布、已上线转复盘。复盘是归档状态。只有 version.release 能转已上线，仍兼容进行中直接核验登记。草拟可编辑须知，不签收、不发布。history[] 新增 {from,to,by,time,reason}。
+- **R08 再次登记**　已上线且有匹配发布归档时，release/admin 用 version.transition {id,revision,state:'待发布',reason:'本次发布原因'} 准备另一构建。清空本次签收，重新本人确认，再走原 version.check 和 version.release。通过前一归档核验已上线需求，新增需求仍须验收，六项检查照常。相同构建只返回原记录。每次登记独立快照，按 data.releases.filter(r=>r.versionId===v.id) 最新在前，版本 release 指向最新，已关联提案保留原 release 和复盘。version.check {id,releaseId?} 可指定历史记录，归档始终 ready=false。version.lookup 同一提交会分发布编号返回多条，界面行键请包含 release。
+- **R13 依据**　version.release 增加 migration、rollbackEvidence 可选文本，和原有 flags 一并归档。version.preview 保留 defer、replace、addExecutors、rollback 等字段，可选传 flags、migration、rollbackEvidence 作为模拟依据。返回原字段并增加 comparison[]，每项 {key,label,before,after,detail} 均为文本，可直接对照呈现。actual[] 和 rollback 增加 id、version、flags、migration、rollbackEvidence。仅当依据缺失时标未知，绝不自动认定回退安全。
+- **R13 增员**　version.preview 返回 capacity {before:number,after:number,assignments:[{name,task,req,action}],excluded:[{name,reason}],blocked:[{task,reason}]}。before、after 为本版当前执行中任务数和试算并行数。只试配可独立领取或验证的未占用任务，action 为开发或验证。已占用、角色或授权不符、存在依赖等原因单列。模拟不改变实际负责人和发布资格，不推测工期。
+- **R19 复盘**　proposal.review 可选增加 guardrailActual（数字或文本，可为 0）、guardrailEvidence、causalEvidence（文本）。reviews[] 同名保存，另有 guardrail、baseline、target、window、gaps:string[]。有保护指标时缺少其观测或依据、缺少主观测或依据、未记录用户可见时间均为「证据不足」。其余仅为「已记录观测」。单列因果证据，人工保留、调整、回退或继续观察均不自动代表成功。复盘可选传 releaseId，限明确包含该提案和需求的本版发布，未传仍用提案原 release。
+
+供 1、2、3、5 和根接入。通过 act(type, payload) 或 ctx.dispatch(type,payload) 调用。除创建、按文件导入、类型新增、批量及查询外，均传当前对象的 {id,revision} 加下表字段。除注明外返回实体本身。? 表示可选，时间为 ISO 字符串。仅信任当前项目及真实执行者，调用方不代填 author、by、time 等。owner 和 state 仅在下表明确列出的命令中传入。修订过期 409，权限不足 403，字段错误 400，目标不存在 404。状态及主字段沿用根契约。缺陷技术命令和任务技能使用支持受托 Agent，经第 5 线 guard。
 
 ## 提案和文件
 
@@ -8,17 +32,19 @@
 |---|---|
 | proposal.create | {title,desc,source?,period?,impact?,cost?,priority?,tag?,evidence?,observation?,suggestion?,externalId?}。impact 高/中/低，cost 小/中/大，均可空。priority 高/中/低/待评估。source 默认 团队建议。period 统一转字符串 |
 | proposal.import | {name,period,items:[同 create],content?,sourceId?}。返回 {file,proposals,duplicate}。files[] 含 {id,name,period,author,time,count,ids,content,...}。每次 1–300 条，原文最多 50 万字符。JSON 原文按条核对后留存，同期相同内容重复提交返回原关联，externalId 相同跨期复用 |
+| sourceFingerprint | 服务内部导出 sourceFingerprint(issue,rows,content)，供初始化样例和正式导入共用。期次为字符串，rows 为未去重的原始条目。保留原始文件文本，指纹不包含文件名。重导时仍读取当前评审和需求关联，不据原文回写已修改的评估 |
 | proposal.research / reject | research 可带 reason，转待调研。reject 必须带 reason。仅真人 pm/admin 审核他人提案 |
 | proposal.batch | {action:'research' 或 'reject' 或 'adopt',items:[{id,revision,...}],reason?}，返回 {results:[{id,ok,result?,error?,code?}]}。每次 1–300 条，逐条校验与回报。子命令或事务异常时整笔回滚 |
 | proposal.adopt | {title?,desc?,ends?:string[],tag?,priority?,impact?,cost?,reason?,baseline?,target?,window?,guardrail?}。返回提案，req 是唯一关联需求编号。重复采纳仍返回原映射。内部调用第 3 线创建未排期需求，外部禁止直接填写提案来源 |
-| proposal.review | 发布后由其他真人 pm/admin 填 {result,decision?,actual?,evidence?,limitations?,nextReview?}。decision 可选保留/调整/回退/继续观察，默认继续观察。result 为复盘说明。继续观察保持待复盘，其余结案。缺测与 0 分开，回退只记录决定 |
+| proposal.review | 发布后由其他真人 pm/admin 填 {result,releaseId?,decision?,actual?,evidence?,guardrailActual?,guardrailEvidence?,causalEvidence?,limitations?,nextReview?}。decision 可选保留/调整/回退/继续观察，默认继续观察。result 为复盘说明。继续观察保持待复盘，其余结案。缺测与 0 分开，回退只记录决定 |
 
 ## 缺陷
 
 | 命令 | 补充参数与返回 |
 |---|---|
-| bug.create | {title,desc,expect,req?,task?,priority?,block?}，desc 包含复现过程及实际，priority 高/中/低 默认中，block 为布尔，默认 false。单传任务编号推导需求。无关联时为项目级，阻塞影响本项目全部版本 |
-| bug.claim | dev/admin 或授权 Agent 领取待领取项，进入修复中。复测驳回可由原修复人直接再次 fix |
+| bug.create | {title,desc,expect,req?,task?,priority?,block?,owner?}，desc 包含复现过程及实际，priority 高/中/低 默认中，block 为布尔，默认 false。仅 pm/admin 可选填预指派修复人。单传任务编号推导需求。无关联时为项目级，阻塞影响本项目全部版本 |
+| bug.claim | dev/admin 或授权 Agent 领取待领取项，进入修复中。已预指派的缺陷核对原姓名和编号，仅原指派人可领。复测驳回可由原修复人直接再次 fix |
+| bug.handoff | 真人修复人或 pm/admin 经核对交回原编号，解除预指派仅 pm/admin，见本页顶部的参数与状态限制。fromOwner 和 previousOwner 均为原修复人，fromOwnerId 为其成员编号，logs[].handoffId 对应交接编号。检测到常见委托令牌、Bearer 或私钥标识会拒绝写入 |
 | bug.fix | 修复人填 {fix,code?,build?,evidence?}。fix 为必填变更与自测说明，建议带提交 code、构建 build 和独立证据 evidence。返回 fix、code、build、rounds[] 等 |
 | bug.retest | qa/admin、报告人或独立验证 Agent 填 {pass:boolean,verdict,build?,round?}。verdict 必填复测结果与依据。可带当前构建与轮次校验。通过已关闭，驳回复测驳回，保留原 owner 及全部 rounds[{round,fix,code,build,evidence,by,time,pass?,verdict?,tester?,testedAt?}]。禁止本人复测 |
 | bug.suspend / resume / cancel | pm/qa/admin 操作。挂起与撤销带 {reason}，恢复回原状态。挂起仍阻塞。仅已关闭和已撤销解除阻塞。第 3 线验收按此检查 req、task 关联 |
@@ -27,11 +53,13 @@
 
 | 命令 | 补充参数与返回 |
 |---|---|
-| version.create | pm/release/admin 填 {name,date,note?,signers?:string[]}，如 1.7.0。date 为 ISO，未标时区按北京时间，signers 是需本人确认且可登录的真人成员名。新建为进行中。第 3 线按版本 name 排期，已上线不可再排期 |
+| version.create | pm/release/admin 填 {name,date,state?,note?,signers?:string[]}，如 1.7.0。date 为 ISO，未标时区按北京时间，signers 是需本人确认且可登录的真人成员名。新建默认进行中，可选草拟。第 3 线按版本 name 排期 |
+| version.transition | {id,revision,state,reason?}，阶段、权限及再次登记要求见本页 R08 |
 | version.notes | release/admin 填 {note}。须知纯文本，可用 Markdown。noteRevision 递增，当前 confirmations 清空，旧记录留存 |
 | version.confirm | {noteRevision}，需本人确认当前须知。confirmations:[{by,noteRevision,time}]，默认至少一位 release/admin 确认，显式 signers 全员必签 |
-| version.check | {id}，返回 {ready:boolean,checks:[{key,label,ok,detail,ids:string[]}],blockers:string[],...}，检查有效范围、验收、任务和证据、未结阻塞、当前须知和签收。已登记版本返回当次检查快照、archived=true 和 ready=false。只读 |
-| version.release | release/admin 填 {id,revision,build,noteRevision?}，提交时重查，登记事实，不部署。返回发布记录 {id,version,versionId,build,by,time,requirements:string[],...}。版本与需求转已上线，关联已采纳提案转待复盘。相同版本同构建重试返回原记录 |
+| version.check | {id,releaseId?}，返回 {ready:boolean,checks:[{key,label,ok,detail,ids:string[]}],blockers:string[],...}，检查有效范围、验收、任务和证据、未结阻塞、当前须知和签收。已上线、复盘或指定本版发布编号时返回对应检查快照、archived=true 和 ready=false。只读 |
+| version.preview | {id,defer?,replace?,addExecutors?,rollback?,flags?,migration?,rollbackEvidence?}。返回调整前后检查、增员试配、实际构建、回退目标、差异对照和未知项。只读 |
+| version.release | release/admin 填 {id,revision,build,scopeRevision,rollbackChecked:true,published:true,noteRevision?,requirements?,visibleAt?,audience?,flags?,migration?,rollbackEvidence?}。新登记必须传最近一次 version.check 的范围修订。回退方案和实际发布事实均须本人以布尔值确认，附件不能替代勾选。服务端重算六项检查并保存两项确认、登记人、时间、构建和范围。需求与版本转已上线，采纳提案转待复盘。相同构建重试返回原档，不执行部署 |
 | version.lookup | {code}，项目内按提交标识反查，返回 {matches:[{code,req,task,version,title,bug?,build?,...}]}，可多条，未命中为空数组 |
 
 ## Skill
