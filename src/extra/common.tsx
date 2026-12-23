@@ -106,7 +106,8 @@ export function Modal({title,children,submit,onSubmit,extra,danger,disabled,clos
     try { await onSubmit(values(form), button?.value || '', form) }
     catch (err) {
       setError(errorText(err))
-      if ((err as {status?:number})?.status === 409) await refresh().catch(()=>{})
+      const status=(err as {status?:number})?.status
+      if (status===409 || status===403) await refresh().catch(()=>{})
       requestAnimationFrame(()=>feedback.current?.scrollIntoView({block:'nearest'}))
     } finally { setBusy(false); lock.current=false }
   }

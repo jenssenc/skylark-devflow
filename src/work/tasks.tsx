@@ -3,7 +3,7 @@ import {Bug,Eye,HandHelping} from 'lucide-react'
 import {Alert} from '../ui'
 import {Btn,Checks,Fact,Link,Reference,Sheet,Status,Who,useFields} from './controls'
 import {useWork} from './context'
-import {canDevelop,canHandoff,canPlan,canTest,closed,dependencies,ends,isPM,lines,stamp,type Requirement,type Task} from './model'
+import {canDevelop,canDiscussRequirement,canHandoff,canPlan,canTest,closed,dependencies,ends,isPM,lines,onHold,stamp,type Requirement,type Task} from './model'
 import {executionHeld,independent,relations,reviewCriteria} from './relations'
 import {ProposedScope,ScopeEditor,ScopeFields,ScopeSummary,scopeDraft,scopeInput,type ScopeAction} from './Scope'
 import {BasisDialog,BasisFields,BasisHistory,BasisLine,BasisList,ImpactAlert} from './BasisView'
@@ -16,13 +16,13 @@ function Prerequisites({tasks,ids,set}:{tasks:Task[],ids:string[],set:(v:string[
   return <Checks label="前置任务" items={tasks.map(t=>({id:t.id,label:t.id+' · '+t.title+' · '+t.state}))} value={ids} onChange={set}/>
 }
 export function Split({r}:{r:Requirement}){
-  const {user,data,assignees,close,act,notify}=useWork()
+  const {user,data,members,close,act,notify}=useWork()
   const rev=useRevision(r,data.requirements.find(item=>item.id===r.id))
   const [dependsOn,setDepends]=useState<string[]>([])
   const [key]=useState(()=>crypto.randomUUID())
   const fields=useFields({owner:'待领取',end:r.ends[0]||ends[0]})
   const {field,choice,values:v}=fields
-  const developers=data.members.filter(m=>assignees.includes(m.name)&&(canDevelop(m)||m.kind==='agent'&&data.agents.some(a=>a.id===m.id&&a.capabilities.includes('develop'))))
+  const developers=members.filter(m=>m.kind==='agent'?data.agents.some(a=>a.id===m.id&&a.capabilities?.includes('develop')):canDevelop(m))
   async function submit(){
     if(!v.title?.trim())throw Error('请填写子任务名称')
     const result=await act('task.create',{key,req:r.id,revision:rev.base.revision,title:v.title,desc:v.desc,end:v.end,owner:v.owner==='待领取'?'':v.owner,dependsOn,criteria:lines(v.criteria),...scopeInput(v)})
@@ -57,7 +57,7 @@ export function Evidence({t}:{t:Task}) {
 type Mode = 'claim'|'deliver'|'assist'|'resume'|'verify'|'integrate'|'invalidate'|'dependencies'|'view'
 const labels:Record<Mode,[string,string]>={claim:['任务领取','确认领取'],deliver:['提交联调','提交联调'],assist:['请求协助','发送协助请求'],resume:['处理协助请求','解除协助'],verify:['独立验证','提交验证结论'],integrate:['联调提测','完成联调并提测'],invalidate:['要求复验','确认复验'],dependencies:['调整前置任务','保存依赖'],view:['任务详情','']}
 export function TaskDialog({r,task}:{r:Requirement,task:Task}) {
-  const {data,user,assignees,open,close,act,notify,show,go,page,setMineTab,execution,refresh}=useWork()
+  const {data,user,helpers,open,close,act,notify,show,go,page,setMineTab,execution,refresh,can,allowedPage}=useWork()
   const req=data.requirements.find(x=>x.id===r.id)??r
   const self=task.owner===user.name
   const currentRun=execution.byRequirement.get(req.id)?.find(row=>row.run.workId===task.id&&(!row.run.kind||row.run.kind==='task'))
@@ -66,13 +66,13 @@ export function TaskDialog({r,task}:{r:Requirement,task:Task}) {
   const locked=executionHeld(latestRun,user.name)
   const editable=!closed(req)&&!locked
   const missing=dependencies(req,task)
-  const blocked=!!(req.hold||req.pendingDecisions?.length||task.pendingDecisions?.length||task.helper||missing.length)
+  const blocked=!!(onHold(req)||task.pendingDecisions?.length||task.helper||missing.length)
   const canClaim=editable&&canDevelop(user)&&task.state==='待领取'&&(!task.owner||self)&&!blocked
-  const canDeliver=editable&&self&&['进行中','待返工'].includes(task.state)&&!blocked
-  const canResume=editable&&task.helper&&(self||task.helper===user.name||isPM(user))
+  const canDeliver=editable&&self&&canDevelop(user)&&['进行中','待返工'].includes(task.state)&&!blocked
+  const canResume=can('discuss')&&editable&&task.helper&&(self||task.helper===user.name||isPM(user))
   const canVerify=editable&&!task.pendingImpact&&canTest(user)&&independent(task,user)&&!blocked&&['待联调','待测试'].includes(task.state)
-  const canIntegrate=editable&&!task.pendingImpact&&!blocked&&task.state==='待联调'&&['dev','qa','pm','admin'].includes(user.role)
-  const canRecheck=req.stage!=='已上线'&&task.state==='已完成'&&task.rounds?.length&&(canTest(user)||isPM(user))
+  const canIntegrate=can('verify')&&editable&&!task.pendingImpact&&!blocked&&task.state==='待联调'&&['dev','qa','pm','admin'].includes(user.role)
+  const canRecheck=can('verify')&&req.stage!=='已上线'&&task.state==='已完成'&&task.rounds?.length&&(canTest(user)||isPM(user))
   const [mode,setMode]=useState<Mode>(canClaim?'claim':canDeliver?'deliver':canResume?'resume':canVerify?'verify':canIntegrate?'integrate':'view')
   const rev=useRevision(task,req.tasks.find(t=>t.id===task.id),mode==='claim')
   const t=rev.base
@@ -81,7 +81,7 @@ export function TaskDialog({r,task}:{r:Requirement,task:Task}) {
   const [scope,setScope]=useState<ScopeAction>()
   const [basis,setBasis]=useState(false)
   const [handoff,setHandoff]=useState(false)
-  const fields=useFields({...scopeDraft(task),helper:assignees.find(n=>n!==user.name)||'',verdict:'通过'})
+  const fields=useFields({...scopeDraft(task),helper:helpers[0]||'',verdict:'通过'})
   const {field,choice,values:v}=fields
   const [dependsOn,setDepends]=useState<string[]>(t.dependsOn||[])
   const d=t.rounds?.at(-1)
@@ -92,7 +92,7 @@ export function TaskDialog({r,task}:{r:Requirement,task:Task}) {
   // terms. Use the same visible subset for the controls and the command.
   const criteria=selected.filter(term=>pending.includes(term))
   const [invalid,setInvalid]=useState<string[]>([])
-  const canChange=!!d&&req.stage!=='已上线'&&['待联调','待测试','已完成'].includes(t.state)&&(!locked||t.state==='已完成')&&(isPM(user)||canTest(user))
+  const canChange=can('verify')&&!!d&&req.stage!=='已上线'&&['待联调','待测试','已完成'].includes(t.state)&&(!locked||t.state==='已完成')&&(isPM(user)||canTest(user))
   const [title,label]=labels[mode]
   const stage=['claim','view','deliver','verify','integrate','resume'].includes(mode)
   async function submit(){
@@ -134,12 +134,12 @@ export function TaskDialog({r,task}:{r:Requirement,task:Task}) {
   </>
   const extra=<div className="row wrap">
     {d&&<Link icon={Eye} onClick={()=>open({kind:'preview',req,task:t})}>预览交付</Link>}
-    {editable&&t.state!=='已完成'&&(canPlan(user,req)||self)&&<Link onClick={()=>open({kind:'decision',req,task:t})}>请求决策</Link>}
-    {editable&&canPlan(user,req)&&t.state==='待领取'&&req.tasks.length>1&&<Link onClick={()=>setMode('dependencies')}>调整依赖</Link>}
-    <Link icon={Bug} onClick={()=>go('bugs','new-'+t.id)}>提交关联 Bug</Link>
+    {can('discuss')&&editable&&t.state!=='已完成'&&(canDiscussRequirement(user,req)||self)&&<Link onClick={()=>open({kind:'decision',req,task:t})}>请求决策</Link>}
+    {can('plan')&&editable&&canPlan(user,req)&&t.state==='待领取'&&req.tasks.length>1&&<Link onClick={()=>setMode('dependencies')}>调整依赖</Link>}
+    {can('bug')&&<Link icon={Bug} onClick={()=>go('bugs','new-'+t.id)}>提交关联 Bug</Link>}
   </div>
-  return <Sheet title={title} close={close} label={label} submit={submit} disabled={mustReopen||rev.changed||staleInvalid||mode==='verify'&&(!criteria.length||!!t.pendingImpact)||mode==='assist'&&!v.helper} other={<>
-    {mode==='deliver'&&<Btn icon={HandHelping} onClick={()=>setMode('assist')}>请求协助</Btn>}
+  return <Sheet title={title} close={close} label={label} submit={submit} disabled={mustReopen||rev.changed||blocked&&['deliver','verify','claim','integrate'].includes(mode)||staleInvalid||mode==='verify'&&(!criteria.length||!!t.pendingImpact)||mode==='assist'&&!helpers.includes(v.helper)} other={<>
+    {mode==='deliver'&&can('discuss')&&<Btn icon={HandHelping} onClick={()=>setMode('assist')}>请求协助</Btn>}
     {mode==='assist'&&<Link onClick={()=>setMode('deliver')}>返回交付</Link>}
     {canIntegrate&&mode==='verify'&&<Btn onClick={()=>setMode('integrate')}>仅提测</Btn>}
     {canVerify&&mode==='integrate'&&<Link onClick={()=>setMode('verify')}>独立验证</Link>}
@@ -150,14 +150,14 @@ export function TaskDialog({r,task}:{r:Requirement,task:Task}) {
       {t.dependsOn?.length?<Fact label="前置任务">{t.dependsOn.join('、')}<small>{missing.length?'未完成 '+missing.join('、'):'已全部完成'}</small></Fact>:null}
       {req.hold&&<Alert tone="warning" title={req.hold.stage}>{req.hold.owner} · {req.hold.reason}</Alert>}
       <HandoffNotes task={t}/>
-      {canHandoff(data,user,req,t)&&<Link onClick={()=>setHandoff(true)}>{data.agents.some(a=>a.name===t.owner)?'解除预指派':'交回共享队列'}</Link>}
-      {mode!=='claim'&&<ScopeSummary req={req} task={t} edit={setScope}/>}
+      {can('plan')&&canHandoff(data,user,req,t)&&<Link onClick={()=>setHandoff(true)}>{data.agents.some(a=>a.name===t.owner)?'解除预指派':'交回共享队列'}</Link>}
+      {mode!=='claim'&&<ScopeSummary req={req} task={t} edit={can('develop')?setScope:undefined}/>}
       {t.pendingImpact&&<ImpactAlert change={t.pendingImpact}/>}
       {canChange&&<Link onClick={()=>setBasis(true)}>{t.pendingImpact?'人工复核影响':'记录依据变更'}</Link>}
       {t.needsReview?.length?<Alert title="需复验" tone="warning">{t.needsReview.join('、')}</Alert>:null}
       {t.helper&&<Fact label="协助请求">{t.helper} · {t.reason}</Fact>}
       {data.decisions.filter(dec=>(t.pendingDecisions||[]).includes(dec.id)||req.pendingDecisions?.includes(dec.id)).map(dec=><Link key={dec.id} onClick={()=>open({kind:'resolve',req,decision:dec})}>等待决策 · {dec.title}</Link>)}
-      {currentRun&&<div className="work-activity"><Link onClick={()=>go('agents',currentRun.run.id)}>{currentRun.agent} · {currentRun.tab===13?'待接管 · ':''}{currentRun.state} · 查看运行与交接</Link><RunDetails row={currentRun}/></div>}
+      {currentRun&&allowedPage('agents')&&<div className="work-activity"><Link onClick={()=>go('agents',currentRun.run.id)}>{currentRun.agent} · {currentRun.tab===13?'待接管 · ':''}{currentRun.state} · 查看运行与交接</Link><RunDetails row={currentRun}/></div>}
       {queue?.reason&&!currentRun?.tab&&mode!=='deliver'&&mode!=='claim'&&<small>受托队列 · {queue.reason}</small>}
     </>}
     {mode==='claim'&&<><details className="work-more work-optional"><summary>声明工作范围</summary><div className="fields"><ScopeFields fields={fields}/></div></details><ProposedScope task={t} values={v}/></>}
@@ -166,7 +166,7 @@ export function TaskDialog({r,task}:{r:Requirement,task:Task}) {
         {field('build','候选构建','留空使用提交标识')}{field('preview','预览地址','HTTPS 或本机地址','url')}{field('expiresAt','预览有效期（北京时间）','','datetime-local')}
         {field('repo','仓库')}{field('environment','测试环境')}{field('path','操作路径')}{field('device','设备尺寸')}{field('risk','遗留风险')}
       </div></details><BasisFields fields={fields} terms={deliveryTerms}/></>}
-    {mode==='assist'&&<>{choice('helper','协作人',assignees.filter(n=>n!==user.name))}{!v.helper&&<small>请先添加其他项目成员。</small>}{field('help','需要对方做什么','描述阻塞原因和需要的帮助','area',true)}</>}
+    {mode==='assist'&&<>{choice('helper','协作人',helpers)}{!v.helper&&<small>请先添加其他项目成员。</small>}{field('help','需要对方做什么','描述阻塞原因和需要的帮助','area',true)}</>}
     {mode==='resume'&&field('result','处理结果','记录已解决的问题或仍需确认的事项','area')}
     {mode==='dependencies'&&<Prerequisites tasks={req.tasks.filter(item=>item.id!==t.id&&!graph.after.has(item.id))} ids={dependsOn} set={setDepends}/>}
     {stage&&<><Evidence t={t}/>

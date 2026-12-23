@@ -12,7 +12,7 @@ import {executionHeld} from './relations'
 import {EndIcon} from './Board'
 import {Discussion,HistoryView} from './discussion'
 import {Source} from './requirements'
-import {canDevelop,canPlan,closed,completed,isPM,matched,stamp,type Filters,type Requirement} from './model'
+import {canCoordinate,canDiscussRequirement,canPlan,closed,completed,isPM,matched,moveStages,onHold,stamp,type Filters,type Requirement} from './model'
 
 function download(r:Requirement){
   const a=document.createElement('a')
@@ -20,8 +20,8 @@ function download(r:Requirement){
   setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 }
 function DocumentView({r}:{r:Requirement}){
-  const {data,user,open,go,execution}=useWork()
-  const plan=canPlan(user,r),pm=isPM(user),active=!closed(r)
+  const {data,user,open,go,execution,can,allowedPage}=useWork()
+  const discuss=canDiscussRequirement(user,r),pm=isPM(user),active=!closed(r)
   const bugs=data.bugs.filter(b=>b.req===r.id||r.tasks.some(t=>t.id===b.task))
   const decisions=data.decisions.filter(d=>d.req===r.id)
   const latest=execution.byRequirement.get(r.id)??[]
@@ -30,7 +30,7 @@ function DocumentView({r}:{r:Requirement}){
   const released=data.releases.filter(v=>v.requirements?.includes(r.id))
   const own=r.tasks.filter(t=>t.owner===user.name&&t.state!=='已完成')
   const hasPreview=r.design||r.baseline||r.tasks.some(t=>t.rounds?.length)
-  const claim=!executionHeld(runs.findLast(v=>v.workId===r.id),user.name)&&r.stage==='待领取'&&(!r.owner||r.owner===user.name)&&(canDevelop(user)||pm)
+  const claim=canCoordinate(user)&&!onHold(r)&&!executionHeld(runs.findLast(v=>v.workId===r.id),user.name)&&r.stage==='待领取'&&(!r.owner||r.owner===user.name)
   return <article className="prose">
     <div className="progressnote">{r.tasks.length?r.tasks.length+' 个任务已完成 '+completed(r)+' 个，'+r.tasks.filter(t=>t.state==='待领取').length+' 个待领取。':'需求尚未拆分。'} {r.owner?'负责人为 '+r.owner+'。':'暂无负责人。'}</div>
     <blockquote>来源　<Source r={r} attribution/></blockquote>
@@ -43,10 +43,10 @@ function DocumentView({r}:{r:Requirement}){
     {r.hold&&<p className="orange">{r.hold.owner} · {r.hold.stage}　{r.hold.reason}</p>}
     <div className="row wrap work-actions">
       {claim&&<Btn size="sm" variant="primary" onClick={()=>open({kind:'claim',req:r})}>领取需求</Btn>}
-      {r.stage!=='已上线'&&(active?(plan||r.hold?.owner===user.name):pm)&&<Btn size="sm" onClick={()=>open({kind:'move',req:r})}>{r.hold?'解除等待':active?'调整阶段':'撤回验收'}</Btn>}
-      {active&&(plan||own.length>0)&&<Btn size="sm" onClick={()=>open({kind:'decision',req:r,task:!plan?own[0]:undefined})}>请求决策</Btn>}
+      {moveStages(user,r).length>0&&<Btn size="sm" onClick={()=>open({kind:'move',req:r})}>{r.hold?'解除等待':active?'调整阶段':'撤回验收'}</Btn>}
+      {active&&can('discuss')&&(discuss||own.length>0)&&<Btn size="sm" onClick={()=>open({kind:'decision',req:r,task:!discuss?own[0]:undefined})}>请求决策</Btn>}
       {hasPreview&&<Btn size="sm" icon={Eye} onClick={()=>open({kind:'preview',req:r})}>预览交付</Btn>}
-      {active&&pm&&r.tasks.length>0&&<Btn size="sm" variant={completed(r)===r.tasks.length?'primary':'secondary'} onClick={()=>open({kind:'accept',req:r})}>产品验收</Btn>}
+      {active&&pm&&can('accept')&&r.tasks.length>0&&<Btn size="sm" variant={completed(r)===r.tasks.length?'primary':'secondary'} onClick={()=>open({kind:'accept',req:r})}>产品验收</Btn>}
     </div>
     {decisions.length>0&&<><h2>产品决策</h2>{decisions.toReversed().map(d=><div className="comment" key={d.id}>
       <div className="row wrap"><Link onClick={()=>open({kind:'resolve',req:r,decision:d})}>{d.id} · {d.title}</Link><Status s={d.state}/></div>
@@ -59,7 +59,7 @@ function DocumentView({r}:{r:Requirement}){
     {r.acceptance&&<p>产品验收　{r.acceptance.by} · {stamp(r.acceptance.time,true)}　{r.acceptance.evidence}</p>}
     {released.map(v=><p key={v.id}><Link onClick={()=>go('versions',v.id)}>发布记录 · {v.version} · {v.build}</Link></p>)}
     {manual.length>0&&<details className="work-more"><summary>人工交接 · {manual.length}</summary>{manual.toReversed().map(h=><HandoffNote key={h.id} entry={h}/>)}</details>}
-    {runs.length>0&&<><h2>执行与接续</h2>{runs.toReversed().map(run=>{
+    {allowedPage('agents')&&runs.length>0&&<><h2>执行与接续</h2>{runs.toReversed().map(run=>{
       const current=latest.find(a=>a.run.id===run.id)
       const row=current??activity(run)
       return <div key={run.id} className="comment"><Link icon={Bot} onClick={()=>go('agents',run.id)}>{run.agent} · {run.workId} · {current?(row.tab===13?'待接管 · ':'')+row.state:'历史运行'}</Link><RunDetails row={row}/>
@@ -67,18 +67,18 @@ function DocumentView({r}:{r:Requirement}){
   </article>
 }
 function Detail({r,focus,setFocus}:{r:Requirement,focus:boolean,setFocus:(v:boolean)=>void}){
-  const {user,data,open,tab,show,go,returnView}=useWork()
+  const {user,data,open,tab,show,go,returnView,can}=useWork()
   const reading=useRef<HTMLDivElement>(null)
   // On narrow screens the article and tasks share the outer scroller. Reset
   // that scroller only on navigation, leaving live updates and desktop panes alone.
   useLayoutEffect(()=>{
     if(reading.current)reading.current.scrollTop=0
   },[r.id,tab,focus])
-  const split=!executionHeld(data.runs.findLast(v=>v.workId===r.id),user.name)&&canPlan(user,r)&&!closed(r)&&!r.hold&&!r.pendingDecisions?.length
+  const split=can('plan')&&!executionHeld(data.runs.findLast(v=>v.workId===r.id),user.name)&&canPlan(user,r)&&!closed(r)&&!onHold(r)
   const splitTask=()=>open({kind:'split',req:r})
   return <section className="detail panel"><div className="row detailTools"><b>{r.id}</b><Status s={r.stage}/>{r.urgent&&<Urgent/>}<span className="grow"/>
-    {isPM(user)&&r.stage!=='已上线'&&<><Tool label="编辑需求" icon={Pencil} onClick={()=>open({kind:'edit',req:r})}/><Btn size="sm" icon={CalendarClock} onClick={()=>open({kind:'schedule',req:r})}>排期与加急</Btn></>}
-    <Tool label="提交关联 Bug" icon={Bug} onClick={()=>go('bugs','new-'+r.id)}/><Tool label={focus?'退出专注':'专注阅读'} icon={focus?Minimize2:Maximize2} onClick={()=>setFocus(!focus)}/><Tool label="返回看板" icon={X} onClick={()=>go(returnView)}/></div>
+    {isPM(user)&&r.stage!=='已上线'&&<>{can('request')&&<Tool label="编辑需求" icon={Pencil} onClick={()=>open({kind:'edit',req:r})}/>}{can('plan')&&<Btn size="sm" icon={CalendarClock} onClick={()=>open({kind:'schedule',req:r})}>排期与加急</Btn>}</>}
+    {can('bug')&&<Tool label="提交关联 Bug" icon={Bug} onClick={()=>go('bugs','new-'+r.id)}/>}<Tool label={focus?'退出专注':'专注阅读'} icon={focus?Minimize2:Maximize2} onClick={()=>setFocus(!focus)}/><Tool label="返回看板" icon={X} onClick={()=>go(returnView)}/></div>
     <div className="row detailTitle"><h2>{r.title}</h2><span className="grow"/><Who name={r.author}/><Strip labels={['详情','讨论','记录']} active={tab} counts={[undefined,r.comments.length]} onChange={i=>show(r,i)}/></div>
     <div className="reading" ref={reading}><section key={tab} className="bodyScroll">{tab===1?<Discussion r={r}/>:tab===2?<HistoryView r={r}/>:<DocumentView r={r}/>}</section>
       <aside className="tasksAside"><div className="row"><h3>子任务</h3><Count n={r.tasks.length}/><span className="grow"/>{split&&<Tool label="拆分子任务" icon={Plus} onClick={splitTask}/>}</div>

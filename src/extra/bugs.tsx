@@ -8,7 +8,7 @@ import { bugHandoff, mayReturnBug, bugRights, bugStates, can, closed, dateTime, 
 
 const defaultFilters = {tab:'全部',priority:'',owner:'',q:'',block:false}
 export default function Bugs() {
-  const {data,id,navigate,project,user} = useDevflow()
+  const {data,id,navigate,project,user,can:permit} = useDevflow()
   const [f,set] = useState(defaultFilters)
   const change = (patch:Partial<typeof f>) => set({...f,...patch})
   const all = data.bugs as Bug[]
@@ -19,8 +19,8 @@ export default function Bugs() {
     return matches(f.q,b.id,b.title,b.req,b.task,b.author,b.owner,r?.version,r?.title,r?.tasks?.find((t:{id:string})=>t.id===b.task)?.title) &&
       (!f.priority || b.priority===f.priority) && (!f.block || b.block) && (!f.owner || b.owner===f.owner)
   })
-  const group = (tab:string) => rows.filter(b=>tab==='全部' || (tab==='待我处理'?bugRights(b,project!.role,user!.name,latest.get(b.id),user!.id).mine:b.state===tab))
-  const create = ()=>navigate('bugs','new')
+  const group = (tab:string) => rows.filter(b=>tab==='全部' || (tab==='待我处理'?bugRights(b,project!.role,user!.name,latest.get(b.id),user!.id,permit).mine:b.state===tab))
+  const create = permit('bug')?()=>navigate('bugs','new'):undefined
   const close = ()=>navigate('bugs')
   const current = all.find(b=>b.id===id)
   const report = id==='new' || id.startsWith('new-')
@@ -33,16 +33,17 @@ export default function Bugs() {
       <Filter label="优先级" items={levels} value={f.priority} onChange={priority=>change({priority})}/>
       <Filter label="修复人员" items={unique(all.map(b=>b.owner))} width={130} value={f.owner} onChange={owner=>change({owner})}/>
       <Btn icon={ShieldAlert} aria-pressed={f.block} className={f.block?'chosen':''} onClick={()=>change({block:!f.block})}>只看阻塞</Btn>
-      <span className="grow"/><Btn icon={Plus} variant="primary" onClick={create}>提交 Bug</Btn>
+      <span className="grow"/>{create&&<Btn icon={Plus} variant="primary" onClick={create}>提交 Bug</Btn>}
     </div>
-    <Table className="bugTable" cols={['编号','问题','关联需求或任务','优先级','状态','修复人员','提报人','更新']} empty={all.length?<Empty onClick={()=>set(defaultFilters)}/>:<Empty icon={BugIcon} title="尚无 Bug" detail="记录复现步骤、实际表现与预期结果。" action="提交 Bug" onClick={create}/>}>
+    <Table className="bugTable" cols={['编号','问题','关联需求或任务','优先级','状态','修复人员','提报人','更新']} empty={all.length?<Empty onClick={()=>set(defaultFilters)}/>:<Empty icon={BugIcon} title="尚无 Bug" detail={create?'记录复现步骤、实际表现与预期结果。':'当前角色无权提交 Bug。其他成员提交后可在这里查看。'} action="提交 Bug" onClick={create}/>}>
       {group(f.tab).map(b=><tr key={b.id}><td>{b.id}</td><td className="subject"><button className="textbtn" onClick={()=>navigate('bugs',b.id)}>{b.title}</button>
         <small>{b.block && <Pill hue={closed(b.state)?'gray':'red'} icon={ShieldAlert}>{closed(b.state)?'阻塞已解除':'阻塞'}</Pill>} {reqs.get(b.req || '')?.version}</small></td>
         <td><ReqLink id={b.req}/>{b.task && <small><ReqLink id={b.req} task={b.task}/></small>}</td><td><span className="row"><ChartNoAxesColumn size={16} className={b.priority==='高'?'red':'orange'}/>{b.priority}</span></td>
         <td><Status state={b.state}/></td><td><Who name={b.owner}/>{b.state==='待领取' && b.owner && <small>已预指派</small>}</td><td><Who name={b.author}/></td><td>{dateTime(b.updated)}</td></tr>)}
     </Table>
   </section>
-  {id && (report && (!preset || parent) ? <Report key={id} close={close} reset={()=>set(defaultFilters)} req={parent?parent.id:''} task={parent && preset!==parent.id?preset:''}/> : current ? <BugDetails key={id} current={current} close={close}/> : <Missing close={close}/>)}
+  {id && (report && !create?<Modal title="无权提交 Bug" close={close} cancel="返回列表"><p>请联系项目管理员核对缺陷提交权限。</p></Modal>:
+    report && (!preset || parent) ? <Report key={id} close={close} reset={()=>set(defaultFilters)} req={parent?parent.id:''} task={parent && preset!==parent.id?preset:''}/> : current ? <BugDetails key={id} current={current} close={close}/> : <Missing close={close}/>)}
   </main>
 }
 
@@ -82,7 +83,7 @@ function Report({close,reset,req,task}:Dismiss & {reset:()=>void;req:string;task
 
 type View = 'handoff'|'detail'|'retest'|'suspend'|'resume'|'cancel'|'reopen'
 function BugDetails({current,close}:Dismiss & {current:Bug}) {
-  const {act,notify,user,project,data,navigate} = useDevflow()
+  const {act,notify,user,project,data,navigate,can:permit} = useDevflow()
   const [view,setView] = useState<View>('detail')
   const [b,setRow] = useState(current)
   const [draft,update]=useState<Record<string,string>>({})
@@ -90,10 +91,11 @@ function BugDetails({current,close}:Dismiss & {current:Bug}) {
   const last = b.rounds?.at(-1)
   const runs = data.runs.filter(r=>r.kind==='bug' && r.workId===b.id)
   const run = runs.at(-1)
-  const rights = bugRights(b,project!.role,user!.name,run,user!.id)
+  const rights = bugRights(b,project!.role,user!.name,run,user!.id,permit)
   const locked = rights.locked
   const now=useExpiry(data.agents.filter(a=>a.name===b.owner).map(a=>a.expiresAt))
-  const handoff=mayReturnBug(b,project!.role,user!.name,data.members,run,{agents:data.agents,hasRepairRun:runs.some(r=>r.action==='fix'),now})
+  const delegated=can(project!.role,'pm')&&permit('delegate')
+  const handoff=permit('plan')&&mayReturnBug(b,project!.role,user!.name,data.members,run,{agents:data.agents,hasRepairRun:runs.some(r=>r.action==='fix'),now})
   const reserved=b.state==='待领取' && !!b.owner
   const validOwner=reserved && repairCandidates(data.members,data.agents,now).some(m=>m.name===b.owner && (!b.assignedToId || m.id===b.assignedToId))
   const transfers=data.handoffs.filter(h=>h.kind==='bug' && h.workId===b.id).toReversed()
@@ -140,12 +142,12 @@ function BugDetails({current,close}:Dismiss & {current:Bug}) {
     if (rights.fix) return commit('fix',{...f,evidence:f.evidence || f.fix})
   }} extra={!locked && <>
     {handoff && <Btn onClick={()=>setView('handoff')} disabled={b.revision!==current.revision}>交回队列</Btn>}
-    {rights.manage?<><Btn onClick={()=>setView(b.state==='已挂起'?'resume':'suspend')}>{b.state==='已挂起'?'恢复':'挂起'}</Btn><Btn onClick={()=>setView('cancel')}>撤销</Btn></>:closed(b.state) && can(project!.role,'pm','qa')?<Btn onClick={()=>setView('reopen')}>重新打开</Btn>:null}
+    {rights.manage?<><Btn onClick={()=>setView(b.state==='已挂起'?'resume':'suspend')}>{b.state==='已挂起'?'恢复':'挂起'}</Btn><Btn onClick={()=>setView('cancel')}>撤销</Btn></>:closed(b.state) && permit('bug') && can(project!.role,'pm','qa')?<Btn onClick={()=>setView('reopen')}>重新打开</Btn>:null}
   </>}>
     {reference}
     {current.revision!==b.revision && <Fact label="最新状态">{current.state} · {current.owner || '未领取'}</Fact>}
     <Fact label="关联需求"><ReqLink id={b.req} full/></Fact>{b.task && <Fact label="关联任务"><ReqLink id={b.req} task={b.task}/></Fact>}
-    <Fact label="修复人员"><div className="row wrap"><Who name={b.owner}/>{can(project!.role,'pm') && <Link arrow onClick={()=>navigate('agents','policy:bug:'+b.id)}>单项限制</Link>}</div></Fact>
+    <Fact label="修复人员"><div className="row wrap"><Who name={b.owner}/>{delegated && <Link arrow onClick={()=>navigate('agents','policy:bug:'+b.id)}>单项限制</Link>}</div></Fact>
     {reserved && <Fact label="预指派">{validOwner?'仅指定修复人可领取':'当前指派已不可用'}{handoff && '，核对后可交回队列。'}</Fact>}
     {!reserved && b.assignedTo && <Fact label="原始指派">{b.assignedTo}</Fact>}
     <Fact label="优先级">{b.priority}{b.block && (closed(b.state)?' · 阻塞已解除':' · 阻塞上线')}</Fact>
@@ -153,13 +155,13 @@ function BugDetails({current,close}:Dismiss & {current:Bug}) {
     {b.reportedBuild && <Fact label="报告构建">{b.reportedBuild}</Fact>}{b.reportEvidence && <Fact label="报告依据">{b.reportEvidence}</Fact>}
     {rights.delegated && <Fact label="复测接管人">{run?.takenBy}</Fact>}
     {locked && <Alert tone="warning" title="执行权尚未交回">请先核对外部运行与接管状态，再处理缺陷。</Alert>}
-    {run && <Fact label="外部执行"><Link arrow onClick={()=>navigate('agents',run.id)}>{run.agent} · {run.state}</Link><small>{run.progress || run.reason}</small></Fact>}
+    {delegated && run && <Fact label="外部执行"><Link arrow onClick={()=>navigate('agents',run.id)}>{run.agent} · {run.state}</Link><small>{run.progress || run.reason}</small></Fact>}
     {transfers.map(h=><section key={h.id} className="ref"><div className="row wrap"><b>交接 · {h.by}</b>{dateTime(h.time)}{h.checked && ' · 已核对'}</div>
       {h.fromOwner && <Fact label="原修复人">{h.fromOwner}</Fact>}
       {h.reason && <Fact label="原因">{h.reason}</Fact>}<Fact label="接续摘要">{h.summary || '未记录'}</Fact>
       <Fact label="下一步">{h.next || '未记录'}</Fact>{h.evidence && <Fact label="交接证据">{h.evidence}</Fact>}
       {h.risk && <Fact label="风险">{h.risk}</Fact>}
-      {h.runId && <Link arrow onClick={()=>navigate('agents',h.runId)}>查看交接运行</Link>}
+      {delegated && h.runId && <Link arrow onClick={()=>navigate('agents',h.runId)}>查看交接运行</Link>}
     </section>)}
     {b.rounds?.map(r=><section key={r.round} className="ref"><div className="row wrap"><b>修复记录 · 第 {r.round} 轮</b>{r.by} · {dateTime(r.time)}<Status state={r.pass==null?'待复测':r.pass?'已通过':'复测驳回'}/></div>
       <p>{r.fix}</p>{(r.code || r.build) && <small>提交 {r.code || '—'} · 构建 {r.build || '—'}</small>}

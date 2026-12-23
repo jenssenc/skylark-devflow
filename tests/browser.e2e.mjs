@@ -390,3 +390,42 @@ test('Web · 提出人实收否决通知，恢复评估保留原因，清单与�
   await p.locator('.detailTitle').getByRole('tab',{name:/记录/}).click();await p.locator('summary').filter({hasText:/修订 1 · 列表导出/}).click()
   await text(p,'原场景示例 · 已归档').waitFor();await text(p,'提示导出 62 行').waitFor();await screen(p,'archived-guide')
 })
+
+for(const cold of [false,true])test('Web · 会话故障重试 · '+(cold?'首次读取中断保留原需求':'事件流掉线后恢复详情，撤权后不再读取旧项目'),{timeout:50000},async t=>{
+  const {p,root,f}=await pageAt(t)
+  const password=crypto.randomUUID()
+  const {id}=(await f.call(f.base+'/members',{username:'retry-user',password,name:'核对成员',role:'dev'},f.pm)).json
+  await fill(p,'用户名','retry-user');await fill(p,'密码',password);await click(p,'登录')
+  await text(p,'PM-84').click()
+  const sample=text(p,'提示导出 62 行')
+  await sample.waitFor()
+  const original=p.url(),session=root+'api/session',events=root+'api'+f.base+'/events'
+  for(const denied of cold?[false]:[false,true]){
+    let reads=0,staleReads=0,retrying=false,interrupted=cold
+    await p.route(session,route=>{
+      reads++
+      return interrupted&&!retrying?route.abort('failed'):route.continue()
+    })
+    if(!cold)await p.route(events,route=>{
+      interrupted=true
+      return route.fulfill({status:204,body:''})
+    })
+    const target=root+'api'+f.base
+    await p.route(target,route=>{if(retrying&&denied)staleReads++;return route.continue()})
+    await p.reload()
+    const retry=button(p,cold?'重试连接':'重新加载')
+    try{await retry.waitFor()}catch(error){t.diagnostic('会话读取 '+reads+' 次，页面 '+(await p.locator('body').innerText()).slice(0,160));throw error}
+    if(denied)await f.call(f.base+'/access',{id,action:'remove',previous:'dev'},f.pm)
+    const before=reads
+    retrying=true
+    await retry.click()
+    if(denied){
+      await text(p,'当前项目不可访问').waitFor()
+      assert.equal(await sample.count(),0)
+      assert.equal(staleReads,0)
+    }else await sample.waitFor()
+    assert.ok(reads>before)
+    assert.equal(p.url(),original)
+    await p.unroute(session);await p.unroute(target);await p.unroute(events)
+  }
+})

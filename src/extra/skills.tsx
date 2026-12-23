@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { Blocks, ChartNoAxesColumn, ClipboardCheck, Code2, Files, Package, PackageCheck, PackagePlus, Plus, Rocket, Tags, type LucideIcon } from 'lucide-react'
 import { useDevflow } from '../client'
+import { useExpiry } from '../work/expiry'
 import { Alert, Input, Textarea } from '../ui'
 import { Btn, Choice, Empty, Fact, Filter, Link, Missing, Modal, Pill, Reference, Refresh, SearchBox, Status, Tick, Who, type Dismiss } from './common'
-import { agentState, can, dateTime, installed, installRequest, iso, matches, mine, ref, terms, unique, type Install, type Skill } from './model'
+import { activeGrants, can, dateTime, installed, installState, installRequest, iso, matches, mine, ref, terms, unique, type Install, type Skill } from './model'
 import { Improve, Stats, Usage } from './skill-activity'
 
 const icons:Record<string,LucideIcon> = {Code2,Blocks,Files,ChartNoAxesColumn,ClipboardCheck,Rocket,开发:Code2,通用:Blocks,产品:ChartNoAxesColumn,测试:ClipboardCheck,发布:Rocket}
@@ -14,7 +15,8 @@ const filters = {q:'',type:'',scope:''}
 type Detail = 'detail'|'install'|'grant'|'edit'|'disable'|'enable'|'rollback'|'revoke'|'use'|'stats'|'suggest'|'decision'|'replay'
 type CatalogSkill = Skill & {shared?:boolean;listed?:boolean}
 export default function Skills() {
-  const {data,id,navigate,project,user}=useDevflow()
+  const {data,id,navigate,project,user,can:permit}=useDevflow()
+  const now=useExpiry([...data.installs,...data.agents].map(row=>row.expiresAt))
   const [popup,open] = useState('')
   const [f,set] = useState(filters)
   const [initial,start] = useState<{id:string;view:Detail}>()
@@ -23,17 +25,17 @@ export default function Skills() {
   const scope = (s:Skill)=>s.scope==='全局'?'全局':project!.name
   const rows=skills.filter(s=>matches(f.q,s.name,s.desc,s.author,s.slug,s.source) && (!f.scope || s.scope===f.scope) && (!f.type || s.type===f.type))
   const common = skills.find(s=>s.slug==='workspace' && s.state!=='已下架')
-  const editor=can(project!.role,'pm','dev','qa','release')
+  const editor=permit('author')&&can(project!.role,'pm','dev','qa','release')
   const go=(s:Skill,view:Detail='detail')=>{start({id:s.id,view});navigate('skills',s.id)}
   const close=()=>{open('');start(undefined);if(id) navigate('skills')}
-  const inspect=(s:Skill)=>go(s,installed(s,data.installs,user!)?'detail':'install')
+  const inspect=(s:Skill)=>go(s,installed(s,data.installs,user!,now)?'detail':'install')
   return <main className="workspace ex-page">
     <div className="heading"><h1>Skill 管理<span className="counter">{rows.length}</span></h1>
       <div className="row gap"><Btn icon={Tags} onClick={()=>open('types')}>类型管理</Btn>
         {editor && <Btn variant="primary" icon={Plus} onClick={()=>open('new')}>创建 Skill</Btn>}</div></div>
     <section className="panel intro row wrap"><span className="tile blue"><Package size={24}/></span><div><h3>DevFlow 通用 Skill</h3>
       <small>{common?'外部 Agent 可在授权范围内读取需求和任务。安装前核对权限，可在技能详情管理授权。':'当前项目尚无可安装的通用 Skill。可在下方查看已有技能。'}</small></div>
-      <span className="grow"/>{common && <Btn icon={PackagePlus} onClick={()=>inspect(common)}>{installed(common,data.installs,user!)?'管理通用 Skill':'安装通用 Skill'}</Btn>}
+      <span className="grow"/>{permit('skill')&&common && <Btn icon={PackagePlus} onClick={()=>inspect(common)}>{installed(common,data.installs,user!,now)?'管理通用 Skill':'安装通用 Skill'}</Btn>}
     </section>
     <div className="toolbar"><SearchBox label="搜索名称、说明、维护人或仓库" value={f.q} onChange={q=>set({...f,q})}/>
       <Filter label="全部类型" items={unique([...data.skillTypes,...skills.map(s=>s.type)])} value={f.type} onChange={type=>set({...f,type})}/>
@@ -41,18 +43,18 @@ export default function Skills() {
       <span className="grow"/><small>全局与本项目</small><Refresh/></div>
     <div className="skillgrid">{rows.map(s=>{
       const Icon = Object.hasOwn(icons,s.icon || s.type)?icons[s.icon || s.type]:Blocks
-      const active=installed(s,data.installs,user!)
+      const active=installed(s,data.installs,user!,now)
       const disabled=s.state==='已下架'
       return <section className="panel skillcard" key={s.id}><button className="skillinfo" onClick={()=>go(s)}>
         <div className="row"><span className={'tile '+color(s)}><Icon size={21}/></span><div className="skilltitle"><b>{s.name}</b><small>{scope(s)} · {s.slug}</small></div>
           <span className="grow"/><Pill hue={color(s)}>{s.type}</Pill></div><p>{s.desc}</p></button>
-        <div className="row"><Who name={s.author}/><span className="grow"/>{disabled?<Status state="已下架"/>:<Btn icon={active?PackageCheck:PackagePlus} size="sm" className="installBtn" onClick={()=>inspect(s)}>{active?'已安装':'安装'}</Btn>}</div>
+        <div className="row"><Who name={s.author}/><span className="grow"/>{disabled?<Status state="已下架"/>:permit('skill')&&<Btn icon={active?PackageCheck:PackagePlus} size="sm" className="installBtn" onClick={()=>inspect(s)}>{active?'已安装':'安装'}</Btn>}</div>
       </section>
     })}</div>
     {!rows.length && (skills.length?<Empty onClick={()=>set(filters)}/>:<Empty icon={Blocks} title="暂无 Skill" detail="创建后可供成员核对当前版本和授权范围。" action="创建 Skill" onClick={editor?()=>open('new'):undefined}/>)}
     {popup==='types' && <Types editor={editor} close={close}/>}
     {popup==='new' && <Edit close={close} done={()=>{set(filters);close()}}/>}
-    {id && (current?<Details key={current.id} current={current} initial={initial?.id===id?initial.view:'detail'} close={close}/>:<Missing close={close}/>)}
+    {id && (current?<Details key={current.id} current={current} now={now} initial={initial?.id===id?initial.view:'detail'} close={close}/>:<Missing close={close}/>)}
   </main>
 }
 function Types({close,editor}:Dismiss & {editor:boolean}) {
@@ -84,8 +86,8 @@ function Edit({close,done,skill,current}:Dismiss & {done:()=>void;skill?:Skill;c
     {skill && <Alert title="旧版授权将失效" tone="warning">新版本需要成员与受托执行端分别重新授权。</Alert>}
   </Modal>
 }
-function Details({current,initial,close}:Dismiss & {current:CatalogSkill;initial:Detail}) {
-  const {project,data,user,act,notify}=useDevflow()
+function Details({current,initial,close,now}:Dismiss & {current:CatalogSkill;initial:Detail;now:number}) {
+  const {project,data,user,act,notify,can:permit}=useDevflow()
   const [view,show]=useState<Detail>(initial)
   const [direct,setDirect]=useState(initial==='install')
   const [snapshot,set]=useState(current)
@@ -94,11 +96,13 @@ function Details({current,initial,close}:Dismiss & {current:CatalogSkill;initial
   const [test,report]=useState('')
   const s = view==='detail'?current:snapshot
   const active=s.state!=='已下架'
-  const owner=!s.shared && (s.scope!=='全局'||user!.canPublishSkills) && (project!.role==='admin' || (s.authorId?s.authorId===user!.id:s.author===user!.name))
-  const manager=can(project!.role,'pm')
-  const personal=installed(s,data.installs,user!)
+  const [agentId,selectAgent]=useState('')
+  const owner=permit('author')&&!s.shared && (s.scope!=='全局'||user!.canPublishSkills) && (project!.role==='admin' || (s.authorId?s.authorId===user!.id:s.author===user!.name))
+  const manager=permit('delegate')&&can(project!.role,'pm')
+  const mayGrant=manager&&permit('author')
+  const personal=installed(s,data.installs,user!,now)
   const grants=(data.installs as Install[]).filter(i=>i.skill===s.id && (mine(i,user!) || project!.role==='admin' || (i.kind==='agent' && manager)))
-  const agents=data.agents.filter(a=>agentState(a)==='已授权' && !grants.some(i=>i.userId===a.id && i.state==='已安装'))
+  const agents=mayGrant?activeGrants(data.members,data.agents,now).filter(a=>!grants.some(i=>i.userId===a.id && installState(i,now)==='已安装')):[]
   const permissionsText=permissions(s)
   const card=<Reference id={s.slug} title={s.name}><Pill hue={color(s)}>{s.type}</Pill><Pill hue="blue">{s.version}</Pill></Reference>
   function go(target:Detail){setDirect(false);set(current);report('');show(target)}
@@ -109,17 +113,20 @@ function Details({current,initial,close}:Dismiss & {current:CatalogSkill;initial
   const base={close:back,revision:s.revision,current:current.revision,onReload:back}
   if (view==='edit') return <Edit skill={s} current={current} close={back} done={back}/>
   if (view==='stats') return <Stats skill={s} close={back}/>
-  if (view==='use' && record) return <Usage skill={s} installation={record} close={back}/>
+  if (view==='use' && record) return personal?.id===record.id?<Usage skill={s} installation={record} close={back}/>:
+    <Modal title="登记使用" cancel="返回详情" close={back}><Alert tone="warning" title="原授权已失效">请核对当前版本和授权记录，再重新安装。</Alert></Modal>
   if (view==='suggest' || view==='replay' || view==='decision') return <Improve {...base} skill={s} suggestion={suggestion} mode={view}/>
   if (view==='install' || view==='grant') {
     const grant=view==='grant'
-    return <Modal {...base} close={direct?close:back} title={grant?'授权给 Agent':'安装确认'} submit={grant?'确认授权':'确认安装'} disabled={!active || grant && !agents.length} onSubmit={f=>{
-      if (!f.allow || (grant && !f.agentId)) throw new Error('请确认授权主体、项目和申请能力')
+    const selected=agents.find(a=>a.id===agentId)
+    return <Modal {...base} close={direct?close:back} title={grant?'授权给 Agent':'安装确认'} submit={grant?'确认授权':'确认安装'} disabled={!active || grant && !selected} onSubmit={f=>{
+      if (!f.allow || (grant && (!selected || selected.id!==f.agentId))) throw new Error('请确认授权主体、项目和申请能力')
       return commit(view,{...installRequest(s,grant?f.agentId:undefined),expiresAt:f.expiresAt?iso(f.expiresAt):undefined,
         maxUses:f.maxUses?Number(f.maxUses):undefined},grant?'已授权指定执行端':'已为本人安装 '+s.name)
     }}>
       {card}<Fact label="授权项目">{project!.name} · {s.scope==='全局'?'全局':'项目'} Skill</Fact>
-      {grant?<Choice label="受托执行端" name="agentId" items={agents.map(a=>({value:a.id,label:a.name+' · '+dateTime(a.expiresAt)+' 到期'}))}/>:<Fact label="授权主体">{user!.name}</Fact>}
+      {grant?<><Choice label="受托执行端" name="agentId" value={selected?.id??''} onChange={selectAgent} items={agents.map(a=>({value:a.id,label:a.name+' · '+dateTime(a.expiresAt)+' 到期'}))}/>
+        {!selected && <Alert tone="warning" title="执行端授权状态已变化">{agents.length?'请重新选择受托执行端。':'暂无可以新增授权的执行端，请返回详情核对授权记录。'}</Alert>}</>:<Fact label="授权主体">{user!.name}</Fact>}
       <Fact label="来源">{s.author} · {s.source || s.slug}</Fact><Fact label="申请能力">{permissionsText}</Fact>
       <details><summary>授权期限与次数 · {grant?'默认随委托到期':'默认持续有效'}，不限次数</summary><div className="fields">
         <Input type="datetime-local" name="expiresAt" label="授权截止时间（北京时间）"/>
@@ -127,7 +134,7 @@ function Details({current,initial,close}:Dismiss & {current:CatalogSkill;initial
         <small>按任务和交付轮次计数。用完后需重新授权。平台无法限制外部离线调用。</small>
       </div></details>
       <Alert title="安装范围">{grant?'仅向所选执行端开放本版本说明，不扩大其受托动作。':'仅为本人登记本项目当前版本的授权。外部 Agent 需单独授权。'}可在详情撤销，不生成凭据或执行代码。</Alert>
-      <Tick label="我已核对项目、版本和申请的权限" name="allow" required/>
+      <Tick key={selected?.id} label="我已核对项目、版本和申请的权限" name="allow" required/>
     </Modal>
   }
   if (view==='revoke' && record) return <Modal title="撤销 Skill 授权" close={back} danger submit="确认撤销" revision={record.revision} current={grants.find(i=>i.id===record.id)?.revision} onReload={back}
@@ -141,20 +148,20 @@ function Details({current,initial,close}:Dismiss & {current:CatalogSkill;initial
       <Alert title="需要重新授权" tone="warning">下架或切换版本会使现有安装失效。恢复原版本不会自动恢复授权。</Alert>
     </Modal>
   }
-  return <Modal title="技能详情" close={close} submit={!active?'':personal?'核验授权':'安装 Skill'} onSubmit={async()=>{
+  return <Modal title="技能详情" close={close} submit={!active||!permit('skill')?'':personal?'核验授权':'安装 Skill'} onSubmit={async()=>{
     if (!personal) return go('install')
     report('');const result=await act('skill.check',{id:personal.id});report('已核验 '+result.version+' · '+result.state)
-  }} extra={manager && active && <Btn disabled={!agents.length} title={agents.length?'为已授权的 Agent 分配此技能':'没有可新增授权的执行端'} onClick={()=>go('grant')}>授权给 Agent</Btn>}>
+  }} extra={mayGrant && active && <Btn disabled={!agents.length} title={agents.length?'为已授权的 Agent 分配此技能':'没有可新增授权的执行端'} onClick={()=>{selectAgent(agents[0].id);go('grant')}}>授权给 Agent</Btn>}>
     {card}<p>{s.desc}</p><Fact label="维护人"><Who name={s.author}/></Fact>
     <Fact label="来源">{s.scope==='全局'?'全局':project!.name} / {s.source || s.slug}</Fact><Fact label="当前版本">{s.version} · {s.state || '已发布'}</Fact>
     <Fact label="申请能力">{permissionsText}</Fact>
     {s.scope==='全局'&&<small>{s.shared?'此版本由全局目录提供。授权与使用统计仅限当前项目。':s.listed&&active?'已发布到本站全局目录。更新、回退或下架后，各项目均需重新授权。':'当前仅在本项目可见。由实例管理员发布新版本后可共享到全局目录。'}</small>}
-    {test && <div className="green" role="status">{test}</div>}
-    {!!grants.length && <details open={!!personal}><summary>授权记录 · {grants.length}</summary>{grants.map(i=><div key={i.id} className="ex-record"><div className="row wrap"><Who name={i.user}/>{i.version}<Status state={i.state}/>
-      {i.state==='已安装' && (mine(i,user!) || project!.role==='admin' || i.grantedById===user!.id) && <Link onClick={()=>{setRecord(i);go('revoke')}}>撤销授权</Link>}</div>
+    {test && personal && <div className="green" role="status">{test}</div>}
+    {!!grants.length && <details open={!!personal}><summary>授权记录 · {grants.length}</summary>{grants.map(i=><div key={i.id} className="ex-record"><div className="row wrap"><Who name={i.user}/>{i.version}<Status state={installState(i,now)}/>
+      {installState(i,now)==='已安装' && (mine(i,user!) || project!.role==='admin' || i.grantedById===user!.id) && <Link onClick={()=>{setRecord(i);go('revoke')}}>撤销授权</Link>}</div>
       <small>{dateTime(i.time)} · {permissions(i)}{i.expiresAt?' · 到期 '+dateTime(i.expiresAt):''}{i.maxUses?' · 已登记 '+(i.uses?.length??0)+' / '+i.maxUses+' 次':''}</small></div>)}</details>}
-    <div className="row wrap">{personal && <Link onClick={()=>{setRecord(personal);go('use')}}>登记使用</Link>}
-      <Link onClick={()=>go('stats')}>使用统计</Link>{active && !s.shared && <Link onClick={()=>go('suggest')}>提出改进</Link>}
+    <div className="row wrap">{permit('skill')&&personal && <Link onClick={()=>{setRecord(personal);go('use')}}>登记使用</Link>}
+      <Link onClick={()=>go('stats')}>使用统计</Link>{permit('author')&&active && !s.shared && <Link onClick={()=>go('suggest')}>提出改进</Link>}
       {owner && <>{active && <Link onClick={()=>go('edit')}>更新版本</Link>}<Link onClick={()=>go(active?'disable':'enable')}>{active?'下架':'恢复上架'}</Link></>}
     </div>
     {!!s.history?.length && <details><summary>版本记录</summary>{s.history.map((h,i)=><section key={i} className="ex-record"><b>{h.version} · {h.name}</b><p>{h.desc}</p><small>{permissions(h)} · {h.by} · {dateTime(h.time)}</small></section>)}
@@ -164,7 +171,7 @@ function Details({current,initial,close}:Dismiss & {current:CatalogSkill;initial
       {a.replays?.map((replay:any,i:number)=><section key={i} className="ex-record"><b>{replay.by} · {dateTime(replay.time)}</b>
         {replay.cases.map((c:any)=><Fact key={c.bug} label={c.bug}>{c.before?'通过':'失败'} → {c.after?'通过':'失败'} · {c.evidence}</Fact>)}</section>)}
       {a.decision && <p>{a.decision.by} · {a.decision.reason}</p>}
-      {active && ['待回放','待审批'].includes(a.state) && <div className="row wrap">{(owner || project!.role==='qa') && a.base===s.version && <Link onClick={()=>{choose(a);go('replay')}}>补充回放</Link>}
+      {active && ['待回放','待审批'].includes(a.state) && <div className="row wrap">{permit('author')&&(owner || project!.role==='qa') && a.base===s.version && <Link onClick={()=>{choose(a);go('replay')}}>补充回放</Link>}
         {owner && <Link onClick={()=>{choose(a);go('decision')}}>审批建议</Link>}</div>}
     </details>)}
   </Modal>

@@ -13,7 +13,7 @@ export function Btn({icon:Icon,children,variant='secondary', ...props}:Component
 export function Tool({label,icon,onClick,secondary=false,disabled,pressed}:{label:string,icon:LucideIcon,onClick:()=>void,secondary?:boolean,disabled?:boolean,pressed?:boolean}) {
   return <Btn icon={icon} className={'iconbtn'+(pressed?' chosen':'')} title={label} aria-label={label} aria-pressed={pressed} size="sm" onClick={onClick} disabled={disabled} variant={secondary?'secondary':'ghost'}/>
 }
-export function Create({onClick}:{onClick:()=>void}) {return <Btn variant="primary" icon={Plus} onClick={onClick}>新建需求</Btn>}
+export function Create({onClick}:{onClick:()=>void}) {return useDevflow().can('request')?<Btn variant="primary" icon={Plus} onClick={onClick}>新建需求</Btn>:null}
 export function Link({children, icon:Icon, onClick}:{children:ReactNode,icon?:LucideIcon,onClick:()=>void}) {
   return <button type="button" className="link" onClick={onClick}>{Icon && <Icon size={14} aria-hidden/>}{children}</button>
 }

@@ -5,6 +5,7 @@ import {Toast,theme} from './ui'
 
 interface Session {user:Actor;projects:Project[]}
 interface View {user:Actor;project:Project;data:ProjectData;revision:number;catalogRevision?:number}
+export const adminRequest=<T,>(body?:unknown)=>request<T>('/admin',body)
 const fresh=emptyData()
 const cache = new QueryClient({defaultOptions:{queries:{retry:false,staleTime:15000}}})
 class ApiError extends Error {
@@ -46,7 +47,11 @@ function useService(){
   const setDark=useCallback((value:boolean)=>{localStorage.setItem('devflow.theme',value?'dark':'light');setDarkState(value)},[])
   useEffect(()=>{document.documentElement.dataset.theme=dark?'dark':'light';theme(dark)},[dark])
   useEffect(()=>{const change=()=>setAddress(route());window.addEventListener('hashchange',change);return ()=>window.removeEventListener('hashchange',change)},[])
-  const session=useQuery({queryKey:['session'],queryFn:async({signal}):Promise<Session|null>=>{
+  const session=useQuery<Session|null>({queryKey:['session'],refetchInterval:q=>{
+    const s=q.state.data
+    // Without an accessible project there is no event stream to announce a new grant.
+    return s&&(!s.projects.length||chosen&&!s.projects.some(p=>p.id===chosen))?5000:false
+  },queryFn:async({signal}):Promise<Session|null>=>{
     try{return await request<Session>('/session',undefined,signal)} catch(e){if(e instanceof ApiError&&e.status===401)return null;throw e}
   }})
   const projects=session.data?.projects??[]
@@ -63,6 +68,9 @@ function useService(){
   const catalog=useRef(0)
   catalog.current=view.data?.catalogRevision??0
   const userId=session.data?.user.id
+  useEffect(()=>{
+    if(view.data&&view.data.project.role!==project?.role)void client.invalidateQueries({queryKey:['session']})
+  },[client,view.data,project?.role])
   useEffect(()=>{
     if(!projectId)return
     const es=new EventSource('/api'+base+'/events')
@@ -97,7 +105,11 @@ function useService(){
     await session.refetch({throwOnError:true});await switchProject(created.id);return created
   }
   async function refresh(){
-    if(!projectId){await session.refetch({throwOnError:true});return}
+    // A failed background session check may still have an old project cached.
+    if(!projectId||session.error){
+      const next=(await session.refetch({throwOnError:true})).data
+      if(!projectId||next?.user.id!==userId||!next?.projects.some(p=>p.id===projectId))return
+    }
     await view.refetch({throwOnError:true})
   }
   const changed=async()=>{await client.invalidateQueries({queryKey:key})}
@@ -114,14 +126,22 @@ function useService(){
     const issued=await request<{token:string;agent:Actor&{capabilities:string[];expiresAt:string}}>(base+'/agents',input);await changed();return issued
   }
   async function revokeAgent(id:string){await request(base+'/agents/'+encodeURIComponent(id),undefined,undefined,'DELETE');await changed()}
-  async function act(type:string,payload:Record<string,any>={}):Promise<any>{
-    const op={type,payload,operationId:crypto.randomUUID()}
+  const receipt=(operationId:string)=>request<{result:any;revision:number}>(base+'/operations/'+encodeURIComponent(operationId))
+  async function act(type:string,payload:Record<string,any>={},operationId:string=crypto.randomUUID()):Promise<any>{
+    const op={type,payload,operationId}
     try{
       const call=()=>request<{result:any;revision:number}>(base+'/commands',op)
-      const reply=await call().catch((e:unknown)=>{if(e instanceof TypeError)return call();throw e})
+      const reply=await call().catch(async(e:unknown)=>{
+        if(!(e instanceof TypeError))throw e
+        try{return await receipt(operationId)}catch(check){
+          if(check instanceof ApiError&&check.status===404)return call()
+          throw check
+        }
+      })
       if(reply.revision>revision.current)await changed()
       return reply.result
     }catch(e){
+      if(e instanceof TypeError)throw Object.assign(new Error('提交结果暂时未知，请先核对原操作回执'),{operationId,code:'OUTCOME_UNKNOWN'})
       if(e instanceof ApiError){
         if(e.status===409)await changed()
         if(e.status===401){client.setQueryData(['session'],null);client.removeQueries({queryKey:['project']})}
@@ -130,8 +150,9 @@ function useService(){
     }
   }
   const currentProject=view.data?.project??project
-  const user=view.data?.user?{...view.data.user,localDemo:session.data?.user.localDemo}:session.data?.user??null
-  return {user,project:currentProject,projects,data:view.data?.data??fresh,loading:session.isLoading||view.isLoading,error:unavailable?'当前项目不可用':session.error?.message??view.error?.message??'',login,logout,changeAccess,changePassword,switchProject,createProject,createMember,issueAgent,revokeAgent,act,refresh,notify,navigate,...address,dark,setDark,message,closeToast}
+  const user=view.data?.user?{...view.data.user,localDemo:session.data?.user.localDemo,platformAdmin:session.data?.user.platformAdmin}:session.data?.user??null
+  const can=(key:string)=>!user?.profileId||user.permissions?.includes(key)===true
+  return {user,can,project:currentProject,projects,data:view.data?.data??fresh,loading:session.isLoading||view.isLoading,error:unavailable?'当前项目不可用':session.error?.message??view.error?.message??'',login,logout,changeAccess,changePassword,switchProject,createProject,createMember,issueAgent,revokeAgent,act,receipt,refresh,notify,navigate,...address,dark,setDark,message,closeToast}
 }
 const Client=createContext<ReturnType<typeof useService>|null>(null)
 function State({children}:{children:ReactNode}){

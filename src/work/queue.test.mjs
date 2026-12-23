@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {emptyData} from '../types.ts'
-import {canHandoff,filterQueue,normalize,pendingDecisions,queue} from './model.ts'
+import {canHandoff,decisionAssignedTo,filterQueue,moveStages,needsTransfer,normalize,pendingDecisions,queue} from './model.ts'
 import {activity,executionIndex,visibleActivity} from './execution.ts'
 
 const pm={id:'ops',role:'pm',kind:'human',name:'产品'}
@@ -11,6 +11,58 @@ const scope=(tasks=[],patch={})=>normalize([{id:'R',version:'2.0',state:'已排�
 const decision=(id,fields={})=>({id,title:id,state:'待决策',req:'R',tasks:[],by:'研发',...fields})
 const task=(id,patch={})=>({id,owner:dev.name,state:'进行中',title:id,end:'前端',...patch})
 const now=Date.parse('2029-12-31T19:50:00Z')
+const custom=(base,...permissions)=>({...base,profileId:'limited',permissions})
+
+test('整项暂停不计开发和返工，保留等待责任、本人发起和真正的协助，单任务等待不冻结其他任务',()=>{
+  const work=[task('A'),task('B',{state:'待返工'}),task('C',{state:'待领取',owner:''})]
+  const rows=(patch,tasks=work,runs=[])=>queue({...emptyData(),requirements:[scope(tasks,{owner:dev.name,author:dev.name,authorId:dev.id,...patch})],runs},dev).map(x=>[x.id,x.tab])
+  for(const patch of [{hold:{owner:'另一人'}},{pendingDecisions:['D']},{stage:'受阻'},{stage:'已暂停'}])assert.deepEqual(rows(patch),[['R',10]])
+  assert.deepEqual(rows({hold:{owner:dev.name}}),[['R',10],['R',4]])
+  assert.deepEqual(rows({authorId:'旧成员',owner:pm.name}),[['A',2],['B',6],['C',1]])
+  assert.deepEqual(rows({stage:'待协作',owner:pm.name},[task('A',{state:'待协助',pendingDecisions:['D']}),work[1],task('C',{state:'待协助',helper:pm.name})]),[['R',10],['B',6],['C',3]])
+  assert.deepEqual(rows({owner:pm.name},[task('A',{dependsOn:['B']}),work[1],task('C',{pendingDecisions:['D']})],[{workId:'B',state:'已暂停'}]),[['R',10]])
+})
+
+test('维护只进本人工作台，校验新旧记录、唯一身份和成员状态，无需委托管理权限',()=>{
+  const actor=custom({...dev,role:'member'},'discuss')
+  const data={...emptyData(),members:[actor],maintenance:[{id:'M',title:'检查',owner:dev.name,state:'进行中'}]}
+  const rows=()=>queue(data,actor).map(x=>[x.id,x.route])
+  assert.deepEqual(rows(),[['M','mine']])
+  data.maintenance[0].ownerId='旧身份';assert.deepEqual(rows(),[])
+  data.maintenance[0].ownerId=actor.id;assert.deepEqual(rows(),[['M','mine']])
+  for(const members of [[],[actor,{...actor,id:'other'}],[{...actor,disabled:true}],[{...actor,example:true}]]){
+    data.members=members;assert.deepEqual(rows(),[])
+  }
+})
+
+test('自定义角色按职责分离计划、联调、复核、独立验证与验收，不误列缺陷和协助',()=>{
+  const data={...emptyData(),requirements:[scope([task('联调',{state:'待联调'}),task('影响',{state:'待测试',pendingImpact:{}}),task('待测',{state:'待测试'}),task('协助',{state:'待协助',helper:pm.name})])],
+    bugs:[{id:'复测',state:'待复测',author:dev.name,authorId:dev.id},{id:'修复',state:'修复中',owner:dev.name}]}
+  const ids=(who,...permissions)=>queue(data,custom(who,...permissions)).map(x=>x.id)
+  assert.deepEqual(ids(dev,'verify'),['联调','复测'])
+  assert.deepEqual(ids(dev,'develop'),['修复'])
+  assert.deepEqual(ids(pm,'verify'),['联调','影响'])
+  assert.deepEqual(ids(pm,'accept'),[])
+  assert.deepEqual(ids(pm,'discuss'),['协助'])
+  assert.deepEqual(ids({...pm,role:'qa'},'verify'),['联调','影响','待测','复测'])
+  const next=(who,stage,permission,patch)=>moveStages(custom(who,permission),scope([],{stage,owner:dev.name,...patch}))
+  assert.deepEqual(next(pm,'已验收','accept'),['待测试'])
+  assert.deepEqual(next(pm,'已验收','plan'),[])
+  assert.deepEqual(next(dev,'联调中','verify'),['待测试'])
+  assert.ok(!next(pm,'联调中','plan').includes('待测试'))
+  assert.deepEqual(next(pm,'受阻','verify',{hold:{from:'待测试'}}),[])
+  assert.deepEqual(next(pm,'受阻','plan',{hold:{from:'待测试'}}),['待测试'])
+})
+
+test('失效裁决人须显式转交，替补 PM 不直接获得答复权',()=>{
+  const d=decision('D',{assignedId:'current'})
+  const current={...pm,id:'current'}
+  assert.equal(needsTransfer(d,[current]),false)
+  for(const members of [[],[{...current,disabled:true}],[custom(current,'accept')],[{...current,role:'member'}]]){
+    assert.ok(needsTransfer(d,members));assert.equal(decisionAssignedTo(d,pm),false)
+  }
+  assert.ok(decisionAssignedTo(d,admin));assert.ok(decisionAssignedTo({...d,assignedId:pm.id},pm))
+})
 
 test('等我决定按转交身份过滤，补证仅进通知，延后项到点恢复且不改项目记录',()=>{
   const data={...emptyData(),requirements:[scope()],decisions:[decision('默认'),decision('他人',{assignedId:'other'}),

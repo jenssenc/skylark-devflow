@@ -1,9 +1,9 @@
-import {can,iso,ref,type Revision} from './model.ts'
+import {can,eligibleMember,iso,ref,type Revision} from './model.ts'
 import type {Member, ProjectData} from '../types.ts'
 
 type Signature={by:string;byId?:string;time:string;noteRevision:number}
 export type Version=Revision & {
-  name:string;state:string;date:string;note:string;noteRevision:number;confirmations?:Signature[];signers?:string[]
+  name:string;state:string;date:string;note:string;noteRevision:number;confirmations?:Signature[];signers?:string[];signerIds?:string[]
   release?:string;build?:string;history?:{from:string;to:string;by:string;time:string;reason?:string;release?:string;build?:string}[]
   noteHistory?:{note:string;noteRevision:number;confirmations:Signature[];by:string;time:string}[]
 }
@@ -15,14 +15,25 @@ export type GateResult={
 export type StageAction={state:string;label:string;description:string;repeat?:boolean}
 type Manifest={id:string;versionId:string;build:string;requirements?:string[];details?:unknown[];confirmations?:Signature[];noteRevision?:number}
 export const acceptsRelease=(v:Version)=>v.state==='进行中' || v.state==='待发布'
+export function mayConfirm(v:Version,m:Member) {
+  if(!acceptsRelease(v) || m.kind!=='human' || !eligibleMember(m))return false
+  if(!v.signers?.length)return can(m.role,'release')
+  const index=v.signers.indexOf(m.name)
+  return index>=0 && (!v.signerIds || v.signerIds[index]===m.id)
+}
+export function currentConfirmations(v:Version,members:Member[]) {
+  return (v.confirmations??[]).filter(c=>c.noteRevision===v.noteRevision && (!acceptsRelease(v) || members.some(m=>
+    m.name===c.by && (c.byId ? m.id===c.byId : !v.signerIds) && mayConfirm(v,m))))
+}
 export function versionControls(v:Version,role:string,releases:Manifest[],members?:Member[]) {
   const manage=can(role,'pm','release')
   const publish=can(role,'release')
   const previous=releases.find(r=>r.versionId===v.id && r.id===v.release && r.build===v.build)
-  const unavailable=(v.signers ?? []).filter(name=>{
+  const unavailable=(v.signers ?? []).filter((name,index)=>{
     if (!members || !previous) return false
     const signer=previous.confirmations?.find(c=>c.by===name && c.noteRevision===previous.noteRevision)
-    return !members.some(m=>m.kind==='human' && !m.example && m.name===name && (!signer?.byId || m.id===signer.byId))
+    const id=v.signerIds?.[index]??signer?.byId
+    return !members.some(m=>m.kind==='human' && eligibleMember(m) && m.name===name && (!id || m.id===id))
   })
   const repeatable=!!(previous?.requirements?.length && previous.details?.length && !unavailable.length)
   const actions:StageAction[]=[]
@@ -46,7 +57,7 @@ export function gateInputs(v:Version,data:Pick<ProjectData,'requirements'|'decis
   return JSON.stringify([scope.map(ref),tasks.map(ref),
     data.bugs.filter(b=>(!b.req && !b.task) || reqs.has(b.req) || ids.has(b.task)).map(ref),
     data.decisions.filter(d=>reqs.has(d.req) && d.state==='待决策').map(ref),
-    data.members.filter(m=>signatures.has(m.name)).map(m=>[m.id,m.name,m.role,m.kind])])
+    data.members.filter(m=>signatures.has(m.name)).map(m=>[m.id,m.name,m.role,m.kind,eligibleMember(m)])])
 }
 
 export function releasePayload(v:Version,gate:GateResult,rows:Manifest[],fields:Record<string,string>) {

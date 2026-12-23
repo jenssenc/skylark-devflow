@@ -1,6 +1,7 @@
-import { fail, type Context } from '../core.ts'
+import { fail, type Actor, type Context } from '../core.ts'
+import { authorize } from '../permissions.ts'
 import { guard } from '../automation/index.ts'
-import { reviewStatus } from '../automation/queue.ts'
+import { activeAgent, reviewStatus } from '../automation/queue.ts'
 
 export type Input = Record<string, unknown>
 export type Stage = '待领取' | '进行中' | '待协作' | '待发起人确认' | '受阻' | '待讨论' | '待完善' | '联调中' | '待测试' | '已验收' | '已上线'
@@ -112,22 +113,35 @@ export function link(value: unknown, label: string) {
     (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))), label + '需使用 HTTPS 或本机预览地址')
   return url.href
 }
-export function member(ctx: Context, value: unknown, label = '负责人', duty?: 'plan' | 'develop') {
+// A new assignment must be actionable under the recipient's current profile.
+// Historical owners stay addressable separately for a checked handoff.
+export function canReceive(person: Actor, command: string, payload: Input = {}) {
+  if (person.disabled || person.example || person.kind !== 'human') return false
+  try {
+    authorize(person, command, payload)
+    return true
+  } catch (error) {
+    if ((error as {code?:string}).code === 'ROLE_PERMISSION') return false
+    throw error
+  }
+}
+export function member(ctx: Context, value: unknown, label = '负责人', duty?: 'plan' | 'develop' | 'assist') {
   const name = text(value, label, 128)
   if (!name) return ''
   const person = ctx.data.members.find(m => m.name === name)
   check(person, label + '不在本项目')
   check(!person.example, label + '不能使用演示身份')
-  const agent = person.kind === 'agent' ? ctx.data.agents.find(a => a.id === person.id && a.name === name) : undefined
+  check(!person.disabled, label + '账号已停用')
   if (person.kind === 'agent') {
-    check(agent && !agent.revokedAt && Date.parse(agent.expiresAt) > Date.parse(ctx.now) &&
-      (!agent.issuedBy || ctx.data.members.some(m => m.id === agent.issuedBy && m.kind === 'human' && ['admin', 'pm'].includes(m.role))),
-    label + '授权不可用')
-  }
-  if (duty) {
-    const roles = duty === 'plan' ? ['dev', 'admin', 'pm'] : ['dev', 'admin']
-    check(agent ? agent.capabilities?.includes(duty) : roles.includes(person.role),
-      duty === 'plan' ? '请指派给有权协调需求的成员或执行端' : '请指派给研发成员或开发执行端')
+    const agent = activeAgent(ctx,person.id)
+    check(agent && agent.name === name, label + '授权不可用')
+    if (duty === 'plan' || duty === 'develop') check(agent.capabilities?.includes(duty), label + '缺少对应委托')
+  } else {
+    if (duty === 'plan') check(['dev', 'admin', 'pm'].includes(person.role), '请指派给有权协调需求的成员或执行端')
+    if (duty === 'develop') check(['dev', 'admin'].includes(person.role), '请指派给研发成员或开发执行端')
+    const command = duty === 'plan' ? 'task.create' : duty === 'develop' ? 'task.deliver' :
+      duty === 'assist' ? 'task.resume' : 'requirement.move'
+    check(canReceive(person, command), label + '当前角色无权处理此项工作')
   }
   return person.name
 }

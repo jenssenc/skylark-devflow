@@ -3,7 +3,7 @@ import {Ellipsis, Inbox, Pencil, MessageCircle, ExternalLink} from 'lucide-react
 import {Alert,Checkbox} from '../ui'
 import {Btn, Checks, Create, Empty, External, Fact, Link, Reference, Sheet, Status, Table, Tool, Tools, Unknown, Unread, Who, useFields} from './controls'
 import {useWork, type Panel} from './context'
-import {blockers, closed, completed, ends, isPM, lines, matched, scheduled, schedulingVersions, stamp, tags, unique, waiting, type Requirement} from './model'
+import {blockers, closed, completed, ends, isPM, lines, matched, moveStages, scheduled, schedulingVersions, stamp, tags, unique, waiting, type Requirement} from './model'
 import {evidenceGap} from './relations'
 import {useRevision} from './revision'
 import {Discussion} from './discussion'
@@ -15,7 +15,7 @@ export function Source({r,attribution=false}:{r:Requirement,attribution?:boolean
   return <>{r.source==='人工'?'人工提交':r.source||'—'}{attribution&&'　·　'+r.author+' 提出'}</>
 }
 export function Pool() {
-  const {data,open,id,selected,poolFilters:f,setPoolFilters:change,go,setTab}=useWork()
+  const {data,open,id,selected,can,poolFilters:f,setPoolFilters:change,go,setTab}=useWork()
   const all=data.requirements.filter(r=>!r.version)
   const rows=matched(all,f)
   const create=()=>open({kind:'create'})
@@ -26,12 +26,12 @@ export function Pool() {
       return <tr key={r.id}><td>{r.id} <Unread n={r.unread}/></td><td className="summaryCol"><button className="textbtn" onClick={evaluate}>{r.title}</button><small>{r.desc}</small></td>
         <td>{data.proposals.some(p=>p.id===r.source||p.req===r.id)?'AI 提案':'人工提交'}</td><td><Status s={r.state}/></td><td><Tool label={'处理 '+r.id} icon={Ellipsis} secondary onClick={evaluate}/></td>
         <td><Who name={r.author}/></td><td>{r.tasks.length?'0 / '+r.tasks.length:'暂无子任务'}</td><td>{stamp(r.updated)}</td></tr>
-    })} empty={all.length?<Empty onClick={()=>change({})}/>:<Empty title="暂无未排期需求" detail="可以新建需求，或从提案评审中采纳。" action="新建需求" onClick={create} icon={Inbox}/>}/>
+    })} empty={all.length?<Empty onClick={()=>change({})}/>:<Empty title="暂无未排期需求" detail="可以新建需求，或从提案评审中采纳。" action="新建需求" onClick={can('request')?create:undefined} icon={Inbox}/>}/>
   </section></main>
 }
 export function Editor({req:r}:{req?:Requirement}) {
-  const {user,version,data,page,close,coordinators,act,locate,notify}=useWork()
-  const pm=isPM(user)
+  const {user,version,data,page,close,coordinators,act,locate,notify,can}=useWork()
+  const pm=isPM(user)&&can('plan')
   const versions=schedulingVersions(data.versions)
   const {values:v,field,choice}=useFields({title:r?.title||'',desc:r?.desc||'',version:pm&&page!=='pool'&&versions.includes(version?.name)?version?.name:'暂不排期',owner:'未指派',tag:r?.tag||'',criteria:r?.criteria?.join('\n')||'',baseline:r?.baseline||'',design:r?.design||'',attachments:(r?.attachments||[]).map((a:any)=>a.name+' | '+a.url).join('\n')})
   const [urgent,setUrgent]=useState(!!r?.urgent)
@@ -80,7 +80,7 @@ export function Editor({req:r}:{req?:Requirement}) {
   </Sheet>
 }
 export function RequirementDialog({panel}:{panel:Extract<Panel,{kind:'evaluate'|'reject'|'restore'|'schedule'|'edit'|'split'|'claim'|'accept'|'decision'|'move'|'preview'}>}) {
-  const {user,data,version,assignees,coordinators,close,open,go,locate,act,notify,tab,setTab}=useWork()
+  const {user,data,version,assignees,can,coordinators,close,open,go,locate,act,notify,tab,setTab}=useWork()
   const {kind,req:r}=panel
   const versions=schedulingVersions(data.versions)
   const live=data.requirements.find(x=>x.id===r.id)
@@ -89,7 +89,7 @@ export function RequirementDialog({panel}:{panel:Extract<Panel,{kind:'evaluate'|
   const [urgent,setUrgent]=useState(r.urgent)
   const authorId=r.authorId??(r.logs[0]?.action.startsWith('创建需求')&&r.logs[0]?.by===r.author?r.logs[0].byId:undefined)
   const canNotify=data.members.some(m=>m.kind==='human'&&!m.example&&m.id===authorId)
-  const {field,choice,values:v}=useFields({version:(versions.includes(r.version)?r.version:versions.includes(version?.name)?version?.name:versions[0])||'',owner:r.owner||'未指派',stage:panel.stage||r.hold?.from||(closed(r)?'待测试':'受阻'),responsible:'默认责任人'})
+  const {field,choice,values:v}=useFields({version:(versions.includes(r.version)?r.version:versions.includes(version?.name)?version?.name:versions[0])||'',owner:r.owner||'未指派',stage:panel.stage||r.hold?.from||(moveStages(user,r).includes('受阻')?'受阻':'待测试'),responsible:'默认责任人'})
   const targetVersion=v.version===r.version?rev.base.version:v.version
   const head=<Reference item={rev.base}><Status s={scheduled(rev.base)?rev.base.stage:rev.base.state}/></Reference>
   const common={close,disabled:rev.changed}
@@ -102,9 +102,9 @@ export function RequirementDialog({panel}:{panel:Extract<Panel,{kind:'evaluate'|
   switch(kind){
     case 'evaluate': {
       const row=live||r, rejected=row.state==='已否决'
-      return <Sheet title="需求评估" close={close} label={pm?rejected?'恢复评估':'排期与加急':undefined}
-        submit={()=>rejected?run('restore'):open({kind:'schedule',req:row})} disabled={!live||rejected&&rev.changed}
-        other={<>{pm&&!rejected&&<Btn variant="danger" onClick={()=>open({kind:'reject',req:row})}>否决</Btn>}{(pm||!rejected&&row.author===user.name)&&<Tool label="编辑需求" icon={Pencil} onClick={()=>open({kind:'edit',req:row})}/>}</>}>
+      return <Sheet title="需求评估" close={close} label={pm&&can(rejected?'decide':'plan')?rejected?'恢复评估':'排期与加急':undefined}
+        submit={pm&&can(rejected?'decide':'plan')?()=>rejected?run('restore'):open({kind:'schedule',req:row}):undefined} disabled={!live||rejected&&rev.changed}
+        other={<>{pm&&can('decide')&&!rejected&&<Btn variant="danger" onClick={()=>open({kind:'reject',req:row})}>否决</Btn>}{can('request')&&(pm||!rejected&&row.author===user.name)&&<Tool label="编辑需求" icon={Pencil} onClick={()=>open({kind:'edit',req:row})}/>}</>}>
         <Reference item={row}><Status s={row.state}/></Reference>
         <Fact label="提出人"><Who name={row.author}/></Fact><Fact label="来源"><Source r={row}/></Fact>
         <p className="noteText">{row.desc||'暂无说明'}</p>
@@ -128,9 +128,9 @@ export function RequirementDialog({panel}:{panel:Extract<Panel,{kind:'evaluate'|
     case 'claim':return <Sheet title="领取需求" {...common} label="确认领取" submit={()=>run('claim',{},'已领取 '+r.id)}>{rev.notice}{head}<Fact label="版本">{r.version}</Fact><p>{r.desc}</p><Alert title="领取需求协调工作">可拆分和跟踪子任务，子任务仍需独立领取。</Alert></Sheet>
     case 'move':{
       const restoring=!!rev.base.hold, rollback=rev.base.stage==='已验收'
-      const stages=restoring?[rev.base.hold.from]:rollback?['待测试']:[...waiting.filter(s=>s!==r.stage),...(r.stage==='联调中'?['待测试']:[])]
+      const stages=moveStages(user,rev.base)
       const needsOwner=!restoring&&waiting.includes(v.stage)
-      return <Sheet title={restoring?'解除等待':rollback?'撤回验收':'调整阶段'} {...common} label={restoring?'确认恢复':'确认调整'} submit={()=>run('move',{stage:v.stage,reason:v.reason,owner:needsOwner&&v.responsible!=='默认责任人'?v.responsible:undefined})}>
+      return <Sheet title={restoring?'解除等待':rollback?'撤回验收':'调整阶段'} {...common} disabled={rev.changed||!stages.includes(v.stage)} label={restoring?'确认恢复':'确认调整'} submit={()=>run('move',{stage:v.stage,reason:v.reason,owner:needsOwner&&v.responsible!=='默认责任人'?v.responsible:undefined})}>
         {rev.notice}{head}{restoring&&<Alert title={'等待 '+rev.base.hold.owner} tone="warning">{rev.base.hold.reason}</Alert>}{choice('stage','目标阶段',stages)}
         {needsOwner&&choice('responsible','责任人',['默认责任人',...assignees])}{field('reason',restoring?'处理结果':'变更原因','说明原因和下一步','area',needsOwner||rollback)}
       </Sheet>

@@ -13,7 +13,10 @@ export const now = (ctx: Context) => Date.parse(ctx.now)
 export const iso = (time: number) => new Date(time).toISOString()
 export const digest = (text: string) => createHash('sha256').update(text).digest('hex')
 export const policy = (ctx: Context): Policy => ({ ...defaults, ...ctx.data.policies[0] })
-export const manager = (ctx: Context) => ctx.actor.kind === 'human' && ['admin', 'pm'].includes(ctx.actor.role)
+function delegated(m:Row){
+  return !m.disabled && !m.example && m.kind==='human' && ['pm','admin'].includes(m.role) && (!m.profileId || !!m.permissions?.includes('delegate'))
+}
+export const manager = (ctx: Context) => delegated(ctx.actor)
 export function deny(message = '当前身份无此权限'): never { return fail(403, message, 'FORBIDDEN') }
 export function conflict(message: string): never { return fail(409, message, 'AUTOMATION_CONFLICT') }
 export function invalid(message: string): never { return fail(400, message, 'INVALID_ARGUMENT') }
@@ -25,11 +28,10 @@ export function checkRevision(item: Row, revision: number) {
 // for each transaction, including reads and nested domain commands.
 export function activeAgent(ctx: Context, id: string): Row | undefined {
   const agent: Row | undefined = ctx.data.agents.find((a: Row) => a.id === id)
-  if (!agent || agent.revokedAt || !(Date.parse(agent.expiresAt) > now(ctx))) return
+  if (!agent || agent.example || agent.disabled || agent.revokedAt || !(Date.parse(agent.expiresAt) > now(ctx))) return
   const member = ctx.data.members.find((m: Row) => m.id === id && m.kind === 'agent' && m.role === 'agent')
-  if (!member || member.name !== agent.name) return
-  if (agent.issuedBy && !ctx.data.members.some((m: Row) => m.id === agent.issuedBy &&
-    m.kind === 'human' && ['pm','admin'].includes(m.role))) return
+  if (!member || member.example || member.disabled || member.name !== agent.name) return
+  if (agent.issuedBy && !ctx.data.members.some((m: Row) => m.id === agent.issuedBy && delegated(m))) return
   return agent
 }
 export function rights(ctx: Context) {

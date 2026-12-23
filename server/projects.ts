@@ -1,4 +1,5 @@
 import {z} from 'zod'
+import {authorize} from './permissions.ts'
 import {sealReceipt,openReceipt} from './receipts.ts'
 import {digest,session,secret,display,password,username,hashPassword} from './identity.ts'
 import {type Actor,type Context,type ProjectData,uid,fail} from './core.ts'
@@ -20,7 +21,7 @@ const person=z.strictObject({username,password,name:display,role:z.enum(['pm','d
 const agent=z.strictObject({name:display,capabilities:z.array(z.enum(automation.CAPABILITIES)).min(1).max(6),expiresAt:z.iso.datetime({offset:true}),memory:z.boolean().optional()})
   .refine(g=>!g.memory||g.capabilities.some(c=>['plan','develop','fix','verify'].includes(c)))
 
-function projectContext(id:string,prefix:string,data:ProjectData,actor:Actor){
+export function projectContext(id:string,prefix:string,data:ProjectData,actor:Actor){
   const now=new Date().toISOString()
   const ctx:Context={data,prefix,actor,projectId:id,now,
     emit(type,detail){
@@ -30,6 +31,7 @@ function projectContext(id:string,prefix:string,data:ProjectData,actor:Actor){
       if(data.events.length>300)data.events.splice(0,data.events.length-300)
     },
     dispatch(type,p){
+      if(!readCommands.has(type))authorize(actor,type,p,ctx.data)
       automation.guard(ctx,type,p)
       const group=type.split('.')[0]
       if(group==='automation'||group==='agent')return automation.handle(ctx,type,p)
@@ -50,17 +52,18 @@ export async function scope(conn:Connection,req:FastifyRequest,write=false){
   const {id}=nameParams.parse(req.params)
   const access=await session(conn,req)
   if(access.project_id && access.project_id!==id)fail(404,'项目不可用','NOT_FOUND')
-  const {rows:[row]}=await conn.query('SELECT p.id,p.name,p.prefix,p.state,p.revision,m.role FROM df_project p JOIN df_member m ON p.id=m.project_id WHERE p.id=$1 AND m.principal_id=$2 AND m.active'+(write?' FOR UPDATE OF p':''),[id,access.id])
+  const {rows:[row]}=await conn.query('SELECT p.id,p.name,p.prefix,p.state,p.revision,m.role,m.profile_id,r.name AS profile_name,r.permissions FROM df_project p JOIN df_member m ON p.id=m.project_id LEFT JOIN df_access_role r ON r.id=m.profile_id WHERE p.id=$1 AND m.principal_id=$2 AND m.active'+(write?' FOR UPDATE OF p':''),[id,access.id])
   if(!row)fail(404,'项目不可用','NOT_FOUND')
   if(write){
     // A writer may have waited behind a role change. Read both grants again
     // after taking the project lock, before dispatching any privileged operation.
     await session(conn,req)
-    const {rows:[member]}=await conn.query('SELECT role FROM df_member WHERE project_id=$1 AND principal_id=$2 AND active',[id,access.id])
+    const {rows:[member]}=await conn.query('SELECT m.role,m.profile_id,r.name AS profile_name,r.permissions FROM df_member m LEFT JOIN df_access_role r ON r.id=m.profile_id WHERE project_id=$1 AND principal_id=$2 AND active',[id,access.id])
     if(!member)fail(404,'项目不可用','NOT_FOUND')
-    row.role=member.role
+    Object.assign(row,member)
   }
   const user:Actor={id:access.id,name:access.name,kind:access.kind,role:row.role}
+  if(row.profile_id)Object.assign(user,{profileId:row.profile_id,profileName:row.profile_name,permissions:row.permissions??[]})
   if(access.kind==='agent'){
     const grant=row.state.agents.find((a:Actor)=>a.id===user.id)
     if(!grant||grant.revokedAt||Date.parse(grant.expiresAt)<=Date.now())fail(403,'授权已失效','FORBIDDEN')
@@ -81,7 +84,7 @@ export async function snapshot(db:Database,req:FastifyRequest){
     automation.publicData(ctx)
     if(user.kind==='human'){
       for(const a of ctx.data.agents)if(readers.has(a.id))a.memory=true
-      if(!['admin','pm'].includes(user.role))ctx.data.installs=ctx.data.installs.filter(i=>i.userId===user.id)
+      if(!['admin','pm'].includes(user.role)||user.profileId&&!user.permissions?.includes('delegate'))ctx.data.installs=ctx.data.installs.filter(i=>i.userId===user.id)
       else if(user.role==='pm')ctx.data.installs=ctx.data.installs.filter(i=>i.userId===user.id||i.kind==='agent')
     }
     return {project,user,data:ctx.data,revision,...(user.kind==='human'?{catalogRevision}:{})}
@@ -98,8 +101,11 @@ function stable(x:any):any{
   return x
 }
 async function previous(conn:Connection,ctx:Context,req:FastifyRequest,opId:string,hash?:string){
-  const {rows:[saved]}=await conn.query('SELECT fingerprint,result,revision FROM df_operation WHERE project_id=$1 AND principal_id=$2 AND operation_id=$3',[ctx.projectId,ctx.actor.id,opId])
+  const {rows:[saved]}=await conn.query(
+    'SELECT o.fingerprint,o.result,o.revision,m.active AND o.revision>=m.receipt_floor AS allowed FROM df_operation o JOIN df_member m USING(project_id,principal_id) WHERE project_id=$1 AND principal_id=$2 AND operation_id=$3',
+    [ctx.projectId,ctx.actor.id,opId])
   if(!saved)return null
+  if(!saved.allowed)fail(403,'项目授权已变更，原操作结果不可再读取','RECEIPT_EXPIRED')
   if(hash && saved.fingerprint!==hash)fail(409,'该操作标识已用于另一项操作','IDEMPOTENCY_CONFLICT')
   if(ctx.actor.kind==='agent' && saved.result){
     saved.result=openReceipt(req,opId,saved.result)
@@ -125,8 +131,11 @@ export async function execute(db:Database,req:FastifyRequest){
     const readOnly=readCommands.has(type)
     const {ctx,revision:initial}=await scope(conn,req,!readOnly)
     if(type==='memory.search')return {revision:initial,result:projectMemory(ctx,payload)}
+    // A successful transition changes the stage used to authorize it. Check
+    // the receipt against the current grant before testing a new transition.
     const prior=await previous(conn,ctx,req,operationId,hash)
     if(prior)return prior
+    if(!readOnly)authorize(ctx.actor,type,payload,ctx.data)
     const skill=type.startsWith('skill.')||(type==='automation.execute'&&payload.command==='skill.use')
     if(skill)await readCatalog(conn,ctx,readOnly?undefined:type)
     const receipt=type==='agent.ackDecision'||type==='decision.ack'
@@ -146,6 +155,7 @@ export async function membership(db:Database,req:FastifyRequest,action:'member'|
   return transaction(db,async conn=>{
     const {ctx,user}=await scope(conn,req,true)
     if(user.kind!=='human'||!(user.role==='admin'||(action!=='member'&&user.role==='pm')))fail(403,'当前成员没有管理权限','FORBIDDEN')
+    if(action!=='member')authorize(user,'agent.issue')
     if(action==='revoke'){
       const {agentId}=z.object({agentId:z.uuid()}).parse(req.params)
       const found=ctx.data.agents.find(a=>a.id===agentId)
@@ -195,41 +205,67 @@ const accessPayload=z.discriminatedUnion('action',[
 export async function accessChange(db:Database,req:FastifyRequest){
   const input=accessPayload.parse(req.body)
   return transaction(db,async conn=>{
+    // Serialize links to existing accounts with account disable and role edits.
+    await conn.query('SELECT pg_advisory_xact_lock(714091124)')
     const {ctx,user,project}=await scope(conn,req,true)
     if(user.kind!=='human'||user.role!=='admin')fail(403,'只有项目管理员可以管理成员','FORBIDDEN')
     const data=ctx.data
     let id:string
     if(input.action==='link'){
-      const {rows:[target]}=await conn.query("SELECT id,name,kind FROM df_principal WHERE kind='human' AND username=$1 AND name=$2",[input.username,input.name])
+      const {rows:[target]}=await conn.query("SELECT id,name,kind FROM df_principal WHERE kind='human' AND disabled_at IS NULL AND username=$1 AND name=$2",[input.username,input.name])
       if(!target)fail(404,'未找到姓名与用户名均匹配的账号','NOT_FOUND')
       if(data.members.some(m=>m.id===target.id||m.name===target.name))fail(409,'项目中已有此成员或同名记录','CONFLICT')
       id=target.id
-      await conn.query('INSERT INTO df_member(project_id,principal_id,role,name) VALUES($1,$2,$3,$4) ON CONFLICT(project_id,principal_id) DO UPDATE SET role=excluded.role,active=true',[project.id,id,input.role,target.name])
+      await conn.query('INSERT INTO df_member(project_id,principal_id,role,name) VALUES($1,$2,$3,$4) ON CONFLICT(project_id,principal_id) DO UPDATE SET role=excluded.role,active=true,profile_id=NULL',[project.id,id,input.role,target.name])
       data.members.push({...target,role:input.role})
     }else{
       id=input.id
       const member=data.members.find(m=>m.id===id)
       if(!member||member.kind!=='human'||member.example||member.role==='admin'||member.id===user.id)fail(403,'该成员不支持此操作','FORBIDDEN')
+      if(member.profileId||member.disabled)fail(403,'此成员须由平台管理员调整','FORBIDDEN')
       if(member.role!==input.previous)fail(409,'项目角色已变更，请重新核对','REVISION_CONFLICT')
-      const remove=input.action==='remove'
-      if(data.decisions.some(d=>d.state==='待决策'&&((remove&&d.supplement?.actorId===id)||
-        ((remove||input.role!=='pm')&&d.assignedId===id))))fail(409,'此成员仍有裁决或补证，请先转交或恢复裁决','DECISION_REQUIRED')
-      if(remove&&data.versions.some(v=>!['已上线','复盘'].includes(v.state)&&v.signers?.includes(member.name)))fail(409,'该成员仍是待发布版本的指定签收人','SIGNER_REQUIRED')
-      if(remove&&[...data.requirements.flatMap(r=>r.stage==='已上线'?[]:[r,...r.tasks]),...data.bugs,...data.maintenance].some(i=>(i.owner===member.name||i.helper===member.name)&&!['已完成','已关闭','已撤销'].includes(i.state)))fail(409,'请先交接该成员的在办工作','HANDOFF_REQUIRED')
-      const role=remove?member.role:input.role
-      await conn.query('UPDATE df_member SET active=$1,role=$2 WHERE project_id=$3 AND principal_id=$4',[!remove,role,project.id,id])
-      if(remove){
-        data.members=data.members.filter(m=>m.id!==id)
-        for(const row of data.installs.filter(i=>i.userId===id&&i.state==='已安装'))Object.assign(row,{state:'已撤销',revision:row.revision+1,revokedAt:ctx.now})
-      }else member.role=role
-      if(remove||role!=='pm')for(const a of data.agents.filter(a=>a.issuedBy===id&&!a.revokedAt)){
-        a.revokedAt=ctx.now
-        await conn.query('UPDATE df_session SET revoked_at=now() WHERE project_id=$1 AND principal_id=$2',[project.id,a.id])
-        automation.revokeRuns(ctx,a.id)
-      }
+      await modifyMember(conn,ctx,member,input.action==='remove'?null:input.role)
     }
     const type='member.'+input.action
     ctx.emit(type,{id});await store(conn,ctx,type,id)
     return {id,action:input.action}
   })
+}
+
+// Both administration paths use the same handoff and delegation invariants.
+export async function revokeIssued(conn:Connection,ctx:Context,id:string){
+  for(const a of ctx.data.agents.filter(a=>a.issuedBy===id&&!a.revokedAt)){
+    a.revokedAt=ctx.now
+    await conn.query('UPDATE df_session SET revoked_at=now() WHERE project_id=$1 AND principal_id=$2',[ctx.projectId,a.id])
+    automation.revokeRuns(ctx,a.id)
+  }
+}
+export async function retireReceipts(conn:Connection,projectId:string,ids:string[]){
+  await conn.query('UPDATE df_member m SET receipt_floor=p.revision+1 FROM df_project p WHERE m.project_id=p.id AND p.id=$1 AND m.principal_id=ANY($2::uuid[])',[projectId,ids])
+}
+export async function modifyMember(conn:Connection,ctx:Context,member:Actor,next:Actor['role']|null,profile?:{id:string;name:string;permissions:string[]}){
+  const {data,projectId}=ctx
+  const {id}=member,remove=next===null,role=next??member.role
+  const canDecide=!remove&&['pm','admin'].includes(role)&&(!profile||profile.permissions.includes('decide'))
+  const canSupply=!remove&&(!profile||profile.permissions.includes('discuss'))
+  if(data.decisions.some(d=>d.state==='待决策'&&((!canSupply&&d.supplement?.actorId===id)||
+    (!canDecide&&d.assignedId===id))))fail(409,'此成员仍有裁决或补证，请先转交或恢复裁决','DECISION_REQUIRED')
+  if(remove&&data.versions.some(v=>!['已上线','复盘'].includes(v.state)&&v.signers?.includes(member.name)))fail(409,'该成员仍是待发布版本的指定签收人','SIGNER_REQUIRED')
+  if(remove&&[...data.requirements.flatMap(r=>r.stage==='已上线'?[]:[r,...r.tasks]),...data.bugs,...data.maintenance].some(i=>(i.owner===member.name||i.helper===member.name)&&!['已完成','已关闭','已撤销'].includes(i.state)))fail(409,'请先交接该成员的在办工作','HANDOFF_REQUIRED')
+  if(member.role==='admin'&&(remove||role!=='admin'))await ensureAdmin(conn,projectId,id)
+  if(remove||member.role!==role||member.profileId!==profile?.id)await retireReceipts(conn,projectId,[id])
+  await conn.query('UPDATE df_member SET active=$1,role=$2,profile_id=$3 WHERE project_id=$4 AND principal_id=$5',[!remove,role,profile?.id??null,projectId,id])
+  if(remove){
+    data.members=data.members.filter(m=>m.id!==id)
+    for(const row of data.installs.filter(i=>i.userId===id&&i.state==='已安装'))Object.assign(row,{state:'已撤销',revision:row.revision+1,revokedAt:ctx.now})
+  }else{
+    member.role=role
+    if(profile)Object.assign(member,{profileId:profile.id,profileName:profile.name,permissions:profile.permissions})
+    else {delete member.profileId;delete member.profileName;delete member.permissions}
+  }
+  if(remove||!['admin','pm'].includes(role)||(profile&&!profile.permissions.includes('delegate')))await revokeIssued(conn,ctx,id)
+}
+export async function ensureAdmin(conn:Connection,projectId:string,id:string){
+  const other=await conn.query("SELECT 1 FROM df_member m JOIN df_principal p ON m.principal_id=p.id WHERE project_id=$1 AND active AND role='admin' AND p.disabled_at IS NULL AND p.id<>$2",[projectId,id])
+  if(!other.rowCount)fail(409,'请先为项目保留一位可登录的管理员','LAST_ADMIN')
 }

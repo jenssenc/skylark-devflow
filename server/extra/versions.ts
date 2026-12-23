@@ -1,7 +1,7 @@
 import { fail, uid, type Context } from '../core.ts'
 import { gate, planned, relevantBugs } from './gate.ts'
 import { preview } from './preview.ts'
-import { change, choice, conflict, denied, entity, event, expected, human, invalid, optional, required, stamp, state, strings, unsupported, type Row } from './shared.ts'
+import { change, choice, conflict, denied, eligibleHuman, entity, event, expected, human, invalid, optional, required, stamp, state, strings, unsupported, type Row } from './shared.ts'
 
 function instant(value: unknown, label: string) {
   const raw = required(value, label, 64)
@@ -18,15 +18,17 @@ function create(ctx: Context, p: Row) {
   if (!/^\d+(?:\.\d+){0,3}(?:-[\w.-]+)?(?:\+[\w.-]+)?$/.test(name)) invalid('版本号格式不正确，例如 1.7.0')
   if (ctx.data.versions.some(v => v.name.toLowerCase() === name.toLowerCase())) conflict('版本号已存在')
   const signers = strings(p.signers, '签收人')
-  for (const name of signers) {
-    if (!ctx.data.members.some(m => m.name === name && m.kind === 'human' && !m.example)) invalid('须知签收人应为本项目可登录的真人成员')
-  }
+  const signerIds = signers.map(name => {
+    const m = ctx.data.members.find(m => m.name === name && eligibleHuman(m,'version.confirm'))
+    if (!m) invalid('须知签收人应为本项目可确认须知的真人成员')
+    return m.id
+  })
   const note = optional(p.note, '发布须知', 64000)
   const initial = choice(p.state ?? '进行中', '新版本状态', ['草拟', '进行中'])
   const version = {
     id: uid(), name, state: initial, date: instant(p.date, '计划时间'), note, noteRevision: note ? 1 : 0,
     history: [{ from: '', to: initial, ...stamp(ctx), reason: '' }],
-    confirmations: [], signers, noteHistory: [], revision: 1, author: ctx.actor.name, authorId: ctx.actor.id, created: ctx.now, updated: ctx.now,
+    confirmations: [], signers, signerIds, noteHistory: [], revision: 1, author: ctx.actor.name, authorId: ctx.actor.id, created: ctx.now, updated: ctx.now,
   }
   ctx.data.versions.unshift(version)
   return event(ctx, 'version.create', version)
@@ -44,9 +46,10 @@ function transition(ctx: Context, v: Row, p: Row) {
     if (!prior?.requirements?.length || !prior.details?.length || prior.build !== v.build) conflict('缺少上次发布明细，请先核对版本归档')
     // Member removal is allowed after shipping. Verify that the original
     // signers can still sign before clearing receipts for another build.
-    const unavailable = (v.signers ?? []).filter((name: string) => {
+    const unavailable = (v.signers ?? []).filter((name: string, index: number) => {
       const signer = prior.confirmations?.find((c: Row) => c.by === name && c.noteRevision === prior.noteRevision)
-      return !ctx.data.members.some(m => m.kind === 'human' && !m.example && m.name === name && (!signer?.byId || m.id === signer.byId))
+      const id = v.signerIds?.[index] ?? signer?.byId
+      return !ctx.data.members.some(m => m.name === name && (!id || m.id === id) && eligibleHuman(m,'version.confirm'))
     })
     if (unavailable.length) conflict('请先恢复指定签收人的项目成员资格，再准备登记。缺少 ' + unavailable.join('、'))
   } else if (!(from === '草拟' && to === '进行中' || from === '进行中' && to === '待发布' || from === '已上线' && to === '复盘')) {
@@ -68,8 +71,10 @@ function notes(ctx: Context, v: Row, p: Row) {
   return change(ctx, 'version.notes', v, { note, noteRevision, noteHistory, noteBy: ctx.actor.name, noteById: ctx.actor.id, noteAt: ctx.now, confirmations: [] }, { noteRevision })
 }
 function confirm(ctx: Context, v: Row, p: Row) {
+  if (!eligibleHuman(ctx.actor,'version.confirm')) denied('当前身份不能签收须知')
   if (v.signers?.length) {
-    if (!v.signers.includes(ctx.actor.name)) denied('请由指定签收人本人确认')
+    const index = v.signers.indexOf(ctx.actor.name)
+    if (index < 0 || (v.signerIds && v.signerIds[index] !== ctx.actor.id)) denied('请由指定签收人本人确认')
   } else human(ctx, 'release')
   if (!v.note?.trim() || !v.noteRevision || p.noteRevision !== v.noteRevision) conflict('请重新核对当前须知修订')
   if (v.confirmations.some((c: Row) => c.by === ctx.actor.name && (!c.byId || c.byId === ctx.actor.id) && c.noteRevision === v.noteRevision)) return v
@@ -121,7 +126,7 @@ function release(ctx: Context, version: Row, p: Row) {
     time: now, visibleAt, audience: optional(p.audience, '覆盖人群', 1000), flags: optional(p.flags, '开关', 1000),
     migration: optional(p.migration, '迁移依据'), rollbackEvidence: optional(p.rollbackEvidence, '回退依据'),
     previousRelease: version.release ?? '', reason,
-    noteRevision: version.noteRevision, note: version.note, confirmations: version.confirmations, signers: version.signers ?? [],
+    noteRevision: version.noteRevision, note: version.note, confirmations: version.confirmations, signers: version.signers ?? [], signerIds: version.signerIds,
     checks: result.checks,
     scopeRevision: result.scopeRevision, requirements: result.requirements, details: scope.map(requirementSnapshot), bugs,
   })

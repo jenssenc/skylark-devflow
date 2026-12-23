@@ -1,7 +1,7 @@
 import type { Actor, Context } from '../core.ts'
 import { activeAgent, candidates, frozen, lastRuns, liveReason, policy, running, takenOver, workKey } from '../automation/queue.ts'
 import { blockers, dependencies, type Requirement, type Task } from '../work/model.ts'
-import { invalid, type Row } from './shared.ts'
+import { eligibleHuman, invalid, type Row } from './shared.ts'
 
 type Slot = { req: Requirement, task: Task, action: '开发' | '验证' }
 type Option = { person: Actor, slots: Slot[] }
@@ -29,6 +29,7 @@ function impediment(ctx: Context, version: Row, req: Requirement, task: Task, la
 
 function options(ctx: Context, person: Actor, slots: Slot[], busy: Set<string>) {
   const agent = person.kind === 'agent' ? activeAgent(ctx, person.id) : undefined
+  if (person.disabled) return { slots: [], reason: '成员已停用' }
   if (person.example) return { slots: [], reason: '示例成员无实际执行权限' }
   if (person.kind === 'agent' && !agent) return { slots: [], reason: '委托不存在、已撤销或已过期' }
   if (person.kind === 'human' && !['dev','qa','admin'].includes(person.role)) return { slots: [], reason: '当前角色不可领取开发或验证任务' }
@@ -52,6 +53,7 @@ function options(ctx: Context, person: Actor, slots: Slot[], busy: Set<string>) 
       else if (offer.reason) reason = offer.reason
       else if (offer.autoAfter && offer.rules.mode === 'auto') reason = '等待自动领取间隔结束'
     } else if (person.role !== 'admin' && person.role !== (verify ? 'qa' : 'dev')) reason = '任务与当前角色不匹配'
+    else if (!eligibleHuman(person,verify ? 'task.verify' : 'task.claim')) reason = '当前角色未获该任务权限'
     if (reason) reasons.add(reason)
     return !reason
   })

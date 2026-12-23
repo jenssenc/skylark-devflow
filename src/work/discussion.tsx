@@ -7,7 +7,7 @@ import {useWork} from './context'
 import {ref, stamp, type Requirement} from './model'
 
 export function Discussion({r,compact=false}:{r:Requirement,compact?:boolean}) {
-  const {drafts,setDrafts,act,refresh,notify}=useWork()
+  const {drafts,setDrafts,act,refresh,notify,can}=useWork()
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
   const [readError,setReadError]=useState(false)
@@ -35,10 +35,10 @@ export function Discussion({r,compact=false}:{r:Requirement,compact?:boolean}) {
     {!compact&&<h2>讨论 · {r.comments.length}</h2>}
     {readError&&<Link onClick={mark}>未能同步已读，重试</Link>}
     {r.comments.map(c=><div className="comment" key={c.id}><div className="row"><Who name={c.by} avatar/><small>{stamp(c.time,true)}</small></div><p className="noteText">{c.body}</p></div>)}
-    <div className="reply"><Textarea label="添加讨论" placeholder="写下进展或需要确认的问题…" rows={4} disabled={busy} value={draft} onChange={e=>{const value=e.target.value;setDrafts(prev=>({...prev,[r.id]:value}))}}/>
+    {can('discuss')&&<div className="reply"><Textarea label="添加讨论" placeholder="写下进展或需要确认的问题…" rows={4} disabled={busy} value={draft} onChange={e=>{const value=e.target.value;setDrafts(prev=>({...prev,[r.id]:value}))}}/>
       {error&&<small role="alert" className="red">{error}</small>}
       <div className="row"><span className="grow"/><Btn onClick={send} disabled={!draft.trim()} loading={busy} variant="primary" icon={Send}>发布评论</Btn></div>
-    </div>
+    </div>}
   </article>
 }
 export function HistoryView({r}:{r:Requirement}) {

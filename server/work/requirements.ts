@@ -1,5 +1,6 @@
 import { fail, nextId, uid, type Context } from '../core.ts'
-import { active, allow, check, checkExecution, checkOwnerChange, ensure, flag, human, link, list, member, openVersion, pm, record, refreshStage,
+import { authorize } from '../permissions.ts'
+import { active, allow, canReceive, check, checkExecution, checkOwnerChange, ensure, flag, human, link, list, member, openVersion, pm, record, refreshStage,
   required, requirement, requirements, revision, stamp, text, touchTask, unblocked,
   type Input, type Requirement, type Stage } from './model.ts'
 import { accept, criteria, scopeChanged } from './evidence.ts'
@@ -90,7 +91,8 @@ function schedule(ctx: Context, r: Requirement, p: Input) {
   ensure(r.state !== '已否决' && r.stage !== '已上线', '已否决或已上线的需求不可排期')
   const version = required(p.version, '计划版本', 128)
   openVersion(ctx, version)
-  const owner = p.owner === undefined || p.owner === r.owner ? r.owner : member(ctx, p.owner, '需求协调人', 'plan')
+  const owner = p.owner === undefined && version === r.version ? r.owner :
+    member(ctx, p.owner === undefined ? r.owner : p.owner, '需求协调人', 'plan')
   const urgent = p.urgent === undefined ? r.urgent : flag(p.urgent, '加急')
   const from = r.version
   if (owner !== r.owner) checkOwnerChange(ctx, r)
@@ -102,6 +104,17 @@ function schedule(ctx: Context, r: Requirement, p: Input) {
   record(ctx, r, 'requirement.schedule', (from ? '调整排期至 ' : '排期至 ') + version, { version, from, owner })
 }
 const waits: Stage[] = ['受阻', '待协作', '待发起人确认', '待讨论', '待完善']
+function waitOwner(ctx: Context, r: Requirement, stage: Stage, value: unknown) {
+  const explicit = member(ctx, value, '等待负责人')
+  if (explicit) return explicit
+  const { members } = ctx.data
+  const author = stage === '待发起人确认' && members.find(m => m.name === r.author && (!r.authorId || m.id === r.authorId))
+  if (author && canReceive(author,'requirement.move')) return author.name
+  const fallback = members.find(m => m.name === r.owner && canReceive(m,'requirement.move')) ??
+    members.find(m => m.id === ctx.actor.id && canReceive(m,'requirement.move'))
+  check(fallback, '请指定可处理此次等待的项目成员')
+  return fallback.name
+}
 function move(ctx: Context, r: Requirement, p: Input) {
   active(ctx, r, true)
   const stage = required(p.stage, '目标阶段', 32) as Stage
@@ -134,7 +147,7 @@ function move(ctx: Context, r: Requirement, p: Input) {
   } else if (waits.includes(stage)) {
     allow(coordinator)
     check(reason, '请填写等待原因')
-    const owner = member(ctx, p.owner) || (stage === '待发起人确认' ? r.author : r.owner || ctx.actor.name)
+    const owner = waitOwner(ctx,r,stage,p.owner)
     r.hold = { ...stamp(ctx), stage, from, owner, reason }
     r.stage = stage
   } else if (r.stage === '联调中' && stage === '待测试') {
@@ -142,6 +155,8 @@ function move(ctx: Context, r: Requirement, p: Input) {
     unblocked(r)
     ensure(r.tasks.length && r.tasks.every(t => ['待联调', '待测试', '已完成'].includes(t.state) && t.rounds?.length), '请先完成各端交付')
     const submitted = r.tasks.filter(t => t.state === '待联调')
+    // Batch integration cannot give a planning-only profile a second path to task.integrate.
+    if (submitted.length) authorize(ctx.actor,'task.integrate')
     for (const t of submitted) checkExecution(ctx, t)
     for (const t of submitted) {
       t.state = '待测试'

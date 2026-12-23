@@ -1,5 +1,6 @@
 import { uid, type Actor, type Context } from '../core.ts'
 import { activeAgent } from '../automation/queue.ts'
+import { authorize } from '../permissions.ts'
 import { z } from 'zod'
 import { bool, change, choice, conflict, denied, entity, event, expected, human, invalid, isSelf, optional, record, required, state, strings, unsupported, type Row } from './shared.ts'
 
@@ -64,6 +65,7 @@ function samePermissions(a: string[] = [], b: string[] = []) {
   return a.length === b.length && a.every(value => b.includes(value))
 }
 function grant(ctx: Context, type: string, skill: Row, p: Row) {
+  authorize(ctx.actor,type,p)
   available(skill)
   let subject: Actor = ctx.actor
   if (type === 'skill.grant') {
@@ -242,7 +244,11 @@ export function skillCommand(ctx: Context, type: string, p: Row) {
   if (type === 'skill.type') return category(ctx, p)
   if (type === 'skill.create') return create(ctx, p)
   if (type === 'skill.revoke') return revoke(ctx, p)
-  if (type === 'skill.check') return personal(ctx, p).install
+  if (type === 'skill.check') {
+    // Read-only checks must also honor a profile change since installation.
+    authorize(ctx.actor,type,p)
+    return personal(ctx, p).install
+  }
   if (type === 'skill.use') return use(ctx, p)
   const skill = entity(ctx.data.skills, p.id, '技能')
   if (type === 'skill.stats') return stats(ctx, skill, p)

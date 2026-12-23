@@ -139,7 +139,7 @@ export function resume(t: Task) {
 function assist(ctx: Context, t: Task, p: Input) {
   allow(t.owner === ctx.actor.name)
   ensure(!t.helper && ['进行中', '待返工'].includes(t.resumeState ?? t.state), '当前任务不可再次发起协助')
-  const helper = member(ctx, p.helper, '协作人')
+  const helper = member(ctx, p.helper, '协作人', 'assist')
   check(helper && helper !== ctx.actor.name, '请选择其他协作人')
   const reason = required(p.reason, '协助内容')
   suspend(t)

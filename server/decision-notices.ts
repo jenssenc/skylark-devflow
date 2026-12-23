@@ -1,7 +1,7 @@
 import {z} from 'zod'
-import {fail,type Context} from './core.ts'
+import {fail,type Actor,type Context} from './core.ts'
 import {publicData} from './automation/index.ts'
-import {record} from './work/model.ts'
+import {canReceive,record} from './work/model.ts'
 
 const reference=z.strictObject({id:z.string().trim().min(1).max(128),revision:z.int().positive()})
 const unavailable=()=>fail(404,'当前决定不可用','NOT_FOUND')
@@ -11,9 +11,14 @@ const manage=reference.extend({
   reason:z.string().trim().min(1).max(4000),person:z.string().trim().min(1).max(64).optional(),
   revisitAt:z.iso.datetime({offset:true}).optional(),
 })
-const humanPM=(m:Record<string,any>)=>m.kind==='human'&&['pm','admin'].includes(m.role)
-function canDecide(ctx:Context,d:Record<string,any>){
-  if(!humanPM(ctx.actor)||(d.assignedId&&d.assignedId!==ctx.actor.id&&ctx.actor.role!=='admin')){
+const humanPM=(m:Actor)=>['pm','admin'].includes(m.role)&&canReceive(m,'decision.resolve')
+const canSupply=(m:Actor)=>canReceive(m,'decision.manage',{action:'提交补证'})
+function canDecide(ctx:Context,d:Record<string,any>,transfer=false){
+  // An inactive assignee can be replaced explicitly. This does not silently
+  // grant another PM the right to resolve an assigned decision.
+  const replace=transfer && !ctx.data.members.some(m=>m.id===d.assignedId && humanPM(m))
+  if(!humanPM(ctx.actor)||!ctx.data.members.some(m=>m.id===ctx.actor.id && humanPM(m))||
+    (d.assignedId&&d.assignedId!==ctx.actor.id&&ctx.actor.role!=='admin'&&!replace)){
     fail(403,'此请求需由指定产品负责人或管理员处理','FORBIDDEN')
   }
 }
@@ -34,22 +39,23 @@ export function manageDecision(ctx:Context,input:unknown){
   if(!req||!d)unavailable()
   if(d.state!=='待决策'||d.revision!==revision||['已验收','已上线'].includes(req.stage))fail(409,'请重新核对请求状态','STALE_DECISION')
   const actor=ctx.actor
-  if(action!=='提交补证')canDecide(ctx,d)
-  const target=ctx.data.members.find(m=>m.name===person&&m.kind==='human'&&!m.example)
+  if(action!=='提交补证')canDecide(ctx,d,action==='转交')
+  const target=ctx.data.members.find(m=>m.name===person)
   const conflict=()=>fail(409,'此决定已变化，请核对当前等待事项','STALE_DECISION')
   if(action==='转交'){
-    if(!target||!humanPM(target))fail(400,'请指定本项目的产品负责人')
+    if(!target||!humanPM(target))fail(400,'请指定本项目有裁决权限的在用产品负责人')
     d.assignedId=target.id;d.assignedName=target.name
   }else if(action==='请补证'||action==='推迟'){
     if(d.supplement)conflict()
     if(!revisitAt||Date.parse(revisitAt)<=Date.parse(ctx.now))fail(400,'请指定未来的复看时间')
     if(action==='请补证'){
-      if(!target)fail(400,'请指定本项目的补证成员')
+      if(!target||!canSupply(target))fail(400,'请指定本项目有补证权限的在用成员')
       d.supplement={actorId:target.id,name:target.name,reason}
     }
     d.revisitAt=revisitAt
   }else if(action==='提交补证'||action==='恢复裁决'){
-    if(action==='提交补证'&&(!d.supplement||actor.kind!=='human'||actor.id!==d.supplement.actorId))fail(403,'仅指定成员可以提交补证','FORBIDDEN')
+    if(action==='提交补证'&&(!d.supplement||actor.id!==d.supplement.actorId||!canSupply(actor)||
+      !ctx.data.members.some(m=>m.id===actor.id&&canSupply(m))))fail(403,'仅指定成员可以提交补证','FORBIDDEN')
     if(!d.revisitAt&&!d.supplement)conflict()
     delete d.supplement;delete d.revisitAt
   }else d.pinned=action==='置顶'
@@ -68,7 +74,7 @@ export function notifyDecision(ctx:Context,decision:Record<string,any>){
   for(const task of req.tasks){
     if(decision.ready.includes(task.id)||decision.blocked.includes(task.id))owners.add(task.owner)
   }
-  decision.notices=ctx.data.members.filter(m=>m.id!==ctx.actor.id&&!m.example&&
+  decision.notices=ctx.data.members.filter(m=>m.id!==ctx.actor.id&&!m.example&&!m.disabled&&
     (m.id===decision.byId||owners.has(m.name))).map(m=>({actorId:m.id,name:m.name,kind:m.kind,
       time:ctx.now,revision:decision.revision}))
 }

@@ -47,4 +47,17 @@ export function localDatabase(mode='start') {
   const have=command('psql',[...args,'-X','-d','postgres','-Atc',"select 1 from pg_database where datname='devflow'"])
   if(!have.stdout.trim())command('createdb',[...args,database])
 }
+// Separate, non-superuser owner. No demo rows or credentials are copied.
+export function teamDatabase(){
+  const {host,port,user,connectionString}=dbConfig()
+  if(connectionString)throw Error('团队工作区仅使用项目私有数据库')
+  const args=['-h',host,'-p',String(port),'-U',user]
+  const query=sql=>command('psql',[...args,'-XAt','-d','postgres','-c',sql]).stdout.trim()
+  const owner='devflow_team'
+  const existing=query("SELECT (rolcanlogin AND NOT (rolsuper OR rolcreatedb OR rolcreaterole))::int FROM pg_roles WHERE rolname='devflow_team'")
+  if(!existing)command('createuser',[...args,'--no-superuser','--no-createdb','--no-createrole',owner])
+  else if(existing!=='1')throw Error('请核对团队数据库角色')
+  if(!query("SELECT 1 FROM pg_database WHERE datname='devflow_team'"))command('createdb',[...args,'-O',owner,owner])
+  return {host,port,user:owner,database:owner}
+}
 if(process.argv[1]===fileURLToPath(import.meta.url)) localDatabase(process.argv[2])

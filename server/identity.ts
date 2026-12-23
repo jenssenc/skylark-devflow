@@ -12,7 +12,7 @@ export const username=z.string().trim().toLowerCase().regex(/^[a-z0-9._-]{3,40}$
 export const display=z.string().trim().min(1).max(32).regex(/^[^\u0000-\u001F\u007F]+$/)
 export const password=z.string().min(10).max(128)
 export const projectBody=z.strictObject({name:z.string().trim().min(1).max(40),prefix:z.string().trim().toUpperCase().regex(/^[A-Z][A-Z0-9]{1,9}$/)})
-export type Access={id:string;kind:'human'|'agent';name:string;project_id:string|null;expires_at:Date;digest:string}
+export type Access={platform_admin:boolean;id:string;kind:'human'|'agent';name:string;project_id:string|null;expires_at:Date;digest:string}
 export async function hashPassword(value:string){
   const salt=secret()
   return salt+':'+(await stretch(value,salt,64) as Buffer).toString('base64')
@@ -25,10 +25,11 @@ export async function matches(value:string,encoded:string){
 export function sessionDigest(req:FastifyRequest){
   const auth=req.headers.authorization
   if(auth)return digest(/^Bearer ([a-zA-Z0-9_-]+)$/.exec(auth)?.[1] || '')
-  return digest(req.headers.cookie?.split(';').find(s=>s.trim().startsWith('df_session='))?.split('=')[1]??'')
+  const name=req.server.getDecorator<string>('devflowCookie')
+  return digest(req.headers.cookie?.split(';').find(s=>s.trim().startsWith(name+'='))?.split('=')[1]??'')
 }
 export async function session(db:Database|Connection,req:FastifyRequest):Promise<Access>{
-  const {rows:[a]}=await db.query<Access>('SELECT p.id,p.name,p.kind,s.project_id,s.expires_at,s.digest FROM df_session s JOIN df_principal p ON p.id=s.principal_id WHERE s.digest=$1 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()',[sessionDigest(req)])
+  const {rows:[a]}=await db.query<Access>('SELECT p.id,p.name,p.kind,p.platform_admin,s.project_id,s.expires_at,s.digest FROM df_session s JOIN df_principal p ON p.id=s.principal_id WHERE s.digest=$1 AND p.disabled_at IS NULL AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()',[sessionDigest(req)])
   if(!a)fail(401,'请重新登录或检查授权','UNAUTHENTICATED')
   return a
 }

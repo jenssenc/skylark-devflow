@@ -1,10 +1,11 @@
 {
   "name": "devflow",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "node --env-file-if-exists=.env scripts/dev.mjs",
+    "team": "npm run build && node server/main.ts --web --team",
     "build": "vite build && node scripts/prepare-sites-build.mjs",
     "preview": "vite preview",
     "review": "npm run build && node server/main.ts --web --review",

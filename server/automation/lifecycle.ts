@@ -1,7 +1,7 @@
 import { uid, type Context } from '../core.ts'
 import { checkRevision, conflict, deny, findWork, frozen, invalid, iso, lastRuns, liveReason, lostOwner, manager, now, objects, policy, reviewStatus, running, verificationKey, workKey, type Row, type Work } from './queue.ts'
 import { costLimit, policyForWork } from './limits.ts'
-import { maintenance, maintenanceRule, ruleStatus } from './maintenance.ts'
+import { maintenance, maintenanceRule, ownsMaintenance, ruleStatus } from './maintenance.ts'
 import { runView } from './view.ts'
 
 export function event(ctx: Context, type: string, r: Row) {
@@ -69,6 +69,10 @@ export function transfer(ctx: Context, w: Work, r: Row, to: string) {
     else item.state = to ? '进行中' : '待领取'
   }
   item.owner = to
+  if (kind==='maintenance') {
+    if (to) item.ownerId=ctx.actor.id
+    else delete item.ownerId
+  }
   if (to) item.claimedAt = ctx.now
   else delete item.claimedAt
   const log = to ? '接管 ' + item.id : '交回 ' + item.id
@@ -136,7 +140,7 @@ function reconcile(ctx:Context, affected?:(work:Work)=>boolean) {
 }
 export function completeMaintenance(ctx: Context, p: Row) {
   const item = ctx.data.maintenance.find((m:Row) => m.id === p.id)
-  if (!item || item.owner !== ctx.actor.name) deny()
+  if (!item || !ownsMaintenance(ctx,item)) deny('仅当前维护执行人可提交完成依据')
   checkRevision(item,p.revision)
   if (item.state !== '进行中') conflict('当前维护项不可完成')
   touch(ctx,item,'完成维护')
@@ -146,7 +150,10 @@ export function completeMaintenance(ctx: Context, p: Row) {
   return item
 }
 export function manage(ctx: Context, type: string, p: Row) {
-  if (ctx.actor.kind !== 'human') deny()
+  if (ctx.actor.kind !== 'human' || ctx.actor.disabled || ctx.actor.example) deny()
+  // Completion is the original assignee's duty even after a change of role.
+  // No other automation operation inherits this ownership exception.
+  if (type === 'automation.complete') return completeMaintenance(ctx,p)
   if (type === 'automation.policy') return configure(ctx,p)
   if (type === 'automation.itemPolicy') return configureItem(ctx,p)
   if (type === 'automation.maintenance') return maintenance(ctx,p)
@@ -156,7 +163,6 @@ export function manage(ctx: Context, type: string, p: Row) {
     if (!rule.enabled) reconcile(ctx,w=>w.kind==='maintenance' && w.item.ruleId===rule.id)
     return rule
   }
-  if (type === 'automation.complete') return completeMaintenance(ctx,p)
   const r = ctx.data.runs.find((r: Row) => r.id === p.id)
   if (!r || (!manager(ctx) && ctx.actor.role !== (r.action === 'verify' ? 'qa' : 'dev'))) deny()
   checkRevision(r,p.revision)

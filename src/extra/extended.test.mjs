@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {parseProposals,importSummary,proposalBuilds,observationGaps,mayReturnBug,bugHandoff,bugRights,repairCandidates,periodLabels} from './model.ts'
-import {gateInputs,releasePayload,versionControls} from './release-model.ts'
+import {parseProposals,importSummary,proposalBuilds,observationGaps,mayReturnBug,bugHandoff,bugRights,repairCandidates,periodLabels,activeGrants,agentState,installed,installState} from './model.ts'
+import {gateInputs,releasePayload,versionControls,currentConfirmations,mayConfirm} from './release-model.ts'
 import {cadence,maintenanceRequest,itemPayload,limited,restrictions,workItems} from './automation-model.ts'
 
 const version={id:'V1',name:'1.0',state:'已上线',release:'A',build:'one',revision:10,noteRevision:2}
@@ -155,7 +155,7 @@ test('签收人已离开或同名换人时，旧归档保留且不能准备再�
   const v={...version,signers:['原签收人']}
   const prior={...manifest,noteRevision:1,confirmations:[{by:'原签收人',byId:'original',noteRevision:1}]}
   const m={name:'原签收人',kind:'human',id:'original'}
-  for (const members of [[],[{...m,id:'different'}],[{...m,example:true}],[{...m,kind:'agent'}]]) {
+  for (const members of [[],[{...m,id:'different'}],[{...m,disabled:true}],[{...m,example:true}],[{...m,kind:'agent'}]]) {
     const view=versionControls(v,'release',[prior],members)
     assert.equal(view.repeatable,false);assert.deepEqual(view.unavailable,v.signers)
     assert.deepEqual(view.actions.map(a=>a.state),['复盘'])
@@ -171,6 +171,52 @@ test('发布检查感知本版交付、新缺陷、待决定和成员变更，�
   const baseline=token()
   for (const delta of [{bugs:[{id:'B',revision:1,req:'R'}]},{bugs:[{id:'P',revision:1}]},{requirements:[]},
     {requirements:[{...r,tasks:[{id:'T',revision:2}]}]},{decisions:[{id:'D',req:'R',state:'待决策'}]},
-    {members:[{...m,role:'dev'}]}]) assert.notEqual(token(delta),baseline)
+    {members:[{...m,role:'dev'}]},{members:[{...m,disabled:true}]}]) assert.notEqual(token(delta),baseline)
   assert.equal(token({requirements:[r,{id:'R2',version:'2'}],bugs:[{id:'B',req:'R2'}]}),baseline)
+})
+
+test('预指派和使用授权排除已停用、角色收窄和委托失效的成员',()=>{
+  const dev={id:'d',name:'开发',kind:'human',role:'dev',profileId:'dev',permissions:['develop']}
+  const pm={id:'p',name:'授权人',kind:'human',role:'pm',profileId:'pm',permissions:['delegate']}
+  const bot={id:'a',name:'修复端',kind:'agent',role:'agent'}
+  const grant={...bot,issuedBy:pm.id,expiresAt:new Date(100).toISOString(),capabilities:['fix']}
+  assert.deepEqual(repairCandidates([pm,dev,bot],[grant],99),[dev,bot])
+  for (const update of [{disabled:true},{permissions:[]},{permissions:['verify']},{permissions:undefined}]) {
+    const members=[{...pm,...update},{...dev,...update},bot]
+    assert.deepEqual(activeGrants(members,[grant],99),[])
+    assert.deepEqual(repairCandidates(members,[grant],99),[])
+  }
+  assert.deepEqual(activeGrants([pm,{...bot,disabled:true}],[grant],99),[])
+  assert.equal(agentState(grant,99,false),'已失效')
+  assert.equal(agentState(grant,100,false),'已过期')
+  const bug={state:'修复中',owner:dev.name}
+  assert.equal(bugRights(bug,'member',dev.name).fix,false)
+  assert.equal(bugRights(bug,'dev',dev.name,undefined,dev.id,()=>false).mine,false)
+  const review={state:'待复测',owner:dev.name,authorId:'reporter'}
+  for (const role of ['dev','pm'])assert.equal(bugRights(review,role,'同事',undefined,'other',k=>k==='verify').retest,false)
+  assert.equal(bugRights(review,'qa','测试',undefined,'tester',()=>false).retest,false)
+  assert.equal(bugRights(review,'pm','产品',undefined,'reporter',k=>k==='verify').retest,true)
+})
+
+test('签收核对指定成员 ID，权限收窄保留本人签收，历史发布按原登记展示',()=>{
+  const m={name:'原签收人',id:'original',role:'member',kind:'human',profileId:'read',permissions:[]}
+  const c={by:m.name,byId:m.id,noteRevision:version.noteRevision}
+  const v={...version,state:'待发布',signers:[m.name],signerIds:[m.id],confirmations:[c]}
+  assert.ok(mayConfirm(v,m));assert.deepEqual(currentConfirmations(v,[m]),[c])
+  for(const member of [{...m,id:'other'},{...m,disabled:true},{...m,example:true}]) {
+    assert.equal(mayConfirm(v,member),false);assert.deepEqual(currentConfirmations(v,[member]),[])
+    assert.equal(versionControls({...v,state:'已上线'},'release',[manifest],[member]).repeatable,false)
+  }
+  assert.deepEqual(currentConfirmations({...v,state:'已上线'},[]),[c])
+  assert.equal(mayConfirm({...v,signers:[]},m),false)
+  assert.equal(mayConfirm({...v,signers:[]},{...m,role:'release'}),true)
+})
+
+test('Skill 授权达到到期时间或次数上限后立即停止展示可用操作',()=>{
+  const user={id:'user',name:'本人'},skill={id:'s',version:'1.0'}
+  const i={skill:skill.id,userId:user.id,state:'已安装',version:skill.version,maxUses:1,expiresAt:new Date(100).toISOString()}
+  assert.equal(installed(skill,[i],user,99),i)
+  assert.equal(installed(skill,[i],user,100),undefined)
+  assert.equal(installState({...i,uses:[{}]},99),'额度已用完')
+  assert.equal(installState({...i,state:'已撤销'},101),'已撤销')
 })

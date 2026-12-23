@@ -2,7 +2,7 @@ import {createContext, useContext, useEffect, useMemo, useRef, useState, type Re
 import {executionIndex} from './execution'
 import {useExpiry} from './expiry'
 import {useDevflow} from '../client'
-import {normalize, queue, scheduled, selectItem, selectVersion, type Entity, type Filters, type Person, type Requirement, type Snapshot, type Task} from './model'
+import {canCoordinate, normalize, permits, queue, scheduled, selectItem, selectVersion, type Entity, type Filters, type Person, type Requirement, type Snapshot, type Task} from './model'
 
 export type Panel =
   | {kind:'account'|'project'|'newProject'|'members'|'member'|'password'|'access'|'create'|'history'|'notifications'}
@@ -21,6 +21,7 @@ function useWorkspace() {
   const client=useDevflow()
   const {page,id,project,user,data}=client
   const actor:Person={...user!,role:project?.role??user!.role}
+  const allowedPage=(name:string)=>name!=='agents'||(['pm','admin'].includes(actor.role)&&client.can('delegate'))
   const snapshot:Snapshot=useMemo(()=>({...data,requirements:normalize(data.requirements,user!)}),[data,user])
   const deadlines=[...snapshot.runs.filter(r=>r.state==='运行中').map(r=>r.expiresAt),
     ...snapshot.decisions.filter(d=>d.state==='待决策'&&!d.supplement&&d.revisitAt).map(d=>d.revisitAt)]
@@ -40,9 +41,10 @@ function useWorkspace() {
   const selected = (page==='detail'||page==='pool') && id ? selectItem(snapshot.requirements,id) : undefined
   const version=selectVersion(snapshot.versions,selected?.req?.version || versionName)
   const versionRows=snapshot.requirements.filter(r=>scheduled(r)&&r.version===version?.name)
-  const members=snapshot.members.filter(m=>!m.example&&(m.kind==='human'||snapshot.agents.some(a=>a.id===m.id&&!a.revokedAt&&Date.parse(a.expiresAt)>Date.now())))
-  const assignees=members.map(m=>m.name)
-  const coordinators=members.filter(m=>m.kind==='agent'?snapshot.agents.some(a=>a.id===m.id&&a.capabilities?.includes('plan')):['admin','pm','dev'].includes(m.role)).map(m=>m.name)
+  const members=snapshot.members.filter(m=>!m.example&&!m.disabled&&(m.kind==='human'||snapshot.agents.some(a=>a.id===m.id&&!a.revokedAt&&Date.parse(a.expiresAt)>Date.now())))
+  const assignees=members.filter(m=>m.kind==='agent'||permits(m,'plan')).map(m=>m.name)
+  const helpers=members.filter(m=>m.name!==actor.name&&(m.kind==='agent'||permits(m,'discuss'))).map(m=>m.name)
+  const coordinators=members.filter(m=>m.kind==='agent'?snapshot.agents.some(a=>a.id===m.id&&a.capabilities?.includes('plan')):canCoordinate(m)).map(m=>m.name)
   const hasDraft=Object.values(drafts).some(v=>v.trim())
   useEffect(()=>{
     if(!hasDraft)return
@@ -93,9 +95,9 @@ function useWorkspace() {
       if(task)setDialog({kind:'task',req,task})
     }
   },[page,id,selected?.req?.id,selected?.task?.id])
-  return { ...client,user:actor,data:snapshot,items,execution,version,versionRows,chooseVersion,boardFilters,setBoardFilters,
+  return { ...client,user:actor,allowedPage,data:snapshot,items,execution,version,versionRows,chooseVersion,boardFilters,setBoardFilters,
     poolFilters,setPoolFilters,dialog,open:setDialog,close,go,show,locate,tab,setTab,mineTab,setMineTab,
-    drafts,setDrafts,members,assignees,coordinators,confirmLeave,returnView,scroll,selected }
+    drafts,setDrafts,members,assignees,helpers,coordinators,confirmLeave,returnView,scroll,selected }
 }
 export function Workspace({children}:{children:ReactNode}) {
   const value=useWorkspace()

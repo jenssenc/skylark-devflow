@@ -77,7 +77,7 @@ test('复验保留当前范围与交付追加项，旧条款仍在原始交付�
 })
 
 test('接管验证、执行权等待和前置复验不会被待办误报为本人可验证',()=>{
-  const q=(tasks,runs=[],maintenance=[])=>queue({...emptyData(),requirements:[scope(tasks)],runs,maintenance},user).map(x=>x.id)
+  const q=(tasks,runs=[],maintenance=[])=>queue({...emptyData(),members:[user],requirements:[scope(tasks)],runs,maintenance},user).map(x=>x.id)
   const t={...verified('A'),state:'待测试'}
   assert.deepEqual(q([t]),['A'])
   assert.deepEqual(q([{...t,rounds:[{...done('A'),byId:user.id}]}]),[])

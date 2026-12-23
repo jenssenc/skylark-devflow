@@ -7,14 +7,14 @@ import {useDevflow} from '../client'
 import type {Role} from '../types'
 import {Btn,Count,Fact,Link,Sheet,Tool,Unread,Who,options} from './controls'
 import {useWork} from './context'
-import {inTab,isPM,ref,roles,selectItem,stamp,unreadRejections} from './model'
+import {canDecide,decisionAssignedTo,inTab,isPM,needsTransfer,permits,ref,roles,selectItem,stamp,unreadRejections} from './model'
 import {ProgressSummary} from './ProgressSummary'
 import {Blocks as Skills,Bug,Columns3,Files,GitBranch,Inbox,Sparkles,SquareCheck} from 'lucide-react'
 
 const nav=[['board','需求看板',Columns3],['ideas','AI 提案',Sparkles],['pool','需求池',Inbox],['detail','迭代记录',Files],['mine','我的任务',SquareCheck],['bugs','Bug 管理',Bug],['versions','版本管理',GitBranch],['skills','Skill 管理',Skills]] as const
 const Brand=()=> <><img src="/brand/zelo-icon-white.svg" alt=""/>DevFlow</>
 export function Login(){
-  const {login,error,dark,setDark}=useDevflow()
+  const {login,error,dark,setDark,refresh}=useDevflow()
   const [local,setLocal]=useState(false)
   const [username,setUsername]=useState('')
   const [password,setPassword]=useState('')
@@ -38,7 +38,7 @@ export function Login(){
     <form className="fields" onSubmit={e=>{e.preventDefault();void enter()}}>
       <Input label="用户名" autoComplete="username" required value={username} onChange={e=>setUsername(e.target.value)}/>
       <Input type="password" label="密码" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/>
-      {(problem||error)&&<div role="alert"><Alert tone="danger" title={problem||String(error)}/><Link onClick={()=>{setProblem('');setAttempt(a=>a+1)}}>重试连接</Link></div>}
+      {(problem||error)&&<div role="alert"><Alert tone="danger" title={problem||String(error)}/><Link onClick={()=>{setProblem('');setAttempt(a=>a+1);void refresh().catch(e=>setProblem(e.message))}}>重试连接</Link></div>}
       <Btn variant="primary" type="submit" loading={busy==='password'} disabled={!!busy}>登录</Btn>
       {local&&<Btn icon={Folder} onClick={()=>void enter(true)} disabled={!!busy} loading={busy==='demo'}>进入本地工作区</Btn>}
     </form></section></main>
@@ -49,10 +49,10 @@ export function Header(){
   const active=page==='list'?'board':page
   const unread=data.requirements.reduce((n,r)=>n+r.unread,0)
   const rejected=unreadRejections(data.requirements,user.id).length
-  const answers=data.decisions.filter(d=>pendingReceipt(d,user.id)||d.supplement?.actorId===user.id).length
+  const answers=data.decisions.filter(d=>pendingReceipt(d,user.id)||permits(user,'discuss')&&d.supplement?.actorId===user.id).length
   useEffect(()=>{
     document.querySelector('.topnav .active')?.scrollIntoView({block:'nearest',inline:'nearest'})
-    const title=nav.find(([name])=>name===active)?.[1]||'Agent 管理'
+    const title=page==='admin'?'平台管理':nav.find(([name])=>name===active)?.[1]||'Agent 管理'
     document.title=[page==='list'?'需求列表':title,project?.name,'DevFlow'].filter(Boolean).join(' · ')
   },[page,project?.name])
   function item([key,name,Icon]:typeof nav[number]) {
@@ -77,8 +77,9 @@ function Notifications(){
   const [reading,setReading]=useState('')
   const answers=data.decisions.filter(d=>pendingReceipt(d,user.id))
   const pending=items.filter(x=>x.tab===11)
-  const later=data.decisions.filter(d=>d.state==='待决策'&&(d.supplement?.actorId===user.id||
-    (isPM(user)&&(d.supplement||Date.parse(d.revisitAt)>Date.now()))))
+  const later=data.decisions.filter(d=>d.state==='待决策'&&(permits(user,'discuss')&&d.supplement?.actorId===user.id||
+    decisionAssignedTo(d,user)&&(d.supplement||Date.parse(d.revisitAt)>Date.now())||
+    canDecide(user)&&!decisionAssignedTo(d,user)&&needsTransfer(d,data.members)))
   const unread=data.requirements.filter(r=>r.unread)
   const recent=data.events.filter(e=>events[e.type]).slice(-40).reverse()
   return <Sheet title="通知" close={close}>
@@ -97,10 +98,10 @@ function Notifications(){
       </section>
     })}</>}
     {pending.length>0&&<Link onClick={()=>{go('mine');setMineTab(11)}}>等我决定 · {pending.length}</Link>}
-    {later.length>0&&<><h3>待补证与复看</h3>{later.map(decision=>{
+    {later.length>0&&<><h3>{later.some(d=>needsTransfer(d,data.members))?'待补证、复看与转交':'待补证与复看'}</h3>{later.map(decision=>{
       const req=data.requirements.find(r=>r.id===decision.req)
       return req&&<button type="button" key={decision.id} className="row projectrow" onClick={()=>open({kind:'resolve',req,decision})}>
-        <b>{decision.id}</b><span>{decision.title}</span><span className="grow"/><small>{decision.supplement?.name||'推迟'} · {stamp(decision.revisitAt)}</small>
+        <b>{decision.id}</b><span>{decision.title}</span><span className="grow"/><small>{needsTransfer(decision,data.members)?'待转交':(decision.supplement?.name||'推迟')+' · '+stamp(decision.revisitAt)}</small>
       </button>
     })}</>}
     {isPM(user)&&<ProgressSummary/>}
@@ -128,7 +129,7 @@ function Notifications(){
   </Sheet>
 }
 export function Account({kind}:{kind:string}){
-  const {project,projects,user,data,open,close,go,dark,setDark,logout,switchProject,createProject,createMember,changeAccess,changePassword,confirmLeave,notify}=useWork()
+  const {project,projects,user,data,open,close,go,dark,setDark,logout,switchProject,createProject,createMember,changeAccess,changePassword,confirmLeave,notify,allowedPage}=useWork()
   const [name,setName]=useState(''),[prefix,setPrefix]=useState(''),[username,setUsername]=useState(''),[password,setPassword]=useState('')
   const [role,setRole]=useState<Role>('member')
   const [existing,setExisting]=useState(false)
@@ -141,7 +142,7 @@ export function Account({kind}:{kind:string}){
     setSwitching(true)
     try{await switchProject(id);go('board')}catch(e:any){notify(e.message)}finally{setSwitching(false)}
   }
-  const editable=data.members.filter(m=>m.kind==='human'&&!m.example&&m.role!=='admin')
+  const editable=data.members.filter(m=>m.kind==='human'&&!m.example&&!m.disabled&&!m.profileId&&m.role!=='admin')
   const [selected,setSelected]=useState('')
   const [remove,setRemove]=useState(false)
   const person=editable.find(m=>m.id===selected)
@@ -171,23 +172,24 @@ export function Account({kind}:{kind:string}){
     case 'newProject':return <Sheet title="新建项目" close={close} label="创建项目" submit={async()=>{if(!confirmLeave())return;await createProject(name.trim(),prefix.trim().toUpperCase());go('board');notify('已创建项目')}}>
       <Input label="项目名称" value={name} maxLength={40} required onChange={e=>setName(e.target.value)}/><Input label="编号前缀" placeholder="如 PM" description="2 至 10 位英文字母或数字，以字母开头" required pattern="[A-Za-z][A-Za-z0-9]{1,9}" value={prefix} onChange={e=>setPrefix(e.target.value)}/></Sheet>
     case 'members':return <Sheet title="项目成员" close={close} other={user.role==='admin'&&<Btn variant="primary" icon={UserPlus} onClick={()=>open({kind:'member'})}>添加成员</Btn>}>
-      {data.members.map(m=><div className="row" key={m.id}><Who name={m.name}/>{m.id===user.id&&<small>本人</small>}{m.example&&<small>样例</small>}<span className="grow"/><span>{roles[m.role]}</span></div>)}
+      {data.members.map(m=><div className="row" key={m.id}><Who name={m.name}/>{m.id===user.id&&<small>本人</small>}{m.example&&<small>样例</small>}{m.disabled&&<small className="red">已停用</small>}{(m.profileId||m.disabled)&&<small>由平台管理员管理</small>}<span className="grow"/><span>{m.profileName||roles[m.role]}</span></div>)}
       {user.role==='admin'&&editable.length>0&&<Link icon={Users} onClick={()=>open({kind:'access'})}>管理项目成员</Link>}
-      <Link icon={Bot} onClick={()=>go('agents')}>Agent 授权与运行</Link></Sheet>
+      {allowedPage('agents')&&<Link icon={Bot} onClick={()=>go('agents')}>Agent 授权与运行</Link>}</Sheet>
     case 'member':return <Sheet title="添加成员" close={close} label="添加成员" submit={async()=>{if(existing)await changeAccess({action:'link',username:username.trim(),name:name.trim(),role});else await createMember({name:name.trim(),username:username.trim(),password,role});setPassword('');open({kind:'members'});notify('已添加项目成员')}}>
       <Segmented label="账号来源" className="segments" options={options(['新建账号','已有账号'])} value={existing?'已有账号':'新建账号'} onValueChange={v=>{setExisting(v==='已有账号');setPassword('')}}/>
       <Input label="姓名" maxLength={32} required value={name} onChange={e=>setName(e.target.value)}/><Input label="用户名" required minLength={3} maxLength={40} placeholder="3 至 40 位英文、数字、点、下划线或短横线" autoComplete="off" value={username} onChange={e=>setUsername(e.target.value)}/>
       {!existing&&<Input type="password" label="初始密码" autoComplete="new-password" required minLength={10} maxLength={128} placeholder="至少 10 位" value={password} onChange={e=>setPassword(e.target.value)}/> }
       {rolePicker}</Sheet>
     default:return <Sheet title="个人中心" close={close} label="完成" submit={close} other={<Link icon={LogOut} onClick={()=>{if(confirmLeave())void logout().catch((e:Error)=>notify(e.message))}}>退出登录</Link>}>
-      <div className="row"><Avatar name={user.name} size="lg" src="/brand/profile.svg"/><div><h2>{user.name}</h2><small>{roles[user.role]} · {project?.name}</small></div></div>
+      <div className="row"><Avatar name={user.name} size="lg" src="/brand/profile.svg"/><div><h2>{user.name}</h2><small>{user.profileName||roles[user.role]} · {project?.name}</small></div></div>
       <Fact label="界面外观"><Segmented label="外观" className="segments" value={dark?'深色':'浅色'} options={options(['浅色','深色'])} onValueChange={v=>setDark(v==='深色')}/></Fact>
       <Fact label="账号安全"><Link onClick={()=>open({kind:'password'})}>{user.localDemo?'设置登录密码':'修改密码'}</Link></Fact>
+      {user.platformAdmin===true&&<Fact label="平台"><Link icon={Users} onClick={()=>go('admin')}>平台管理</Link></Fact>}
       {project&&<><Fact label="项目成员"><Link icon={Users} onClick={()=>open({kind:'members'})}>成员与角色 <Count n={data.members.length}/></Link></Fact>
         <Fact label="通知"><Link icon={Bell} onClick={()=>open({kind:'notifications'})}>未读讨论与项目动态</Link></Fact>
         <Fact label="项目记忆"><Link icon={Files} onClick={()=>open({kind:'history'})}>查询决策与交付记录</Link></Fact>
         <Fact label="技能授权"><Link icon={Blocks} onClick={()=>go('skills')}>查看 Skill 管理</Link></Fact>
-        <Fact label="自动化"><Link icon={Bot} onClick={()=>go('agents')}>Agent 授权与运行</Link></Fact></>}
+        {allowedPage('agents')&&<Fact label="自动化"><Link icon={Bot} onClick={()=>go('agents')}>Agent 授权与运行</Link></Fact>}</>}
     </Sheet>
   }
 }

@@ -1,8 +1,9 @@
 import {useState} from 'react'
 import {useDevflow} from '../client'
+import {useExpiry} from '../work/expiry'
 import {Alert, Input} from '../ui'
 import {Btn, Choice, Empty, Fact, Link, Missing, Modal, Reference, Status, Table, Tick, type Dismiss} from './common'
-import {agentState, can, capabilities, capabilityNames, dateTime, defaultPolicy, matches, modes} from './model'
+import {activeGrants, agentState, can, capabilities, capabilityNames, dateTime, defaultPolicy, matches, modes} from './model'
 import {itemPayload,limited,restrictions,sameTarget,workItems,workLabels,type Kind,type Limits,type QueueRow,type Target,type Work} from './automation-model'
 
 export function QueueTable({rows,open,empty}:{rows:QueueRow[];open:(target:Target)=>void;empty:React.ReactNode}) {
@@ -60,7 +61,9 @@ function Editor({item,current,close}:Dismiss & {item:Work;current:Limits}) {
   const queue:QueueRow[]=(data.automationQueue ?? []).filter((w:QueueRow)=>sameTarget(w,item))
   const parents=(data.itemPolicies ?? []).filter((p:Limits)=>limited(p) && (p.kind==='requirement' && p.id===item.req || p.kind==='task' && p.id===item.task))
   const inherited=!limited(policy)
-  const active=data.agents.filter(a=>agentState(a)==='已授权' || policy.agentIds?.includes(a.id))
+  const now=useExpiry(data.agents.map(a=>a.expiresAt))
+  const eligible=new Set(activeGrants(data.members,data.agents,now).map(a=>a.id))
+  const active=data.agents.filter(a=>eligible.has(a.id) || policy.agentIds?.includes(a.id))
   function reload(){set(current);confirm(false);selectAgents(!!current.agentIds);selectActions(!!current.capabilities)}
   return <Modal key={policy.revision} title={reset?'恢复继承':'单项限制'} close={reset?()=>confirm(false):close} revision={policy.revision} current={current.revision} onReload={reload}
     submit={manager?(reset?'确认恢复继承':'保存单项限制'):''} extra={manager && !inherited && !reset && <Btn onClick={()=>confirm(true)}>恢复继承</Btn>}
@@ -87,7 +90,7 @@ function Editor({item,current,close}:Dismiss & {item:Work;current:Limits}) {
       <Choice name="mode" label="协作模式上限" empty="继承上级" initial={policy.mode} items={Object.entries(modes).map(([value,label])=>({value,label}))}/>
       <Tick name="limitAgents" label="限定执行端" initial={!!policy.agentIds} onChange={selectAgents}/>
       {agents && <div className="ref"><small>只允许选中的执行端。全不选将禁用全部执行端。</small>
-        {active.map(a=><Tick key={a.id} name="agentIds" value={a.id} label={a.name+(agentState(a)==='已授权'?'':' · '+agentState(a))} initial={policy.agentIds?.includes(a.id)}/>)}
+        {active.map(a=><Tick key={a.id} name="agentIds" value={a.id} label={a.name+(eligible.has(a.id)?'':' · '+agentState(a,now,false))} initial={policy.agentIds?.includes(a.id)}/>)}
         {!active.length && <small>暂无可选执行端</small>}</div>}
       <Tick name="limitActions" label="限定允许的动作" initial={!!policy.capabilities} onChange={selectActions}/>
       {actions && <div className="ref"><small>只允许选中的动作。全不选将禁用全部自动动作。</small>

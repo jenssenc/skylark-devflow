@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Bot, CirclePause, ClipboardCopy, Eye, EyeOff, HandHelping, KeyRound, Plus, RotateCcw, Settings2, Wrench } from 'lucide-react'
 import { useDevflow } from '../client'
+import { useExpiry } from '../work/expiry'
+import { ownMaintenance } from '../work/model'
 import { Alert, Input, Textarea } from '../ui'
 import { Btn, Choice, Empty, Fact, Filter, Link, Missing, Modal, Pill, Reference, Refresh, SearchBox, Status, Strip, Table, Tick, Who, type Dismiss } from './common'
-import { agentState, can, capabilities, capabilityNames, dateTime, defaultPolicy, iso, matches, modes, ref, runBudget, runCost, runRights, terms, unique, type Run } from './model'
+import { activeGrants, agentState, can, capabilities, capabilityNames, dateTime, defaultPolicy, iso, matches, modes, ref, runBudget, runCost, runRights, terms, unique, type Run } from './model'
 
 import {ItemPolicy, QueueTable} from './item-policy'
 import {NewMaintenance, RuleDetail, RuleTable} from './maintenance-rules'
@@ -30,8 +32,9 @@ export default function Agents() {
   const [q,search] = useState('')
   const [name,filter] = useState('')
   const [state,choose] = useState('')
-  const [now,time] = useState(Date.now)
-  useEffect(()=>{const timer=setInterval(()=>time(Date.now()),10000);return ()=>clearInterval(timer)},[])
+  const now=useExpiry(agents.map(a=>a.expiresAt))
+  const active=new Set(activeGrants(data.members,agents,now).map(a=>a.id))
+  const status=(a:Agent)=>agentState(a,now,active.has(a.id))
   const mgr = can(project!.role,'pm')
   const maintain = can(project!.role,'pm','dev')
   const reset=()=>{search('');filter('');choose('')}
@@ -44,10 +47,10 @@ export default function Agents() {
   const ag = agents.find(a=>a.id===id)
   const runList=runs.toReversed().filter(r=>matches(q,r.agent,r.title,r.workId,r.progress,r.reason,r.takenBy) && (!name || r.agent===name) && (!state || r.state===state))
   const maintenance=tasks.toReversed().filter(t=>matches(q,t.id,t.title,t.source,t.key,t.owner,t.version,t.end) && (!state || t.state===state))
-  const grants=agents.filter(a=>matches(q,a.name,a.issuedByName,capabilityNames(a.capabilities)) && (!state || agentState(a,now)===state))
+  const grants=agents.filter(a=>matches(q,a.name,a.issuedByName,capabilityNames(a.capabilities)) && (!state || status(a)===state))
   const recurring=rules.toReversed().filter(r=>matches(q,r.id,r.title,r.key,r.source,r.end,r.version,r.queueReason) && (!state || state===(r.enabled?'已启用':'已停用')))
   const pending=queue.filter(r=>matches(q,r.id,r.title,r.reason,r.end,r.owner,r.version,capabilities[r.action]) && (!state || r.state===state))
-  const states = tab===tabs[3]?['已启用','已停用']:tab===tabs[4]?unique(queue.map(r=>r.state)):tab===tabs[0]?['已授权','已过期','已撤销']:unique((tab===tabs[1]?runs:tasks).map(i=>i.state))
+  const states = tab===tabs[3]?['已启用','已停用']:tab===tabs[4]?unique(queue.map(r=>r.state)):tab===tabs[0]?['已授权','已过期','已撤销','已失效']:unique((tab===tabs[1]?runs:tasks).map(i=>i.state))
   const empty = <Empty onClick={reset}/>
   return <main className="workspace ex-page">
     <div className="heading"><h1>外部 Agent <span className="counter">{agents.length}</span></h1><div className="row wrap">
@@ -65,7 +68,7 @@ export default function Agents() {
         {tab===tabs[1] && <Filter label="执行端" items={unique(runs.map(r=>r.agent))} value={name} onChange={filter} width={144}/>}
         <span className="grow"/>{tab===tabs[4] && mgr && <Btn icon={Settings2} onClick={()=>open('item')}>设置单项限制</Btn>}<Refresh/></div>
       {tab===tabs[0]?<Table cols={['Agent','授权能力','授权人','状态','到期时间','操作']} empty={agents.length?empty:<Empty icon={Bot} title="还没有授权 Agent" detail="为每个执行端单独指定能力和到期时间。" onClick={mgr?()=>open('issue'):undefined} action="授权 Agent"/>}>
-        {grants.map(a=><tr key={a.id}><td><Who name={a.name}/></td><td className="subject">{capabilityNames(a.capabilities)}</td><td>{a.issuedByName || '—'}</td><td><Status state={agentState(a,now)}/></td>
+        {grants.map(a=><tr key={a.id}><td><Who name={a.name}/></td><td className="subject">{capabilityNames(a.capabilities)}</td><td>{a.issuedByName || '—'}</td><td><Status state={status(a)}/></td>
           <td>{dateTime(a.expiresAt)}</td><td><Link onClick={()=>open(a)}>查看授权</Link></td></tr>)}
       </Table>:tab===tabs[1]?<Table cols={['工作项','执行端','操作','状态','进展与下一步','上次心跳','执行权到期']} empty={runs.length?empty:<Empty icon={Bot} title="还没有运行记录" detail="授权的外部客户端领取工作后，运行和接续会显示在这里。"/>}>
         {runList.map(r=><tr key={r.id}><td className="summaryCol"><button className="textbtn" onClick={()=>openRecord(r.id)}>{r.title || r.workId}</button><small>{r.workId} · 第 {r.round} 轮</small></td><td><Who name={r.agent}/></td><td>{capabilities[r.action]}</td><td><Status state={r.state}/></td>
@@ -81,7 +84,7 @@ export default function Agents() {
     {popup==='policy' && <Policy current={policy} close={close}/>}
     {popup==='item' || restriction?<ItemPolicy key={id} target={restriction} close={close}/>:rule?<RuleDetail key={id} current={rule} close={close}/>:
       current?<RunDetail key={id} current={current} close={close}/>:item?<Maintenance key={id} current={item} close={close}/>:ag || (popup && typeof popup==='object')?
-      <Grant agent={ag || popup as Agent} close={close} manager={mgr} runs={()=>{close();switchTab(tabs[1]);filter((ag || popup as Agent).name)}}/>:id?<Missing close={close}/>:null}
+      <Grant key={(ag || popup as Agent).id} agent={ag || popup as Agent} status={status} close={close} manager={mgr} runs={()=>{close();switchTab(tabs[1]);filter((ag || popup as Agent).name)}}/>:id?<Missing close={close}/>:null}
   </main>
 }
 function Capabilities({initial=[]}:{initial?:string[]}) {
@@ -117,7 +120,7 @@ function Issue({close}:Dismiss) {
     <Alert title="仅限本项目">执行端还需满足自动化规则和当前工作范围。独立验证不可验证本人的变更。此授权不包含产品签收、发布或部署。</Alert>
   </Modal>
 }
-function Grant({agent,close,manager,runs}:Dismiss & {agent:Agent;manager:boolean;runs:()=>void}) {
+function Grant({agent,close,manager,runs,status}:Dismiss & {agent:Agent;manager:boolean;runs:()=>void;status:(a:Agent)=>string}) {
   const {revokeAgent,notify,data} = useDevflow()
   const a = data.agents.find(row=>row.id===agent.id) as Agent|undefined
   const [confirm,ask]=useState(false)
@@ -127,7 +130,8 @@ function Grant({agent,close,manager,runs}:Dismiss & {agent:Agent;manager:boolean
     if (!confirm) return ask(true)
     await revokeAgent(a.id);notify('已撤销 '+a.name+' 的授权');close()
   }}>
-    <Reference id="外部执行端" title={a.name}><Status state={agentState(a)}/></Reference>
+    <Reference id="外部执行端" title={a.name}><Status state={status(a)}/></Reference>
+    {status(a)==='已失效' && <Alert title="委托已失效" tone="warning">请核对执行端和授权人的项目成员资格及委托权限。</Alert>}
     <Fact label="委托人">{a.issuedByName || '—'}</Fact><Fact label="授权能力">{capabilityNames(a.capabilities)}</Fact>
     <Fact label="项目记忆">{a.memory?'允许查阅授权范围内的历史':'未单独授权'}</Fact>
     <Fact label="客户端">{a.clientMode==='daemon'?'常驻':a.clientMode==='scheduled'?'定时':a.clientMode==='interactive'?'仅交互调用':'尚未报告模式'}</Fact>
@@ -166,7 +170,7 @@ function Policy({current,close}:Dismiss & {current:typeof defaultPolicy}) {
 function Maintenance({current,close}:Dismiss & {current:any}) {
   const {user,act,notify,data,navigate} = useDevflow()
   const [m,set]=useState(current)
-  const owned = m.state==='进行中' && m.owner===user!.name
+  const owned = ownMaintenance(data,user!,current)
   const runs = data.runs.filter(r=>r.kind==='maintenance' && r.workId===m.id)
   return <Modal title="维护任务" close={close} submit={owned?'完成维护':''} key={m.revision} revision={m.revision} current={current.revision} onReload={()=>set(current)} onSubmit={async f=>{
     await act('automation.complete',{...ref(m),evidence:f.evidence});notify('维护任务已完成');close()

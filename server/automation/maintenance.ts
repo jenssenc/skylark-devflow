@@ -9,6 +9,16 @@ function validate(ctx:Context,p:Row) {
 const details = (p:Row) => ({source:p.source,key:p.key,title:p.title,desc:p.desc ?? '',version:p.version ?? '',end:p.end ?? ''})
 const matching = (p:Row) => (row:Row) => row.source===p.source && row.key===p.key
 
+// The original records only stored the unique project display name. New
+// claims and takeovers pin the principal so a reused name cannot inherit work.
+export function ownsMaintenance(ctx:Context,item:Row) {
+  const a=ctx.actor
+  if (!item.owner || item.owner!==a.name || (item.ownerId && item.ownerId!==a.id) || a.disabled || a.example) return false
+  const owners=ctx.data.members.filter(m=>m.name===item.owner)
+  const member=owners[0]
+  return owners.length===1 && member.id===a.id && member.kind===a.kind && !member.disabled && !member.example
+}
+
 function create(ctx:Context, item:Row) {
   item.id=nextId(ctx.data,'MT')
   ctx.data.maintenance.push(item)
@@ -20,10 +30,15 @@ export function maintenance(ctx:Context,p:Row) {
   if (!manager(ctx) && ctx.actor.role!=='dev') deny()
   if (ctx.data.maintenanceRules?.some(matching(p))) conflict('该来源和标识已用于周期维护')
   const prior=ctx.data.maintenance.find(matching(p))
-  if (prior) return prior
+  if (prior) {
+    // Deduplication must not return another assignee's record to a creator.
+    const ownRequest=!prior.owner && prior.authorId===ctx.actor.id
+    if (!manager(ctx) && !ownRequest && !ownsMaintenance(ctx,prior)) conflict('该来源和标识已用于其他维护任务')
+    return prior
+  }
   validate(ctx,p)
   return create(ctx,{...details(p),dueAt:p.dueAt ? iso(Date.parse(p.dueAt)) : ctx.now,
-    owner:'',state:'待领取',revision:1,author:ctx.actor.name,updated:ctx.now})
+    owner:'',state:'待领取',revision:1,author:ctx.actor.name,authorId:ctx.actor.id,updated:ctx.now})
 }
 
 export function maintenanceRule(ctx:Context,p:Row) {

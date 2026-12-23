@@ -13,7 +13,8 @@ type FileEntry = {id:string;name:string;period:string;author:string;time:string;
 type Popup = 'create'|'import'|'batch'|'research'|FileEntry|null
 
 export default function Ideas() {
-  const {data,project,id,navigate,user} = useDevflow()
+  const {data,project,id,navigate,user,can} = useDevflow()
+  const create=can('proposal'),decide=can('decide')&&['admin','pm'].includes(project!.role)
   const all = data.proposals as Proposal[]
   const files = data.files as FileEntry[]
   const [view,show] = useState(views[0])
@@ -35,16 +36,16 @@ export default function Ideas() {
   const facet = (key:'matrix'|'priority'|'source'|'period',value:string,label:string,n:number,description=label)=>
     <button key={value} aria-pressed={f[key]===value} aria-label={description+' · '+n+' 条'} className={f[key]===value?'selected':''} onClick={()=>change({[key]:f[key]===value?'':value,...(key==='priority'?{star:false}:{})})}>{label}<b>{n}</b></button>
   const openPeriod = (period:string)=>{open(null);show(views[0]);change({...blankFilters,state:'全部',period:String(period)})}
-  const available = new Map(rows.filter(i=>['待审核','待调研'].includes(i.state) && !i.req && reviewable(i,user!,project!.role)).map(i=>[i.id,i.revision]))
+  const available = new Map(rows.filter(i=>decide && ['待审核','待调研'].includes(i.state) && !i.req && reviewable(i,user!,project!.role)).map(i=>[i.id,i.revision]))
   // A refreshed or newly hidden item is never included by a previous selection.
   const chosen = checks.filter(c=>available.get(c.id)===c.revision)
   const mayResearch=chosen.length>0 && chosen.every(c=>all.some(i=>i.id===c.id && i.state==='待审核'))
   const selectedIds = new Set(chosen.map(c=>c.id))
   return <main className="workspace ex-page">
     <div className="row wrap"><Seg label="提案来源" items={views} value={view} onChange={next=>{show(next);select([])}}/><span className="grow"/>
-      {view===views[0]?<Btn icon={Plus} variant="primary" onClick={()=>open('create')}>新建提案</Btn>:<Btn icon={FileUp} variant="primary" onClick={()=>open('import')}>导入文件</Btn>}
+      {create&&(view===views[0]?<Btn icon={Plus} variant="primary" onClick={()=>open('create')}>新建提案</Btn>:<Btn icon={FileUp} variant="primary" onClick={()=>open('import')}>导入文件</Btn>)}
     </div>
-    {view===views[1]?<div className="panel inset"><Table cols={['期次','提案文件','提交人','条数','时间','操作']} empty={<Empty title="还没有提案文件" detail="可按期次导入 JSON 文件，保留原始内容与提交人。" action="导入文件" icon={FileText} onClick={()=>open('import')}/>}>
+    {view===views[1]?<div className="panel inset"><Table cols={['期次','提案文件','提交人','条数','时间','操作']} empty={<Empty title="还没有提案文件" detail={create?'可按期次导入 JSON 文件，保留原始内容与提交人。':'有导入权限的成员上传后，可在这里按期查看原文。'} action="导入文件" icon={FileText} onClick={create?()=>open('import'):undefined}/>}>
       {files.map(file=><tr key={file.id}><td>{periodLabel(file.period)}</td><td><button className="row textbtn" onClick={()=>open(file)}><FileText size={17} className="blue"/>{file.name}</button></td>
         <td><Who name={file.author}/></td><td>{file.count ?? file.ids?.length ?? '—'}</td><td>{dateTime(file.time)}</td><td><Link arrow onClick={()=>openPeriod(file.period)}>查看本期</Link></td></tr>)}
     </Table></div>:<div className="ideasLayout"><aside className="facets"><h4>提案池</h4>
@@ -68,13 +69,13 @@ export default function Ideas() {
     <div className="panel ideaRows">{rows.length?rows.map(i=>{
       const active = selectedIds.has(i.id)
       return <div key={i.id} className="ideaRow" data-checked={active}>
-        <Checkbox checked={active} disabled={!available.has(i.id) || (!active && chosen.length>=300)} aria-label={'选择 '+i.id} onCheckedChange={v=>select(v?[...chosen,ref(i)]:chosen.filter(c=>c.id!==i.id))}/>
+        {decide?<Checkbox checked={active} disabled={!available.has(i.id) || (!active && chosen.length>=300)} aria-label={'选择 '+i.id} onCheckedChange={v=>select(v?[...chosen,ref(i)]:chosen.filter(c=>c.id!==i.id))}/>:<span/>}
         <span className="ideaId">{i.id} {i.priority==='高' && <Star size={13} className="favorite"/>}</span>
         <button className="ideaText" onClick={()=>go(i.id)}><b>{i.title}</b><small>{i.desc}</small><Tags idea={i} period={f.period}/></button>
         <div className="estimate"><b>{!i.priority || i.priority==='待评估'?'待评估':i.priority+'优先级'}</b><small>影响{ i.impact || '待评估'} · 成本{i.cost || '待评估'}</small></div>
         <Status state={i.state}/>
       </div>
-    }):all.length?<Empty onClick={reset}/>:<Empty title="还没有提案" detail="可以手动录入，或从提案文件按期次导入。" icon={Sparkles} action="新建提案" onClick={()=>open('create')}/>}</div></section></div>}
+    }):all.length?<Empty onClick={reset}/>:<Empty title="还没有提案" detail={create?'可以手动录入，或从提案文件按期次导入。':'当前角色无权提交或导入提案。其他成员提交后可在这里查看。'} icon={Sparkles} action="新建提案" onClick={create?()=>open('create'):undefined}/>}</div></section></div>}
     {id && (current?<Review key={id} current={current} close={close}/>:<Missing close={close}/>)}
     {popup==='create' && <Create close={close} done={()=>{change(blankFilters);close()}}/>}
     {popup==='import' && <Import close={close} done={file=>open(file)}/>}
@@ -160,7 +161,7 @@ function Import({close,done}: Dismiss & {done:(file:FileEntry)=>void}) {
 }
 type BatchResult = {id:string;ok:boolean;result?:Proposal;error?:string}
 function Batch({items,close,done,direct}:Dismiss & {items:Revision[];done:()=>void;direct:boolean}) {
-  const {data,act} = useDevflow()
+  const {data,act,can} = useDevflow()
   const [targets] = useState(items)
   const [research] = useState(()=>items.every(t=>data.proposals.some(i=>i.id===t.id && i.state==='待审核')))
   const [action,setAction] = useState(research?'research':'')
@@ -173,7 +174,7 @@ function Batch({items,close,done,direct}:Dismiss & {items:Revision[];done:()=>vo
     const result = await act('proposal.batch',{action,items:targets,reason:f.reason})
     setResults(result.results)
   }}>
-    {direct?<b>将选中的 {targets.length} 条提案转为待调研</b>:<Choice name="action" label="处理方式" empty={research?undefined:'请选择处理方式'} items={[...(research?[{label:'转为待调研',value:'research'}]:[]),{label:'未采纳',value:'reject'},{label:'按原文采纳入池',value:'adopt'}]} value={action} onChange={setAction}/>}
+    {direct?<b>将选中的 {targets.length} 条提案转为待调研</b>:<Choice name="action" label="处理方式" empty={research?undefined:'请选择处理方式'} items={[...(research?[{label:'转为待调研',value:'research'}]:[]),{label:'未采纳',value:'reject'},...(can('request')?[{label:'按原文采纳入池',value:'adopt'}]:[])]} value={action} onChange={setAction}/>}
     <Textarea label="评审说明" name="reason" rows={2} required={action==='reject'} placeholder={action==='reject'?'请填写未采纳的原因':'记录判断依据与后续建议'}/>
     <small>仅处理下列选中项。修订冲突会逐条标明。{action==='adopt' && '每条将按原始标题和说明创建一条未排期需求。'}</small>
     {targets.map(t=>{const item=data.proposals.find(i=>i.id===t.id);return <Fact label={t.id} key={t.id}>{item?.title || '记录不可用'}{item?.revision!==t.revision && <small className="orange">修订有变化</small>}</Fact>})}
@@ -181,11 +182,11 @@ function Batch({items,close,done,direct}:Dismiss & {items:Revision[];done:()=>vo
 }
 
 function Review({current,close}:Dismiss & {current:Proposal}) {
-  const {user,project,data,act,notify,navigate} = useDevflow()
+  const {user,project,data,act,notify,navigate,can} = useDevflow()
   const [idea,setIdea] = useState(current)
   const [adopt,setAdopt] = useState(false)
   const [reason,setReason] = useState('')
-  const reviewer = reviewable(idea,user!,project!.role)
+  const reviewer = can('decide') && reviewable(idea,user!,project!.role)
   const pending = ['待审核','待调研'].includes(idea.state) && !idea.req
   const review = reviewer && pending
   const builds = proposalBuilds(idea,data.releases)
@@ -206,9 +207,9 @@ function Review({current,close}:Dismiss & {current:Proposal}) {
     <details><summary>约定上线后复盘目标</summary><div className="fields"><Input label="基线" name="baseline" maxLength={1000}/><Input label="目标" name="target" maxLength={1000}/><Input label="观察期" name="window" maxLength={500}/><Input label="保护指标" name="guardrail" maxLength={1000} placeholder="例如，导出失败率不高于基线"/><small>基线和目标用于对照。上线后分别记录实际结果与保护指标，缺测请留空。</small></div></details></div>
     <Alert title="将创建一条未排期需求">保留原提案和提出人，之后可以从需求池安排版本。</Alert>
   </Modal>
-  const label = review?'采纳入池':retro?'提交复盘':req?'查看关联需求':''
+  const label = review&&can('request')?'采纳入池':retro?'提交复盘':req?'查看关联需求':''
   return <Modal key={idea.revision} {...base} title={idea.state==='待复盘'?'提案复盘':'提案审核'} close={close} submit={label} onSubmit={async (f,intent)=>{
-    if (review && !intent) return setAdopt(true)
+    if (review && !intent) return can('request')?setAdopt(true):undefined
     if (review && intent) {
       if (intent==='reject' && !reason.trim()) throw new Error('请先填写未采纳的原因')
       const res = await act('proposal.'+intent,{...ref(idea),reason})
@@ -239,7 +240,8 @@ function Review({current,close}:Dismiss & {current:Proposal}) {
     {idea.state==='待复盘' && !release && <Alert tone="warning" title="暂时无法提交复盘">
       {idea.req?'发布登记未能匹配本提案和关联需求。':'此提案缺少关联需求。'}请联系项目负责人核对需求来源和发布登记。
     </Alert>}
-    {pending && !reviewer && <small>{idea.author===user!.name?'需由其他产品负责人或管理员审核。':'仅产品负责人或管理员可审核。'}</small>}
+    {pending && !reviewer && <small>{(idea.authorId?idea.authorId===user!.id:idea.author===user!.name)?'需由其他产品负责人或管理员审核。':'仅获评审权限的产品负责人或管理员可审核。'}</small>}
+    {review && !can('request') && <small>当前角色可评审，采纳入池还需要创建需求的权限。</small>}
     {review && <Textarea label="原因" value={reason} onChange={e=>setReason(e.target.value)} rows={3} placeholder="说明当前判断和后续建议"/>}
     {idea.req && <details open={idea.state==='待复盘'}><summary>复盘目标</summary>
       <Fact label="基线">{idea.baseline ?? '未约定'}</Fact><Fact label="目标">{idea.target ?? '未约定'}</Fact>

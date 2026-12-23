@@ -980,3 +980,57 @@ test('旧快照缺员可按原预指派、已领取或修复轮次核对交回�
     assert.equal(closed.rounds.at(-1).byId, other.id)
   }
 })
+
+test('排除停用及受限修复人，停止发放已收窄职责的待办和增员名额', () => {
+  const {act,data} = project()
+  const restricted = { ...dev, profileId:'read-only', permissions:['bug'] }
+  const observer = { ...qa, profileId:'report-only', permissions:['bug'] }
+  const disabled = { ...other, disabled:true }
+  data.members = data.members.map(m=>m===dev ? restricted : m===other ? disabled : m===qa ? observer : m)
+  for (const m of [restricted,disabled]) fails(()=>act(pm,'bug.create',{...report,owner:m.name}),400)
+  const open = act(pm,'bug.create',{...report,block:false})
+  fails(()=>act(restricted,'bug.claim',ref(open)),403)
+  fails(()=>act(disabled,'bug.claim',ref(open)),403)
+  assert.equal(act(restricted,'bug.list',{state:'待我处理'}).total,0)
+  const mine = act(admin,'bug.claim',ref(open))
+  const fixed = act(admin,'bug.fix',{...ref(mine),...patch})
+  assert.equal(act(observer,'bug.list',{state:'待我处理'}).total,0)
+  fails(()=>act(observer,'bug.retest',{...ref(fixed),...verdict}),403)
+  const v = act(pm,'version.create',plan)
+  const req = act(pm,'requirement.create',{title:'列名顺序',version:v.name})
+  const task = act(pm,'task.create',{req:req.id,revision:req.revision,title:'列顺序',end:'前端'})
+  const preview = () => act(pm,'version.preview',{id:v.id,addExecutors:[restricted.name,disabled.name,observer.name]}).capacity
+  const limited = preview()
+  assert.deepEqual(limited.assignments,[])
+  assert.equal(limited.excluded.length,3)
+  restricted.permissions.push('develop')
+  assert.equal(preview().assignments[0]?.task,task.id)
+})
+
+test('须知签收绑定指定账号，身份更换、停用和旧签字不放行，原签收证据可查', () => {
+  const env = project()
+  const {act,data} = env
+  const signer = {...member,profileId:'review',permissions:[]}
+  data.members[data.members.indexOf(member)] = signer
+  const {version} = candidate(env,1,{signers:[signer.name]})
+  const sign = who => act(who,'version.confirm',{...ref(version),noteRevision:version.noteRevision})
+  const sameName = {...signer,id:'someone-else'}
+  data.members[data.members.indexOf(signer)] = sameName
+  fails(()=>sign(sameName),403)
+  data.members[data.members.indexOf(sameName)] = signer
+  const signed = sign(signer)
+  const request = actionFor(act,signed)
+  signer.disabled = true
+  fails(()=>act(admin,'version.create',{...plan,name:'2.4',signers:[signer.name]}),400)
+  const confirmation = act(admin,'version.check',ref(signed)).checks.find(c=>c.key==='confirmations')
+  assert.equal(confirmation.ok,false)
+  assert.ok(confirmation.detail.includes(signer.name))
+  fails(()=>act(release,'version.release',request),409)
+  assert.deepEqual(data.versions[0].confirmations,signed.confirmations)
+  delete signer.disabled
+  const archive = act(release,'version.release',actionFor(act,signed))
+  assert.equal(archive.confirmations[0].byId,signer.id)
+  signer.disabled = true
+  fails(()=>act(release,'version.transition',{...ref(data.versions[0]),state:'待发布',reason:'修复'}),409)
+  assert.deepEqual(data.releases[0],archive)
+})

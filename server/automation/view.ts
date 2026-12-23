@@ -1,7 +1,7 @@
 import type { Context } from '../core.ts'
-import { candidates, inScope, lastRuns, liveReason, now, objects, policy, reviewStatus, rights, running, workKey, type Candidate, type Row, type Work } from './queue.ts'
+import { candidates, inScope, lastRuns, liveReason, manager, now, objects, policy, reviewStatus, rights, running, workKey, type Candidate, type Row, type Work } from './queue.ts'
 import { permits, policyForWork } from './limits.ts'
-import { schedule } from './maintenance.ts'
+import { ownsMaintenance, schedule } from './maintenance.ts'
 
 export function pick(row: Row, fields: string) {
   return Object.fromEntries(fields.split(' ').filter(k => Object.hasOwn(row,k)).map(k => [k,row[k]]))
@@ -67,7 +67,7 @@ export function publicData(ctx: Context): void {
   const agent = ctx.actor.kind === 'agent'
   const access = agent ? rights(ctx) : undefined
   const resolve = policyForWork(ctx,access?.rules ?? policy(ctx))
-  const schedules = agent ? [] : schedule(ctx)
+  const schedules = manager(ctx) ? schedule(ctx) : []
   const queue = candidates(ctx,schedules.map(s=>s.work))
   const ids = new Set(queue.map(c => c.item.id))
   const reqIds = new Set(queue.flatMap(c => c.req ? [c.req.id] : []))
@@ -91,6 +91,25 @@ export function publicData(ctx: Context): void {
   })
   const agents = d.agents.map((a: Row) => pick(a, 'id name kind role capabilities issuedBy issuedByName expiresAt revokedAt createdAt clientMode lastSeen'))
   if (!agent || !access) {
+    if (!manager(ctx)) {
+      // Keep the project board's execution status and assignment checks, but
+      // a personal maintenance todo must not expose delegation settings.
+      d.maintenance=d.maintenance.filter((m:Row)=>ownsMaintenance(ctx,m))
+      const mine=new Set(d.maintenance.map((m:Row)=>m.id))
+      const visible=(r:Row)=>r.kind!=='maintenance' || mine.has(r.workId)
+      d.policies=[]
+      d.itemPolicies=[]
+      d.maintenanceRules=[]
+      d.automationQueue=queue.filter(c=>c.kind!=='maintenance' || mine.has(c.item.id))
+        .map(c=>pick(queueView(c),'kind id reason claimable'))
+      d.runs=runs.filter(visible).map((r:Row)=>{
+        const {limits,maxCost,policyRevision,...activity}=r
+        return activity
+      })
+      d.handoffs=d.handoffs.filter(visible)
+      d.agents=agents.map((a:Row)=>pick(a,'id name kind role capabilities expiresAt revokedAt'))
+      return
+    }
     const pending=new Map(queue.filter(c=>c.rule).map(c=>[c.item.id,queueView(c)]))
     d.maintenanceRules=schedules.map(({rule,reason})=>({...rule,queueReason:reason ||
       (pending.get(rule.id)?.mode==='mixed' ? '周期维护需启用全自动模式' : pending.get(rule.id)?.reason || '等待执行端领取')}))

@@ -5,42 +5,42 @@ import {useWork} from './context'
 import {decisionImpact} from './relations'
 import {DecisionReceipts} from './DecisionReceipts'
 import {useExpiry} from './expiry'
-import {canPlan,closed,isPM,lines,stamp,type Entity,type Requirement,type Task} from './model'
+import {canDecide,canDiscussRequirement,closed,decisionAssignedTo,isPM,lines,needsTransfer,permits,stamp,type Entity,type Requirement,type Task} from './model'
 import {iso,useRevision} from './revision'
 
 export function Decision({r,task,previous}:{r:Requirement,task?:Task,previous?:Entity}) {
   const {user,data,act,close,notify}=useWork()
   const rev=useRevision(r,data.requirements.find(x=>x.id===r.id))
   const {values:v,field}=useFields({title:previous?.title||'',options:previous?.options?.join('\n')||''})
-  const choices=rev.base.tasks.filter(t=>t.state!=='已完成'&&(canPlan(user,rev.base)||t.owner===user.name))
+  const choices=rev.base.tasks.filter(t=>t.state!=='已完成'&&(canDiscussRequirement(user,rev.base)||t.owner===user.name))
   const [ids,setIds]=useState<string[]>(task?[task.id]:choices.filter(t=>previous?.tasks?.includes(t.id)).map(t=>t.id))
   async function submit(){
     if(lines(v.options).length<2)throw Error('请填写至少两个不同方案，每行一条')
     await act('decision.create',{req:r.id,revision:rev.base.revision,title:v.title,tasks:ids,options:lines(v.options),reason:v.reason,against:v.against,evidence:v.evidence,dueAt:iso(v.dueAt),supersedes:previous?.id})
     close();notify('已提交产品决策请求')
   }
-  return <Sheet title={previous?'重新提请决策':'请求决策'} close={close} label="提交决策请求" submit={submit} disabled={rev.changed||(!canPlan(user,r)&&!ids.length)}>
+  return <Sheet title={previous?'重新提请决策':'请求决策'} close={close} label="提交决策请求" submit={submit} disabled={rev.changed||(!canDiscussRequirement(user,r)&&!ids.length)}>
     {rev.notice}<Reference item={rev.base}/>{previous&&<Fact label="原决定">{previous.id} · {previous.answer}</Fact>}
     {field('title','需要决定什么','描述需要裁决的产品问题','text',true)}{field('options','备选方案','每行一个，写明方案和代价','area',true)}
     <Checks label="等待此决定的任务" items={choices.map(t=>({id:t.id,label:t.id+' · '+t.title}))} value={ids} onChange={setIds}/>
-    {!ids.length&&<small>{canPlan(user,r)?'未选择任务时，整条需求将等待答复。':'请选择自己负责的任务。'}</small>}
+    {!ids.length&&<small>{canDiscussRequirement(user,r)?'未选择任务时，整条需求将等待答复。':'请选择自己负责的任务。'}</small>}
     {field('reason','背景与目标')}{field('against','反对意见')}{field('evidence','依据与证据版本')}{field('dueAt','最晚答复时间（北京时间）','','datetime-local')}
   </Sheet>
 }
 export function Resolve({r,decision}:{r:Requirement,decision:Entity}) {
-  const {user,data,act,close,notify,open,show}=useWork()
-  const members=data.members.filter(m=>!m.example)
+  const {user,data,act,close,notify,open,show,can}=useWork()
+  const members=data.members.filter(m=>!m.example&&!m.disabled)
   const live=data.requirements.find(x=>x.id===r.id)??r
   const rev=useRevision(decision,data.decisions.find(d=>d.id===decision.id))
   const [selected,setSelected]=useState<string[]>([])
   const [action,setAction]=useState('')
   const now=useExpiry([decision.revisitAt,rev.base.revisitAt])
-  const allowed=(row:Entity)=>isPM(user)&&(!row.assignedId||row.assignedId===user.id||user.role==='admin')
+  const allowed=(row:Entity)=>decisionAssignedTo(row,user)
   const paused=(row:Entity)=>!!row.supplement||Date.parse(row.revisitAt)>now
   const [related]=useState(()=>data.decisions.filter(o=>o.id!==decision.id&&o.state==='待决策'&&!o.supersedes&&
     allowed(o)&&!paused(o)&&!decision.supersedes&&o.title===decision.title&&o.options.length===decision.options.length&&o.options.every((s:string)=>decision.options.includes(s))))
   const [result,setResult]=useState<Entity>()
-  const d=result||rev.base, solved=d.state==='已解决', pm=isPM(user)
+  const d=result||rev.base, solved=d.state==='已解决'
   const {field,values:v,choice}=useFields()
   const group=related.filter(o=>selected.includes(o.id))
   const stale=group.some(o=>data.decisions.find(item=>item.id===o.id)?.revision!==o.revision)
@@ -66,9 +66,13 @@ export function Resolve({r,decision}:{r:Requirement,decision:Entity}) {
   }
   const manage=allowed(d)&&!solved&&!closed(live)
   const resolve=manage&&!paused(d)
-  const supply=d.supplement?.actorId===user.id
-  return <Sheet title={resolve?'等待我决策':'产品决策'} close={close} submit={resolve||action?submit:close} label={action?'确认'+action:resolve?(selected.length?'一并答复 '+(selected.length+1)+' 条':'确认答复'):'完成'} disabled={action?rev.changed:resolve&&(rev.changed||stale||group.length>=50)}
-    other={pm&&solved&&!d.supersededBy&&!closed(live)&&<Link onClick={()=>open({kind:'decision',req:live,decision:d})}>重新提请决策</Link>}>
+  const supply=can('discuss')&&d.supplement?.actorId===user.id&&!closed(live)
+  const replace=!manage&&canDecide(user)&&!closed(live)&&needsTransfer(d,members)
+  const recipients=members.filter(m=>m.kind==='human'&&(action==='请补证'?permits(m,'discuss'):canDecide(m)&&m.id!==d.assignedId))
+  const actionValid=(action==='提交补证'?supply:manage||action==='转交'&&replace)&&
+    (!['转交','请补证'].includes(action)||recipients.some(m=>m.name===v['person'+action]))
+  return <Sheet title={resolve?'等待我决策':'产品决策'} close={close} submit={resolve||action?submit:close} label={action?'确认'+action:resolve?(selected.length?'一并答复 '+(selected.length+1)+' 条':'确认答复'):'完成'} disabled={action?rev.changed||!actionValid:resolve&&(rev.changed||stale||group.length>=50)}
+    other={isPM(user)&&can('discuss')&&solved&&!d.supersededBy&&!closed(live)&&<Link onClick={()=>open({kind:'decision',req:live,decision:d})}>重新提请决策</Link>}>
     {!solved&&rev.notice}<Reference item={{id:d.id,title:d.title}}><Status s={d.state}/></Reference>
     <Fact label="所属需求"><Link onClick={()=>show(live)}>{r.id} · {live.title}</Link></Fact>
     <Fact label="发起人">{d.by} · {stamp(d.time,true)}</Fact>
@@ -90,12 +94,14 @@ export function Resolve({r,decision}:{r:Requirement,decision:Entity}) {
       <h3>影响范围 · {affected.length} 项</h3>
       {!!affected.length&&<small>预计可继续 {affected.length-blocked} 项，仍受阻 {blocked} 项。</small>}
       {affected.map(({req,task:t,reasons})=><Fact label={t.id} key={t.id}>{req.id!==d.req&&req.id+' · '}{t.title}<small>{reasons.length?'仍需处理 '+reasons.join('、'):'答复后预计可继续'}</small></Fact>)}
+      {replace&&<Alert title="原裁决人已无法处理" tone="warning">请先明确转交给有裁决权限的产品负责人。</Alert>}
       {!action&&<div className="row wrap">
+        {replace&&<Link onClick={()=>setAction('转交')}>转交</Link>}
         {supply&&<Link onClick={()=>setAction('提交补证')}>提交补证</Link>}
         {manage&&['转交',...(paused(d)?['恢复裁决']:['请补证','推迟']),d.pinned?'取消置顶':'置顶'].map(key=><Link key={key} onClick={()=>setAction(key)}>{key}</Link>)}
       </div>}
       {action&&<section className="fields ref"><div className="row"><b>{action}</b><span className="grow"/><Link onClick={()=>setAction('')}>返回决定</Link></div>
-        {['转交','请补证'].includes(action)&&choice('person'+action,action==='转交'?'转交给':'补证责任人',members.filter(m=>m.kind==='human'&&(action==='请补证'||isPM(m))).map(m=>m.name))}
+        {['转交','请补证'].includes(action)&&choice('person'+action,action==='转交'?'转交给':'补证责任人',recipients.map(m=>m.name))}
         {['请补证','推迟'].includes(action)&&field('when'+action,'复看时间（北京时间）','','datetime-local',true)}
         {field('reason'+action,action==='请补证'?'待核实的问题':action==='提交补证'?'补充证据':'处理理由','','area',true)}
         <small>仅处理这一条请求。等待期间，关联任务仍保留阻塞。</small></section>}

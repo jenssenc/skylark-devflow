@@ -40,7 +40,15 @@ export function unreadRejections(rows:Requirement[],actorId:string){
 export function lines(s = '') { return unique(s.split(/\r?\n/).map(s => s.trim())) }
 export const ref = (item: Entity) => ({id: item.id, revision: item.revision})
 export const isPM = (actor: Person) => actor.kind === 'human' && ['pm', 'admin'].includes(actor.role)
-export const canDevelop = (actor: Person) => ['dev', 'admin'].includes(actor.role)
+export const permits=(actor:Person,key:string)=>!actor.disabled&&(!actor.profileId||actor.permissions?.includes(key)===true)
+export const canCoordinate=(actor:Person)=>permits(actor,'plan')&&(isPM(actor)||actor.role==='dev')
+export const canDiscussRequirement=(actor:Person,r:Requirement)=>permits(actor,'discuss')&&(isPM(actor)||actor.name===r.owner)
+export const canDecide=(actor:Person)=>isPM(actor)&&!actor.example&&permits(actor,'decide')
+export const decisionAssignedTo=(d:Entity,user:Person)=>canDecide(user)&&(!d.assignedId||d.assignedId===user.id||user.role==='admin')
+export function needsTransfer(d:Entity,members:Person[]){
+  return d.state==='待决策'&&!!d.assignedId&&!members.some(m=>m.id===d.assignedId&&canDecide(m))
+}
+export const canDevelop = (actor: Person) => permits(actor,'develop')&&['dev', 'admin'].includes(actor.role)
 export function canHandoff(data:Snapshot,user:Person,req:Requirement,task:Task) {
   if(closed(req)||!task.owner||!scheduled(req)||!(isPM(user)||task.owner===user.name))return false
   const state=task.state==='待协助'?task.resumeState:task.state
@@ -61,10 +69,26 @@ export function canHandoff(data:Snapshot,user:Person,req:Requirement,task:Task) 
   return !assigned&&state==='待返工'&&last?.by===task.owner&&!!last?.byId&&!last.issuedBy&&
     !data.agents.some(a=>a.id===last.byId)&&!data.members.some(m=>m.id===last.byId)
 }
-export const canTest = (actor: Person) => ['qa', 'admin'].includes(actor.role)
-export const canPlan = (actor: Person, r: Requirement) => isPM(actor) || r.owner === actor.name
+export const canTest = (actor: Person) => permits(actor,'verify')&&['qa', 'admin'].includes(actor.role)
+export const canPlan = (actor: Person, r: Requirement) => permits(actor,'plan')&&(isPM(actor) || actor.role==='dev'&&r.owner===actor.name)
 export const scheduled = (r: Requirement) => !!r.version && r.state === '已排期'
 export const closed = (r: Requirement) => ['已验收', '已上线'].includes(r.stage)
+// A single task requesting help also sets 待协作. Only an explicit hold
+// or a requirement-wide decision pauses the other tasks in that case.
+export const onHold=(r:Requirement)=>!!(r.hold||r.pendingDecisions?.length||['受阻','已暂停','待讨论','待完善','待发起人确认'].includes(r.stage))
+export function moveStages(user:Person,r:Requirement){
+  if(r.stage==='已上线')return []
+  if(r.hold)return permits(user,'plan')&&(canPlan(user,r)||r.hold.owner===user.name)?[r.hold.from as string]:[]
+  if(r.stage==='已验收')return isPM(user)&&permits(user,'accept')?['待测试']:[]
+  const choices=canPlan(user,r)?waiting.filter(s=>s!==r.stage):[]
+  if(r.stage==='联调中'&&permits(user,'verify')&&(isPM(user)||user.role==='qa'||user.role==='dev'&&r.owner===user.name))choices.push('待测试')
+  return choices
+}
+export function ownMaintenance(data:Snapshot,user:Person,item:Entity){
+  if(user.kind!=='human'||user.example||user.disabled||item.state!=='进行中'||!item.owner||item.owner!==user.name||item.ownerId&&item.ownerId!==user.id)return false
+  const owners=data.members.filter(m=>m.name===item.owner)
+  return owners.length===1&&owners[0].kind==='human'&&owners[0].id===user.id&&!owners[0].disabled&&!owners[0].example
+}
 export const completed = (r: Requirement) => r.tasks.filter(t => t.state === '已完成').length
 export const due = (r: Requirement) => r.tasks.length ? '任务完成 ' + completed(r) + ' / ' + r.tasks.length : '未拆任务'
 export const totals = (rows: Requirement[]) => {
@@ -134,44 +158,48 @@ const dateRank=(value:unknown)=>{
   return Number.isFinite(time)?time:Infinity
 }
 export function pendingDecisions(data:Snapshot,user:Person,now=Date.now()){
-  if(!isPM(user))return []
+  if(!canDecide(user))return []
   const parents=new Map(data.requirements.map(r=>[r.id,r]))
   return data.decisions.flatMap(d=>{
     const req=parents.get(d.req)
     if(!req||closed(req)||d.state!=='待决策'||d.supplement||Date.parse(d.revisitAt)>now||
-      (d.assignedId&&d.assignedId!==user.id&&user.role!=='admin'))return []
+      !decisionAssignedTo(d,user))return []
     const ready=decisionImpact([req],data.bugs,[d]).filter(x=>!x.reasons.length).length
     return [{decision:d,req,ready,pin:Number(!!d.pinned),due:dateRank(d.dueAt),since:dateRank(d.time)}]
   }).sort((a,b)=>b.pin-a.pin||a.due-b.due||b.ready-a.ready||a.since-b.since)
 }
 export function queue(data: Snapshot, user: Person, index=executionIndex(data)): QueueItem[] {
   const items: QueueItem[] = []
+  if(user.disabled||user.example||user.kind!=='human')return items
   const pm = isPM(user), dev = canDevelop(user), qa = canTest(user), me = user.name
   const held = (id: string,kind='task') => executionHeld(index.latest.get(kind+'/'+id),me)
   for (const req of data.requirements) {
-    const own = req.owner === me, mine = req.author === me
+    const own = req.owner === me, mine = req.authorId ? req.authorId===user.id : req.author===me
     const add = (tab: number, type = '需求') => items.push({type, req, tab, id: req.id, title: req.title,
       owner: req.owner, updated: req.updated, state: scheduled(req) ? req.stage : req.state, sub: [req.id, req.version || '未排期', due(req)].join('　')})
     if (mine) add(10)
     if (!scheduled(req) || closed(req)) continue
-    if (req.hold?.owner === me || req.stage === '待发起人确认' && mine && !req.pendingDecisions?.length && !req.hold) add(4)
-    else if (req.stage === '待领取' && (pm || dev) && (own || !req.owner) && !held(req.id,'requirement')) add(1)
-    else if (pm && !req.hold && !req.pendingDecisions?.length && req.tasks.length && completed(req) === req.tasks.length) add(4, '产品验收')
-    else if (own && !held(req.id,'requirement')) add(2)
+    const paused=onHold(req)
+    if (paused) {
+      if (permits(user,'plan')&&(req.hold?.owner===me||req.stage==='待发起人确认'&&mine&&!req.pendingDecisions?.length&&!req.hold))add(4)
+    } else if (req.stage==='待领取') {
+      if (canCoordinate(user)&&(own||!req.owner)&&!held(req.id,'requirement'))add(1)
+    } else if (pm && permits(user,'accept') && req.tasks.length && completed(req) === req.tasks.length) add(4, '产品验收')
+    else if (own && canPlan(user,req) && !held(req.id,'requirement')) add(2)
     for (const task of req.tasks) {
       const self = task.owner === me
-      const actionable = !held(task.id) && !req.hold && !req.pendingDecisions?.length && !task.pendingDecisions?.length && !task.helper && !dependencies(req, task).length
+      const actionable = !paused && !held(task.id) && !task.pendingDecisions?.length && !task.helper && !dependencies(req, task).length
       let tab = 0
       if (task.pendingImpact) {
-        if (pm||qa)items.push({type:'影响复核',tab:4,req,task,id:task.id,title:task.title,owner:task.owner,end:task.end,
+        if ((pm||qa)&&permits(user,'verify')&&!held(task.id))items.push({type:'影响复核',tab:4,req,task,id:task.id,title:task.title,owner:task.owner,end:task.end,
           state:'待人工复核',updated:task.pendingImpact.time,sub:[task.id,req.id,task.build,task.pendingImpact.reason].filter(Boolean).join('　')})
         continue
       }
       if (task.state === '待领取' && dev && (!task.owner || self) && actionable) tab = 1
-      else if (task.state === '待协助' && (task.helper === me || self)) tab = 3
-      else if (self && task.state === '进行中') tab = 2
-      else if (self && task.state === '待返工') tab = 6
-      else if (task.state === '待联调' && actionable && (self || qa || own || pm)) tab = 5
+      else if (task.state === '待协助' && task.helper && (task.helper === me || self) && permits(user,'discuss') && !held(task.id)) tab = 3
+      else if (dev && self && actionable && task.state === '进行中') tab = 2
+      else if (dev && self && actionable && task.state === '待返工') tab = 6
+      else if (task.state === '待联调' && actionable && permits(user,'verify') && (qa || pm || user.role==='dev'&&(self||own))) tab = 5
       else if (task.state === '待测试' && qa && independent(task,user) && actionable) tab = 8
       if (tab) items.push({type: '开发任务', tab, req, task, id: task.id, title: task.title, state: task.state, owner: task.owner, end: task.end,
         updated: task.updated || req.updated, sub: [task.id, req.id, task.end, req.version, task.code || '未提交'].filter(Boolean).join('　')})
@@ -179,13 +207,14 @@ export function queue(data: Snapshot, user: Person, index=executionIndex(data)):
   }
   for (const bug of data.bugs) {
     const req = data.requirements.find(r => r.id === bug.req)
-    const retest = bug.state === '待复测' && bug.owner !== me && bug.rounds?.at(-1)?.by !== me && bug.rounds?.at(-1)?.byId !== user.id && (qa || bug.author === me)
-    const fix = bug.state === '待领取' ? dev && (!bug.owner || bug.owner===me) : bug.owner === me && ['修复中', '复测驳回'].includes(bug.state)
+    const reporter=bug.authorId?bug.authorId===user.id:bug.author===me
+    const retest = bug.state === '待复测' && permits(user,'verify') && bug.owner !== me && bug.rounds?.at(-1)?.by !== me && bug.rounds?.at(-1)?.byId !== user.id && (qa || reporter)
+    const fix = dev && (bug.state === '待领取' ? !bug.owner || bug.owner===me : bug.owner === me && ['修复中', '复测驳回'].includes(bug.state))
     if ((!retest && !fix) || held(bug.id,'bug')) continue
     items.push({type: retest ? '缺陷复测' : '缺陷修复', id: bug.id, title: bug.title, state: bug.state, owner: bug.owner, route: 'bugs', req,
       tab: retest ? 8 : 7, updated: bug.updated, sub: [bug.id, req?.version, bug.req, bug.task, bug.block ? '阻塞' : ''].filter(Boolean).join('　')})
   }
-  if (pm) {
+  if (pm&&permits(user,'decide')) {
     for (const p of data.proposals.filter(p => p.state === '待复盘')) {
       const req = data.requirements.find(r => r.id === p.req)
       items.push({type: '提案复盘', tab: 9, id: p.id, title: p.title, state: p.state, owner: p.author, route: 'ideas', req, updated: p.updated, sub: [p.id, p.req].join('　')})
@@ -196,12 +225,13 @@ export function queue(data: Snapshot, user: Person, index=executionIndex(data)):
     }
   }
   for(const m of data.maintenance){
-    if(m.state!=='进行中'||m.owner!==me)continue
-    items.push({type:'维护任务',route:'agents',id:m.id,tab:2,title:m.title,owner:m.owner,end:m.end,version:m.version,state:m.state,updated:m.updated,sub:[m.id,m.version,m.end].filter(Boolean).join('　')})
+    if(!ownMaintenance(data,user,m))continue
+    items.push({type:'维护任务',route:'mine',id:m.id,tab:2,title:m.title,owner:m.owner,end:m.end,version:m.version,state:m.state,updated:m.updated,sub:[m.id,m.version,m.end].filter(Boolean).join('　')})
   }
+  if(!pm||!permits(user,'delegate'))return items
   for (const a of index.all) {
     const {run,tab,req,version,end}=a
-    if(!tab||!pm&&![user.id,me].includes(run.issuedBy))continue
+    if(!tab)continue
     items.push({type:'Agent 运行',route:'agents',tab,id:run.id,title:run.title||run.workId,owner:a.agent,req,end,version,activity:a,
       state:a.state,updated:a.time,sub:activityText(a)})
   }

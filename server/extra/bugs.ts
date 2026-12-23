@@ -1,6 +1,6 @@
 import { nextId, uid, type Context } from '../core.ts'
 import { activeAgent, frozen, lastRuns, reviewStatus, running, takenOver, workKey } from '../automation/queue.ts'
-import { bool, change, choice, conflict, denied, entity, event, expected, human, invalid, isSelf, optional, required, stamp, state, unsupported, type Row } from './shared.ts'
+import { bool, change, choice, conflict, denied, eligibleHuman, entity, event, expected, human, invalid, isSelf, optional, required, stamp, state, unsupported, type Row } from './shared.ts'
 
 const capabilities = new Map([
   ['bug.create', 'report'], ['bug.claim', 'fix'], ['bug.fix', 'fix'], ['bug.retest', 'verify'],
@@ -9,7 +9,12 @@ const capabilities = new Map([
 function canRetest(ctx: Context, bug: Row) {
   const last = bug.rounds?.at(-1)
   if (bug.owner === ctx.actor.name || (last && (last.by === ctx.actor.name || last.byId === ctx.actor.id))) return false
-  return ctx.actor.kind === 'agent' || ['qa', 'admin'].includes(ctx.actor.role) || isSelf(ctx, bug.authorId, bug.author)
+  return ctx.actor.kind === 'agent' || (eligibleHuman(ctx.actor,'bug.retest') &&
+    (['qa', 'admin'].includes(ctx.actor.role) || isSelf(ctx, bug.authorId, bug.author)))
+}
+
+function canRepair(actor: Context['actor']) {
+  return ['dev','admin'].includes(actor.role) && eligibleHuman(actor,'bug.claim') && eligibleHuman(actor,'bug.fix')
 }
 
 // A completed repair can require manual handoff if the assigned agent loses
@@ -28,8 +33,8 @@ function reservation(ctx: Context, requested: unknown) {
   human(ctx, 'pm')
   const member = ctx.data.members.find(m => m.name === name)
   const eligible = member?.kind === 'agent' ? activeAgent(ctx, member.id)?.capabilities?.includes('fix') :
-    member?.kind === 'human' && ['dev', 'admin'].includes(member.role)
-  if (!member || member.example || !eligible) invalid('请选择有修复权限的真人成员或有效修复委托')
+    member && canRepair(member)
+  if (!member || member.example || member.disabled || !eligible) invalid('请选择有修复权限的真人成员或有效修复委托')
   return { owner: name, assignedTo: name, assignedToId: member.id }
 }
 
@@ -87,7 +92,8 @@ export function myBugs(ctx: Context, rows: Row[]) {
       if (run?.action === 'verify' && takenOver(run, b, ctx.data.events) && run.takenBy !== ctx.actor.name) return false
       return canRetest(ctx, b)
     }
-    if (b.state === '待领取' || (b.state === '复测驳回' && !b.owner)) return ['dev', 'admin'].includes(ctx.actor.role) && claimableBy(ctx, b)
+    if (!canRepair(ctx.actor)) return false
+    if (b.state === '待领取' || (b.state === '复测驳回' && !b.owner)) return claimableBy(ctx, b)
     return ['修复中', '复测驳回'].includes(b.state) && b.owner === ctx.actor.name
   })
 }
@@ -174,12 +180,13 @@ export function bugCommand(ctx: Context, type: string, p: Row) {
       return transition('待领取', { owner: '', claimedAt: '' }, handoff.reason, handoff.id)
     }
     case 'bug.claim': {
-      if (!agent) human(ctx, 'dev')
+      if (!agent && !canRepair(actor)) denied('当前成员没有修复权限')
       state(bug, '待领取', '复测驳回')
       if (!claimableBy(ctx, bug)) conflict('此缺陷已有修复人')
       return transition('修复中', { owner: by, claimedAt: now })
     }
     case 'bug.fix': {
+      if (!agent && !canRepair(actor)) denied('当前成员没有修复权限')
       state(bug, '修复中', '复测驳回')
       if (bug.owner !== by) denied('只能由当前修复人提交')
       const fix = required(p.fix, '修复变更和自测说明')

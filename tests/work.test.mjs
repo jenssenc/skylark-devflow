@@ -164,6 +164,29 @@ test('同列排序和阶段回退不绕开领取、提测、验收或上线', ()
   assert.equal(r.acceptance,undefined); assert.equal(r.acceptances.length,1)
 })
 
+test('等待责任人按提出人身份和实时权限回退，改期不沿用已失权的协调人', () => {
+  const {act,data,update,reject} = fixture()
+  const r = act(author,'requirement.create',{title:'核对可见列'})
+  update(pm,'requirement.schedule',r,{version,owner:dev.name})
+  const wait = {stage:'待发起人确认',reason:'核对导出范围'}
+  function checkWait(expected) {
+    update(pm,'requirement.move',r,wait)
+    assert.equal(r.hold.owner,expected.name)
+    update(expected,'requirement.move',r,{stage:r.hold.from})
+  }
+  checkWait(author)
+  data.members = data.members.map(m=>m.id===author.id ? {...m,id:'another-member'} : m)
+  checkWait(dev)
+  data.members = data.members.map(m=>m.id===dev.id ? {...m,profileId:'dev-only',permissions:['develop']} : m)
+  reject(400,pm,'requirement.move',{...ref(r),...wait,owner:dev.name})
+  checkWait(pm)
+  assert.equal(r.owner,dev.name)
+  reject(400,pm,'requirement.schedule',{...ref(r),version:'1.8.0'})
+  update(pm,'requirement.schedule',r,{version:'1.8.0',owner:second.name})
+  assert.equal(r.owner,second.name)
+  assert.equal(r.history.at(-1).owner,dev.name)
+})
+
 test('独立验证与构建轮次绑定，返工保留失败证据，任何人不可冒签', () => {
   const {create,task,claim,reject,update,deliver,verify,accept} = fixture()
   const r = create()

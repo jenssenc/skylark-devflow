@@ -15,7 +15,7 @@ const technical = new Map<string, string[]>([
 ])
 export function handle(ctx: Context, type: string, p: Input) {
   const { actor, data } = ctx
-  allow(data.members.some(m => m.id === actor.id && m.kind === actor.kind && m.role === actor.role && m.name === actor.name), '没有当前项目访问权限')
+  allow(data.members.some(m => !m.disabled && m.id === actor.id && m.kind === actor.kind && m.role === actor.role && m.name === actor.name), '没有当前项目访问权限')
   if (actor.kind === 'agent') {
     const agent = data.agents.find(a => a.id === actor.id && a.name === actor.name)
     allow(agent && !agent.revokedAt && Date.parse(agent.expiresAt) > Date.parse(ctx.now) &&

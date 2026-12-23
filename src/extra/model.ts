@@ -181,25 +181,32 @@ export type Bug = Revision & {
   reportedBuild?:string; reportEvidence?:string; previousState?:string; logs?: {by:string;time:string;to:string;reason?:string;action?:string}[]
   reason?:string; build?:string; evidence?:string; rounds?: {round:number; fix:string; code?:string; build?:string; evidence?:string; by:string; byId?:string; time:string; pass?:boolean; verdict?:string; tester?:string; testedAt?:string}[]
 }
-export function bugRights(b: Bug, role: string, me: string, run?:Run, userId?:string) {
+export function bugRights(b: Bug, role: string, me: string, run?:Run, userId?:string, permit:(key:string)=>boolean=()=>true) {
   const locked = !!run && ['运行中','状态未知','已暂停','已撤销'].includes(run.state)
   const delegated = run?.state==='已接管' && run.action==='verify' && run.takenBy!==me && b.state==='待复测'
   const reservedForMe=b.owner===me && (!b.assignedTo || b.assignedTo===me) && (!b.assignedToId || b.assignedToId===userId)
-  const claim = !locked && ((b.state==='待领取' && (!b.owner || reservedForMe)) || (b.state==='复测驳回' && !b.owner)) && can(role,'dev')
-  const fix = !locked && ['修复中','复测驳回'].includes(b.state) && b.owner === me
+  const claim = permit('develop') && !locked && ((b.state==='待领取' && (!b.owner || reservedForMe)) || (b.state==='复测驳回' && !b.owner)) && can(role,'dev')
+  const fix = can(role,'dev') && permit('develop') && !locked && ['修复中','复测驳回'].includes(b.state) && b.owner === me
   const last=b.rounds?.at(-1)
   const reporter=b.authorId && userId?b.authorId===userId:b.author===me
-  const retest = !locked && !delegated && b.state==='待复测' && b.owner!==me && last?.by!==me && (!userId || last?.byId!==userId) && (can(role,'qa') || reporter)
-  return {locked,delegated,claim,fix,retest,mine:claim || fix || retest, manage:!locked && can(role,'pm','qa') && !closed(b.state)}
+  const retest = permit('verify') && !locked && !delegated && b.state==='待复测' && b.owner!==me && last?.by!==me && (!userId || last?.byId!==userId) && (can(role,'qa') || reporter)
+  return {locked,delegated,claim,fix,retest,mine:claim || fix || retest, manage:permit('bug') && !locked && can(role,'pm','qa') && !closed(b.state)}
 }
-type RepairMember = {kind:string;name:string;id?:string;role?:string;example?:boolean}
-type RepairGrant = {id:string;name:string;capabilities:string[];expiresAt:string;revokedAt?:string;issuedBy?:string}
+type RepairMember = {kind:string;name:string;id?:string;role?:string;example?:boolean;disabled?:boolean;profileId?:string;permissions?:string[]}
+type RepairGrant = {id:string;name:string;capabilities:string[];expiresAt:string;revokedAt?:string;issuedBy?:string;disabled?:boolean;example?:boolean}
+export function eligibleMember(m:RepairMember,key?:string){
+  return !m.disabled && !m.example && (!key || !m.profileId || m.permissions?.includes(key)===true)
+}
+// Recheck the issuer on each snapshot, including revocation through a role change.
+export function activeGrants<T extends RepairGrant>(members:RepairMember[],agents:T[],now=Date.now()) {
+  const issuers=new Set(members.filter(m=>m.kind==='human' && eligibleMember(m,'delegate') && (m.role==='pm'||m.role==='admin')).map(m=>m.id))
+  const actors=new Map(members.filter(m=>m.kind==='agent' && m.role==='agent' && eligibleMember(m)).map(m=>[m.id,m.name]))
+  return agents.filter(a=>!a.disabled && !a.example && !a.revokedAt && Date.parse(a.expiresAt)>now && actors.get(a.id)===a.name && (!a.issuedBy||issuers.has(a.issuedBy)))
+}
 export function repairCandidates(members:RepairMember[],agents:RepairGrant[],now=Date.now()) {
-  const issuers=new Set(members.filter(m=>m.kind==='human' && (m.role==='pm' || m.role==='admin')).map(m=>m.id))
-  const grants=new Map(agents.filter(a=>!a.revokedAt && Date.parse(a.expiresAt)>now && a.capabilities.includes('fix') &&
-    (!a.issuedBy || issuers.has(a.issuedBy))).map(a=>[a.id,a.name]))
-  return members.filter(m=>!m.example && (m.kind==='human'?m.role==='dev' || m.role==='admin':
-    m.kind==='agent' && m.role==='agent' && !!m.id && grants.get(m.id)===m.name))
+  const grants=new Set(activeGrants(members,agents,now).filter(a=>a.capabilities.includes('fix')).map(a=>a.id))
+  return members.filter(m=>m.kind==='human'?eligibleMember(m,'develop') && (m.role==='dev'||m.role==='admin'):
+    m.kind==='agent' && !!m.id && grants.has(m.id))
 }
 export function mayReturnBug(b:Pick<Bug,'state'|'owner'|'claimedAt'|'assignedTo'|'assignedToId'|'rounds'>,role:string,me:string,
   members:RepairMember[],run?:Pick<Run,'state'>,history?:{agents:RepairGrant[];hasRepairRun:boolean;now:number}) {
@@ -225,7 +232,8 @@ export const capabilities: Record<string,string> = {plan:'拆分需求',develop:
 export const modes: Record<string,string> = {manual:'纯人工',mixed:'混合协作',auto:'全自动'}
 export const defaultPolicy = {id:'default',revision:0,mode:'manual',paused:false,leaseSeconds:120,maxMinutes:60,maxConcurrent:4,maxRetries:2,maxCost:null as number|null,costUnit:'',capabilities:Object.keys(capabilities),versions:[] as string[],ends:[] as string[]}
 export const capabilityNames = (list?:string[])=>list?.map(c=>capabilities[c] || c).join('、') || '无'
-export const agentState = (agent:{expiresAt:string;revokedAt?:string},now=Date.now())=>agent.revokedAt?'已撤销':Date.parse(agent.expiresAt)>now?'已授权':'已过期'
+export const agentState = (agent:{expiresAt:string;revokedAt?:string},now=Date.now(),active=true)=>agent.revokedAt?'已撤销':
+  !(Date.parse(agent.expiresAt)>now)?'已过期':active?'已授权':'已失效'
 export function runBudget(amount='',unit=''){
   const costUnit=unit.trim()
   const maxCost=amount.trim()===''?null:Number(amount)
@@ -267,8 +275,14 @@ export type Install = Revision & {skill:string;user:string;userId?:string;kind?:
 export function mine(install:Install,user:{id:string;name:string}) {
   return install.userId ? install.userId===user.id : install.user===user.name
 }
-export function installed(skill:Skill,installs:Install[],user:{id:string;name:string}) {
-  return installs.find(i=>i.skill===skill.id && mine(i,user) && i.state==='已安装' && i.version===skill.version && skill.state!=='已下架')
+export function installState(i:Install,now=Date.now()) {
+  if(i.state!=='已安装')return i.state
+  if(i.expiresAt && !(Date.parse(i.expiresAt)>now))return '已过期'
+  if(i.maxUses!=null && (i.uses?.length??0)>=i.maxUses)return '额度已用完'
+  return i.state
+}
+export function installed(skill:Skill,installs:Install[],user:{id:string;name:string},now=Date.now()) {
+  return installs.find(i=>i.skill===skill.id && mine(i,user) && installState(i,now)==='已安装' && i.version===skill.version && skill.state!=='已下架')
 }
 export function installRequest(s:Skill,agentId?:string) {
   return {...ref(s),version:s.version,permissions:[...(s.permissions || [])],...(agentId?{agentId}:{})}

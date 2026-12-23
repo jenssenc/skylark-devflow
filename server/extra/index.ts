@@ -8,7 +8,7 @@ import { denied, record, unsupported } from './shared.ts'
 
 export function handle(ctx: Context, type: string, p: any): any {
   const { actor } = ctx
-  if (!ctx.data.members.some(m => m.id === actor.id && m.name === actor.name && m.role === actor.role && m.kind === actor.kind)) denied('没有当前项目访问权限')
+  if (!ctx.data.members.some(m => !m.disabled && m.id === actor.id && m.name === actor.name && m.role === actor.role && m.kind === actor.kind)) denied('没有当前项目访问权限')
   const input = record(p)
   if (type.endsWith('.list')) return list(ctx, type, input)
   switch (type.split('.')[0]) {

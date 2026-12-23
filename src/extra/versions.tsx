@@ -5,9 +5,9 @@ import { CheckCheck, ClipboardCheck, GitCommitHorizontal, GitBranch, Pencil, Plu
 import { Alert, Input, Textarea } from '../ui'
 import { useDevflow } from '../client'
 import { Btn, Choice, Empty, Fact, Filter, Link, Missing, Modal, Pill, Refresh, ReqLink, Status, Tick, errorText, type Dismiss } from './common'
-import { can, dateTime, iso, ref, versionSelection } from './model'
+import { can, dateTime, eligibleMember, iso, ref, versionSelection } from './model'
 
-import { acceptsRelease, gateInputs, releasePayload, versionControls, type GateResult, type StageAction, type Version } from './release-model'
+import { acceptsRelease, currentConfirmations, gateInputs, mayConfirm, releasePayload, versionControls, type GateResult, type StageAction, type Version } from './release-model'
 import { Preview, ReleaseEvidence } from './version-preview'
 
 type Popup = 'create'|'lookup'|'notes'|'confirm'|'gate'|'preview'|''|StageAction|{releaseId:string}
@@ -28,18 +28,18 @@ function Notes({text}:{text:string}) {
     components={{h1:'h3',h2:'h3',h4:'h3',h5:'h3',h6:'h3'}}>{text}</Markdown></div>
 }
 export default function Versions() {
-  const {data,project,user,id,navigate}=useDevflow()
+  const {data,project,user,id,navigate,can:permit}=useDevflow()
   const [popup,open] = useState<Popup>('')
   const list = data.versions as Version[]
   // Pin the initially displayed version even if a new version arrives or this one is released.
   const [initial] = useState(()=>versionSelection(list,'')?.id)
   const record = data.releases.find(r=>r.id===id)
   const v = versionSelection(list,record?.versionId || id,initial)
-  const manage = can(project!.role,'pm','release')
-  const release = can(project!.role,'release')
-  const confirmations = v?.confirmations?.filter(c=>c.noteRevision===v.noteRevision) || []
+  const manage = permit('version') && can(project!.role,'pm','release')
+  const release = permit('publish') && can(project!.role,'release')
+  const confirmations = v?currentConfirmations(v,data.members):[]
   const self = confirmations.some(c=>c.by===user!.name && (!c.byId || c.byId===user!.id))
-  const maySign = v && acceptsRelease(v) && (v.signers?.length?v.signers.includes(user!.name):release)
+  const maySign = v && mayConfirm(v,user!)
   const signed = confirmations.map(c=>c.by)
   const close=()=>open('')
   const select=(next:string)=>{close();navigate('versions',next)}
@@ -55,12 +55,12 @@ export default function Versions() {
       <Pill hue="orange">{acceptsRelease(v)?'上线前必须完成':v.state==='复盘'?'已归档':v.state}</Pill><span className="grow"/>
       {manage && <Btn icon={GitBranch} onClick={()=>open('preview')}>版本预演</Btn>}
       <Btn icon={ClipboardCheck} onClick={()=>open(record?{releaseId:record.id}:'gate')}>发布检查</Btn>
-      {controls?.edit && <Btn icon={Pencil} onClick={()=>open('notes')}>编辑发布须知</Btn>}
+      {permit('version') && controls?.edit && <Btn icon={Pencil} onClick={()=>open('notes')}>编辑发布须知</Btn>}
     </div>
     <div className="row wrap ex-signatures"><small>计划发布 {dateTime(v.date)} · 须知修订 {v.noteRevision || 0}</small>
       {!!v.note && <small>已确认 {signed.join('、') || '暂无'} · 签收要求 {v.signers?.join('、') || '至少一位发布负责人或管理员'}</small>}
       {!!v.note && maySign && !self && <Link onClick={()=>open('confirm')}>确认须知</Link>}
-      {controls?.actions.map(a=><Link key={a.state} onClick={()=>open(a)}>{a.label}</Link>)}
+      {permit('publish') && controls?.actions.map(a=><Link key={a.state} onClick={()=>open(a)}>{a.label}</Link>)}
     </div>
     {v.state==='已上线' && release && !controls?.repeatable && <small>{controls?.unavailable.length?'请先恢复原签收人的项目成员资格，再准备登记。缺少 '+controls.unavailable.join('、'):'缺少上次登记明细，暂不能准备下一次登记。'}</small>}
     {v.state==='待发布' && v.release && <small>上次构建 {v.build} 已登记。请核对新范围并重新签收本轮须知。</small>}
@@ -113,7 +113,7 @@ function Create({close,select}:Dismiss & {select:(next:string)=>void}) {
     <Input name="date" label="计划发布时间（北京时间）" type="datetime-local" required/>
     <Textarea name="note" label="发布须知" placeholder="本次迭代的目标、验证顺序和回退路径" rows={4} maxLength={64000}/>
     <details><summary>指定须知签收人</summary><small>不指定时，至少一位发布负责人或管理员需确认。指定后需全员确认。</small>
-      <div className="pair">{data.members.filter(m=>m.kind==='human' && !m.example).map(m=><Tick key={m.id} name="signers" value={m.name} label={m.name}/>)}</div></details>
+      <div className="pair">{data.members.filter(m=>m.kind==='human' && eligibleMember(m)).map(m=><Tick key={m.id} name="signers" value={m.name} label={m.name}/>)}</div></details>
   </Modal>
 }
 function Transition({current,action,close,select}:Dismiss & {current:Version;action:StageAction;select:(id:string)=>void}) {

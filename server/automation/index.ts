@@ -51,7 +51,7 @@ function claim(ctx: Context, p: Row, automatic: boolean) {
   const resources = [...new Set<string>([...(item.resources ?? []), ...(p.resources ?? [])])]
   if (action !== 'verify') {
     if (kind === 'maintenance') {
-      Object.assign(item,{owner:ctx.actor.name, state:'进行中', revision:item.revision + 1, updated:ctx.now})
+      Object.assign(item,{owner:ctx.actor.name,ownerId:ctx.actor.id, state:'进行中', revision:item.revision + 1, updated:ctx.now})
     } else if ((kind === 'requirement' ? item.stage === '待领取' : ['待领取','待返工','复测驳回'].includes(item.state))) {
       dispatch(ctx,kind + '.claim',{id:item.id, revision:item.revision,
         ...(kind === 'task' ? {resources,...(p.workspace && {worktree:p.workspace})} : {})})

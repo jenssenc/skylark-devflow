@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '../core.ts'
 import { evidenceCurrent } from '../work/evidence.ts'
-import type { Row } from './shared.ts'
+import { eligibleHuman, type Row } from './shared.ts'
 
 export function planned(ctx: Context, version: Row): Row[] {
   return ctx.data.requirements.filter(r => r.version === version.name)
@@ -42,9 +42,9 @@ export function relevantBugs(ctx: Context, scope: Row[]): Row[] {
 }
 function missingSignatures(ctx: Context, v: Row): string[] {
   const required: string[] = v.signers ?? []
-  const current = ctx.data.members.filter(m => m.kind === 'human' && v.confirmations?.some((c: Row) =>
-    c.noteRevision === v.noteRevision && c.by === m.name && (!c.byId || c.byId === m.id)))
-  if (required.length) return required.filter(name => !current.some(m => m.name === name))
+  const current = ctx.data.members.filter(m => eligibleHuman(m,'version.confirm') && v.confirmations?.some((c: Row) =>
+    c.noteRevision === v.noteRevision && c.by === m.name && (c.byId === m.id || (!v.signerIds && !c.byId))))
+  if (required.length) return required.filter((name,i) => !current.some(m => m.name === name && (!v.signerIds || v.signerIds[i] === m.id)))
   return current.some(m => m.role === 'release' || m.role === 'admin') ? [] : ['发布负责人']
 }
 

@@ -2,6 +2,7 @@ import {useEffect} from 'react'
 import {CloudOff, Folder, LoaderCircle, LockKeyhole} from 'lucide-react'
 import {useDevflow} from './client'
 import Extra from './extra/index'
+import Admin from './Admin'
 import {Workspace, useWork} from './work/context'
 import {Account, Header, Login} from './work/account'
 import {Empty, Unknown} from './work/controls'
@@ -30,13 +31,20 @@ function Overlay(){
 }
 function Loading(){return <div className="skeleton" role="status" aria-busy="true"><LoaderCircle className="work-spin" size={20}/>正在读取需求…</div>}
 function Main(){
-  const {page,go,project,open,error,refresh,notify,loading}=useWork()
-  if(loading)return <Board state={<Loading/>}/>
+  const {page,id,go,project,open,error,refresh,notify,loading,user,allowedPage,items}=useWork()
+  const restricted=page==='agents'&&!allowedPage(page)
+  // Older maintenance links pointed at the delegation console. Resolve only
+  // the current member's own open item and replace the obsolete history entry.
+  const personalLink=restricted&&!loading&&!error&&!!project&&!!id&&items.some(x=>x.route==='mine'&&x.id===id)
+  useEffect(()=>{if(personalLink)window.location.replace('#mine/'+encodeURIComponent(id))},[personalLink,id])
+  if(page==='admin')return user.platformAdmin===true?<Admin/>:<Empty title="无平台管理权限" action="返回工作台" onClick={()=>go('board')} icon={LockKeyhole}/>
+  if(loading||personalLink)return <Board state={<Loading/>}/>
   if(error){
     const denied=/无权|不可用|无权限|拒绝|无.*访问|已失效/.test(error)&&!error.includes('暂时')
     return <Board state={denied?<Empty title="当前项目不可访问" detail="请切换到你已加入的项目。" action="切换项目" icon={LockKeyhole} onClick={()=>open({kind:'project'})}/>:<Empty title="需求暂时无法加载" detail="筛选条件已保留，请检查网络后重试。" action="重新加载" icon={CloudOff} onClick={()=>void refresh().catch(e=>notify(e.message))}/>}/>
   }
   if(!project)return <Empty title="尚未加入项目" detail="可以新建项目以开始协作。" action="新建项目" icon={Folder} onClick={()=>open({kind:'newProject'})}/>
+  if(restricted)return <Empty icon={LockKeyhole} title="当前身份无权访问" action="返回我的任务" onClick={()=>go('mine')}/>
   switch(page){
     case 'board':case 'list':return <Board/>
     case 'pool':return <Pool/>
@@ -63,6 +71,6 @@ function Shell(){
 export function App(){
   const {user,loading,project}=useDevflow()
   if(!user)return loading?<Loading/>:<Login/>
-  return <Workspace key={user.id+'/'+(project?.id||'')}><Shell/></Workspace>
+  return <Workspace key={[user.id,project?.id,project?.role,user.profileId,user.permissions?.join(','),user.disabled].join('/')}><Shell/></Workspace>
 }
 export default App

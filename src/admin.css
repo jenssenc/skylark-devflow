@@ -1,0 +1,12 @@
+.df-admin .toolbar .search{width:min(310px,100%)}
+.df-admin .data td{padding-block:14px}
+.df-admin .data :is(td,th):not(.df-assigned){white-space:nowrap}
+.df-admin .data .df-assigned{white-space:normal;min-width:220px;line-height:1.75;overflow-wrap:anywhere}
+.df-admin .data b,.df-admin .data strong{font-weight:550;color:var(--foreground)}
+.df-admin .data .row{gap:10px}
+.df-admin .df-foot,.df-admin .df-note,.df-admin .df-enroll,.df-admin .df-base{padding:14px 17px;color:var(--text-muted);font-size:13px}
+.df-admin .df-foot,.df-admin .df-base{border-top:1px solid var(--border-subtle)}
+.df-admin .df-base{color:var(--foreground);font-size:15px}
+.df-admin .df-enroll{min-height:80px;display:flex;align-items:center;justify-content:center;gap:8px}
+.df-grants{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+@media(max-width:760px){.df-admin .toolbar .search{width:100%}.df-admin .data :is(td,th){padding:11px 12px}.df-admin .data td:first-child{position:sticky;left:0;z-index:1;background:var(--surface);box-shadow:1px 0 var(--border-subtle)}.df-grants{grid-template-columns:1fr}.df-admin .strip [role=tab]{font-size:13px;padding-inline:9px}}

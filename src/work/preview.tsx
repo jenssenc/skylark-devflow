@@ -60,7 +60,7 @@ function choices(r:Requirement){
   return entries
 }
 export function Preview({r,task}:{r:Requirement,task?:Task}){
-  const {close,user}=useWork()
+  const {close,user,can}=useWork()
   const all=choices(r)
   const [selected,setSelected]=useState((task && all.find(c=>c.task?.id===task.id)?.value)||all[0]?.value)
   const [against,setAgainst]=useState('none')
@@ -68,14 +68,14 @@ export function Preview({r,task}:{r:Requirement,task?:Task}){
   const compare=all.find(c=>c.value===against&&c!==current)
   if(!current)return <Sheet title="预览交付" close={close}>暂无候选构建或参考链接。</Sheet>
   const t=current.task
-  const canReturn=isPM(user)&&r.stage!=='已上线'&&t&&['待联调','待测试','已完成'].includes(t.state)&&current.round===t.rounds?.at(-1)
+  const canReturn=isPM(user)&&can('accept')&&r.stage!=='已上线'&&t&&['待联调','待测试','已完成'].includes(t.state)&&current.round===t.rounds?.at(-1)
   return <Comparison key={current.value} r={r} item={current} compare={compare} target={canReturn?t:undefined} selectors={<div className="pair">
     <Select label="当前预览" options={all} value={current.value} onValueChange={s=>{if(s){setSelected(s);if(s===against)setAgainst('none')}}}/>
     <Select label="并排对照" options={[{value:'none',label:'不对照'},...all.filter(c=>c!==current)]} value={compare?.value||'none'} onValueChange={s=>{if(s)setAgainst(s)}}/>
   </div>}/>
 }
 function Comparison({r,item,compare,target,selectors}:{r:Requirement,item:Choice,compare?:Choice,target?:Task,selectors:React.ReactNode}){
-  const {data,act,close,notify,user,go}=useWork()
+  const {data,act,close,notify,user,go,allowedPage}=useWork()
   const live=data.requirements.find(x=>x.id===r.id)
   const rev=useRevision(target||r,target?live?.tasks.find(t=>t.id===target.id):live)
   const now=useExpiry([item.expiresAt])
@@ -102,7 +102,7 @@ function Comparison({r,item,compare,target,selectors}:{r:Requirement,item:Choice
     {target&&rev.notice}{stale&&<Alert title="构建已变更，请重新查看当前交付" tone="warning"/>}
     {target&&current?.pendingImpact&&<ImpactAlert change={current.pendingImpact}/>}
     {editable&&<>
-      {locked&&run&&<Alert title="须先核对执行权" tone="warning"><Btn onClick={()=>go('agents',run.id)}>查看运行与交接</Btn></Alert>}
+      {locked&&run&&<Alert title="须先核对执行权" tone="warning">{allowedPage('agents')?<Btn onClick={()=>go('agents',run.id)}>查看运行与交接</Btn>:'请由有授权的项目负责人核对运行与交接。'}</Alert>}
       {!!dependencyChecks.length&&<Alert tone="warning" title="退回后关联任务须重新验证">{dependencyChecks.map(t=>t.id+' · '+t.title).join('、')}</Alert>}
       <small>将退回左侧当前构建 {d?.build}。可直接填写问题区域，或在预览上圈选。</small>
       <div className="pair">{field('path','操作路径','','text',true)}{field('device','设备尺寸','','text',true)}</div>
