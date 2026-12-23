@@ -75,7 +75,12 @@ export const management = {
   'automation.requeue': z.strictObject(managerTarget),
   'automation.complete': commands['maintenance.complete'],
 }
+// Only transport public identifiers and counts. Never forward raw webhook payloads.
+export const signal=z.strictObject({key:id,task:id,at:z.iso.datetime({offset:true}),kind:z.enum(['git','pr','ci','build','release']),
+  code:proof.build,pr:id.optional(),files:z.int().nonnegative().optional(),build:proof.build.optional(),preview:z.string().max(1024).optional(),
+  status:z.enum(['passed','failed','pending','unknown']).optional()})
 export const agentCommands = {
+  'automation.signal':z.strictObject({...runRef,workRevision:revision,event:signal}),
   'automation.context': z.strictObject({ id, lease:id, workId:id, snapshotId:id.optional() }),
   'automation.report': z.strictObject({ ...runRef, workId:id, workRevision:revision, snapshotId:id,
     code:proof.build.optional(), build:proof.build.optional(), evidence:note.optional(), environment:remarks,

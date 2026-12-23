@@ -5,6 +5,7 @@ import {AgentFilter} from './RunStatus'
 import {useWork} from './context'
 import {Create, Empty, Fact, Pick, Reference, SearchBox, Sheet, Status, Strip, Table, Toggle, Tool, Who} from './controls'
 import {canCoordinate,canDevelop,ends,filterQueue,inTab,isPM,ownMaintenance,stamp,tabs,type Entity,type Filters,type QueueItem} from './model'
+import {Changes} from './Throughput'
 import {prioritize} from './updates'
 import {useRevision} from './revision'
 
@@ -30,15 +31,24 @@ function Maintenance({item}:{item:Entity}){
 export function Mine(){
   const {id,items,mineTab,setMineTab:setTab,open,go,show,data,user,allowedPage,can}=useWork()
   const [f,set]=useState<Filters>({})
+  const preference='devflow.mine.compact-tabs.'+user.id
+  const [compactTabs,setCompactTabs]=useState(()=>{
+    try{return localStorage.getItem(preference)==='1'}catch{return false}
+  })
   const maintenance=id&&data.maintenance.find(m=>m.id===id&&ownMaintenance(data,user,m))
   const dev=canDevelop(user),pm=isPM(user),verify=can('verify')
   const display=tabs.map((_,i)=>i).filter(i=>items.some(row=>row.tab===i)||[0,10].includes(i)||
     i===1&&(dev||canCoordinate(user))||i===3&&can('discuss')||i===4&&(can('plan')||pm&&can('accept'))||
     [2,6,7].includes(i)&&dev||i===5&&verify&&['dev','qa','admin'].includes(user.role)||
     i===8&&verify&&['qa','admin'].includes(user.role)||[9,11].includes(i)&&pm&&can('decide')||[12,13].includes(i)&&allowedPage('agents'))
-  const tab=display.includes(mineTab)?mineTab:0
-  const visible=display.filter(i=>i===0||i===tab||i===10||items.some(row=>row.tab===i))
+  // Preserve the original role-based list. Compact mode only removes empty groups.
+  const visible=compactTabs?display.filter(i=>i===0||i===10||items.some(row=>row.tab===i)):display
+  const tab=visible.includes(mineTab)?mineTab:0
   useEffect(()=>{if(tab!==mineTab)setTab(tab)},[tab,mineTab,setTab])
+  function toggleCompact(next:boolean){
+    setCompactTabs(next)
+    try{localStorage.setItem(preference,next?'1':'0')}catch{}
+  }
   const runs=items.flatMap(x=>x.activity?[x.activity]:[])
   const filtered=filterQueue(items,f)
   const group=tab?filtered.filter(x=>inTab(x,tab)):prioritize(filtered.filter(x=>inTab(x,0)))
@@ -58,7 +68,14 @@ export function Mine(){
       <td className="subject"><button className="textbtn">{x.title}</button><small title={x.sub}>{x.sub}</small></td><td><Status s={x.state}/></td>
       <td><Who name={x.owner}/></td><td>{stamp(x.updated)}</td><td><ChevronRight size={15}/></td></tr>
   })
-  return <main className="workspace work-mine"><section className="panel inset"><Strip labels={visible.map(i=>tabs[i])} counts={visible.map(i=>filtered.filter(x=>inTab(x,i)).length)} active={Math.max(0,visible.indexOf(tab))} onChange={i=>setTab(visible[i])}/>
+  return <main className="workspace work-mine"><section className="panel inset">
+    <div className="mine-tabs row">
+      <Strip labels={visible.map(i=>tabs[i])} counts={visible.map(i=>filtered.filter(x=>inTab(x,i)).length)} active={Math.max(0,visible.indexOf(tab))} onChange={i=>setTab(visible[i])}/>
+      <button type="button" role="switch" className="mine-tab-switch" aria-label="精简显示待办分类" aria-checked={compactTabs}
+        title="隐藏没有待办的分类，保留全部待办和我发起的" onClick={()=>toggleCompact(!compactTabs)}>
+        精简显示<span aria-hidden="true"/>
+      </button>
+    </div>
     <div className="toolbar"><SearchBox label="搜索待办" value={f.q} onChange={q=>set({...f,q})}/>
       <Pick label="负责人" value={f.owner} values={['未指派',...data.members.map(m=>m.name)]} onChange={owner=>set({...f,owner})} width={120}/>
       <Pick label="全部版本" value={f.version} values={data.versions.map(v=>v.name)} onChange={version=>set({...f,version})}/>
@@ -66,6 +83,7 @@ export function Mine(){
       <AgentFilter rows={runs} value={f.agent} onChange={agent=>{set({...f,agent});if(agent&&tab!==12&&tab!==13)setTab(0)}}/>
       <Toggle label="只看加急" icon={Zap} checked={f.hot} onClick={()=>set({...f,hot:!f.hot})}/><span className="grow"/>
       {allowedPage('agents')&&<Tool label="Agent 授权与运行" icon={Bot} secondary onClick={()=>go('agents')}/>} <Create onClick={create}/></div>
+    {tab===0&&<Changes/>}
     <Table cls="taskTable" cols={['类型','事项','状态','负责人','更新','']} rows={rows} empty={filtered.length!==items.length?<Empty onClick={()=>set({})}/>:tab?<Empty title="该分组暂无事项" detail="可以切换到其他责任分组。" action="查看全部待办" icon={Inbox} onClick={()=>setTab(0)}/>:<Empty title="暂无待办" detail="新任务和需要你处理的事项会在这里显示。" action="查看需求看板" icon={Inbox} onClick={()=>go('board')}/>}/>
   </section>
     {id&&(maintenance?<Maintenance key={id} item={maintenance}/>:<Sheet title="维护任务" close={()=>go('mine')}><p>当前没有可由你处理的这项维护任务。</p></Sheet>)}

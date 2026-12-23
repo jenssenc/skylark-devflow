@@ -1,4 +1,5 @@
 import {executionIndex,activityText,type Activity} from './execution.ts'
+import type {Scenario} from './scenario-data'
 import type {Guide} from './guide'
 import type {Agreement, Scope} from './scopes'
 export {overlaps} from './scopes.ts'
@@ -24,7 +25,8 @@ export type Requirement = Entity & {
   authorId?:string, rejections?:{by:string,byId:string,time:string,revision:number,recipientId?:string,reason:string,readAt?:string,restoredAt?:string}[],
   title: string, desc: string, author: string, owner: string, source: string, stage: string, state: string, version: string,
   urgent: boolean, tag: string, ends: string[], updated: string, tasks: Task[], criteria?: string[],
-  comments: {id: string, by: string, body: string, time: string}[], logs: {by: string, byId?:string, action: string, time: string}[],
+  comments: {id: string, by: string, body: string, time: string, links?: {id:string,kind:string,by:string,build?:string,version?:string,round?:number}[]}[], logs: {by: string, byId?:string, action: string, time: string}[],
+  scenarios?: Scenario[], sourceScenario?: string,
   reads?: Record<string, number>, unread: number, guide?:Guide
 }
 export type Snapshot = {

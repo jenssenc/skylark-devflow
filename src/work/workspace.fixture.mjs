@@ -14,7 +14,9 @@ export async function web(t){
   const files=new Map((Array.isArray(bundle)?bundle[0]:bundle).output.map(a=>['/'+a.fileName,a.code||a.source]))
   for (const name of await readdir('public/brand')) if(name.endsWith('.svg'))files.set('/brand/'+name,await readFile('public/brand/'+name))
   files.set('/baseline.html','<!DOCTYPE html><meta charset=utf-8><p>原版导出</p>')
-  files.set('/candidate.html','<!DOCTYPE html><meta charset=utf-8><p>候选版本</p>')
+  files.set('/candidate.html',`<!DOCTYPE html><meta charset=utf-8><p>候选版本</p><button>试用导出</button><script>
+    document.querySelector('button').addEventListener('click',()=>parent.postMessage({type:'devflow.scenario.step',step:{action:'点击',label:'导出当前列'}},'*'))
+  </script>`)
   const browser=await chromium.launch({channel:process.env.DEVFLOW_BROWSER_CHANNEL||(existsSync('/Applications/Google Chrome.app')?'chrome':undefined)})
   const errors=[]
   t.after(async()=>{await browser.close();assert.deepEqual(errors,[])})

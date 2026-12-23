@@ -1,3 +1,5 @@
+import {scenarioText} from './scenario-data.ts'
+import {regressions} from './reuse.ts'
 import {hit,type Snapshot,type Entity,type Requirement,type Task} from './model.ts'
 
 export type Entry = {
@@ -28,7 +30,11 @@ export function projectHistory(data:Snapshot,query:string,related=''){
       details:notes(old.desc,old.version,old.design,old.baseline,...(old.criteria??[]),old.guide?.why,old.guide?.heading,old.guide?.change,...(old.guide?.points??[]),...(old.guide?.cases??[]).flat(),old.guide?.acceptance)})
     for(const comment of req.comments)rows.push({category:'讨论',id:req.id,title:req.title,label:comment.by,req,date:comment.time,tab:1,
       details:notes(comment.body)})
+    for(const s of req.scenarios??[])rows.push({category:'操作场景',id:s.task,title:s.criterion,label:s.build,req,date:s.time,
+      task:req.tasks.find(t=>t.id===s.task),details:notes(req.id,s.code,s.build,scenarioText(s))})
     for(const task of req.tasks){
+      for(const s of task.signals??[])rows.push({category:'开发记录',id:task.id,title:task.title,label:s.event.kind,date:s.time,req,task,
+        details:notes(req.id,s.event.code,s.event.build,s.event.pr,s.event.status,s.by)})
       for(const round of task.rounds??[])rows.push({category:'交付与验证',id:task.id,title:task.title,label:'第 '+round.round+' 轮',date:round.time,req,task,
         details:notes(req.id,round.code,round.build,round.evidence,round.verdict,round.repo,round.environment,round.by,round.tester,
           ...(round.basis??[]).flatMap((b:any)=>[b.criterion,b.api,b.schema,b.environment]),
@@ -43,8 +49,12 @@ export function projectHistory(data:Snapshot,query:string,related=''){
         decision.resolutionEvidence,decision.review,decision.supersedes,...(decision.options??[]),
         ...(decision.followups??[]).map((a:any)=>a.reason))})
   }
-  for(const b of data.bugs)rows.push({category:'缺陷',id:b.id,title:b.title,label:b.state,route:'bugs',date:b.updated,
-    req:requirements.get(b.req),details:notes(b.req,b.task,b.desc,b.expect,...(b.rounds??[]).flatMap((r:any)=>[r.code,r.build,r.fix,r.verdict]))})
+  for(const b of data.bugs){
+    for(const round of regressions(b.rounds??[]))rows.push({category:'回归案例',id:b.id,title:b.title,label:'第 '+round.round+' 轮 · 复测通过',route:'bugs',date:round.testedAt,
+      req:requirements.get(b.req),details:notes(b.req,b.task,round.build,round.code,round.verdict,b.desc,b.expect)})
+    rows.push({category:'缺陷',id:b.id,title:b.title,label:b.state,route:'bugs',date:b.updated,
+    req:requirements.get(b.req),details:notes(b.req,b.task,b.desc,b.expect,...(b.observations??[]).flatMap((o:any)=>[o.build,o.detail]),...(b.rounds??[]).flatMap((r:any)=>[r.code,r.build,r.fix,r.verdict]))})
+  }
   for(const v of data.releases)rows.push({category:'发布',id:v.id,title:v.version,label:v.build,route:'versions',date:v.time||v.releasedAt,
     links:v.requirements,details:notes(...(v.requirements??[]),v.audience,v.flags,v.note,v.migration,v.rollbackEvidence)})
   return rows.filter(row=>(!related||row.req?.id===related||row.links?.includes(related))&&hit(query,row.id,row.title,row.label,row.category,...row.details))

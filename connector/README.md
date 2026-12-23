@@ -94,6 +94,19 @@ progress 和 handoff 为可选中间消息。command 只接受 [约定动作](..
 
 本机进程使用 Node 权限模型限制文件读写，禁用子进程、原生扩展和 worker 线程。它仍要求适配器可信，Node 权限模型不提供完整系统或网络隔离。网络策略与外部开发环境由执行端所有者配置。服务器不会接收可执行脚本或命令行。任何工作项中的代码、路径、附件地址与操作建议都应视为不可信数据。
 
+<a id="activity"></a>
+### 同步开发活动
+
+[本机转换工具](activity.ts)只输出单条事件。`node connector/activity.ts git PM-118` 读取当前工作树提交标识、时间及文件数。`node connector/activity.ts github PM-118` 从标准输入读取已由上游核验、已关联该任务的事件。发布事件须由可信调用方提供对应的 GITHUB_SHA。替换样例编号为实际任务编号，勿把跨项目事件写入同一文件。适配器不订阅仓库，也不验证事件来源。
+
+人工交付可在任务内选择对应的 JSONL 事件文件。文件最多 100 条、256000 字节。支持文件句柄的浏览器在弹窗打开且页面可见时约每 5 秒重读，停止同步或关闭弹窗后结束。其他浏览器可重新选择文件。`get_work` 的 brief 返回最近进度、交付、待处理依赖和决定，执行前仍须核对授权和修订。
+
+候选预览仅在本人开启记录后接收当前预览窗口提供的 `{type:"devflow.scenario.step",step:{action:"点击",label:"导出当前列"}}`。action 可为打开、点击、选择、切换、检查。只发预先定义的脱敏标签，最多保留前 20 步。禁止上报输入值、账号或带参数的地址。未接入的页面可以沿用已有的操作路径，也可按原流程报错。当前执行上下文只带本任务或本缺陷引用的最近 5 个场景。
+
+当前开发任务可用 `sync_activity`，worker 适配器只输出 `{"type":"signal","event":{…}}`，由 worker 补齐运行引用和 workRevision。event 必填 key、task、kind、code、at。task 使用当前任务 ID，at 使用带时区的 ISO 时间。kind 可为 git、pr、ci、build 或 release。PR 须有 pr 编号，CI 须有 status，构建或发布须有 build。status 可为 pending、passed、failed、unknown。可附文件数量 files 和不带查询参数、片段或凭据的 HTTPS 预览地址 preview。
+
+只同步已观察到的事实。同一任务的 event.key 对应同一事件内容，重复发送时 added 为 0。旧任务修订、其他任务、不同内容占用同一事件号及不一致的候选构建都会被拒绝。活动不会变更交付状态、复测、签收或发布。不要提交日志、原始 webhook、命令或凭据。
+
 ## 中断与接续
 
 - worker 运行期间，本机 MCP 子进程意外退出时，连接器按原项目与身份建立新会话。对结果未知的写入，先查原 operationId。查到回执即沿用，明确未找到才可原样重发。主动关闭连接不重启。单独使用 CLI 时由调用方保存 operationId。

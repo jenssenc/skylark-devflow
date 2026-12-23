@@ -27,7 +27,13 @@ export function itemContext(d: Json, kind: string, id: string) {
   if (!item) return notFound()
   const decisions = d.decisions.filter((x:Json) => x.req === req?.id &&
     (kind === 'requirement' || (!x.tasks?.length && !x.task) || x.tasks?.includes(id) || x.task === id))
-  return {item, queue:queued, ...(req && kind !== 'requirement' ? {requirement:{id:req.id,revision:req.revision,
+  const last=d.handoffs.findLast((x:Json)=>x.workId===id&&x.kind===kind)
+  const latest=d.runs.findLast((x:Json)=>x.workId===id&&x.kind===kind)
+  const brief={current:item.state??item.stage,delivery:item.build??null,progress:latest?.progress||last?.summary||null,
+    next:queued?.reason||latest?.next||last?.next||null,latestEvent:item.signals?.at(-1)?.event??null,
+    decisions:decisions.filter(currentDecision).map((x:Json)=>({id:x.id,answer:x.answer})),
+    waiting:(item.dependencies??[]).filter((t:Json)=>t.state!=='已完成').map((t:Json)=>t.id)}
+  return {item, queue:queued,brief, ...(req && kind !== 'requirement' ? {requirement:{id:req.id,revision:req.revision,
     title:req.title,desc:req.desc,version:req.version,criteria:req.criteria,ends:req.ends}} : {}),
     ...(queued?.action==='develop' ? {skills:d.skills} : {}),
     decisions, handoffs:d.handoffs.filter((x:Json) => x.workId === id && x.kind===kind)}
@@ -111,6 +117,7 @@ export function registry(client: Api, snapshot: Json) {
   if (d.policies[0]?.mode === 'auto') write('claim_next','原子领取下一项就绪工作，无活返回 null',agentCommands['automation.next'].shape,'automation.next')
   if (has('plan')) execute('plan_requirement','按父修订批量拆分，dependsOn 引用本次计划内唯一的 key','plan')
   if (has('develop')) {
+    write('sync_activity','按当前执行权同步同一任务的提交、PR、CI、构建或发布事实，不代交付和签收',agentCommands['automation.signal'].shape,'automation.signal')
     write('report_delivery','本轮开发结束后一次性回报事实。使用最新运行 revision、实际开发所依据的 workRevision 和 snapshotId。未测请留空或标 unknown，测试失败或缺少 code、build、evidence 时记录异常并结束本轮，不生成交付',
       agentCommands['automation.report'].shape,'automation.report')
     if (d.skills.length) execute('record_skill_use','登记当前开发任务中实际使用的已授权技能版本。只记录事实并保留执行权','skill.use')

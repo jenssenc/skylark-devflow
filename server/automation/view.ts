@@ -6,14 +6,30 @@ import { ownsMaintenance, schedule } from './maintenance.ts'
 export function pick(row: Row, fields: string) {
   return Object.fromEntries(fields.split(' ').filter(k => Object.hasOwn(row,k)).map(k => [k,row[k]]))
 }
+// Keep the record tied to this work item. An issue grant never exposes
+// unrelated scenarios, other tasks, identities or project-wide notes.
+export function scenarioView(req:Row|undefined,item:Row,kind:string){
+  if(kind!=='task'&&kind!=='bug')return []
+  const ids=kind==='bug'?new Set([item.scenario,...(item.observations??[]).map((o:Row)=>o.scenario)]):null
+  return (req?.scenarios??[]).filter((s:Row)=>ids?ids.has(s.id)&&s.task===item.task:s.task===item.id).slice(-5)
+    .map((s:Row)=>({...pick(s,'id task code build round scopeRevision criterion path device'),steps:s.steps.map((step:Row)=>pick(step,'action label'))}))
+}
+export function reproductionView(bug:Row){
+  const observations=bug.observations?.slice(-5).map((o:Row)=>pick(o,'time build detail scenario'))
+  return observations?.length?{observations}:{}
+}
 const common = 'id title desc owner state revision updated'
 const workFields = common + ' end criteria needsReview resources code build evidence preview environment risk repo round fix expect block priority req task verdict dueAt source key reportedBuild reportEvidence ruleId occurrence version'
 const basisView = (entries?:Row[]) => entries?.map(entry=>pick(entry,'criterion code build api schema environment'))
 export function itemView(w: Work, visible?: Set<string>): Row {
   if (w.kind === 'requirement') return pick(w.item, common + ' version stage urgent tag ends criteria')
   const result = pick(w.item, workFields)
+  const scenes=scenarioView(w.req,w.item,w.kind)
+  if(scenes.length)result.scenarios=scenes
+  if(w.kind==='bug')Object.assign(result,reproductionView(w.item))
   if (w.kind === 'task') {
     result.req = w.req!.id
+    if(w.item.signals?.length)result.signals=w.item.signals.slice(-20).map((s:Row)=>pick(s,'by time revision event'))
     Object.assign(result,pick(w.item,'worktree resourceUntil'))
     if (w.item.pendingImpact) result.pendingImpact = pick(w.item.pendingImpact,'kind from to reason by time')
     if (w.item.assists) result.assists = w.item.assists.map((a:Row)=>pick(a,'by time helper reason result resolvedBy resolvedAt'))

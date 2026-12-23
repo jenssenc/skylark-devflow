@@ -22,6 +22,7 @@ export async function settings(env = process.env): Promise<Local> {
 // milestones, followed by exactly one terminal result after it stops writing.
 const events = z.discriminatedUnion('type',[
   z.strictObject({type:z.literal('progress'),progress:note,next:note.optional(),risk:note.optional(),...reportedCost}),
+  agentCommands['automation.signal'].pick({event:true}).extend({type:z.literal('signal')}),
   agentCommands['automation.handoff'].omit({id:true,lease:true,revision:true}).extend({type:z.literal('handoff')}),
   z.strictObject({type:z.literal('fail'),reason:note,retryable:z.boolean().optional()}),
   z.strictObject({type:z.literal('release'),reason:note}),
@@ -58,7 +59,7 @@ export async function runAdapter(local:Local, workspace:string, input:Json, sign
       event.payload = commands[event.command].parse(event.payload)
       if (continuing.has(event.command)) return onEvent(event)
     }
-    if (event.type === 'progress' || event.type === 'handoff') return onEvent(event)
+    if (event.type === 'progress' || event.type === 'handoff' || event.type==='signal') return onEvent(event)
     terminal=event
   }
   try {

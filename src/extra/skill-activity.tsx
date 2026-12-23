@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Alert, Input, Textarea } from '../ui'
+import {regressions} from '../work/reuse'
 import { useDevflow } from '../client'
 import { Btn, Choice, Fact, Link, Modal, Reference, Tick, type Dismiss } from './common'
 import { costFields, ref, terms, unique, type Install, type Skill } from './model'
@@ -42,6 +43,9 @@ export function Improve({skill:s,suggestion:a,mode,...base}:Improvement) {
   const title=suggest?'提出改进':decision?'审批建议':'新旧版本回放'
   const submit=suggest?'提交建议':decision?(approve?'批准并发布':'退回建议'):'记录回放'
   const cases=a?.replays?.at(-1)?.cases || []
+  const used=new Set(data.installs.filter(i=>i.skill===s.id&&i.version===s.version).flatMap(i=>(i.uses??[]).map((u:{task:string})=>u.task)))
+  const repeated=suggest?data.bugs.filter(b=>used.has(b.task)&&b.rounds?.filter((r:{pass?:boolean})=>r.pass===false).length>=2).slice(0,5):[]
+  const selected=new Set(repeated.map(b=>b.id))
   return <Modal title={title} submit={submit} {...base} danger={decision && !approve} extra={approve && <Btn variant="danger" type="submit" value="reject">退回建议</Btn>}
     onSubmit={async (f,intent,form)=>{
       const action=decision?(approve && !intent?'approve':'reject'):mode
@@ -55,16 +59,21 @@ export function Improve({skill:s,suggestion:a,mode,...base}:Improvement) {
     <Reference id={s.version} title={s.name}/>
     {suggest?<><Input label="候选版本号" name="version" required/><Textarea label="候选说明" name="desc" defaultValue={s.desc} required/>
       <Textarea label="候选授权项" name="permissions" defaultValue={s.permissions?.join('、')} rows={2}/>
-      <Textarea label="改进依据" name="reason" required rows={3}/>
-      <b>关联需回放的缺陷</b>{data.bugs.length?<div className="fields ex-cases">{data.bugs.map(b=><Tick name="bugs" key={b.id} value={b.id} label={b.id+' · '+b.title}/>)}</div>:<small>请先登记需要改进的缺陷。</small>}</>:<>
+      {repeated.length>0&&<small>这些缺陷关联使用过当前版本的任务，且复测至少两次未通过。已预选供复盘。</small>}
+      <Textarea label="改进依据" name="reason" defaultValue={repeated.length?repeated.map(b=>b.id+' '+b.title+' · '+b.rounds.filter((r:{pass?:boolean})=>r.pass===false).length+' 次复测未通过').join('\n'):''} required rows={3}/>
+      <b>关联需回放的缺陷</b>{data.bugs.length?<div className="fields ex-cases">{data.bugs.map(b=><Tick name="bugs" key={b.id} value={b.id} initial={selected.has(b.id)} label={b.id+' · '+b.title}/>)}</div>:<small>请先登记需要改进的缺陷。</small>}</>:<>
       <Fact label="候选版本">{a.base} → {a.candidate.version}</Fact><Fact label="候选说明">{a.candidate.desc}</Fact>
       <Fact label="原授权">{s.permissions?.join('、') || '无'}</Fact><Fact label="候选授权">{a.candidate.permissions.join('、') || '无'}</Fact><Fact label="改进依据">{a.reason}</Fact>
       {decision?<>{cases.map((c:any)=><Fact label={c.bug} key={c.bug}>{c.before?'通过':'失败'} → {c.after?'通过':'失败'} · {c.evidence}</Fact>)}
         <Alert title={approve?'批准后将发布新版本':'当前仅可退回'} tone="warning">{approve?'原安装授权将失效。成员和执行端必须重新确认新版权限。':'需在当前基线上完成全部关联缺陷的新旧版本回放。'}</Alert>
         <Textarea label="审批依据" name="reason" rows={3} required/></>:<><small>记录实际回放结论，平台不会执行案例。</small>
-        {a.bugs.map((id:string,i:number)=><div key={id} className="fields ref"><b>{id} · {data.bugs.find(b=>b.id===id)?.title}</b><div className="pair">
+        {a.bugs.map((id:string,i:number)=>{const bug=data.bugs.find(b=>b.id===id),verified=regressions(bug?.rounds??[]).at(-1)
+          return <div key={id} className="fields ref"><b>{id} · {bug?.title}</b>
+          {bug&&<small>原复现 · {bug.desc}<br/>预期 · {bug.expect}</small>}
+          {verified&&<small>历史复测 · 第 {verified.round} 轮 · {verified.build||verified.code||'构建未标注'} · {verified.verdict}</small>}
+          <div className="pair">
           <Choice name={'before'+i} label="原版本" items={['通过','失败']} empty="请选择"/><Choice name={'after'+i} label="候选版本" items={['通过','失败']} empty="请选择"/>
-        </div><Input label="回放证据" name={'evidence'+i} required/></div>)}</>}
+        </div><Input label="回放证据" name={'evidence'+i} required/></div>})}</>}
     </>}
   </Modal>
 }

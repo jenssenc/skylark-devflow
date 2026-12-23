@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { ZodType } from 'zod'
 import { fail, uid, type Context } from '../core.ts'
+import { append } from '../work/signals.ts'
 import { executionContext } from './context.ts'
 import { agentCommands, commands, management, type Command } from './contract.ts'
 import { dispatch } from './guard.ts'
@@ -198,6 +199,12 @@ function update(ctx: Context, type: string, p: Row) {
   if (type==='automation.context') {
     const context=executionContext(ctx,r,work)
     return {context,stale:p.snapshotId!==undefined && p.snapshotId!==context.snapshotId}
+  }
+  if (type==='automation.signal') {
+    if (work.kind!=='task'||r.action!=='develop'||work.item.owner!==ctx.actor.name) deny()
+    checkRevision(work.item,p.workRevision)
+    const result=append(ctx,work.item,[p.event],r.id)
+    return {run:runView(r),result}
   }
   if (type==='automation.report') return report(ctx,r,work,p)
   if (type === 'automation.execute') return execute(ctx,r,work,p)

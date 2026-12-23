@@ -6,6 +6,9 @@ import {type Actor,type Context,type ProjectData,uid,fail} from './core.ts'
 import {transaction,type Database,type Connection} from './db.ts'
 import * as automation from './automation/index.ts'
 import * as work from './work/index.ts'
+import {captureScenario} from './work/scenarios.ts'
+import {importSignals} from './work/signals.ts'
+import {convert} from './work/discussion.ts'
 import {archiveOutdatedGuide} from './work/requirements.ts'
 import * as extra from './extra/index.ts'
 import {acknowledge,checkDecision,manageDecision,notifyDecision} from './decision-notices.ts'
@@ -33,6 +36,9 @@ export function projectContext(id:string,prefix:string,data:ProjectData,actor:Ac
     dispatch(type,p){
       if(!readCommands.has(type))authorize(actor,type,p,ctx.data)
       automation.guard(ctx,type,p)
+      if(type==='task.signal')return importSignals(ctx,p)
+      if(type==='discussion.convert')return convert(ctx,p)
+      if(type==='scenario.capture')return captureScenario(ctx,p)
       const group=type.split('.')[0]
       if(group==='automation'||group==='agent')return automation.handle(ctx,type,p)
       if(['requirement','task','decision','comment'].includes(group)){

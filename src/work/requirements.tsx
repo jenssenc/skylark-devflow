@@ -6,6 +6,8 @@ import {useWork, type Panel} from './context'
 import {blockers, closed, completed, ends, isPM, lines, matched, moveStages, scheduled, schedulingVersions, stamp, tags, unique, waiting, type Requirement} from './model'
 import {evidenceGap} from './relations'
 import {useRevision} from './revision'
+import {scenarioText,type Scenario} from './scenario-data'
+import {similar} from './reuse'
 import {Discussion} from './discussion'
 
 export function Source({r,attribution=false}:{r:Requirement,attribution?:boolean}) {
@@ -29,11 +31,11 @@ export function Pool() {
     })} empty={all.length?<Empty onClick={()=>change({})}/>:<Empty title="暂无未排期需求" detail="可以新建需求，或从提案评审中采纳。" action="新建需求" onClick={can('request')?create:undefined} icon={Inbox}/>}/>
   </section></main>
 }
-export function Editor({req:r}:{req?:Requirement}) {
-  const {user,version,data,page,close,coordinators,act,locate,notify,can}=useWork()
+export function Editor({req:r,scenario}:{req?:Requirement,scenario?:Scenario}) {
+  const {user,version,data,page,close,coordinators,act,locate,notify,can,show}=useWork()
   const pm=isPM(user)&&can('plan')
   const versions=schedulingVersions(data.versions)
-  const {values:v,field,choice}=useFields({title:r?.title||'',desc:r?.desc||'',version:pm&&page!=='pool'&&versions.includes(version?.name)?version?.name:'暂不排期',owner:'未指派',tag:r?.tag||'',criteria:r?.criteria?.join('\n')||'',baseline:r?.baseline||'',design:r?.design||'',attachments:(r?.attachments||[]).map((a:any)=>a.name+' | '+a.url).join('\n')})
+  const {values:v,field,choice}=useFields({title:r?.title??scenario?.criterion.slice(0,256)??'',desc:r?.desc??(scenario?scenarioText(scenario):''),version:pm&&page!=='pool'&&versions.includes(version?.name)?version?.name:'暂不排期',owner:'未指派',tag:r?.tag||'',criteria:r?.criteria?.join('\n')??scenario?.criterion??'',baseline:r?.baseline||'',design:r?.design||'',attachments:(r?.attachments||[]).map((a:any)=>a.name+' | '+a.url).join('\n')})
   const [urgent,setUrgent]=useState(!!r?.urgent)
   const [selected,setSelected]=useState<string[]>(r?.ends??[])
   const blank={id:'',revision:0}
@@ -58,7 +60,7 @@ export function Editor({req:r}:{req?:Requirement}) {
       await act('requirement.edit',{...edit.ref,...changes});close();notify('已更新 '+r.id)
     }
     else {
-      const created=await act('requirement.create',{...body,version:v.version==='暂不排期'?'':v.version,owner:v.owner==='未指派'?'':v.owner})
+      const created=await act('requirement.create',{...body,...(scenario&&{sourceScenario:scenario.id}),version:v.version==='暂不排期'?'':v.version,owner:v.owner==='未指派'?'':v.owner})
       locate(created);notify(created.id+(created.version?' 已排期':' 已加入需求池'))
     }
   }
@@ -66,7 +68,9 @@ export function Editor({req:r}:{req?:Requirement}) {
   const outdated=!r&&v.version!=='暂不排期'&&!versions.includes(v.version)
   return <Sheet title={r?'编辑需求':'新建需求'} close={close} label={r?'保存修改':'创建需求'} disabled={edit.changed||outdated} submit={submit}>
     {edit.notice}{r&&<Fact label="需求编号">{r.id}</Fact>}
-    {field('title','需求标题','简要描述需要解决的问题','text',true)}{field('desc','需求说明','补充场景或预期结果（可选）','area')}
+    {scenario&&<small>沿用 {scenario.req} · {scenario.build} 的操作场景</small>}
+    {field('title','需求标题','简要描述需要解决的问题','text',true)}
+    {!r&&similar(v.title,data.requirements).map(x=><small key={x.id}>可能已有能力 · <Link onClick={()=>show(x)}>{x.id} · {x.title} · {x.stage}</Link></small>)}{field('desc','需求说明','补充场景或预期结果（可选）','area')}
     {!r&&pm&&<div className="pair">{choice('version','计划版本',['暂不排期',...versions])}{choice('owner','负责人',['未指派',...coordinators])}</div>}
     {outdated&&<Alert title="计划版本已停止接收需求，请重新选择" tone="warning"/>}
     {!r&&!pm&&<small>新需求将进入需求池，等待产品负责人评估。</small>}

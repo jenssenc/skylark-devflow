@@ -18,6 +18,8 @@ function required(type:string,p:Record<string,any>,data?:ProjectData){
   const [area,action]=type.split('.')
   if(['requirement.read','requirement.readRejection','decision.ack','version.confirm','skill.revoke','automation.complete'].includes(type))return []
   switch(area){
+    case 'scenario':return ['verify']
+    case 'discussion':return ['discuss']
     case 'requirement':
       if(action==='comment')return ['discuss']
       if(action==='accept')return ['accept']
@@ -38,6 +40,7 @@ function required(type:string,p:Record<string,any>,data?:ProjectData){
       return ['develop']
     case 'proposal':return [['create','import'].includes(action)?'proposal':'decide']
     case 'bug':
+      if(action==='observe')return ['bug']
       if(['claim','fix'].includes(action))return ['develop']
       if(action==='handoff')return ['plan']
       if(action==='retest')return ['verify']

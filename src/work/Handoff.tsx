@@ -4,6 +4,7 @@ import {useWork} from './context'
 import {Fact,Reference,Sheet,useFields} from './controls'
 import {canHandoff,dependencies,stamp,type Entity,type Requirement,type Task} from './model'
 import {useExpiry} from './expiry'
+import {brief} from './brief'
 import {useRevision} from './revision'
 
 export function HandoffNote({entry:h}:{entry:Entity}){
@@ -32,9 +33,10 @@ export function HandoffDialog({req,task,back}:{req:Requirement,task:Task,back:()
   const allowed=task.owner===t.owner&&canHandoff(data,user,req,t)
   const wait=[req.hold?.stage,...req.pendingDecisions??[],...t.pendingDecisions??[],t.helper&&'等待 '+t.helper+' 协助',...dependencies(req,t)].filter(Boolean)
   const last=t.rounds?.at(-1)
+  const summary=brief(data,req,t)
   const {field,values:v}=useFields({
-    summary:[t.id+' · '+t.title,t.state,last&&'最近交付第 '+last.round+' 轮',last?.verdict].filter(Boolean).join(' · ').slice(0,4000),
-    next:wait.length?'先处理 '+wait.join('、'):t.state==='待返工'?'核对上次反馈并重新交付':'接续 '+t.title,
+    summary:[t.id+' · '+t.title,t.state,last&&'最近交付第 '+last.round+' 轮',...summary.lines].filter(Boolean).join(' · ').slice(0,4000),
+    next:summary.next.slice(0,4000),
     evidence:[last?.code,last?.build].filter(Boolean).join(' · '),
   })
   async function submit(){

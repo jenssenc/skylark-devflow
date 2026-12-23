@@ -18,7 +18,7 @@ import './work/work.css'
 function Overlay(){
   const {dialog:p}=useWork()
   if(!p)return null
-  if(!('req' in p))return p.kind==='create'?<Editor/>:<Account key={p.kind} kind={p.kind}/>
+  if(!('req' in p))return p.kind==='create'?<Editor scenario={p.scenario}/>:<Account key={p.kind} kind={p.kind}/>
   switch(p.kind){
     case 'task':return <TaskDialog key={p.task.id} r={p.req} task={p.task}/>
     case 'split':return <Split r={p.req}/>

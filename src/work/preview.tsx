@@ -7,16 +7,19 @@ import {Btn,External,Fact,Sheet,useFields} from './controls'
 import {useWork} from './context'
 import {isPM,previewURL,stamp,type Requirement,type Task} from './model'
 import {executionHeld,relations,reviewCriteria} from './relations'
+import {CaptureScenario} from './Scenarios'
 import {useRevision} from './revision'
 
 type Choice={value:string,label:string,url:string,expiresAt?:string,task?:Task,round?:Record<string,any>}
 type Point={x:number,y:number}
-function View({item,mark}:{item:Choice,mark?:(region:string,device:string)=>void}){
+type CaptureSource=Parameters<typeof CaptureScenario>[0]['source']
+function View({item,mark,record}:{item:Choice,mark?:(region:string,device:string)=>void,record?:CaptureSource}){
   const [loaded,setLoaded]=useState(false)
   const [drawing,setDrawing]=useState(false)
   const [area,setArea]=useState<{left:number,top:number,width:number,height:number}>()
   const now=useExpiry([item.expiresAt])
   const start=useRef<Point|null>(null)
+  const frame=useRef<HTMLIFrameElement>(null)
   const url=previewURL(item.url)
   const expired=item.expiresAt && !(Date.parse(item.expiresAt)>now)
   function draw(e:PointerEvent<HTMLDivElement>){
@@ -38,9 +41,10 @@ function View({item,mark}:{item:Choice,mark?:(region:string,device:string)=>void
       <div className="row wrap"><External url={url}>单独打开</External><small>{new URL(url).host}</small><span className="grow"/>
         <Btn icon={Eye} size="sm" onClick={()=>setLoaded(!loaded)}>{loaded?'关闭预览':'加载预览'}</Btn>
         {mark&&loaded&&<Btn size="sm" icon={SquareDashedMousePointer} onClick={()=>setDrawing(!drawing)}>{drawing?'取消圈选':'圈选问题'}</Btn>}</div>
-      {loaded&&<div className="work-frame"><iframe title={item.label} sandbox="allow-scripts" src={url} referrerPolicy="no-referrer"/>
+      {loaded&&<div className="work-frame"><iframe ref={frame} title={item.label} sandbox="allow-scripts" src={url} referrerPolicy="no-referrer"/>
         {drawing&&mark&&<div className="work-draw" onPointerDown={draw} onPointerMove={draw} onPointerUp={draw} onPointerCancel={()=>{start.current=null;setDrawing(false)}}/>}
         {area&&<span style={area}/>}</div>}
+      {loaded&&record&&<CaptureScenario frame={frame} source={record}/>}
     </>:<small>此构建未提供可用预览地址</small>}
     {item.round&&<div className="work-proof"><small>{item.round.by} · {stamp(item.round.time,true)} · 提交 {item.round.code} · 需求修订 {item.round.reqRevision||'—'}</small>
       <p className="noteText">{item.round.evidence}</p>
@@ -75,7 +79,7 @@ export function Preview({r,task}:{r:Requirement,task?:Task}){
   </div>}/>
 }
 function Comparison({r,item,compare,target,selectors}:{r:Requirement,item:Choice,compare?:Choice,target?:Task,selectors:React.ReactNode}){
-  const {data,act,close,notify,user,go,allowedPage}=useWork()
+  const {data,act,close,notify,user,go,allowedPage,can}=useWork()
   const live=data.requirements.find(x=>x.id===r.id)
   const rev=useRevision(target||r,target?live?.tasks.find(t=>t.id===target.id):live)
   const now=useExpiry([item.expiresAt])
@@ -91,6 +95,12 @@ function Comparison({r,item,compare,target,selectors}:{r:Requirement,item:Choice
   const stale=!!target && (!current||current.build!==d?.build||current.code!==d?.code||current.rounds?.at(-1)?.round!==d?.round||!['待联调','待测试','已完成'].includes(current.state)||live?.stage==='已上线')
   const editable=!!target&&!expired&&!current?.pendingImpact&&!stale
   const latest=editable&&!rev.changed?current?.rounds?.at(-1):undefined
+  const scene=item.task&&live?.tasks.find(t=>t.id===item.task?.id)
+  const choices=scene&&live?reviewCriteria(live,scene):[]
+  const [selectedTerm,selectTerm]=useState('')
+  const recording=!!scene&&!!d&&live&&scene.revision===item.task?.revision&&live.scopeRevision===r.scopeRevision&&can('verify')&&['pm','qa','dev','admin'].includes(user.role)&&live.stage!=='已上线'&&!expired&&
+    !scene.pendingImpact&&['待联调','待测试','已完成'].includes(scene.state)&&scene.rounds?.at(-1)?.round===d.round&&scene.build===d.build&&scene.code===d.code
+    ?{task:scene,revision:live.scopeRevision??1,term:target?(valid?v.criterion:''):selectedTerm||choices[0],round:d}:undefined
   async function submit(){
     if(!valid||!editable)throw Error('请核对当前构建与验收条款')
     await act('task.feedback',{...rev.ref,build:d?.build,code:d?.code,round:d?.round,reason:v.reason,criterion:v.criterion,path:v.path,device:v.device,region:v.region})
@@ -98,7 +108,8 @@ function Comparison({r,item,compare,target,selectors}:{r:Requirement,item:Choice
   }
   return <Sheet title="预览交付" wide close={close} label={editable?'退回返工':'完成'} danger={editable} disabled={editable&&(rev.changed||!valid||locked)} submit={editable?submit:close}>
     <Fact label={r.id}>{r.title}</Fact>{selectors}
-    <div className={compare?'work-compare':''}><View item={latest?{...item,round:latest}:item} mark={editable&&!rev.changed&&!locked?(area,device)=>{set('region',area);set('device',device)}:undefined}/>{compare&&<View key={compare.value} item={compare}/>}</div>
+    {recording&&!target&&choices.length>1&&<Select label="验收条款" options={choices.map(value=>({value,label:value}))} value={recording.term} onValueChange={selectTerm}/>}
+    <div className={compare?'work-compare':''}><View item={latest?{...item,round:latest}:item} record={recording} mark={editable&&!rev.changed&&!locked?(area,device)=>{set('region',area);set('device',device)}:undefined}/>{compare&&<View key={compare.value} item={compare}/>}</div>
     {target&&rev.notice}{stale&&<Alert title="构建已变更，请重新查看当前交付" tone="warning"/>}
     {target&&current?.pendingImpact&&<ImpactAlert change={current.pendingImpact}/>}
     {editable&&<>

@@ -12,6 +12,9 @@ import {HandoffDialog,HandoffNotes} from './Handoff'
 import {deliveryBasis} from './coverage'
 import {iso,useRevision} from './revision'
 
+import {candidate,suggestions} from './brief'
+import {ScenarioList} from './Scenarios'
+import {ActivityFeed} from './Throughput'
 function Prerequisites({tasks,ids,set}:{tasks:Task[],ids:string[],set:(v:string[])=>void}) {
   return <Checks label="前置任务" items={tasks.map(t=>({id:t.id,label:t.id+' · '+t.title+' · '+t.state}))} value={ids} onChange={set}/>
 }
@@ -104,7 +107,9 @@ export function TaskDialog({r,task}:{r:Requirement,task:Task}) {
   const [scope,setScope]=useState<ScopeAction>()
   const [basis,setBasis]=useState(false)
   const [handoff,setHandoff]=useState(false)
-  const fields=useFields({...scopeDraft(task),helper:helpers[0]||'',verdict:'通过'})
+  const draft=candidate(liveTask??t)
+  const fields=useFields({...scopeDraft(task),helper:helpers[0]||'',verdict:'通过'},
+    canDeliver&&!rev.changed?edits=>suggestions(draft,edits):undefined)
   const {field,choice,values:v}=fields
   const [dependsOn,setDepends]=useState<string[]>(t.dependsOn||[])
   const d=t.rounds?.at(-1)
@@ -169,6 +174,9 @@ export function TaskDialog({r,task}:{r:Requirement,task:Task}) {
     {!!canRecheck&&mode==='view'&&<Btn onClick={()=>setMode('invalidate')}>要求复验</Btn>}
   </>}>
     {!followReport&&rev.notice}{!followReport&&mustReopen&&!rev.changed&&<Alert tone="warning" title="状态、执行权或构建已变化">请重新打开任务，核对当前交付。</Alert>}<Reference item={t}><Status s={t.state}/></Reference>
+    {stage&&<ActivityFeed req={req} task={liveTask??t} editable={mode==='deliver'&&canDeliver&&!rev.changed}/>}
+    {stage&&<ScenarioList r={req} task={t}/>}
+    {draft.failed&&draft.code===v.code&&mode==='deliver'&&<small className="red">最近同步的检查未通过，请核对后再交付。</small>}
     {stage&&<>{mode!=='deliver'&&related}
       {t.dependsOn?.length?<Fact label="前置任务">{t.dependsOn.join('、')}<small>{missing.length?'未完成 '+missing.join('、'):'已全部完成'}</small></Fact>:null}
       {req.hold&&<Alert tone="warning" title={req.hold.stage}>{req.hold.owner} · {req.hold.reason}</Alert>}

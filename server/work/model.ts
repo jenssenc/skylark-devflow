@@ -1,4 +1,5 @@
 import { fail, type Actor, type Context } from '../core.ts'
+import type {Scenario} from '../../src/work/scenario-data.ts'
 import { authorize } from '../permissions.ts'
 import { guard } from '../automation/index.ts'
 import { activeAgent, reviewStatus } from '../automation/queue.ts'
@@ -49,10 +50,11 @@ export type Requirement = {
   authorId?: string, rejections?: (Stamp & { revision: number, recipientId?: string, reason: string, readAt?: string, restoredAt?: string })[],
   guide?: { why: string, points: string[], heading: string, change: string, cases: string[][], acceptance: string },
   state: '待评估' | '已否决' | '已排期', urgent: boolean, tag: string, ends: string[], source: string,
-  discussionBase?: number, executionTitle?: string, revision: number, updated: string, tasks: Task[], comments: (Stamp & { id: string, body: string })[],
+  discussionBase?: number, executionTitle?: string, revision: number, updated: string, tasks: Task[], comments: (Stamp & { id: string, body: string, links?: (Stamp & {key:string,kind:string,id:string,revision:number,build?:string,round?:number})[] })[],
   logs: (Stamp & { action: string })[], reads?: Record<string, number>, reason?: string, criteria?: string[],
   claimedAt?: string, scopeRevision?: number, hold?: Stamp & { stage: Stage, from: Stage, owner: string, reason: string },
   pendingDecisions?: string[], acceptance?: Signoff, acceptances?: Signoff[],
+  scenarios?: Scenario[], sourceScenario?: string,
   baseline?: string, design?: string, attachments?: { name: string, url: string }[],
   history?: (Stamp & Pick<Requirement, 'revision' | 'scopeRevision' | 'version' | 'owner' | 'title' | 'desc' | 'criteria' |
     'ends' | 'tag' | 'urgent' | 'baseline' | 'design' | 'attachments' | 'guide'>)[]

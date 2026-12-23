@@ -71,8 +71,10 @@ export function Tools({kind,rows,f,change,version,onVersion}:{kind:'board'|'pool
 }
 export function Fact({label,children}:{label:string,children:ReactNode}) {return <div className="fact"><small>{label}</small><div>{children}</div></div>}
 export function Reference({item,children}:{item:{id:string,title:string},children?:ReactNode}) {return <section className="ref"><div className="row"><b>{item.id}</b>{children}</div><strong>{item.title}</strong></section>}
-export function useFields(initial:Record<string,string>={}) {
-  const [values,setValues]=useState(initial)
+export function useFields(initial:Record<string,string>={},defaults?:(edits:Record<string,string>)=>Record<string,string>) {
+  const [edits,setValues]=useState(initial)
+  // Derived suggestions follow live data until the user edits a field, including clearing it.
+  const values:Record<string,string>=defaults?{...defaults(edits),...edits}:edits
   const set=(key:string,value:string)=>setValues(v=>({...v,[key]:value}))
   function field(key:string,label:string,placeholder='',type='text',required=false){
     const base={key,label,placeholder,required,value:values[key]||'',onChange:(e:{target:{value:string}})=>set(key,e.target.value)}
@@ -106,7 +108,7 @@ export function Sheet({title,children,close,submit,label,other,danger,wide,disab
   }
   return <Dialog open onOpenChange={v=>{if(!v&&!lock.current)close()}}><DialogContent title={title} className={'modal work-modal'+(wide?' work-wide':'')} aria-describedby={undefined}
     onCloseAutoFocus={e=>{if(trigger instanceof HTMLElement && trigger.isConnected){e.preventDefault();trigger.focus({preventScroll:true})}}}>
-    <form onSubmit={e=>{e.preventDefault();void run()}}><fieldset disabled={busy} className="fields work-fields">{children}{error&&<div className="work-error" role="alert"><Alert tone="danger" title={error}/></div>}</fieldset>
+    <form onSubmit={e=>{e.preventDefault();e.stopPropagation();void run()}}><fieldset disabled={busy} className="fields work-fields">{children}{error&&<div className="work-error" role="alert"><Alert tone="danger" title={error}/></div>}</fieldset>
       {(label||other)&&<div className="footer row wrap">{!busy&&other}<span className="grow"/>
         <Btn disabled={busy} onClick={close}>{label?'取消':'关闭'}</Btn>{label&&<Btn type="submit" variant={danger?'danger':'primary'} loading={busy} disabled={disabled}>{label}</Btn>}
       </div>}

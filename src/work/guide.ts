@@ -1,3 +1,4 @@
+import {scenarioText} from './scenario-data.ts'
 import type {Requirement} from './model'
 
 export type Guide={why:string,points:string[],heading:string,change:string,cases:string[][],acceptance:string}
@@ -18,5 +19,6 @@ export function checklist(r:Requirement){
   }
   sections.push('## 验收条款',...(r.criteria??[]).map(c=>'- '+c),'## 子任务',
     ...r.tasks.map(t=>[t.id,t.title,t.state,t.code,t.build,t.evidence].filter(Boolean).join(' · ')))
+  if(r.scenarios?.length)sections.push('## 操作场景',...r.scenarios.map(s=>[s.task+' · '+s.build+' · 第 '+s.round+' 轮',s.criterion,scenarioText(s)].filter(Boolean).join('\n')))
   return sections.filter(Boolean).join('\n\n')
 }

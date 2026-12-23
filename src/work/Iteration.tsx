@@ -4,6 +4,8 @@ import {Btn,Count,Create,Empty,External,Link,Status,Strip,Table,Tool,Tools,Unkno
 import {useWork} from './context'
 import {checklist} from './guide'
 import {ScenarioGuide} from './ScenarioGuide'
+import {Differences,ScenarioList} from './Scenarios'
+import {Changes} from './Throughput'
 import {DependencyView} from './DependencyView'
 import {activity} from './execution'
 import {RunDetails} from './RunStatus'
@@ -33,6 +35,7 @@ function DocumentView({r}:{r:Requirement}){
   const claim=canCoordinate(user)&&!onHold(r)&&!executionHeld(runs.findLast(v=>v.workId===r.id),user.name)&&r.stage==='待领取'&&(!r.owner||r.owner===user.name)
   return <article className="prose">
     <div className="progressnote">{r.tasks.length?r.tasks.length+' 个任务已完成 '+completed(r)+' 个，'+r.tasks.filter(t=>t.state==='待领取').length+' 个待领取。':'需求尚未拆分。'} {r.owner?'负责人为 '+r.owner+'。':'暂无负责人。'}</div>
+    <Changes key={r.id} req={r}/>
     <blockquote>来源　<Source r={r} attribution/></blockquote>
     <p className="noteText">{r.desc||'暂无说明'}</p><p><b>涉及范围</b>　{r.ends.join('、')||'等待确认'}{!r.guide&&r.tag&&'　'+r.tag}</p>
     <div className="row tags"><Btn icon={ArrowDownToLine} className="filebtn" onClick={()=>download(r)}>验收清单.md</Btn>
@@ -52,6 +55,7 @@ function DocumentView({r}:{r:Requirement}){
       <div className="row wrap"><Link onClick={()=>open({kind:'resolve',req:r,decision:d})}>{d.id} · {d.title}</Link><Status s={d.state}/></div>
       <small>{d.answer||(d.informational?'等待答复 · 开发可继续':d.tasks?.length?d.tasks.join('、')+' 等待答复':'整条需求等待答复')}　{d.resolvedBy||d.by} {d.supersededBy&&' · 已被 '+d.supersededBy+' 替代'}</small>
     </div>)}</>}
+    <ScenarioList r={r}/><Differences r={r}/>
     <h2>{r.guide?'验收条款':'验收条件'}</h2>{r.criteria?.length?<ul>{r.criteria.map(c=><li key={c}>{c}</li>)}</ul>:<p>尚未单独列出验收条款。</p>}
     {!!r.tasks.length&&<><h3>任务与验证</h3><Table cls="rules" cols={['子任务','交付要求','前置任务','构建与验证']} rows={r.tasks.map(t=><tr key={t.id}>
       <td><Link onClick={()=>open({kind:'task',req:r,task:t})}>{t.id} · {t.title}</Link></td><td>{t.criteria?.join('、')||t.desc||(r.criteria?.length?'沿用需求验收':'—')}</td><td>{t.dependsOn?.join('、')||'无'}</td><td>{t.build||t.code||'未交付'} · {t.state}{t.pendingImpact?' · 待人工复核':!!t.needsReview?.length&&' · 需复验'}</td>

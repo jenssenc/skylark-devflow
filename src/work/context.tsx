@@ -1,11 +1,13 @@
 import {createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode} from 'react'
 import {executionIndex} from './execution'
+import type {Scenario} from './scenario-data'
 import {useExpiry} from './expiry'
 import {useDevflow} from '../client'
 import {canCoordinate, normalize, permits, queue, scheduled, selectItem, selectVersion, type Entity, type Filters, type Person, type Requirement, type Snapshot, type Task} from './model'
 
 export type Panel =
-  | {kind:'account'|'project'|'newProject'|'members'|'member'|'password'|'access'|'create'|'history'|'notifications'}
+  | {kind:'account'|'project'|'newProject'|'members'|'member'|'password'|'access'|'history'|'notifications'}
+  | {kind:'create',scenario?:Scenario}
   | {kind:'evaluate'|'reject'|'restore'|'schedule'|'edit'|'split'|'claim'|'accept'|'decision'|'move'|'preview', req:Requirement, stage?:string, task?:Task, decision?:Entity}
   | {kind:'task',req:Requirement,task:Task}
   | {kind:'resolve',req:Requirement,decision:Entity}

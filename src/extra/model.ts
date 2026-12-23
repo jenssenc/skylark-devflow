@@ -178,8 +178,9 @@ export type Bug = Revision & {
   title:string; desc:string; expect:string; state:string; priority:string; block:boolean; author:string
   authorId?:string; assignedTo?:string; assignedToId?:string; claimedAt?:string
   owner?:string; req?:string; task?:string; updated?:string; fix?:string; verdict?:string; code?:string
+  scenario?:string; observations?: {by:string;time:string;build:string;detail:string;scenario?:string}[]
   reportedBuild?:string; reportEvidence?:string; previousState?:string; logs?: {by:string;time:string;to:string;reason?:string;action?:string}[]
-  reason?:string; build?:string; evidence?:string; rounds?: {round:number; fix:string; code?:string; build?:string; evidence?:string; by:string; byId?:string; time:string; pass?:boolean; verdict?:string; tester?:string; testedAt?:string}[]
+  reason?:string; build?:string; evidence?:string; rounds?: {round:number; fix:string; code?:string; build?:string; evidence?:string; by:string; byId?:string; time:string; pass?:boolean; verdict?:string; tester?:string; testerId?:string; testedAt?:string}[]
 }
 export function bugRights(b: Bug, role: string, me: string, run?:Run, userId?:string, permit:(key:string)=>boolean=()=>true) {
   const locked = !!run && ['运行中','状态未知','已暂停','已撤销'].includes(run.state)

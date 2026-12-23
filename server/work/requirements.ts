@@ -3,6 +3,7 @@ import { authorize } from '../permissions.ts'
 import { active, allow, canReceive, check, checkExecution, checkOwnerChange, contentRevision, ensure, flag, human, link, list, member, openVersion, pm, record, refreshStage,
   required, requirement, requirements, revision, stamp, text, touchTask, unblocked,
   type Input, type Requirement, type Stage } from './model.ts'
+import {lookupScenario} from './scenarios.ts'
 import { accept, criteria, scopeChanged } from './evidence.ts'
 
 function attachments(value: unknown) {
@@ -31,12 +32,14 @@ function create(ctx: Context, p: Input) {
     ensure(!proposal.req && ['待审核', '待调研'].includes(proposal.state) && !requirements(ctx).some(row => row.source === source), '来源已关联或不再可评审')
     ensure(!version, '采纳提案须先入池')
   }
+  const scenario=p.sourceScenario===undefined?undefined:lookupScenario(ctx,p.sourceScenario)
   const r: Requirement = {
     title: required(p.title, '需求标题', 256), desc: text(p.desc, '需求说明', 64000), tag: text(p.tag, '标签', 128),
     ends: list(p.ends, '涉及端'), criteria: criteria(p.criteria), attachments: attachments(p.attachments),
     baseline: link(p.baseline, '基线'), design: link(p.design, '设计'), source, author: ctx.actor.name, authorId: ctx.actor.id, owner, version,
     urgent, state: version ? '已排期' : '待评估', stage: '待领取', revision: 1, scopeRevision: 1, updated: ctx.now,
     tasks: [], logs: [], comments: [], reads: {}, id: nextId(ctx.data, ctx.prefix),
+    ...(scenario&&{sourceScenario:scenario.id}),
   }
   requirements(ctx).unshift(r)
   record(ctx, r, 'requirement.create', version ? '创建并排期至 ' + version : '创建需求 · ' + source, { version, source, owner })

@@ -1,3 +1,5 @@
+import {lookupScenario} from '../work/scenarios.ts'
+import {scenarioText} from '../../src/work/scenario-data.ts'
 import { nextId, uid, type Context } from '../core.ts'
 import { activeAgent, frozen, lastRuns, reviewStatus, running, takenOver, workKey } from '../automation/queue.ts'
 import { bool, change, choice, conflict, denied, eligibleHuman, entity, event, expected, human, invalid, isSelf, optional, required, stamp, state, unsupported, type Row } from './shared.ts'
@@ -115,7 +117,7 @@ function create(ctx: Context, p: Row) {
     priority: choice(p.priority ?? '中', '优先级', ['高', '中', '低']),
     block: p.block === undefined ? false : bool(p.block, '阻塞标记'),
     source: optional(p.source, '问题来源', 120), key: optional(p.key, '来源编号', 200),
-    reportedBuild: optional(p.build, '报告构建', 240), reportEvidence: optional(p.evidence, '报告依据'),
+    reportedBuild: optional(p.build, '报告构建', 256), reportEvidence: optional(p.evidence, '报告依据'),
   }
   if (fields.key) {
     if (!fields.source) invalid('请提供问题来源')
@@ -125,9 +127,11 @@ function create(ctx: Context, p: Row) {
       return prior
     }
   }
+  const scenario=p.scenario===undefined?undefined:lookupScenario(ctx,p.scenario)
+  if(scenario&&(scenario.req!==req||scenario.task!==task||scenario.build!==fields.reportedBuild))invalid('场景必须与原需求、任务和构建一致')
   const assigned = reservation(ctx, p.owner)
   const bug = {
-    ...fields, ...assigned, id: nextId(data, 'BUG'), author: actor.name, authorId: actor.id, state: '待领取',
+    ...fields, ...assigned, ...(scenario&&{scenario:scenario.id}), id: nextId(data, 'BUG'), author: actor.name, authorId: actor.id, state: '待领取',
     revision: 1, created: now, updated: now, fix: '', verdict: '', round: 0, rounds: [],
     logs: [{ ...stamp(ctx), action: 'bug.create', from: '', to: '待领取', reason: '' }],
   }
@@ -148,6 +152,19 @@ export function bugCommand(ctx: Context, type: string, p: Row) {
   if (type === 'bug.create') return create(ctx, p)
   const bug = entity(data.bugs, p.id, '缺陷')
   expected(bug, p)
+  if(type==='bug.observe'){
+    if(agent)denied('仅项目成员可补充复现事实')
+    const scenario=p.scenario===undefined?undefined:lookupScenario(ctx,p.scenario)
+    const build=optional(p.build,'复现构建',256)
+    if(scenario&&(scenario.req!==bug.req||scenario.task!==bug.task||scenario.build!==build))invalid('场景必须与原需求、任务和构建一致')
+    const detail=required(p.detail??(scenario?scenarioText(scenario):undefined),'复现依据')
+    const observations:Row[]=bug.observations??[]
+    if(observations.some(x=>x.byId===actor.id&&x.build===build&&x.detail===detail&&x.scenario===scenario?.id))return bug
+    if(observations.length>=100)conflict('此缺陷已有 100 条复现记录')
+    // Advancing the issue revision protects an open retest draft. The build,
+    // independent verdict and original issue state are left unchanged.
+    return change(ctx,type,bug,{observations:[...observations,{...stamp(ctx),build,detail,...(scenario&&{scenario:scenario.id})}]})
+  }
   if (['bug.suspend', 'bug.resume', 'bug.cancel', 'bug.reopen'].includes(type)) {
     human(ctx, 'pm', 'qa')
     const run = data.runs.findLast(r => r.kind === 'bug' && r.workId === bug.id)

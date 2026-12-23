@@ -1,7 +1,7 @@
 import type { Context } from '../core.ts'
 import { candidates, digest, rights, type Row, type Work } from './queue.ts'
 import { policyForWork } from './limits.ts'
-import { decisionView, pick, visibleDependencies } from './view.ts'
+import { decisionView, pick, reproductionView, scenarioView, visibleDependencies } from './view.ts'
 
 // Historical evidence stays in the task. Only expose checks that still apply
 // to the active build and terms, without identities, receipts or old verdicts.
@@ -47,14 +47,16 @@ export function executionContext(ctx:Context, run:Row, work:Work) {
   const bugs=kind==='bug' ? [item] : !req || !ctx.data.bugs.length ? [] : candidates(ctx)
     .filter(c=>c.kind==='bug' && c.req?.id===req.id && (!c.item.task || target.has(c.item.task)))
     .map(c=>c.item)
+  const scenarios=scenarioView(req,item,kind)
   const body={
+    ...(scenarios.length&&{scenarios}),
     project:{id:ctx.projectId,prefix:ctx.prefix},
     version:version ? pick(version,'name state date revision') : null,
     requirement:req ? pick(req,'id revision title desc criteria design baseline stage version scopeRevision') : null,
     task:task ? pick(task,'id revision title desc criteria end state needsReview') : null,
     dependencies:deps.map(t=>pick(t,'id revision title state build')),
     hiddenDependencies:(task?.dependsOn?.length ?? 0)-deps.length,
-    bugs:bugs.map(b=>pick(b,'id revision title desc expect state block build')),
+    bugs:bugs.map(b=>({...pick(b,'id revision title desc expect state block build'),...reproductionView(b)})),
     decisions, delivery:evidence?.delivery ?? null, verification:evidence?.verification ?? [],
     scope:{actorId:ctx.actor.id,grantExpiresAt:access.agent.expiresAt,policyRevision:rules.revision,
       capabilities:access.capabilities.filter(a=>(a===run.action || (a==='report' && !!req)) && rules.capabilities.includes(a)),

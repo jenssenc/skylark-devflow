@@ -92,7 +92,9 @@ async function job(session:Session, ticket:Json, local:Local, workspace:string, 
   }
   async function send(event:Json) {
     const {type,...payload} = event
-    if (type === 'report') {
+    if (type==='signal') {
+      await enqueue('sync_activity',{workRevision:run.workRevision,event:payload.event})
+    } else if (type === 'report') {
       if (run.kind!=='task' || run.action!=='develop') throw new ApiError(400,'UNSUPPORTED','仅开发任务可回报交付事实')
       const {snapshotId}=await currentContext()
       await enqueue('report_delivery',{...payload,workId:run.workId,workRevision:ticket.item.revision,snapshotId})
