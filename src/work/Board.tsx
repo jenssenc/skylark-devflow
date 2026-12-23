@@ -28,9 +28,14 @@ function Summary() {
   </div>
 }
 function Card({r}:{r:Requirement}) {
+  // Keep the original task directions for filtering and detail views.
+  const labels=r.ends.filter(end=>{
+    const parts=end.split(/[/／]/)
+    return parts.length===1||parts.some(part=>!r.ends.includes(part.trim()))
+  })
   return <div className="cardbody"><div className="row"><span>{r.id}</span><Unread n={r.unread}/>{r.urgent&&<Zap size={14} className="orange" aria-label="加急"/>}<span className="grow"/>{r.version}</div>
     <strong>{r.title}</strong>
-    {(r.ends.length>0||r.urgent)&&<div className="row tags">{r.ends.map(end=><span key={end} className="pill gray"><EndIcon end={end}/>{end}</span>)}{r.urgent&&<span className="pill orange">加急</span>}</div>}
+    {(labels.length>0||r.urgent)&&<div className="row tags">{labels.map(end=><span key={end} className="pill gray"><EndIcon end={end}/>{end}</span>)}{r.urgent&&<span className="pill orange">加急</span>}</div>}
     {r.hold&&<small className="work-clamp">{r.hold.owner} · {r.hold.reason}</small>}
     <CardActivity req={r}/>
     <div className="row cardfooter">{r.owner?<Who name={r.owner}/>:'暂无负责人'}<span className="grow"/><span>{due(r)}</span></div></div>
@@ -102,22 +107,30 @@ export function Board({state}:{state?:React.ReactNode}) {
   const takeovers=visibleActivity(activity,f.agent,true).length
   const rows=matched(versionRows,f).filter(r=>!f.agent&&!f.takeover||visibleActivity(execution.byRequirement.get(r.id)??[],f.agent,f.takeover).length)
   const create=()=>open({kind:'create'})
-  // A matching column can be entirely offscreen, especially on a phone. Keep
-  // the search field focused, and scroll only the board, never the page.
+  // Only position on entry, version or filter changes. Live updates must not
+  // move the board while someone is reading, and explicit returns take priority.
+  const hasCards=!list&&!state&&rows.length>0
   useLayoutEffect(()=>{
-    if(list||state||!rows.length||rows.some(r=>r.id===scroll.current.id))return
+    if(!hasCards||rows.some(r=>r.id===scroll.current.id))return
     const frame=requestAnimationFrame(()=>{
       const scroller=rail()
       if(!scroller)return
-      if(!Object.values(f).some(Boolean)) {scroller.scrollTo(0,0);return}
-      const card=scroller.querySelector<HTMLElement>('[data-card-id]')
-      if(!card)return
-      const bounds=scroller.getBoundingClientRect(), box=card.getBoundingClientRect()
+      const cards=scroller.querySelectorAll<HTMLElement>('[data-card-id]')
+      if(!cards.length)return
       scroller.scrollTop=0
-      if(box.left<bounds.left||box.right>bounds.right)scroller.scrollLeft+=box.left-bounds.left-9
+      const left=scroller.getBoundingClientRect().left, right=left+scroller.clientWidth
+      if(!Object.values(f).some(Boolean)){
+        scroller.scrollLeft=0
+        for(const card of cards){
+          const box=card.getBoundingClientRect()
+          if(box.left<right&&box.right>left)return
+        }
+      }
+      const box=cards[0].getBoundingClientRect()
+      if(box.left<left||box.right>right)scroller.scrollLeft+=box.left-left-9
     })
     return ()=>cancelAnimationFrame(frame)
-  },[f,list,version?.id])
+  },[f,hasCards,version?.id])
   useLayoutEffect(()=>{
     const pos=scroll.current
     if(!pos.id||state)return

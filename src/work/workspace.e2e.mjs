@@ -26,6 +26,77 @@ async function choose(p,label,option){
   await click(p,option,'option')
 }
 const isolated={timeout:150000,skip:process.env.DEVFLOW_DATABASE_URL?'仅在 DevFlow 私有套接字上验证':false}
+test('看板首屏 · 屏外提测卡、方向标签和返回定位',isolated,async t=>{
+  const open=await web(t)
+  const f=await session(t)
+  const dev=await f.newUser('board-dev','联调研发','dev')
+  const mixed=await f.act('version.create',{name:'1.0.0',date:'2030-01-01'})
+  const testing=await f.act('version.create',{name:'2.0.0',date:'2030-02-01'})
+  const combined='前端 / 后端'
+  async function integrate(version,title,ends,end){
+    const r=await f.act('requirement.create',{title,version:version.name,ends,criteria:['按权限导出']})
+    const task=await f.act('task.create',{req:r.id,revision:r.revision,title:'联调'+title,owner:'联调研发',end})
+    const d=await f.act('task.deliver',{...ref(task),code:'build-'+r.id,evidence:'已核对列清单'},dev)
+    await f.act('task.integrate',ref(d),dev)
+    return r.id
+  }
+  const left=await f.act('requirement.create',{title:'尚未领取',version:mixed.name})
+  const right=await integrate(mixed,'搜索到提测卡',[],'数据')
+  const partial=await integrate(testing,'列清单',['前端'],combined)
+  const single=await integrate(testing,'空表',[],'数据')
+  const full=await integrate(testing,'权限',['前端','后端'],combined)
+  const p=await open(f,'board')
+  const rail=p.locator('.rental-kanban [class*="kanban-board_scroller"]')
+  const card=id=>rail.locator('[data-card-id="'+id+'"]')
+  async function position(id,step){
+    await card(id).waitFor()
+    const result=await rail.evaluate(async(el,id)=>{
+      await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())))
+      const box=el.querySelector('[data-card-id="'+id+'"]').getBoundingClientRect()
+      const x=el.getBoundingClientRect().left
+      return {scroll:el.scrollLeft,left:box.left-x,right:box.right-x,width:el.clientWidth}
+    },id)
+    t.diagnostic(step+' '+JSON.stringify(result))
+    assert.ok(result.left>=-1&&result.right<=result.width+1,step+' 应完整呈现首卡')
+    return result.scroll
+  }
+  const select=async(label,value)=>{await click(p,label,'combobox');await click(p,value,'option')}
+  assert.ok(await position(full,'1440 初始')>0)
+  assert.equal(await rail.locator('[data-card-id]').count(),3)
+  const labels=id=>card(id).locator('.tags .pill').allTextContents()
+  assert.deepEqual(await labels(full),['前端','后端'])
+  assert.deepEqual(await labels(partial),['前端',combined])
+  assert.deepEqual(await labels(single),['数据'])
+  await select('全部方向',combined);await card(single).waitFor({state:'detached'})
+  assert.equal(await rail.locator('[data-card-id]').count(),2)
+  await click(p,'重置筛选');await position(full,'重置')
+  const saved=await rail.evaluate(el=>{el.scrollLeft-=120;return el.scrollLeft})
+  await card(full).press('Enter');await click(p,'返回看板')
+  await p.waitForFunction(id=>document.activeElement?.dataset.cardId===id,full)
+  assert.equal(await position(full,'详情返回'),saved)
+  await select('选择版本',mixed.name);assert.equal(await position(left.id,'混合版本'),0)
+  await p.setViewportSize({width:390,height:844})
+  const search=p.getByRole('searchbox')
+  await search.fill(right);await card(left.id).waitFor({state:'detached'})
+  assert.ok(await position(right,'390 搜索')>0)
+  assert.ok(await search.evaluate(el=>el===document.activeElement))
+  await search.fill('');assert.equal(await position(left.id,'清空搜索'),0)
+  await select('选择版本',testing.name);assert.ok(await position(full,'390 切版')>0)
+  await p.reload()
+  const mobile=await position(full,'390 重载')
+  assert.ok(mobile>0)
+  assert.equal((await f.view()).data.requirements.find(r=>r.id===full).tasks[0].end,combined)
+  const incoming=await f.act('requirement.create',{title:'同版本新到需求',version:testing.name})
+  await card(incoming.id).waitFor()
+  assert.equal(await position(full,'实时新增'),mobile)
+  const sample=f.projects.find(project=>project.id!==f.project)
+  await p.locator('.work-header .project').click();await dialog(p).getByText(sample.name,{exact:true}).click()
+  await card(full).waitFor({state:'detached'})
+  const first=await rail.locator('[data-card-id]').first().getAttribute('data-card-id')
+  assert.equal(await position(first,'通用样例'),0)
+  await p.close()
+})
+
 test('研发工作台 · 当前前端与独立 PG 项目',isolated,async t=>{
   const open=await web(t)
   await t.test('搜索定位与焦点恢复、跨身份抢单、协助、按条款独立验证和复验',async t=>{
