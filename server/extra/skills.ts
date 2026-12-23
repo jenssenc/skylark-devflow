@@ -1,8 +1,9 @@
 import { uid, type Actor, type Context } from '../core.ts'
 import { activeAgent } from '../automation/queue.ts'
+import { z } from 'zod'
 import { bool, change, choice, conflict, denied, entity, event, expected, human, invalid, isSelf, optional, record, required, state, strings, unsupported, type Row } from './shared.ts'
 
-// An installation is a reference to a reviewed, project-local definition. There
+// An installation is a project-local reference to a reviewed definition. There
 // is no credential, command or remote execution channel in this data model.
 function publicText(input: string) {
   if (/(?:\b(?:api[_ -]?key|token|secret|password|authorization|cookie|access[_ -]?key)\s*[:=]|\bBearer\s+\S|\b(?:dfa_|sk-|ghp_)\S{8,}|-----BEGIN [^]*PRIVATE KEY-----|:\/\/[^\s/]+@)/i.test(input)) {
@@ -19,7 +20,7 @@ function manage(ctx: Context, skill: Row) {
   if (ctx.actor.role !== 'admin' && !isSelf(ctx, skill.authorId, skill.author)) denied('仅技能维护者或管理员可操作')
 }
 function definition(ctx: Context, input: Row) {
-  const type = choice(input.type, '类型', ctx.data.skillTypes)
+  const type = publicText(choice(input.type, '类型', ctx.data.skillTypes))
   const scope = choice(input.scope ?? '项目', '可见范围', ['项目', '全局'])
   if (scope === '全局') human(ctx, 'admin')
   const source = publicText(optional(input.source, '来源', 500))
@@ -75,16 +76,26 @@ function grant(ctx: Context, type: string, skill: Row, p: Row) {
     denied('只能为本人安装')
   }
   if (p.version !== skill.version) conflict('请确认当前版本')
+  const limit = subject.kind==='agent' ? activeAgent(ctx,subject.id)!.expiresAt : undefined
+  const expiresAt = p.expiresAt ? z.iso.datetime({offset:true}).parse(p.expiresAt) : limit
+  const maxUses = z.int().positive().max(1_000_000).optional().parse(p.maxUses)
+  if (expiresAt && Date.parse(expiresAt) <= Date.parse(ctx.now)) invalid('请选择未来的授权截止时间')
+  if (limit && expiresAt && Date.parse(expiresAt) > Date.parse(limit)) invalid('技能授权不能超过执行端委托期限')
   if (!samePermissions(skill.permissions, strings(p.permissions, '授权项'))) conflict('权限列表已变化，请核对后重新授权')
   const existing = ctx.data.installs.find(i => i.skill === skill.id && i.userId === subject.id && i.state === '已安装')
   if (existing) {
     if (existing.version !== skill.version || !samePermissions(existing.permissions, skill.permissions)) conflict('请撤销旧授权后重新安装')
+    if (p.expiresAt && p.expiresAt !== existing.expiresAt) conflict('请先撤销原授权再变更期限')
+    if (maxUses!==undefined && existing.maxUses!==maxUses) conflict('请先撤销原授权再变更额度')
     return existing
   }
   const install = {
     id: uid(), revision: 1, skill: skill.id, projectId: ctx.projectId, user: subject.name, userId: subject.id,
     kind: subject.kind, grantedBy: ctx.actor.name, grantedById: ctx.actor.id, time: ctx.now, updated: ctx.now,
     state: '已安装', version: skill.version, permissions: [...(skill.permissions ?? [])], scope: skill.scope,
+    ...(skill.shared?{catalogRevision:skill.revision}:{}),
+    ...(expiresAt?{expiresAt}:{}),
+    ...(maxUses?{maxUses}:{}),
   }
   ctx.data.installs.unshift(install)
   return event(ctx, type, install, { skill: skill.id, userId: subject.id })
@@ -92,7 +103,7 @@ function grant(ctx: Context, type: string, skill: Row, p: Row) {
 function personal(ctx: Context, p: Row) {
   const install = entity(ctx.data.installs, p.id, '安装记录')
   if (install.userId !== ctx.actor.id || install.projectId !== ctx.projectId) denied()
-  if (install.state !== '已安装') denied('安装授权已失效')
+  if (install.state !== '已安装' || (install.expiresAt && Date.parse(install.expiresAt)<=Date.parse(ctx.now))) denied('安装授权已失效')
   const skill = entity(ctx.data.skills, install.skill, '技能')
   if (skill.state === '已下架' || install.version !== skill.version || install.scope !== skill.scope ||
     !samePermissions(install.permissions, skill.permissions)) denied('请重新核对版本和授权')
@@ -143,7 +154,9 @@ function use(ctx: Context, p: Row) {
   if (cost !== null && (!Number.isFinite(cost) || cost < 0)) invalid('使用成本需为非负数')
   const costUnit = cost === null ? '' : publicText(required(p.costUnit, '成本单位', 32))
   const usage = { task: task.id, round, version: skill.version, time: ctx.now, permission: optional(p.permission, '授权项', 120), cost, costUnit }
-  return change(ctx, 'skill.use', install, { uses: [...uses, usage] }, { skill: skill.id, task: task.id })
+  const exhausted=install.maxUses && uses.length+1>=install.maxUses
+  return change(ctx, 'skill.use', install, { uses: [...uses, usage],
+    ...(exhausted?{state:'额度已用完',exhaustedAt:ctx.now}:{}) }, { skill: skill.id, task: task.id })
 }
 function stats(ctx: Context, skill: Row, p: Row) {
   const version = versionName(p.version ?? skill.version)
@@ -163,7 +176,7 @@ function stats(ctx: Context, skill: Row, p: Row) {
     // Revalidation leaves the old verdict in the same delivery for audit.
     const returned = d.pass === false || !!d.feedback?.length
     if (returned) reworked++
-    if (typeof d.pass !== 'boolean' || (task?.rounds.at(-1) === d && task?.needsReview?.length)) continue
+    if (typeof d.pass !== 'boolean' || (task?.rounds.at(-1) === d && (task?.needsReview?.length || task?.pendingImpact))) continue
     verified++
     if (!returned && d.pass && u.round === 1) firstPass++
   }
@@ -216,6 +229,15 @@ function improvement(ctx: Context, type: string, skill: Row, p: Row) {
 }
 
 export function skillCommand(ctx: Context, type: string, p: Row) {
+  // A worker only gets the current, reviewed installation for its own task.
+  // Direct Agent calls are rejected by the execution guard before dispatch.
+  if(type==='skill.use'&&ctx.actor.kind==='agent'){
+    const install=ctx.data.installs.find(i=>i.skill===p.skill&&i.version===p.version&&i.state==='已安装'&&
+      i.projectId===ctx.projectId&&i.userId===ctx.actor.id&&i.kind==='agent')
+    if(!install||!activeAgent(ctx,ctx.actor.id))denied('技能授权不可用，请核对版本和授权范围')
+    use(ctx,{...p,id:install.id,revision:install.revision})
+    return {skill:install.skill,version:install.version,task:p.task}
+  }
   human(ctx)
   if (type === 'skill.type') return category(ctx, p)
   if (type === 'skill.create') return create(ctx, p)
@@ -226,6 +248,7 @@ export function skillCommand(ctx: Context, type: string, p: Row) {
   if (type === 'skill.stats') return stats(ctx, skill, p)
   expected(skill, p)
   if (type === 'skill.install' || type === 'skill.grant') return grant(ctx, type, skill, p)
+  if (skill.shared) denied('请在发布项目中维护此全局技能')
   if (['skill.suggest','skill.replay','skill.approve','skill.reject'].includes(type)) return improvement(ctx, type, skill, p)
   manage(ctx, skill)
   if (type === 'skill.update' || type === 'skill.rollback') return publish(ctx, type, skill, p)

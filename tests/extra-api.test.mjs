@@ -1,8 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { connect } from '../connector/session.ts'
 import { fixture, ref, ticket } from './fixture.mjs'
-import { blankFilters, bugRights, costFields, ideaList, installed, installRequest, parseProposals, periodCounts, periodMembers, proposalRelease } from '../src/extra/model.ts'
+import { blankFilters, bugHandoff, bugRights, costFields, ideaList, installed, installRequest, mayReturnBug, observationGaps, parseProposals, periodCounts, periodMembers, proposalBuilds, proposalRelease, repairCandidates } from '../src/extra/model.ts'
+import { releasePayload, versionControls } from '../src/extra/release-model.ts'
 
 // Each test uses the coordinator's disposable schema, migrations and HTTP API.
 // Never run these project-specific checks against an external service.
@@ -91,7 +93,8 @@ test('PG · 多文件跨期去重分页与实际页面一致，批量仅处理�
 
   const researched = await act('proposal.research', { ...ref(second), reason: '补充一个样本' }, reviewer)
   const updated = await act('proposal.research', ref(third), reviewer)
-  const items = [ref(own), ref(first), ref(second), ref(updated), { ...ref(manual), ends: [null] }]
+  const reestimate = { priority: '中', impact: '低', cost: '小' }
+  const items = [ref(own), { ...ref(first), ...reestimate }, ref(second), ref(updated), { ...ref(manual), ends: [null] }]
   const payload = { action: 'adopt', items, reason: '已核对第六期依据' }
   const outcome = await command('proposal.batch', payload, pm, 200, 'batch-06')
   assert.deepEqual(outcome.result.results.map(r => r.ok), [false,true,false,true,false])
@@ -100,6 +103,14 @@ test('PG · 多文件跨期去重分页与实际页面一致，批量仅处理�
   const after = await view()
   assert.equal(after.revision, outcome.revision)
   assert.equal(after.data.requirements.length, 2)
+  const source = after.data.files.find(f => f.id === again.file.id)
+  assert.deepEqual(source.itemIds, [first.id, second.id, first.id])
+  assert.deepEqual(source.ids, [first.id, second.id])
+  assert.equal(source.items[0].title, '回访中的新标题')
+  assert.equal(source.items[2].priority, '高')
+  const record = after.data.proposals.find(i => i.id === first.id).history.at(-1)
+  assert.deepEqual(record.before, { priority: '高', impact: '高', cost: '中' })
+  assert.deepEqual(record.after, reestimate)
   assert.equal(after.data.proposals.find(i => i.id === second.id).reason, researched.reason)
   assert.deepEqual((await act('proposal.list', { period: '6', state: '已采纳' })).groups, { 已采纳: 2 })
   for (const proposal of [first, third]) {
@@ -155,10 +166,20 @@ test('PG · 真实竞争领取、独立复测、重查阻塞、签收并发登�
   }
   await command('version.release', { ...payload, scopeRevision: gate.scopeRevision }, manager, 409)
   const currentGate = await check()
-  const publish = { ...payload, scopeRevision: currentGate.scopeRevision, requirements: currentGate.requirements }
+  const publish = { ...payload, scopeRevision: currentGate.scopeRevision, requirements: currentGate.requirements, rollbackChecked:true, published:true }
+  const prior = (await view()).revision
+  await command('version.release', { ...publish, scopeRevision:undefined }, manager, 409)
+  for (const field of ['rollbackChecked','published']) for (const value of [undefined, false, 'true']) {
+    const rejected = await command('version.release', { ...publish, [field]:value, rollbackEvidence:'附件不能代替本人确认' }, manager, 400)
+    assert.match(rejected.error, field==='rollbackChecked'?/回退方案/:/实际发布/)
+  }
+  assert.equal((await view()).revision, prior)
+  assert.equal((await view()).data.releases.length, 0)
   const [one, two, retry] = await Promise.all(['pub-1', 'pub-2', 'pub-1'].map(id => command('version.release', publish, manager, 200, id)))
   assert.deepEqual(one, retry)
   assert.equal(one.result.id, two.result.id)
+  assert.equal(one.result.rollbackChecked,true)
+  assert.equal(one.result.published,true)
   assert.equal(one.result.bugs.find(b => b.id === bug.id).fix.round, 2)
   const after = await view()
   assert.equal(after.data.releases.length, 1)
@@ -376,4 +397,371 @@ test('PG · 真人退回后修复端被撤权，管理命令和页面按同一�
   assert.equal(assigned.rounds[0].byId, fixer.agent.id)
   assert.equal(assigned.rounds[0].testerId, before.user.id)
   assert.equal(assigned.block, true)
+})
+
+test('PG · 增员预演和实际执行权一致，父需求及单项授权取交集，未完成依赖和已占用项不重派', local, async t => {
+  const { act, command, view, grant } = await scenario(t)
+  const first = await grant('前端一', ['develop']), second = await grant('前端二', ['develop'])
+  await act('automation.policy', { id: 'default', revision: 0, mode: 'auto', maxConcurrent: 2 })
+  const version = await act('version.create', plan)
+  const req = await act('requirement.create', { title: '导出清单', version: version.name })
+  const task = await act('task.create', { req: req.id, revision: req.revision, title: '字段', end: '前端' })
+  const next = await act('task.create', { req: req.id, revision: (await view()).data.requirements[0].revision,
+    title: '顺序', end: '前端', dependsOn: [task.id] })
+  const request = { id: version.id, addExecutors: [first.agent.name, second.agent.name] }
+  const restrict = (kind, id, revision, agent) => act('automation.itemPolicy', { kind, id, revision, agentIds: [agent.id] })
+  await restrict('requirement', req.id, 0, first.agent)
+  await restrict('task', task.id, 0, second.agent)
+  const empty = await act('version.preview', request)
+  assert.equal(empty.capacity.after, 0)
+  assert.deepEqual(empty.capacity.excluded.map(p => p.name), request.addExecutors)
+  assert.match(empty.capacity.blocked.find(b => b.task === next.id).reason, new RegExp(task.id))
+  await restrict('task', task.id, 1, first.agent)
+  const before = await view()
+  const { result, revision } = await command('version.preview', request)
+  assert.equal(revision, before.revision)
+  assert.deepEqual(await view(), before)
+  assert.deepEqual(result.capacity.assignments, [{ name: first.agent.name, action: '开发', task: task.id, req: req.id }])
+  assert.equal(result.capacity.after, 1)
+  assert.equal(await act('automation.next', {}, second.headers), null)
+  const job = await act('automation.next', {}, first.headers)
+  assert.equal(job.item.id, result.capacity.assignments[0].task)
+  const ongoing = await act('version.preview', request)
+  assert.equal(ongoing.capacity.before, 1)
+  assert.equal(ongoing.capacity.after, 1)
+  assert.deepEqual(ongoing.capacity.assignments, [])
+  await act('automation.execute', { ...ticket(job), command: 'task.deliver', payload: {
+    ...ref(job.item), code: 'columns-1', build: 'candidate', evidence: '字段核对通过',
+  } }, first.headers)
+  const waiter = (await view()).data.requirements[0].tasks.find(t => t.id === task.id)
+  await act('task.verify', { ...ref(waiter), pass: true, evidence: '检查输出列顺序' })
+  const ready = await act('version.preview', request)
+  assert.deepEqual(ready.capacity.assignments.map(a => a.task), [next.id])
+  const held = await act('automation.next', {}, first.headers)
+  assert.equal(held.item.id, next.id)
+  await act('automation.release', { ...ticket(held), reason: '换班，另一执行端接续' }, first.headers)
+  const cooling = await act('version.preview', request)
+  assert.deepEqual(cooling.capacity.assignments, [])
+  assert.match(cooling.capacity.excluded.find(x => x.name === first.agent.name).reason, /间隔/)
+  assert.equal(await act('automation.next', {}, first.headers), null)
+  await act('automation.itemPolicy', { kind: 'requirement', id: req.id, revision: 1 })
+  const other = await act('version.preview', request)
+  assert.deepEqual(other.capacity.assignments, [{ name: second.agent.name, req: req.id, task: next.id, action: '开发' }])
+  assert.equal((await act('automation.next', {}, second.headers)).item.id, next.id)
+})
+
+test('PG · 草拟至复盘，复验更新依据，两次登记与并发重试按构建反查，复盘关联所选发布', local, async t => {
+  const { act, command, view, newUser, pm, db, base, call } = await scenario(t)
+  const dev = await newUser('dev-v2', '交付人', 'dev')
+  const qa = await newUser('qa-v2', '验证人', 'qa')
+  const manager = await newUser('release-v2', '发布人', 'release')
+  const draft = await act('version.create', { ...plan, state: '草拟', signers: ['验证人','发布人'] })
+  const proposal = await act('proposal.create', idea, dev)
+  const adopted = await act('proposal.adopt', { ...ref(proposal), baseline: 3, target: 0, window: '一周', guardrail: '无越权' })
+  const req = async () => (await view()).data.requirements.find(r => r.id === adopted.req)
+  const version = async () => (await view()).data.versions[0]
+  const move = async (state, reason) => act('version.transition', { ...ref(await version()), state, reason }, manager)
+  const check = (extra = {}) => act('version.check', { id: draft.id, ...extra })
+  const confirm = async who => {
+    const v = await version()
+    return act('version.confirm', { ...ref(v), noteRevision: v.noteRevision }, who)
+  }
+  await command('requirement.schedule', { ...ref(await req()), version: draft.name }, pm, 409)
+  await move('进行中')
+  const scheduled = await act('requirement.schedule', { ...ref(await req()), version: draft.name })
+  const task = await act('task.create', { req: scheduled.id, revision: scheduled.revision, title: '导出', end: '前端', owner: '交付人', criteria: ['顺序','可见列'] })
+  const delivered = await act('task.deliver', { ...ref(task), code: 'csv-r17', build: 'csv-ui-01', api: 'v1', schema: 's1', evidence: '前端回归' }, dev)
+  const verified = await act('task.verify', { ...ref(delivered), pass: true, evidence: '导出结果一致' }, qa)
+  await act('requirement.accept', ref(await req()))
+  await move('待发布')
+  await confirm(qa)
+  const signed = await confirm(manager)
+  const firstGate = await check()
+  assert.equal(firstGate.ready, true)
+  const round = { round: verified.round, build: verified.build }
+  const pending = await act('task.changeBasis', { ...ref(verified), ...round, kind: 'schema', from: '', to: 's2', reason: '字段变更' }, qa)
+  assert.ok(pending.pendingImpact)
+  assert.equal((await check()).checks.find(c => c.key === 'evidence').ok, false)
+  const verify = await act('version.preview', { id: draft.id, addExecutors: ['验证人'] })
+  assert.match(verify.capacity.blocked.find(row => row.task === task.id).reason, /人工核对/)
+  await command('version.release', { ...ref(signed), build: 'first' }, manager, 409)
+  const affected = await act('task.reviewImpact', { ...ref(pending), ...round, criteria: ['可见列'], reason: '顺序不受影响' }, qa)
+  const retest = await act('version.preview', { id: draft.id, addExecutors: ['验证人'] })
+  assert.equal(retest.capacity.assignments[0].action, '验证')
+  await act('task.verify', { ...ref(affected), ...round, pass: true, criteria: ['可见列'], evidence: '核对 s2 可见列' }, qa)
+  await act('requirement.accept', ref(await req()))
+  await command('version.release', { ...ref(signed), build: 'first', scopeRevision: firstGate.scopeRevision }, manager, 409)
+  const common = { published: 'on', rollback: 'on' }
+  const one = await act('version.release', releasePayload(signed, await check(), [], { ...common, build: 'first',
+    migration: '兼容旧表', flags: '灰度', rollbackEvidence: '恢复演练 1' }), manager)
+  assert.equal(one.details[0].tasks[0].delivery.checks.at(-1).basis[0].schema, 's2')
+  assert.equal(versionControls(await version(), 'release', [one]).repeatable, true)
+  // A signer can legitimately leave after release. Never reopen an un-signable
+  // version or silently drop them from the approval requirements.
+  const member = (await view()).data.members.find(m => m.name === '验证人')
+  await call(base + '/access', { action: 'remove', id: member.id, previous: 'qa' }, pm)
+  const prior = await view()
+  await command('version.transition', { ...ref(prior.data.versions[0]), state: '待发布', reason: '分批扩围' }, manager, 409)
+  assert.equal((await view()).revision, prior.revision)
+  assert.deepEqual((await version()).confirmations, one.confirmations)
+  await call(base + '/access', { action: 'link', username: 'qa-v2', name: member.name, role: 'qa' }, pm)
+  const again = await move('待发布', '分批扩围')
+  assert.deepEqual(again.confirmations, [])
+  await confirm(manager)
+  assert.equal((await check()).ready, false)
+  await command('version.release', { ...ref(await version()), build: 'second' }, manager, 409)
+  const both = await confirm(qa)
+  const fields = { ...common, build: 'second', visibleAt: '2026-01-01T09:00', flags: '全量', migration: '回填完成', rollbackEvidence: '演练 2' }
+  const input = releasePayload(both, await check(), [one], fields)
+  const [two, retry, repeated] = await Promise.all(['second-a','second-a','second-b'].map(op => command('version.release', input, manager, 200, op)))
+  assert.deepEqual(two, retry)
+  assert.deepEqual(two.result, repeated.result)
+  assert.equal(two.result.previousRelease, one.id)
+  const snapshot = await view()
+  assert.deepEqual(snapshot.data.releases, [two.result, one])
+  assert.equal(snapshot.data.events.filter(e => e.type === 'version.release').length, 2)
+  assert.equal(snapshot.data.events.filter(e => e.type === 'proposal.published').length, 1)
+  const matches = (await act('version.lookup', { code: 'csv-r17' })).matches
+  assert.deepEqual(matches.map(m => m.release), [two.result.id, one.id])
+  const preview = await act('version.preview', { id: draft.id, rollback: one.id, flags: '停用' })
+  assert.equal(preview.comparison.find(row => row.key === 'flags').after, '停用')
+  assert.equal(preview.rollback.flags, '灰度')
+  assert.deepEqual((await check({ releaseId: one.id })).checks, one.checks)
+  assert.equal((await view()).revision, snapshot.revision)
+  await move('复盘')
+  assert.equal((await check()).ready, false)
+  const row = snapshot.data.proposals[0]
+  assert.deepEqual(proposalBuilds(row, snapshot.data.releases).map(b => b.id), [two.result.id, one.id])
+  const observations = { actual: '0', evidence: '初步样本', guardrailActual: 0 }
+  const original = await act('proposal.review', { ...ref(row), ...observations, result: '首次登记未记录可见时间' })
+  const initial = original.reviews[0]
+  assert.deepEqual(initial.gaps, observationGaps(row.guardrail, one.visibleAt, observations))
+  assert.equal(initial.assessment, '证据不足')
+  const review = { ...ref(original), releaseId: two.result.id, ...observations, guardrailEvidence: '权限审计',
+    causalEvidence: '对照组报告位置', result: '仅记录观察', decision: '保留' }
+  const [final, same] = await Promise.all([1,2].map(() => command('proposal.review', review, pm, 200, 'guardrail-2')))
+  assert.deepEqual(final, same)
+  assert.deepEqual(final.result.reviews.map(r => r.release), [one.id, two.result.id])
+  assert.equal(final.result.reviews[1].guardrailActual, 0)
+  assert.equal(final.result.reviews[1].visibleAt, two.result.visibleAt)
+  assert.equal(final.result.reviews[1].assessment, '已记录观测')
+  assert.deepEqual(final.result.reviews[1].gaps, [])
+  const { rows: [stored] } = await db.query('SELECT state FROM df_project WHERE id=$1', [snapshot.project.id])
+  assert.deepEqual(stored.state.releases, [two.result, one])
+  assert.deepEqual(stored.state.proposals[0].reviews, final.result.reviews)
+})
+
+test('PG + MCP · 真人交回无运行的缺陷，按职责传递接续证据，接管与冻结仍须由运行交回', local, async t => {
+  const { act, command, view, newUser, grant, pm } = await scenario(t)
+  const dev = await newUser('human-fix', '人工修复人', 'dev')
+  const qa = await newUser('human-review', '人工复测人', 'qa')
+  const worker = await grant('后续修复端', ['fix'])
+  const verifier = await grant('独立验证端', ['verify'])
+  const peer = await grant('其他修复端', ['fix'])
+  await act('automation.policy', { id: 'default', revision: 0, mode: 'auto' })
+  const bug = await act('bug.create', report, qa)
+  const owned = await act('bug.claim', ref(bug), dev)
+  await act('automation.itemPolicy', { kind: 'bug', id: bug.id, revision: 0, agentIds: [worker.agent.id, verifier.agent.id] })
+  const notes = { checked: true, reason: '人员换班', summary: '已定位第二页导出范围', next: '核对可见列', evidence: '场景 04', risk: '检查旧列配置' }
+  assert.equal(mayReturnBug(owned, 'dev', '人工修复人', (await view()).data.members), true)
+  const request = bugHandoff(owned, { ...notes, checked: 'on' })
+  await command('bug.handoff', request, qa, 403)
+  await command('bug.handoff', { ...request, evidence: '' }, dev, 400)
+  const [once, retry] = await Promise.all([1,2].map(() => command('bug.handoff', request, dev, 200, 'handoff-bug-04')))
+  assert.deepEqual(once, retry)
+  await command('bug.handoff', request, pm, 409)
+  await command('bug.fix', { ...ref(once.result), fix: '旧窗口提交' }, dev, 409)
+  const returned = await view()
+  assert.equal(returned.data.runs.length, 0)
+  assert.equal(returned.data.handoffs.length, 1)
+  assert.equal(returned.data.events.filter(e => e.type === 'bug.handoff').length, 1)
+  assert.equal(returned.data.bugs[0].state, '待领取')
+  assert.equal(returned.data.bugs[0].owner, '')
+  assert.equal(returned.data.bugs[0].block, true)
+  assert.deepEqual((await view(verifier.headers)).data.handoffs, [])
+  assert.deepEqual((await view(peer.headers)).data.handoffs, [])
+  const mcp = await connect(worker.config)
+  try {
+    const target = { id: bug.id, kind: 'bug' }
+    const context = await mcp.call('get_work', target)
+    const [handoff] = context.handoffs
+    assert.equal(handoff.workId, bug.id)
+    assert.equal(handoff.workRevision, context.item.revision)
+    assert.equal(handoff.by, '人工修复人')
+    assert.equal(handoff.round, 0)
+    assert.equal(handoff.runId, '')
+    for (const key of ['summary', 'next', 'reason', 'evidence', 'risk']) assert.equal(handoff[key], notes[key])
+    const first = await mcp.write('claim_next', {})
+    assert.equal(first.item.id, bug.id)
+    await command('bug.handoff', { ...ref(first.item), ...notes }, pm, 409)
+    const paused = await act('automation.pause', { ...ref(first.run), reason: '核对原工作区' })
+    await command('bug.handoff', { ...ref(first.item), ...notes }, pm, 409)
+    const take = await act('automation.takeover', { ...ref(paused), ...notes }, dev)
+    const taken = (await view()).data.bugs[0]
+    assert.equal(taken.owner, '人工修复人')
+    assert.equal(mayReturnBug(taken, 'dev', taken.owner, (await view()).data.members, take), false)
+    await command('bug.handoff', { ...ref(taken), ...notes }, dev, 409)
+    await act('automation.requeue', { ...ref(take), ...notes }, dev)
+    const second = await mcp.write('claim_next', {})
+    const submission = await mcp.write('submit_fix', { ...ticket(second), payload: { ...ref(second.item),
+      fix: '按可见列过滤', code: 'handoff-code', build: 'handoff-build', evidence: '比对两页输出' } })
+    assert.equal(submission.result.state, '待复测')
+    assert.equal((await view(verifier.headers)).data.handoffs.length, 0)
+    const done = await act('bug.retest', { ...ref(submission.result), round: 1, build: 'handoff-build', pass: true, verdict: '两页符合预期' }, qa)
+    assert.equal(done.id, bug.id)
+    assert.equal(done.state, '已关闭')
+    assert.equal(done.rounds[0].byId, worker.agent.id)
+    const saved = (await view()).data
+    assert.deepEqual(saved.handoffs[0], returned.data.handoffs[0])
+    assert.equal(saved.handoffs.filter(h => h.runId === '').length, 1)
+  } finally { await mcp.close() }
+})
+
+test('PG · 样例原文在重新评估后改名并发重导仍定位原文件、原需求，不回写原始估值', local, async t => {
+  const { act, view, newUser } = await scenario(t, { sample: true })
+  const reporter = await newUser('reimport-04', '原文复核', 'member')
+  const initial = (await view()).data
+  const proposal = initial.proposals.find(p => p.state === '待审核' && p.priority === '高')
+  const file = initial.files.find(f => f.id === proposal.file)
+  const entry = parseProposals(file.content)
+  const index = file.itemIds.indexOf(proposal.id)
+  assert.equal(entry.items[index].priority, '高')
+  const adopted = await act('proposal.adopt', { ...ref(proposal), priority: '中', reason: '按覆盖范围重新评估' })
+  const prior = (await view()).data
+  const copies = await Promise.all(['副本甲.json','副本乙.json'].map(name => act('proposal.import', { ...entry, name, content: file.content }, reporter)))
+  for (const copy of copies) {
+    assert.equal(copy.duplicate, true)
+    assert.deepEqual(copy.file, file)
+    const saved = copy.proposals.find(p => p.id === proposal.id)
+    assert.equal(saved.priority, '中')
+    assert.equal(saved.req, adopted.req)
+    assert.equal(saved.author, proposal.author)
+    assert.equal(saved.history.at(-1).before.priority, '高')
+  }
+  const after = (await view()).data
+  for (const key of ['files','proposals','requirements']) assert.deepEqual(after[key], prior[key])
+  assert.equal(after.files.length, 3)
+  assert.equal(after.proposals.length, 18)
+  assert.equal(after.requirements.filter(r => r.source === proposal.id).length, 1)
+})
+
+const reassign = b => ({ ...ref(b), checked: true, reason: '原负责人无法继续', summary: '已核对缺陷现场', next: '复核导出字段', evidence: '列表导出用例 7' })
+
+test('PG + MCP · 预指派端首次领取前撤权，管理人核对解除，替补按原编号修复并复测', local, async t => {
+  const { act, command, view, newUser, grant, pm, base, call } = await scenario(t)
+  const manager = await newUser('rescue-pm', '产品负责人', 'pm')
+  const qa = await newUser('rescue-qa', '复测人', 'qa')
+  const original = await grant('原修复端', ['fix'])
+  const backup = await grant('替补修复端', ['fix'])
+  const candidates = async () => {
+    const { data } = await view(manager)
+    return repairCandidates(data.members, data.agents).map(m => m.name)
+  }
+  assert.ok((await candidates()).includes(original.agent.name))
+  await act('automation.policy', { id: 'default', revision: 0, mode: 'auto' })
+  const version = await act('version.create', plan)
+  const req = await act('requirement.create', { title: '列表筛选', version: version.name })
+  const targeted = await act('bug.create', { ...report, req: req.id, owner: original.agent.name }, manager)
+  assert.equal(targeted.state, '待领取')
+  assert.equal(targeted.owner, original.agent.name)
+  assert.equal(targeted.assignedToId, original.agent.id)
+  assert.equal(targeted.claimedAt, undefined)
+  assert.equal((await act('bug.list', { state: '待我处理' })).total, 0)
+  assert.equal(await act('automation.next', {}, backup.headers), null)
+  await call(base + '/agents/' + original.agent.id, undefined, pm, 200, 'DELETE')
+  assert.equal((await candidates()).includes(original.agent.name), false)
+  assert.equal(bugRights(targeted, 'admin', (await view()).user.name).claim, false)
+  assert.equal(mayReturnBug(targeted, 'pm', '产品负责人', (await view()).data.members), true)
+  await command('automation.next', {}, original.headers, 401)
+  await command('bug.claim', ref(targeted), pm, 409)
+  assert.equal(await act('automation.next', {}, backup.headers), null)
+  const notes = reassign(targeted)
+  await command('bug.handoff', notes, qa, 403)
+  await command('bug.handoff', { ...notes, checked: false }, manager, 400)
+  const [released, replay] = await Promise.all([1, 2].map(() => command('bug.handoff', notes, manager, 200, 'release-reserved-bug')))
+  assert.deepEqual(released, replay)
+  await command('bug.handoff', notes, manager, 409)
+  const before = (await view()).data
+  assert.deepEqual(before.runs, [])
+  assert.equal(before.handoffs.length, 1)
+  const [record] = before.handoffs
+  assert.equal(record.runId, '')
+  assert.equal(record.fromOwnerId, original.agent.id)
+  assert.equal(record.fromOwner, original.agent.name)
+  assert.equal(record.round, 0)
+  assert.equal(record.workRevision, released.result.revision)
+  assert.equal(released.result.owner, '')
+  assert.equal(released.result.assignedTo, original.agent.name)
+  assert.equal(released.result.req, req.id)
+  const blockers = async () => (await act('version.check', ref(version))).checks.find(c => c.key === 'bugs').ids
+  assert.deepEqual(await blockers(), [targeted.id])
+  const mcp = await connect(backup.config)
+  try {
+    const context = await mcp.call('get_work', { id: targeted.id, kind: 'bug' })
+    assert.equal(context.handoffs[0].evidence, notes.evidence)
+    const job = await mcp.write('claim_next', {})
+    assert.equal(job.item.id, targeted.id)
+    await command('bug.handoff', reassign(job.item), manager, 409)
+    const { result } = await mcp.write('submit_fix', { ...ticket(job), payload: { ...ref(job.item),
+      fix: '按可见列过滤', code: 'backup-fix', build: 'backup-1', evidence: '隐藏字段测试通过' } })
+    assert.deepEqual(await blockers(), [targeted.id])
+    const closed = await act('bug.retest', { ...ref(result), pass: true, verdict: '独立复核通过' }, qa)
+    assert.equal(closed.id, targeted.id)
+    assert.equal(closed.rounds[0].byId, backup.agent.id)
+    assert.equal(closed.state, '已关闭')
+    assert.deepEqual(await blockers(), [])
+  } finally { await mcp.close() }
+})
+
+test('PG · 真人有待领取或在办缺陷不能直接移出，交接并移除后原账号不可操作，替补可继续修复', local, async t => {
+  const { act, command, view, newUser, call, pm, base } = await scenario(t)
+  const former = await newUser('former-fixer', '原修复人', 'dev')
+  const next = await newUser('current-fixer', '接续人', 'dev')
+  const owner = (await view(former)).user
+  const remove = status => call(base + '/access', { action: 'remove', id: owner.id, previous: 'dev' }, pm, status)
+  const reserved = await act('bug.create', { ...report, owner: owner.name })
+  assert.equal(bugRights(reserved, owner.role, owner.name, undefined, owner.id).claim, true)
+  assert.equal(bugRights(reserved, 'dev', '接续人').mine, false)
+  assert.equal(reserved.assignedToId, owner.id)
+  assert.equal((await remove(409)).json.code, 'HANDOFF_REQUIRED')
+  assert.deepEqual((await act('bug.list', { state: '待我处理' }, former)).items, [reserved])
+  assert.equal((await act('bug.list', { state: '待我处理' }, next)).total, 0)
+  await command('bug.claim', ref(reserved), next, 409)
+  const claimed = await act('bug.claim', ref(reserved), former)
+  const fix = await act('bug.fix', { ...ref(claimed), fix: '第一次修复', code: 'first', build: 'first' }, former)
+  const rejected = await act('bug.retest', { ...ref(fix), pass: false, verdict: '字段顺序仍错误' })
+  assert.equal((await remove(409)).json.code, 'HANDOFF_REQUIRED')
+  const available = await act('bug.handoff', reassign(rejected))
+  await remove(200)
+  // Project scope hides inaccessible projects from a removed member.
+  await command('bug.claim', ref(available), former, 404)
+  const active = await act('bug.claim', ref(available), next)
+  const updated = await act('bug.fix', { ...ref(active), fix: '重新排列', code: 'second', build: 'second' }, next)
+  const closed = await act('bug.retest', { ...ref(updated), pass: true, verdict: '顺序已正确' })
+  assert.equal(closed.id, reserved.id)
+  assert.deepEqual(closed.rounds.map(r => [r.by, r.pass]), [['原修复人', false], ['接续人', true]])
+  const { data } = await view()
+  assert.equal(data.handoffs[0].fromOwnerId, owner.id)
+  assert.equal(data.members.some(m => m.id === owner.id), false)
+  assert.deepEqual(data.runs, [])
+})
+
+test('PG · 样例 BUG-03 遭驳回后无可运行的原修复人，管理人交回后原编号继续第二轮', local, async t => {
+  const { act, view, command, pm } = await scenario(t, { sample: true })
+  const bug = (await view()).data.bugs.find(b => b.id === 'BUG-03')
+  const rejected = await act('bug.retest', { ...ref(bug), pass: false, verdict: '隐藏列仍然可见' })
+  const { data, user } = await view()
+  assert.equal(mayReturnBug(rejected, user.role, user.name, data.members, undefined, {
+    agents: data.agents, hasRepairRun: false, now: Date.now(),
+  }), true)
+  await command('bug.claim', ref(rejected), pm, 409)
+  const returned = await act('bug.handoff', reassign(rejected))
+  const claimed = await act('bug.claim', ref(returned))
+  const fixed = await act('bug.fix', { ...ref(claimed), fix: '修正字段映射', code: 'fields', build: 'fields-2' })
+  assert.equal(fixed.id, 'BUG-03')
+  assert.equal(fixed.round, 2)
+  assert.deepEqual(fixed.rounds[0], rejected.rounds[0])
+  assert.equal(fixed.task, bug.task)
+  assert.equal(fixed.req, bug.req)
+  assert.equal((await view()).data.handoffs[0].fromOwner, '前端助手')
 })

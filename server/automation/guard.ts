@@ -13,7 +13,9 @@ export function dispatch(ctx: Context, type: string, payload: Row) {
 export function guard(ctx: Context, type: string, p: any): void {
   if (ctx.actor.kind === 'agent') {
     rights(ctx)
-    if (Object.hasOwn(agentCommands,type)) return
+    // The root verifies the decision's current audience and revision, then
+    // records the receipt separately from work ownership and lease commands.
+    if (type === 'agent.ackDecision' || Object.hasOwn(agentCommands,type)) return
     const permit = permits.get(p)
     if (!permit || permit.type !== type || permit.project !== ctx.projectId || permit.actor !== ctx.actor.id) deny('请通过有效的自动化执行权操作')
     permits.delete(p)

@@ -3,7 +3,7 @@ import { Blocks, ChartNoAxesColumn, ClipboardCheck, Code2, Files, Package, Packa
 import { useDevflow } from '../client'
 import { Alert, Input, Textarea } from '../ui'
 import { Btn, Choice, Empty, Fact, Filter, Link, Missing, Modal, Pill, Reference, Refresh, SearchBox, Status, Tick, Who, type Dismiss } from './common'
-import { agentState, can, dateTime, installed, installRequest, matches, mine, ref, terms, unique, type Install, type Skill } from './model'
+import { agentState, can, dateTime, installed, installRequest, iso, matches, mine, ref, terms, unique, type Install, type Skill } from './model'
 import { Improve, Stats, Usage } from './skill-activity'
 
 const icons:Record<string,LucideIcon> = {Code2,Blocks,Files,ChartNoAxesColumn,ClipboardCheck,Rocket,开发:Code2,通用:Blocks,产品:ChartNoAxesColumn,测试:ClipboardCheck,发布:Rocket}
@@ -12,13 +12,14 @@ const color=(s:Skill)=>s.hue || (Object.hasOwn(colors,s.type)?colors[s.type]:'vi
 const permissions=(s:{permissions?:string[]})=>s.permissions?.join('、') || '无额外能力'
 const filters = {q:'',type:'',scope:''}
 type Detail = 'detail'|'install'|'grant'|'edit'|'disable'|'enable'|'rollback'|'revoke'|'use'|'stats'|'suggest'|'decision'|'replay'
+type CatalogSkill = Skill & {shared?:boolean;listed?:boolean}
 export default function Skills() {
   const {data,id,navigate,project,user}=useDevflow()
   const [popup,open] = useState('')
   const [f,set] = useState(filters)
   const [initial,start] = useState<{id:string;view:Detail}>()
-  const skills = data.skills as Skill[]
-  const current = skills.find(s=>s.id===id || s.slug===id)
+  const skills = data.skills as CatalogSkill[]
+  const current = skills.find(s=>s.id===id)??skills.find(s=>s.slug===id)
   const scope = (s:Skill)=>s.scope==='全局'?'全局':project!.name
   const rows=skills.filter(s=>matches(f.q,s.name,s.desc,s.author,s.slug,s.source) && (!f.scope || s.scope===f.scope) && (!f.type || s.type===f.type))
   const common = skills.find(s=>s.slug==='workspace' && s.state!=='已下架')
@@ -31,11 +32,11 @@ export default function Skills() {
       <div className="row gap"><Btn icon={Tags} onClick={()=>open('types')}>类型管理</Btn>
         {editor && <Btn variant="primary" icon={Plus} onClick={()=>open('new')}>创建 Skill</Btn>}</div></div>
     <section className="panel intro row wrap"><span className="tile blue"><Package size={24}/></span><div><h3>DevFlow 通用 Skill</h3>
-      <small>{common?'为你的 Agent 接入项目协作能力。安装前核对权限，可在技能详情管理授权。':'当前项目尚无可安装的通用 Skill。可在下方查看已有技能。'}</small></div>
+      <small>{common?'外部 Agent 可在授权范围内读取需求和任务。安装前核对权限，可在技能详情管理授权。':'当前项目尚无可安装的通用 Skill。可在下方查看已有技能。'}</small></div>
       <span className="grow"/>{common && <Btn icon={PackagePlus} onClick={()=>inspect(common)}>{installed(common,data.installs,user!)?'管理通用 Skill':'安装通用 Skill'}</Btn>}
     </section>
     <div className="toolbar"><SearchBox label="搜索名称、说明、维护人或仓库" value={f.q} onChange={q=>set({...f,q})}/>
-      <Filter label="全部类型" items={data.skillTypes} value={f.type} onChange={type=>set({...f,type})}/>
+      <Filter label="全部类型" items={unique([...data.skillTypes,...skills.map(s=>s.type)])} value={f.type} onChange={type=>set({...f,type})}/>
       <Filter label="全部来源" items={['全局',{value:'项目',label:project!.name}]} value={f.scope} onChange={scope=>set({...f,scope})}/>
       <span className="grow"/><small>全局与本项目</small><Refresh/></div>
     <div className="skillgrid">{rows.map(s=>{
@@ -57,12 +58,13 @@ export default function Skills() {
 function Types({close,editor}:Dismiss & {editor:boolean}) {
   const {data,act,notify}=useDevflow()
   return <Modal title="类型管理" submit={editor?'添加类型':''} close={close} onSubmit={async f=>{await act('skill.type',f);notify('已添加类型');close()}}>
-    {data.skillTypes.map(type=><Fact key={type} label={type}>{data.skills.filter(s=>s.type===type).length} 个 Skill</Fact>)}
+    {unique([...data.skillTypes,...data.skills.map(s=>s.type)]).map(type=><Fact key={type} label={type}>{data.skills.filter(s=>s.type===type).length} 个 Skill</Fact>)}
     {editor && <Input label="新类型名称" name="name" required maxLength={60} placeholder="例如 文档"/>}
   </Modal>
 }
 function Edit({close,done,skill,current}:Dismiss & {done:()=>void;skill?:Skill;current?:Skill}) {
-  const {data,act,notify,project}=useDevflow()
+  const {data,act,notify,project,user}=useDevflow()
+  const [scope,setScope]=useState(skill?.scope??'项目')
   return <Modal title={skill?'更新 Skill':'创建 Skill'} submit={skill?'发布新版本':'创建 Skill'} close={close} revision={skill?.revision} current={current?.revision} onReload={close} onSubmit={async f=>{
     const payload={...f,permissions:terms(f.permissions)}
     const result=await act(skill?'skill.update':'skill.create',skill?{...ref(skill),...payload}:payload)
@@ -71,15 +73,18 @@ function Edit({close,done,skill,current}:Dismiss & {done:()=>void;skill?:Skill;c
     <Input name="name" label="名称" required maxLength={120} defaultValue={skill?.name} placeholder="团队中的显示名称"/>
     {skill?<Fact label="来源标识">{skill.slug}</Fact>:<Input name="slug" required label="来源标识" maxLength={100} placeholder="例如 release-notes"/>}
     <div className="pair"><Choice name="type" label="类型" initial={skill?.type} items={data.skillTypes}/>
-      <Choice name="scope" label="范围" initial={skill?.scope} items={[{value:'项目',label:project!.name},...(project!.role==='admin'?['全局']:[])]}/></div>
+      <Choice name="scope" label="范围" value={scope} onChange={setScope} items={[{value:'项目',label:project!.name},...(user?.canPublishSkills?['全局']:[])]}/></div>
+    {scope==='全局'&&<Alert title="全局目录" tone="warning">发布后，本站所有项目的成员可查看此版本的定义、维护人和申请能力。每个项目分别安装、授权和记录使用情况。</Alert>}
     <Textarea name="desc" label="说明" required defaultValue={skill?.desc} rows={3} placeholder="用简短的描述说明用途和适用对象"/>
-    <Input name="version" required label={skill?'新版本号':'版本号'} placeholder={skill?'当前 '+skill.version:''} defaultValue={skill?'':'1.0.0'}/>
-    <Input name="source" label="来源" maxLength={500} defaultValue={skill?.source} placeholder="公开标识或不带参数的 HTTPS 地址"/>
-    <Textarea name="permissions" label="申请能力" rows={2} defaultValue={skill?.permissions?.join('、')} placeholder="用逗号或换行分隔，请勿填写私密值"/>
+    <details open={skill?true:undefined}><summary>版本、来源与申请能力{skill?'':' · 默认 1.0.0，无额外能力'}</summary><div className="fields">
+      <Input name="version" required label={skill?'新版本号':'版本号'} placeholder={skill?'当前 '+skill.version:''} defaultValue={skill?'':'1.0.0'}/>
+      <Input name="source" label="来源" maxLength={500} defaultValue={skill?.source} placeholder="公开标识或不带参数的 HTTPS 地址"/>
+      <Textarea name="permissions" label="申请能力" rows={2} defaultValue={skill?.permissions?.join('、')} placeholder="用逗号或换行分隔，请勿填写私密值"/>
+    </div></details>
     {skill && <Alert title="旧版授权将失效" tone="warning">新版本需要成员与受托执行端分别重新授权。</Alert>}
   </Modal>
 }
-function Details({current,initial,close}:Dismiss & {current:Skill;initial:Detail}) {
+function Details({current,initial,close}:Dismiss & {current:CatalogSkill;initial:Detail}) {
   const {project,data,user,act,notify}=useDevflow()
   const [view,show]=useState<Detail>(initial)
   const [direct,setDirect]=useState(initial==='install')
@@ -89,7 +94,7 @@ function Details({current,initial,close}:Dismiss & {current:Skill;initial:Detail
   const [test,report]=useState('')
   const s = view==='detail'?current:snapshot
   const active=s.state!=='已下架'
-  const owner=project!.role==='admin' || (s.authorId?s.authorId===user!.id:s.author===user!.name)
+  const owner=!s.shared && (s.scope!=='全局'||user!.canPublishSkills) && (project!.role==='admin' || (s.authorId?s.authorId===user!.id:s.author===user!.name))
   const manager=can(project!.role,'pm')
   const personal=installed(s,data.installs,user!)
   const grants=(data.installs as Install[]).filter(i=>i.skill===s.id && (mine(i,user!) || project!.role==='admin' || (i.kind==='agent' && manager)))
@@ -110,11 +115,17 @@ function Details({current,initial,close}:Dismiss & {current:Skill;initial:Detail
     const grant=view==='grant'
     return <Modal {...base} close={direct?close:back} title={grant?'授权给 Agent':'安装确认'} submit={grant?'确认授权':'确认安装'} disabled={!active || grant && !agents.length} onSubmit={f=>{
       if (!f.allow || (grant && !f.agentId)) throw new Error('请确认授权主体、项目和申请能力')
-      return commit(view,installRequest(s,grant?f.agentId:undefined),grant?'已授权指定执行端':'已为本人安装 '+s.name)
+      return commit(view,{...installRequest(s,grant?f.agentId:undefined),expiresAt:f.expiresAt?iso(f.expiresAt):undefined,
+        maxUses:f.maxUses?Number(f.maxUses):undefined},grant?'已授权指定执行端':'已为本人安装 '+s.name)
     }}>
-      {card}<Fact label="维护人"><Who name={s.author}/></Fact><Fact label="授权项目">{project!.name}</Fact>
+      {card}<Fact label="授权项目">{project!.name} · {s.scope==='全局'?'全局':'项目'} Skill</Fact>
       {grant?<Choice label="受托执行端" name="agentId" items={agents.map(a=>({value:a.id,label:a.name+' · '+dateTime(a.expiresAt)+' 到期'}))}/>:<Fact label="授权主体">{user!.name}</Fact>}
-      <Fact label="来源">{s.source || s.slug}</Fact><Fact label="申请能力">{permissionsText}</Fact><p>{s.desc}</p>
+      <Fact label="来源">{s.author} · {s.source || s.slug}</Fact><Fact label="申请能力">{permissionsText}</Fact>
+      <details><summary>授权期限与次数 · {grant?'默认随委托到期':'默认持续有效'}，不限次数</summary><div className="fields">
+        <Input type="datetime-local" name="expiresAt" label="授权截止时间（北京时间）"/>
+        <Input type="number" name="maxUses" label="登记次数上限" min={1} max={1000000} step={1} placeholder="留空不限次数"/>
+        <small>按任务和交付轮次计数。用完后需重新授权。平台无法限制外部离线调用。</small>
+      </div></details>
       <Alert title="安装范围">{grant?'仅向所选执行端开放本版本说明，不扩大其受托动作。':'仅为本人登记本项目当前版本的授权。外部 Agent 需单独授权。'}可在详情撤销，不生成凭据或执行代码。</Alert>
       <Tick label="我已核对项目、版本和申请的权限" name="allow" required/>
     </Modal>
@@ -137,12 +148,13 @@ function Details({current,initial,close}:Dismiss & {current:Skill;initial:Detail
     {card}<p>{s.desc}</p><Fact label="维护人"><Who name={s.author}/></Fact>
     <Fact label="来源">{s.scope==='全局'?'全局':project!.name} / {s.source || s.slug}</Fact><Fact label="当前版本">{s.version} · {s.state || '已发布'}</Fact>
     <Fact label="申请能力">{permissionsText}</Fact>
+    {s.scope==='全局'&&<small>{s.shared?'此版本由全局目录提供。授权与使用统计仅限当前项目。':s.listed&&active?'已发布到本站全局目录。更新、回退或下架后，各项目均需重新授权。':'当前仅在本项目可见。由实例管理员发布新版本后可共享到全局目录。'}</small>}
     {test && <div className="green" role="status">{test}</div>}
     {!!grants.length && <details open={!!personal}><summary>授权记录 · {grants.length}</summary>{grants.map(i=><div key={i.id} className="ex-record"><div className="row wrap"><Who name={i.user}/>{i.version}<Status state={i.state}/>
       {i.state==='已安装' && (mine(i,user!) || project!.role==='admin' || i.grantedById===user!.id) && <Link onClick={()=>{setRecord(i);go('revoke')}}>撤销授权</Link>}</div>
-      <small>{dateTime(i.time)} · {permissions(i)}</small></div>)}</details>}
+      <small>{dateTime(i.time)} · {permissions(i)}{i.expiresAt?' · 到期 '+dateTime(i.expiresAt):''}{i.maxUses?' · 已登记 '+(i.uses?.length??0)+' / '+i.maxUses+' 次':''}</small></div>)}</details>}
     <div className="row wrap">{personal && <Link onClick={()=>{setRecord(personal);go('use')}}>登记使用</Link>}
-      <Link onClick={()=>go('stats')}>使用统计</Link>{active && <Link onClick={()=>go('suggest')}>提出改进</Link>}
+      <Link onClick={()=>go('stats')}>使用统计</Link>{active && !s.shared && <Link onClick={()=>go('suggest')}>提出改进</Link>}
       {owner && <>{active && <Link onClick={()=>go('edit')}>更新版本</Link>}<Link onClick={()=>go(active?'disable':'enable')}>{active?'下架':'恢复上架'}</Link></>}
     </div>
     {!!s.history?.length && <details><summary>版本记录</summary>{s.history.map((h,i)=><section key={i} className="ex-record"><b>{h.version} · {h.name}</b><p>{h.desc}</p><small>{permissions(h)} · {h.by} · {dateTime(h.time)}</small></section>)}

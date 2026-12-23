@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import { isAbsolute, join } from 'node:path'
 import { mkdir, stat, realpath } from 'node:fs/promises'
 import { z } from 'zod'
-import { agentCommands, commands, note } from '../server/automation/contract.ts'
+import { agentCommands, commands, note, reportedCost } from '../server/automation/contract.ts'
 import { ApiError, type Json } from './api.ts'
 
 export type Local = { adapter: string, root: string, timeoutMs: number }
@@ -21,14 +21,14 @@ export async function settings(env = process.env): Promise<Local> {
 // shell expression or environment variable. A local adapter may emit several
 // milestones, followed by exactly one terminal result after it stops writing.
 const events = z.discriminatedUnion('type',[
-  z.strictObject({type:z.literal('progress'),progress:note,next:note.optional(),risk:note.optional()}),
+  z.strictObject({type:z.literal('progress'),progress:note,next:note.optional(),risk:note.optional(),...reportedCost}),
   agentCommands['automation.handoff'].omit({id:true,lease:true,revision:true}).extend({type:z.literal('handoff')}),
   z.strictObject({type:z.literal('fail'),reason:note,retryable:z.boolean().optional()}),
   z.strictObject({type:z.literal('release'),reason:note}),
   z.strictObject({type:z.literal('command'),command:z.enum(Object.keys(commands) as (keyof typeof commands)[]),
     payload:z.record(z.string(),z.unknown())}),
 ])
-export const continuing = new Set(['requirement.comment','bug.create','task.integrate'])
+export const continuing = new Set(['requirement.comment','bug.create','task.integrate','skill.use'])
 const invalid = () => new ApiError(400,'ADAPTER_PROTOCOL','本地适配器输出不符合约定')
 export async function runAdapter(local:Local, workspace:string, input:Json, signal:AbortSignal,
   onEvent:(event:Json)=>Promise<void>):Promise<Json> {
@@ -46,6 +46,9 @@ export async function runAdapter(local:Local, workspace:string, input:Json, sign
   child.stdin.on('error',stop)
   let terminal: Json | undefined
   async function parse(line: string) {
+    // A single chunk may contain both the last meter reading and a delivery.
+    // Cancellation discards the rest of that chunk as well as later output.
+    signal.throwIfAborted()
     if (!line.trim()) return
     if (terminal) throw invalid()
     const event = events.parse(JSON.parse(line))

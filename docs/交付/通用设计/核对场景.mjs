@@ -19,6 +19,12 @@ for(const r of work){
  if(r.source.startsWith('P-'))assert.equal(find(ideas,r.source).req,r.id)
  if(r.version)assert.ok(data.versions.some(v=>v.name===r.version))
  if(r.version&&r.id!=='PM-84')assert.equal(walkthroughs[r.id.slice(3)]?.length,3,r.id)
+ if(r.version){
+  assert.ok(r.desc&&r.criteria.length&&r.guide.why&&r.guide.heading&&r.guide.change&&r.guide.acceptance,r.id)
+  assert.ok(r.guide.cases.length&&r.guide.cases.every(row=>row.length===4&&row.every(Boolean)),r.id)
+  if(r.id==='PM-84')assert.equal(r.guide.cases.length,4)
+  else assert.deepEqual([r.guide.why,r.desc,r.criteria[0]],walkthroughs[r.id.slice(3)],r.id)
+ }
 }
 for(const b of bugs){const parent=find(work,b.req);if(b.task)find(parent.tasks,b.task)}
 const current=requirements.filter(r=>r.version==='1.7.0')

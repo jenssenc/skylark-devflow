@@ -1,8 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { fixture, ref } from './fixture.mjs'
-import { matched, normalize, queue, totals } from '../src/work/model.ts'
+import { fixture, ref, ticket } from './fixture.mjs'
+import { connect } from '../connector/session.ts'
+import { canHandoff, matched, normalize, queue, totals } from '../src/work/model.ts'
 
 const local = { skip: process.env.DEVFLOW_DATABASE_URL ? '仅在 DevFlow 本机私有 PG 上验证' : false }
 
@@ -112,12 +113,21 @@ test('工作项 PG · 纯人工排期、未读、决定重试、协助恢复、�
   assert.equal(final.stage,'联调中')
 })
 
-test('工作项 PG · 设计样例的看板、列表、未读和池与正式投影一致', local, async t => {
-  const {view,act} = await scenario(t,{sample:true})
+test('工作项 PG · 设计样例的看板、列表、未读和池与正式投影一致，拒绝交回样例身份', local, async t => {
+  const {view,act,command,pm} = await scenario(t,{sample:true})
   const {user,data,revision} = await view()
   const rows = normalize(data.requirements,user)
   const version = rows.find(r=>r.id==='PM-84').version
   const scheduled = rows.filter(r=>r.version===version && r.state==='已排期')
+  for (const kind of ['human','agent']) {
+    const examples = data.members.filter(m=>m.kind===kind && m.example)
+    const example = scheduled.flatMap(r=>r.tasks).find(t=>t.state==='进行中' && examples.some(m=>m.name===t.owner))
+    assert.ok(example,kind)
+    const parent = scheduled.find(r=>r.tasks.includes(example))
+    assert.equal(canHandoff(data,user,parent,example),false)
+    const denied=await command('task.handoff',releaseAssignment(example),pm,409)
+    assert.match(denied.error,/演示身份/)
+  }
   const report = await act('requirement.list',{scope:'scheduled',version,pageSize:200})
   assert.equal(report.total,scheduled.length)
   assert.deepEqual(report.items.map(r=>r.id),scheduled.map(r=>r.id))
@@ -174,4 +184,311 @@ test('工作项 PG · 重复创建与两名 PM 并发改期，冲突后核对再
   assert.deepEqual(latest.data.events.filter(e=>e.type.startsWith('requirement.')).map(e=>e.type),
     ['requirement.create','requirement.schedule','requirement.schedule'])
   assert.equal(latest.revision,before.revision+2)
+})
+
+test('工作项 PG · R15 双方并发解除同一重叠，重试无重复，更新占用后重新协商', local, async t => {
+  const f = await scenario(t)
+  const {act,command,newUser,view} = f
+  const {scopeConflicts} = await import('../src/work/scopes.ts')
+  const dev = await newUser('scope-web','范围甲','dev'), peer = await newUser('scope-api','范围乙','dev')
+  const v = await act('version.create',{name:'2.0',date:'2030-02-01'})
+  async function start(title,headers,worktree) {
+    const r=await act('requirement.create',{title,version:v.name})
+    const task=await act('task.create',{req:r.id,revision:r.revision,title,end:'前端',resources:['规则/有效列']})
+    return act('task.claim',{...ref(task),worktree,resources:[title]},headers)
+  }
+  const a=await start('列名',dev,'fields'), b=await start('列位置',peer,'Fields')
+  const rows=async()=>{
+    const s=await view(), reqs=s.data.requirements
+    const [left,right]=[a,b].map(item=>reqs.flatMap(r=>r.tasks).find(x=>x.id===item.id))
+    const match=scopeConflicts(reqs,left)[0]
+    return {left,right,match,revision:s.revision}
+  }
+  const pair=(task,other,state='已解除')=>({...ref(task),peer:other.id,peerRevision:other.revision,state,reason:'甲改列名，乙改顺序'})
+  await act('task.negotiate',pair(a,b,'协商中'),dev)
+  const before=await rows()
+  assert.equal(before.match.agreement.state,'协商中')
+  const replies=await race(f,[{headers:dev,type:'task.negotiate',payload:pair(before.left,before.right)},
+    {headers:peer,type:'task.negotiate',payload:pair(before.right,before.left)}])
+  assert.deepEqual(replies.map(r=>r.status).sort(),[200,409])
+  const ok=replies.find(r=>r.status===200)
+  assert.deepEqual(await command(ok.type,ok.payload,ok.headers,200,ok.operationId),ok.json)
+  const done=await rows()
+  assert.equal(done.revision,before.revision+1)
+  assert.equal(done.match.agreement.state,'已解除')
+  assert.equal(done.left.negotiations.length,2); assert.deepEqual(done.left.negotiations,done.right.negotiations)
+  assert.deepEqual(done.left.negotiations[1].common.map(x=>x.toLowerCase()).sort(),['工作树/fields','规则/有效列'].sort())
+  const stillOld=pair(done.left,done.right)
+  await act('task.resources',{...ref(done.right),worktree:'field-order',reason:'拆出工作树'},peer)
+  await command('task.negotiate',stillOld,dev,409)
+  const changed=await rows()
+  assert.deepEqual(changed.match.common,['规则/有效列']); assert.equal(changed.match.agreement,undefined)
+  assert.equal(changed.right.resourceHistory.at(-1).by,'范围乙')
+  await act('task.negotiate',pair(changed.left,changed.right),dev)
+  const renewed=await rows()
+  assert.deepEqual(renewed.match.agreement.common,['规则/有效列'])
+  await act('task.resources',{...ref(renewed.left),worktree:'',resources:[],resourceUntil:'',reason:'开发完成，释放占用'},dev)
+  const cleared=await rows()
+  assert.equal(cleared.match,undefined); assert.equal(cleared.left.negotiations.length,3)
+  assert.equal(cleared.left.owner,a.owner); assert.equal(cleared.right.owner,b.owner)
+})
+
+test('工作项 PG · R08 排期状态与 R11 到期只读、R17 逐项复验和发布检查共用交付证据', local, async t => {
+  const {act,command,pm,newUser,view}=await scenario(t)
+  const dev=await newUser('basis-dev','接口开发','dev'), qa=await newUser('basis-qa','复验者','qa')
+  const draft=await act('version.create',{name:'3.0',state:'草拟',date:'2030-03-01',note:'核对可见范围'})
+  const pool=await act('requirement.create',{title:'导出范围',criteria:['筛选','列序']})
+  const schedule={...ref(pool),version:draft.name}
+  await command('requirement.schedule',schedule,pm,409)
+  await command('requirement.create',{title:'提前创建',version:draft.name},pm,409)
+  const open=await act('version.transition',{...ref(draft),state:'进行中'})
+  const release=await act('version.transition',{...ref(open),state:'待发布'})
+  const v=await act('version.confirm',{...ref(release),noteRevision:release.noteRevision})
+  const req=await act('requirement.schedule',schedule)
+  const work=await act('task.create',{req:req.id,revision:req.revision,title:'当前筛选和列位置',owner:'接口开发',end:'前端'})
+  const parent=async()=>(await view()).data.requirements[0]
+  const gate=()=>act('version.check',{id:v.id})
+  const accept=async()=>act('requirement.accept',ref(await parent()))
+  const build={build:'export-8',round:1}
+  const check=task=>act('task.verify',{...ref(task),...build,pass:true,evidence:'独立核对导出文件'},qa)
+  const submitted=await act('task.deliver',{...ref(work),build:build.build,code:'c-8',evidence:'本地核对',preview:'https://example.invalid/export',
+    expiresAt:'2001-01-01T00:00:00Z',api:'columns-v1',schema:'v1',environment:'browser',basis:[{criterion:'筛选',api:'filter-v1'}]},dev)
+  const verified=await check(submitted)
+  await accept()
+  const firstGate=await gate(); assert.equal(firstGate.ready,true)
+  const before=(await view()).revision
+  const expired=await command('task.feedback',{...ref(verified),...build,path:'导出',device:'390×844',reason:'晚到',criterion:'筛选'},pm,409)
+  assert.equal(expired.code,'PREVIEW_EXPIRED'); assert.equal((await view()).revision,before)
+  const modify={...ref(verified),...build,kind:'api',from:'filter-v1',to:'filter-v2',reason:'字段映射已调整'}
+  const scoped=await act('task.changeBasis',modify,qa)
+  assert.deepEqual(scoped.needsReview,['筛选']); assert.equal((await parent()).acceptance,undefined)
+  assert.deepEqual((await gate()).checks.find(c=>c.key==='evidence').ids,[work.id])
+  await command('task.verify',{...ref(scoped),...build,criteria:['列序'],pass:true,evidence:'错选条款'},qa,400)
+  const rechecked=await check(scoped)
+  await accept(); assert.equal((await gate()).ready,true)
+  const changed=await act('task.changeBasis',{...ref(rechecked),...build,kind:'schema',from:'',to:'v2',reason:'未知波及范围'})
+  assert.equal(changed.pendingImpact.to,'v2')
+  await command('task.verify',{...ref(changed),...build,pass:true,evidence:'缺少人工依据'},qa,409)
+  await command('version.release',{...ref(v),build:'release-8'},pm,409)
+  const review={...ref(changed),...build,criteria:['列序'],reason:'只有导出字段的顺序改变'}
+  const approved=await act('task.reviewImpact',review,pm,200,'manual-impact')
+  assert.deepEqual(approved,await act('task.reviewImpact',review,pm,200,'manual-impact'))
+  assert.deepEqual(approved.needsReview,['列序']); assert.equal((await gate()).ready,false)
+  await check(approved); await accept()
+  const final=await gate(); assert.equal(final.ready,true)
+  await command('version.release',{...ref(v),build:'release-8',scopeRevision:firstGate.scopeRevision},pm,409)
+  const record=await act('version.release',{...ref(v),build:'release-8',scopeRevision:final.scopeRevision,rollbackChecked:true,published:true})
+  const d=record.details[0].tasks[0].delivery
+  assert.deepEqual(d.checks.map(c=>c.criteria),[['筛选','列序'],['筛选'],['列序']])
+  assert.equal(d.checks[0].basis[0].api,'filter-v1'); assert.equal(d.checks[1].basis[0].api,'filter-v2')
+  assert.equal(d.checks[2].basis[0].schema,'v2'); assert.equal(d.changes.length,3)
+  assert.equal((await parent()).acceptances.length,3)
+  await command('requirement.create',{title:'重复进版',version:v.name},pm,409)
+  const latest=(await view()).data.versions[0]
+  await act('version.transition',{...ref(latest),state:'复盘'})
+  await command('requirement.create',{title:'复盘进版',version:v.name},pm,409)
+})
+
+test('工作项 PG · R14 真人交接幂等，独立 MCP 进程读取同编号跟进资料、接续提交，保留失败轮次',local,async t=>{
+  const {act,pm,view,command,newUser,grant}=await scenario(t)
+  const dev=await newUser('human-dev','原开发','dev'), qa=await newUser('independent-qa','独立验证人','qa')
+  const coder=await grant('接续开发端',['develop']), tester=await grant('验证端',['verify'])
+  const v=await act('version.create',{name:'2.3.4',date:'2030-05-01'})
+  const r=await act('requirement.create',{title:'字段权限',version:v.name})
+  const first=await act('task.create',{req:r.id,revision:r.revision,end:'网页',title:'隐藏列不导出',criteria:['隐藏列']})
+  const claimed=await act('task.claim',{...ref(first),worktree:'column-web',resources:['组件/导出']},dev)
+  const sent=await act('task.deliver',{...ref(claimed),code:'old',build:'candidate-1',evidence:'可见列手测'},dev)
+  const rejected=await act('task.verify',{...ref(sent),pass:false,evidence:'隐藏列仍可导出'},qa)
+  await act('automation.policy',{id:'default',mode:'auto',revision:0})
+  const client=await connect(coder.config)
+  try {
+    assert.equal(await client.write('claim_next',{}),null)
+    const data={...ref(rejected),checked:true,reason:'更换执行主体',summary:'导出顺序已完成，权限待补',next:'只读取授权后的列',evidence:'复验单 2',risk:'空表场景'}
+    await command('task.handoff',data,qa,403)
+    await command('task.handoff',{...data,checked:false},pm,400)
+    await command('task.handoff',data,coder.headers,403)
+    const before=await view()
+    const results=await Promise.all([1,2].map(()=>command('task.handoff',data,dev,200,'return-to-pool')))
+    assert.deepEqual(results[0],results[1])
+    await command('task.handoff',data,pm,409)
+    const shared=await view(), row=shared.data.requirements[0].tasks[0]
+    assert.equal(shared.revision,before.revision+1);assert.equal(row.owner,'');assert.equal(row.state,'待领取')
+    assert.equal(shared.data.runs.length,0);assert.equal(shared.data.handoffs.length,1)
+    assert.equal(shared.data.events.filter(e=>e.type==='task.handoff'&&e.subject===first.id).length,1)
+    const previous=shared.data.handoffs[0]
+    assert.equal(previous.workRevision,row.revision);assert.equal(previous.round,1);assert.equal(previous.previousOwner,'原开发')
+    assert.deepEqual((await view(tester.headers)).data.handoffs,[])
+    const details=await client.call('get_work',{kind:'task',id:first.id})
+    assert.equal(details.handoffs.length,1);assert.equal(details.item.id,first.id)
+    const h=details.handoffs[0]
+    for(const key of ['summary','next','reason','evidence','risk']) assert.equal(h[key],data[key])
+    assert.equal(h.by,'原开发');assert.equal(h.action,'develop');assert.equal(h.workId,first.id)
+    const next=await client.write('claim_next',{workspace:'new-columns',resources:['规则/隐藏列']})
+    assert.equal(next.item.id,first.id);assert.equal(next.item.owner,coder.agent.name)
+    assert.equal(next.item.worktree,'new-columns');assert.deepEqual(next.item.resources,['规则/隐藏列'])
+    assert.equal(next.item.resourceHistory,undefined)
+    await command('task.handoff',{...data,...ref(next.item)},pm,409)
+    await command('task.deliver',{...ref(row),code:'late',evidence:'迟到提交'},dev,409)
+    await client.write('submit_delivery',{...ticket(next),payload:{...ref(next.item),code:'current',build:'candidate-2',
+      evidence:'已过滤隐藏列',api:'导出-v2',schema:'可见列快照',environment:'网页'}})
+    const updated=(await view()).data.requirements[0].tasks[0]
+    assert.equal(updated.rounds[0].by,'原开发'); assert.equal(updated.rounds[0].pass,false)
+    assert.equal(updated.rounds[1].by,'接续开发端');assert.equal(updated.rounds[1].basis[0].api,'导出-v2')
+    await act('task.verify',{...ref(updated),round:2,build:'candidate-2',pass:true,evidence:'隐藏列用例通过'},qa)
+    const ready=(await view()).data.requirements[0]
+    assert.equal(ready.tasks.length,1); assert.equal(ready.tasks[0].id,first.id)
+    assert.equal((await act('requirement.accept',ref(ready))).stage,'已验收')
+  } finally {await client.close()}
+})
+
+const releaseAssignment = task => ({...ref(task),checked:true,reason:'原负责人已停止参与',summary:'核对完成，保留已有资料',
+  next:'继续核对导出字段',evidence:'交接单-4',risk:'列顺序'})
+
+function handoffShown({data,user}) {
+  const req=data.requirements[0]
+  return canHandoff(data,user,req,req.tasks[0])
+}
+
+async function reservation(t) {
+  const f=await scenario(t)
+  const manager=await f.newUser('work-manager','排期负责人','pm')
+  const dev=await f.newUser('work-developer','预留研发','dev')
+  const replacement=await f.grant('后续开发端',['develop'])
+  const v=await f.act('version.create',{name:'2.3.5',date:'2030-05-02'})
+  const r=await f.act('requirement.create',{title:'导出权限跟进',version:v.name})
+  await f.act('automation.policy',{id:'default',mode:'auto',revision:0})
+  const reserve=owner=>f.act('task.create',{req:r.id,revision:r.revision,title:'核对导出字段',end:'前端',owner,worktree:'reserved'},manager)
+  return {...f,manager,dev,replacement,reserve}
+}
+
+test('工作项 PG · 预指派后首次领取前撤权，PM 核对后解除，替补通过 MCP 领取原编号并提交',local,async t=>{
+  const {manager,dev,replacement,reserve,pm,base,call,grant,view,command}=await reservation(t)
+  const original=await grant('原预指派端',['develop'])
+  const assigned=await reserve(original.agent.name)
+  await call(base+'/agents/'+original.agent.id,undefined,pm,200,'DELETE')
+  const before=await view()
+  assert.equal(assigned.state,'待领取');assert.deepEqual(before.data.runs,[])
+  assert.ok(before.data.agents.find(a=>a.id===original.agent.id).revokedAt)
+  assert.equal(handoffShown(before),true);assert.equal(handoffShown(await view(manager)),true)
+  assert.equal(handoffShown(await view(dev)),false)
+  const client=await connect(replacement.config)
+  try {
+    assert.equal(await client.write('claim_next',{}),null)
+    const release=releaseAssignment(assigned)
+    await command('task.handoff',release,dev,403)
+    await command('task.handoff',release,replacement.headers,403)
+    const results=await Promise.all([1,2].map(()=>command('task.handoff',release,manager,200,'unlock-reservation')))
+    assert.deepEqual(results[0],results[1]);assert.equal(results[0].result.owner,'')
+    await command('task.handoff',release,pm,409)
+    const after=await view(), row=after.data.requirements[0].tasks[0]
+    assert.equal(handoffShown(after),false)
+    assert.equal(after.revision,before.revision+1);assert.equal(row.revision,assigned.revision+1)
+    assert.equal(row.state,'待领取');assert.equal(row.worktree,'');assert.equal(row.assignedTo,original.agent.name)
+    assert.equal(row.assignedToId,original.agent.id);assert.deepEqual(after.data.runs,[])
+    assert.equal(after.data.handoffs.length,1);assert.equal(after.data.handoffs[0].fromOwnerId,original.agent.id)
+    assert.equal(after.data.handoffs[0].byId,(await view(manager)).user.id);assert.equal(after.data.handoffs[0].round,0)
+    assert.equal(after.data.handoffs[0].runId,'');assert.equal(after.data.handoffs[0].workId,assigned.id)
+    assert.equal(after.data.events.filter(e=>e.type==='task.handoff'&&e.subject===assigned.id).length,1)
+    const visible=await client.call('get_work',{id:assigned.id,kind:'task'})
+    assert.equal(visible.handoffs[0].evidence,release.evidence)
+    const next=await client.write('claim_next',{workspace:'replacement'})
+    assert.equal(next.item.id,assigned.id);assert.equal(next.item.owner,replacement.agent.name)
+    await client.write('submit_delivery',{...ticket(next),payload:{...ref(next.item),code:'columns-02',evidence:'权限回归通过'}})
+    const delivered=(await view()).data
+    assert.equal(delivered.runs.length,1);assert.equal(delivered.requirements[0].tasks[0].state,'待联调')
+    assert.equal(delivered.requirements[0].tasks[0].rounds[0].byId,replacement.agent.id)
+  } finally {await client.close()}
+})
+
+test('工作项 PG · 真人在办不可移出，完成后移出又被退回时依据原交付身份交回并接续',local,async t=>{
+  const {act,manager,dev,replacement,reserve,pm,base,call,view}=await reservation(t)
+  const original=(await view(dev)).user
+  const task=await reserve(original.name)
+  const remove={id:original.id,action:'remove',previous:'dev'}
+  assert.equal((await call(base+'/access',remove,pm,409)).json.code,'HANDOFF_REQUIRED')
+  const delivered=await act('task.deliver',{...ref(task),code:'columns-01',evidence:'原导出结果',preview:'https://example.invalid/columns'},dev)
+  const complete=await act('task.verify',{...ref(delivered),pass:true,evidence:'首轮通过'})
+  await call(base+'/access',remove,pm)
+  assert.ok(!(await view()).data.members.some(m=>m.id===original.id))
+  const rework=await act('task.feedback',{...ref(complete),round:1,code:delivered.code,build:delivered.build,path:'列表',
+    reason:'窄屏列名截断',criterion:'整体复核',device:'390x844'},manager)
+  assert.equal(rework.state,'待返工');assert.equal(rework.owner,original.name)
+  assert.equal(handoffShown(await view(manager)),true)
+  assert.equal(await act('automation.next',{},replacement.headers),null)
+  const released=await act('task.handoff',releaseAssignment(rework),manager)
+  const receipt=(await view()).data.handoffs[0]
+  assert.equal(receipt.fromOwnerId,original.id);assert.equal(receipt.round,1);assert.equal(receipt.byId,(await view(manager)).user.id)
+  assert.equal(released.state,'待领取');assert.equal(released.owner,'');assert.deepEqual(released.rounds,rework.rounds)
+  const next=await act('automation.next',{},replacement.headers)
+  assert.equal(next.item.id,task.id);assert.equal(next.item.owner,replacement.agent.name)
+  await act('automation.execute',{...ticket(next),command:'task.deliver',payload:{...ref(next.item),code:'columns-02',evidence:'列名已换行'}},replacement.headers)
+  const latest=(await view()).data.requirements[0].tasks[0]
+  assert.deepEqual(latest.rounds[0],rework.rounds[0]);assert.equal(latest.rounds[1].byId,replacement.agent.id)
+})
+
+
+test('工作项 PG · 委托真实到期，原端失效，admin 解除预指派后第二端可自动领取',local,async t=>{
+  const {act,call,pm,base,reserve,view,replacement}=await reservation(t)
+  const expiresAt=new Date(Date.now()+3000).toISOString()
+  const {agent,token}=(await call(base+'/agents',{name:'短时开发端',expiresAt,capabilities:['develop']},pm)).json
+  const assigned=await reserve(agent.name)
+  assert.equal(assigned.state,'待领取')
+  await new Promise(resolve=>setTimeout(resolve,Math.max(0,Date.parse(expiresAt)-Date.now()+20)))
+  await call(base,undefined,{authorization:'Bearer '+token},401)
+  assert.equal(await act('automation.next',{},replacement.headers),null)
+  const before=await view()
+  assert.deepEqual(before.data.runs,[]);assert.ok(!before.data.agents.find(a=>a.id===agent.id).revokedAt)
+  assert.equal(handoffShown(before),true)
+  const released=await act('task.handoff',releaseAssignment(assigned),pm)
+  assert.equal(released.owner,'');assert.equal(released.id,assigned.id)
+  const next=await act('automation.next',{},replacement.headers)
+  assert.equal(next.item.id,assigned.id);assert.equal(next.item.owner,replacement.agent.name)
+  const after=await view()
+  assert.equal(after.data.handoffs[0].fromOwnerId,agent.id);assert.equal(after.data.runs.length,1)
+})
+
+test('工作项 PG · 历史预指派缺少成员和 assignedToId，按已撤权的 agents 记录核对',local,async t=>{
+  const {act,call,pm,base,manager,grant,reserve,view,db,project,replacement}=await reservation(t)
+  const original=await grant('曾获授权开发端',['develop'])
+  const assigned=await reserve(original.agent.name)
+  await call(base+'/agents/'+original.agent.id,undefined,pm,200,'DELETE')
+  // Isolate a legacy JSONB shape in this fixture. Normal revocation currently
+  // retains the public member. Never modify another project or its membership.
+  const {rows:[{state}]}=await db.query('SELECT state FROM df_project WHERE id=$1',[project])
+  state.members=state.members.filter(m=>m.id!==original.agent.id)
+  delete state.requirements[0].tasks[0].assignedToId
+  await db.query('UPDATE df_project SET state=$1 WHERE id=$2',[state,project])
+  assert.equal(handoffShown(await view(manager)),true)
+  assert.equal(await act('automation.next',{},replacement.headers),null)
+  const unassigned=await act('task.handoff',releaseAssignment(assigned),manager)
+  assert.equal(unassigned.owner,'');assert.equal(unassigned.state,'待领取')
+  const receipt=(await view()).data.handoffs[0]
+  assert.equal(receipt.fromOwnerId,original.agent.id);assert.equal(receipt.fromOwner,original.agent.name)
+  assert.equal((await act('automation.next',{},replacement.headers)).item.id,assigned.id)
+})
+
+test('工作项 PG · 解除预指派与首次领取并发只生效一次，领取后撤权不能借预指派交回',local,async t=>{
+  const f=await reservation(t)
+  const {manager,grant,pm,base,act,command,call,reserve,view}=f
+  const original=await grant('并发申请端',['develop'])
+  const assigned=await reserve(original.agent.name)
+  const results=await race(f,[
+    {name:'释放',type:'task.handoff',payload:releaseAssignment(assigned),headers:manager},
+    {name:'领取',type:'automation.claim',payload:{...ref(assigned),kind:'task'},headers:original.headers},
+  ])
+  assert.deepEqual(results.map(r=>r.status).sort(),[200,409])
+  const after=await view(), released=results[0].status===200
+  const current=after.data.requirements[0].tasks[0]
+  assert.equal(after.data.handoffs.length,Number(released));assert.equal(after.data.runs.length,Number(!released))
+  assert.equal(current.revision,assigned.revision+1);assert.equal(current.owner,released?'':original.agent.name)
+  if(released) await act('automation.claim',{...ref(current),kind:'task'},original.headers)
+  const held=(await view()).data.requirements[0].tasks[0]
+  await command('task.handoff',releaseAssignment(held),manager,409)
+  await call(base+'/agents/'+original.agent.id,undefined,pm,200,'DELETE')
+  const frozen=await view()
+  assert.equal(handoffShown(frozen),false)
+  assert.equal(frozen.data.runs.length,1);assert.equal(frozen.data.runs[0].state,'已撤销')
+  assert.equal((await command('task.handoff',releaseAssignment(frozen.data.requirements[0].tasks[0]),pm,409)).code,'RUN_REVIEW_REQUIRED')
+  assert.deepEqual((await view()).data.handoffs,frozen.data.handoffs)
+  assert.equal((await view()).revision,frozen.revision)
 })

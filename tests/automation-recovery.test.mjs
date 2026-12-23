@@ -113,6 +113,47 @@ test('MCP 子进程在写入前与提交后退出，重连先查原回执，交�
   assert.equal(session.pid,null)
 })
 
+test('费用达到上限后 MCP 回执丢失，常驻 worker 找回原暂停记录，释放执行槽继续下一项', {timeout:45000},async t=>{
+  const f=await setup(t)
+  const user=await f.grant('计量恢复',['maintain'])
+  const {session,drop,seen}=await interruptedSession(t,user.config)
+  const local=await sandbox(t,'meter.mjs')
+  const set=(revision,maxCost)=>f.act('automation.policy',{id:'default',mode:'auto',revision,maxCost,costUnit:'次'})
+  await set(1,1)
+  const add=key=>f.act('automation.maintenance',{source:'计量',key,title:'导出检查 '+key})
+  const first=await add('limited')
+  const second=await add('under')
+  const original=drop('automation.progress','after')
+  const records=[]
+  const controller=new AbortController()
+  const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(25000)])
+  // A new ceiling takes effect after recovery, before the next poll. The
+  // first item's lease must stay frozen when the next item starts running.
+  const client={...session,call:async(name,params)=>{
+    if(name==='get_project_context' && records.length===1) await set(2,5)
+    return session.call(name,params)
+  }}
+  await loop(client,local,{signal,once:false,actions:['maintain'],pollMs:100,emit:row=>{
+    records.push(row)
+    if(records.length>=2 || row.status) controller.abort()
+  }})
+  assert.notEqual(session.pid,original)
+  assert.deepEqual(records.map(r=>[r.workId,r.state,r.cost]),[[first.id,'已暂停',1],[second.id,'已完成',2]])
+  const reports=seen.filter(r=>r.type==='automation.progress')
+  assert.equal(reports.length,3)
+  assert.equal(seen.filter(r=>r.url.endsWith('/operations/'+reports[0].operationId)).length,1)
+  assert.equal(seen.filter(r=>r.type==='automation.execute').length,1)
+  assert.ok(!seen.some(r=>r.type==='automation.fail'))
+  const {data}=await f.view()
+  assert.equal(data.runs.length,2)
+  assert.deepEqual(data.runs[0].milestones.map(m=>m.cost),[1])
+  assert.equal(data.runs[0].state,'已暂停')
+  assert.equal(data.maintenance[0].evidence,undefined)
+  assert.equal(data.maintenance[1].state,'已完成')
+  assert.equal((await readdir(local.root)).length,2)
+  assert.equal(await session.write('claim_next',{}),null)
+})
+
 test('常驻端从丢失的交付响应继续，失败的工作释放唯一执行槽，下一项仍可交付', {timeout:25000},async t=>{
   const f=await setup(t)
   const user=await f.grant('接续执行端',['maintain'])

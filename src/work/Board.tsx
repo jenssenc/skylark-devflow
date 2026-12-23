@@ -2,6 +2,8 @@ import {useLayoutEffect, useRef, useState, type ComponentProps} from 'react'
 import {ArrowUpRight, Blocks, CalendarCheck, ChevronLeft, ChevronRight, CircleCheck, CircleDot, CirclePlay, Clock3, HandHelping, Handshake, Inbox, MessagesSquare, Monitor, Network, Pencil, Rocket, ScanLine, Server, Smartphone, SquarePen, UserRoundCheck, Zap, type LucideIcon} from 'lucide-react'
 import {KanbanBoard, Progress, Segmented, t} from '../ui'
 import {Btn, Count, Create, Empty, Sheet, Status, Table, Tool, Tools, Unread, Who, options} from './controls'
+import {AgentFilter,CardActivity} from './RunStatus'
+import {visibleActivity} from './execution'
 import {useWork} from './context'
 import {canDevelop, canPlan, due, ends, isPM, matched, ref, stages, stamp, totals, unique, waiting, type Requirement} from './model'
 
@@ -19,20 +21,18 @@ function Summary() {
   const counts=totals(versionRows)
   return <div className="summary panel"><button className="release" onClick={()=>go('versions',v?.id)}>
     <span className="tile blue"><CalendarCheck size={25}/></span><div><b>{v?.name||'暂无版本'} <ArrowUpRight size={14}/></b>
-    <small>{v?(v.state==='已上线'?'已发布':'计划发布')+'　'+stamp(v.date,true):'前往版本管理'}</small></div></button>
+    <small>{v?(['已上线','复盘'].includes(v.state)?'已发布':v.state==='草拟'?'草拟':'计划发布')+'　'+stamp(v.date,true):'前往版本管理'}</small></div></button>
     {stats.map(([label,Icon,color],i)=><div key={label} className="stat"><span className={'tile '+color}><Icon size={19}/></span>
       <div><small>{label}</small><b>{counts[i]}{i===4&&<em> / {versionRows.length}</em>}</b></div>
       {i===4&&<Progress value={counts[i]} max={versionRows.length||1} aria-label="上线进度"/>}</div>)}
   </div>
 }
 function Card({r}:{r:Requirement}) {
-  const {data}=useWork()
-  const run=data.runs.findLast(v=>v.workId===r.id||r.tasks.some(t=>t.id===v.workId))
   return <div className="cardbody"><div className="row"><span>{r.id}</span><Unread n={r.unread}/>{r.urgent&&<Zap size={14} className="orange" aria-label="加急"/>}<span className="grow"/>{r.version}</div>
     <strong>{r.title}</strong>
     {(r.ends.length>0||r.urgent)&&<div className="row tags">{r.ends.map(end=><span key={end} className="pill gray"><EndIcon end={end}/>{end}</span>)}{r.urgent&&<span className="pill orange">加急</span>}</div>}
     {r.hold&&<small className="work-clamp">{r.hold.owner} · {r.hold.reason}</small>}
-    {run&&<small className="work-clamp" title={[run.agent,run.state,run.progress,run.next].filter(Boolean).join(' · ')}>{run.agent} · {run.state} {run.progress}{run.next && ' → '+run.next}</small>}
+    <CardActivity req={r}/>
     <div className="row cardfooter">{r.owner?<Who name={r.owner}/>:'暂无负责人'}<span className="grow"/><span>{due(r)}</span></div></div>
 }
 function rail() {return document.querySelector<HTMLElement>('.rental-kanban [class*="kanban-board_scroller"]')}
@@ -84,10 +84,12 @@ function BoardCards({rows}:{rows:Requirement[]}) {
   </div>
 }
 export function Board({state}:{state?:React.ReactNode}) {
-  const {versionRows,project,data,version,chooseVersion,page,go,open,show,scroll,boardFilters:f,setBoardFilters:change}=useWork()
+  const {versionRows,project,data,execution,version,chooseVersion,page,go,open,show,scroll,boardFilters:f,setBoardFilters:change}=useWork()
   const [locating,setLocating]=useState(false)
   const list=page==='list'
-  const rows=matched(versionRows,f)
+  const activity=versionRows.flatMap(r=>execution.byRequirement.get(r.id)??[])
+  const takeovers=visibleActivity(activity,f.agent,true).length
+  const rows=matched(versionRows,f).filter(r=>!f.agent&&!f.takeover||visibleActivity(execution.byRequirement.get(r.id)??[],f.agent,f.takeover).length)
   const create=()=>open({kind:'create'})
   // A matching column can be entirely offscreen, especially on a phone. Keep
   // the search field focused, and scroll only the board, never the page.
@@ -122,7 +124,9 @@ export function Board({state}:{state?:React.ReactNode}) {
     })
     return ()=>cancelAnimationFrame(frame)
   },[page,rows.length,state,version?.id])
-  return <main className="workspace board work-board"><div className="heading"><h1>需求看板{!state&&<Count n={rows.length}/>}</h1><div className="row gap">{!state&&<Create onClick={create}/>}</div></div>
+  return <main className="workspace board work-board"><div className="heading"><h1>需求看板{!state&&<Count n={rows.length}/>}</h1><div className="row gap">{!state&&<>
+      {(!!takeovers||f.takeover)&&<Btn size="sm" className={f.takeover?'chosen':''} aria-pressed={!!f.takeover} onClick={()=>change({...f,takeover:!f.takeover})}>待接管 {takeovers}</Btn>}
+      <AgentFilter rows={activity} value={f.agent} onChange={agent=>change({...f,agent})}/><Create onClick={create}/></>}</div></div>
     {project&&!state&&<Summary/>}
     {!state&&<div className="toolbar"><Tools kind="board" f={f} change={change} rows={versionRows} version={version?.name} onVersion={v=>{chooseVersion(v);change({})}}/>
       <span className="grow"/><div className="row tools-end">{!list&&<div className="locator">
@@ -131,7 +135,7 @@ export function Board({state}:{state?:React.ReactNode}) {
         <Tool label="向右移动" icon={ChevronRight} onClick={()=>rail()?.scrollBy({left:300,behavior:'smooth'})}/></div>}
         <Segmented label="显示方式" className="segments" options={options(['看板','列表'])} value={list?'列表':'看板'} onValueChange={v=>go(v==='列表'?'list':'board')}/></div></div>}
     {state||!rows.length?<div className="panel blank">{state || (versionRows.length?<Empty onClick={()=>change({})}/>:data.requirements.length?<Empty title="当前版本暂无需求" detail="可以从需求池安排版本，或选择其他版本查看。" action="查看需求池" icon={Inbox} onClick={()=>go('pool')}/>:<Empty title="这个项目还没有需求" detail="创建第一条需求，安排到版本或留在需求池。" action="新建需求" icon={Inbox} onClick={create}/>)}</div>:
-      list?<div className="panel"><Table cols={['编号','需求','状态','负责人','端','子任务','更新']} rows={rows.map(r=><tr key={r.id} onClick={()=>show(r)}><td>{r.id} <Unread n={r.unread}/></td><td><button className="link" data-work-id={r.id}>{r.title}</button></td><td><Status s={r.stage}/></td><td><Who name={r.owner}/></td><td>{r.ends.join('、')||'待拆分'}</td><td>{due(r)}</td><td>{stamp(r.updated)}</td></tr>)}/></div>:<BoardCards rows={rows}/>}
+      list?<div className="panel"><Table cols={['编号','需求','状态','负责人','端','子任务','更新']} rows={rows.map(r=><tr key={r.id} onClick={()=>show(r)}><td>{r.id} <Unread n={r.unread}/></td><td><button className="link" data-work-id={r.id}>{r.title}</button><CardActivity req={r}/></td><td><Status s={r.stage}/></td><td><Who name={r.owner}/></td><td>{r.ends.join('、')||'待拆分'}</td><td>{due(r)}</td><td>{stamp(r.updated)}</td></tr>)}/></div>:<BoardCards rows={rows}/>}
     {locating&&<Sheet title="定位列" close={()=>setLocating(false)}><div className="locateGrid">{stages.map((name,i)=><button key={name} type="button" className="row" onClick={()=>{setLocating(false);requestAnimationFrame(()=>moveTo(i))}}><StageIcon i={i}/>{name}<span className="grow"/><Count n={rows.filter(r=>r.stage===name).length}/></button>)}</div></Sheet>}
   </main>
 }

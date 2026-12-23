@@ -11,7 +11,7 @@ const source=folder+'设计源文件/'
 const screens=JSON.parse(readFileSync(source+'画面目录.js','utf8').split(' = ')[1].trim().slice(0,-1))
 const local=path=>pathToFileURL(resolve(path)).href
 
-test('设计 · 独立画册、交互 HTML 与编辑源文件的 45 个浅深画面', {timeout:120000},async t=>{
+test('设计 · 独立画册、交互 HTML 与编辑源文件的 45 个浅深画面', {timeout:240000},async t=>{
   const browser=await chromium.launch({channel:process.env.DEVFLOW_BROWSER_CHANNEL||(existsSync('/Applications/Google Chrome.app')?'chrome':undefined)})
   t.after(()=>browser.close())
   const output='.runtime/qa/design'
@@ -45,7 +45,7 @@ test('设计 · 独立画册、交互 HTML 与编辑源文件的 45 个浅深画
         if(mode==='dark')assert.notEqual(content.bg,ref.bg,id+' 深色背景')
       }
       if(path.startsWith(source))continue
-      if(['board','detail','ideas','pool','mine','versions','bugs','skills'].includes(id))await page.screenshot({path:output+'/'+id+'-'+mode+'.png',animations:'disabled'})
+      await page.screenshot({path:output+'/'+id+'-'+mode+'.png',animations:'disabled'})
     }
   }
   assert.equal(expected.size,45);assert.deepEqual(errors,[])

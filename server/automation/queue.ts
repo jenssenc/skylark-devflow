@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto'
 import { fail, type Context } from '../core.ts'
 import { CAPABILITIES, defaults, type Action, type Kind, type Policy } from './contract.ts'
+import { costLimit, permits, policyForWork, versionOpen, type EffectivePolicy } from './limits.ts'
 
 export type Row = Record<string, any>
-export type Work = { kind: Kind, item: Row, req?: Row, task?: Row }
-export type Candidate = Work & { action: Action, reason: string, last?: Row, nextRound: number, priority: number, autoAfter?: string }
+export type Work = { kind: Kind, item: Row, req?: Row, task?: Row, rule?: Row }
+export type Candidate = Work & { action: Action, reason: string, last?: Row, nextRound: number, priority: number,
+  rules:EffectivePolicy, autoAfter?: string, eligibleCount?:number, availability?:string }
 export const running = '运行中'
 export const frozen = ['已暂停', '状态未知', '已撤销']
 export const now = (ctx: Context) => Date.parse(ctx.now)
@@ -125,10 +127,15 @@ function endedVerification(run: Row, item: Row, events: Row[]) {
   return run.action === 'verify' && (run.state === '已接管' || (run.state === '已失败' && run.outcome !== '驳回')) &&
     !sameVerification(run,item,events)
 }
-export function lostOwner(ctx: Context, item: Row) {
+export function lostOwner(ctx: Context, item: Row, known?:Work, resolved?:EffectivePolicy) {
   if (!item.owner || !['待返工','复测驳回'].includes(item.state)) return false
   const grant = ctx.data.agents.find(a=>a.name===item.owner)
-  return !!grant && !activeAgent(ctx,grant.id)
+  if (!grant) return false
+  const action=item.state==='待返工' ? 'develop' : 'fix'
+  if (!activeAgent(ctx,grant.id)?.capabilities?.includes(action)) return true
+  const work=known ?? findWork(ctx,{kind:action==='develop'?'task':'bug',workId:item.id})
+  const limits=resolved ?? policyForWork(ctx,policy(ctx))(work)
+  return !permits(limits,grant.id,action) || !inScope(work,limits)
 }
 // Reconcile human decisions with the latest execution record on the detached
 // view and on management commands. Stored history is unchanged until review.
@@ -152,12 +159,14 @@ export function reviewStatus(ctx: Context, r: Row, item: Row) {
 function waiting(ctx: Context, w: Work): string {
   const { kind, req, item } = w
   if (kind === 'maintenance') {
-    if (item.version && ctx.data.versions.some(v => v.name === item.version && v.state === '已上线')) return '维护版本已上线'
+    if (item.ruleId && !ctx.data.maintenanceRules?.some((r:Row)=>r.id===item.ruleId && r.enabled)) return '周期维护规则已停用'
+    if (item.version && !versionOpen(ctx,item.version)) return '维护版本不可执行'
     return Date.parse(item.dueAt) > now(ctx) ? '尚未到期' : ''
   }
-  if (kind === 'bug') return ''
-  if (!req || req.state !== '已排期' || !req.version || ['已验收','已上线'].includes(req.stage) ||
-      !ctx.data.versions.some((v: Row) => v.name === req.version && !['已上线','已归档','复盘','已关闭','已发布'].includes(v.state))) return '需求不可执行'
+  if (kind === 'bug') return item.state==='已挂起' ? '缺陷已挂起' : ''
+  if (!req || req.state !== '已排期' || !req.version || ['已验收','已上线'].includes(req.stage)) return '需求不可执行'
+  if (!versionOpen(ctx,req.version)) return '版本不可执行'
+  if (kind==='task' && item.pendingImpact) return '等待人工核对交付影响范围'
   if (['受阻','待讨论','待完善','待发起人确认'].includes(req.stage) || req.manualHold || req.hold) return '需求已暂停'
   if (req.pendingDecisions?.length || item.pendingDecisions?.length || ctx.data.decisions.some((d: Row) => d.req === req.id && d.state === '待决策' &&
       ((!d.task && !d.tasks?.length) || d.task === item.id || d.tasks?.includes(item.id)))) return '等待产品决定'
@@ -165,60 +174,84 @@ function waiting(ctx: Context, w: Work): string {
   if (item.dependsOn?.some((id: string) => !req.tasks.some((t: Row) => t.id === id && t.state === '已完成'))) return '前置任务未完成'
   return ''
 }
-export function liveReason(ctx: Context, run: Row, w: Work): string {
-  const rules = policy(ctx)
+export function liveReason(ctx: Context, run: Row, w: Work, rules=policyForWork(ctx,policy(ctx))(w)): string {
   if (!activeAgent(ctx, run.agentId)?.capabilities?.includes(run.action)) return '委托已失效'
   if (!(Date.parse(run.expiresAt) > now(ctx))) return '执行权到期，须核对外部进程及成果'
-  if (rules.mode === 'manual' || rules.paused || !rules.capabilities.includes(run.action) || !inScope(w, rules)) return '项目规则已暂停执行'
+  const cost=costLimit(run,rules)
+  if (cost.reason) return cost.reason
+  if (rules.mode === 'manual' || rules.paused || (run.automatic && rules.mode!=='auto') ||
+      !permits(rules,run.agentId,run.action) || !inScope(w, rules)) return '自动化规则已收紧，须核对后交回'
   if (run._baseline !== baseline(w)) return '工作目标或修订已变化，须核对成果'
   return waiting(ctx, w)
 }
 function actionFor(w: Work): Action | undefined {
   const { kind, item } = w
   if (kind === 'requirement') {
-    if (!item.tasks?.length && ['待领取','进行中','待协作'].includes(item.stage)) return 'plan'
+    if (!item.tasks?.length && item.state==='已排期' && item.version && !['已验收','已上线'].includes(item.stage)) return 'plan'
   } else if (kind === 'task') {
-    if (['待联调','待测试'].includes(item.state)) return 'verify'
+    if (['待联调','待测试'].includes(item.resumeState || item.state)) return 'verify'
     if (['待领取','进行中','待返工','待协助'].includes(item.state)) return 'develop'
   } else if (kind === 'bug') {
-    if (item.state === '待复测') return 'verify'
-    if (['待领取','复测驳回','修复中'].includes(item.state)) return 'fix'
+    const stage=item.state==='已挂起' ? item.previousState : item.state
+    if (stage === '待复测') return 'verify'
+    if (['待领取','复测驳回','修复中'].includes(stage)) return 'fix'
   } else if (item.state !== '已完成') return 'maintain'
 }
-function blocked(ctx: Context, w: Work, action: Action, last: Row | undefined, rules: Policy, count: number) {
-  if (rules.paused || rules.mode === 'manual') return '项目自动化已暂停'
+function assignment(item:Row, action:Action, name:string) {
+  if (action==='verify') return item.owner===name || item.rounds?.at(-1)?.by===name ? '需要独立验证人' : ''
+  return item.owner && item.owner!==name ? '已有其他负责人' : ''
+}
+function blocked(ctx: Context, w: Work, action: Action, last: Row | undefined, rules: EffectivePolicy, count: number) {
+  if (rules.paused || rules.mode === 'manual') {
+    const project=policy(ctx)
+    return project.paused || project.mode==='manual' ? '项目自动化已暂停' : '单项策略已暂停自动化'
+  }
+  if (!inScope(w,rules)) return '不在项目授权版本或交付端范围内'
+  if (!rules.capabilities.includes(action)) return '项目或单项策略未开放该动作'
   if (last && [running, ...frozen].includes(last.state)) return last.state === running && Date.parse(last.expiresAt) > now(ctx) ? '执行权已占用' : '等待人工核对'
-  if (lostOwner(ctx,w.item)) return '等待人工核对'
+  if (rules.maxCost===0) return '单轮费用上限为 0，暂不领取'
+  if (lostOwner(ctx,w.item,w,rules)) return '等待人工核对'
   if (last?.action === action && takenOver(last,w.item,ctx.data.events)) return '人工已接管'
   if (last?.state === '已失败' && (!last.retryAt || last.failures > rules.maxRetries)) return '等待人工处理'
   if (last?.retryAt && Date.parse(last.retryAt) > now(ctx)) return '故障退避中'
   const { item } = w
   if (w.kind === 'task' && ctx.data.bugs.some((b:Row) => b.block && !['已关闭','已撤销'].includes(b.state) &&
     (b.task ? b.task === item.id : !b.req || b.req === w.req?.id))) return '等待关联阻塞缺陷解除'
-  if (action === 'verify') {
-    if (item.owner === ctx.actor.name || item.rounds?.at(-1)?.by === ctx.actor.name) return '需要独立验证人'
-    if (!item.build || !item.rounds?.length) return '缺少候选构建或交付轮次'
-  } else if (item.owner && item.owner !== ctx.actor.name) return '已有其他负责人'
+  if (action==='verify' && (!item.build || !item.rounds?.length)) return '缺少候选构建或交付轮次'
+  if (ctx.actor.kind==='agent') {
+    const reason=assignment(item,action,ctx.actor.name)
+    if (reason) return reason
+  }
   if (count >= rules.maxConcurrent) return '项目执行槽位已满'
   return waiting(ctx, w)
 }
-export function candidates(ctx: Context): Candidate[] {
-  const { rules, capabilities } = rights(ctx)
+// The human queue and the command handler evaluate the same limits against
+// the same project revision. A valid grant does not imply an online worker.
+export function candidates(ctx: Context, pending:Work[]=[]): Candidate[] {
+  const access=ctx.actor.kind==='agent' ? rights(ctx) : undefined
+  const grants=access ? [] : ctx.data.agents.filter(a=>activeAgent(ctx,a.id))
+  const resolve=policyForWork(ctx,access?.rules ?? policy(ctx))
   const latest = lastRuns(ctx)
   // Back off per actor, including when several clients successively give the
   // same item back. Manual claims and a fresh human requeue remain immediate.
-  const yielded = new Map<string,Row>()
+  const yielded = new Map<string,Map<string,Row>>()
   for (const r of ctx.data.runs) {
     const key = workKey(r.kind,r.workId)
     if (!r.autoAfter) yielded.delete(key)
-    else if (r.agentId === ctx.actor.id && Date.parse(r.autoAfter) > now(ctx)) yielded.set(key,r)
+    else if ((!access || r.agentId===ctx.actor.id) && Date.parse(r.autoAfter)>now(ctx)) {
+      const actors=yielded.get(key) ?? new Map<string,Row>()
+      actors.set(r.agentId,r)
+      yielded.set(key,actors)
+    }
   }
   const active = [...latest.values()].filter(r => r.state === running && Date.parse(r.expiresAt) > now(ctx)).length
   const queue: Candidate[] = []
-  for (const w of objects(ctx)) {
+  for (const w of [...objects(ctx),...pending]) {
     const { item, kind, req } = w
     const action = actionFor(w)
-    if (!action || !capabilities.includes(action) || !inScope(w, rules)) continue
+    if (!action) continue
+    const rules=resolve(w)
+    if (access && (!access.capabilities.includes(action) || !inScope(w,rules) || !permits(rules,ctx.actor.id,action))) continue
     if (kind !== 'bug' && req && (req.state !== '已排期' || !req.version || ['已验收','已上线'].includes(req.stage))) continue
     const key = workKey(kind,item.id)
     const prior = latest.get(key)
@@ -228,12 +261,38 @@ export function candidates(ctx: Context): Candidate[] {
       // to the previous verification and cannot delay the next assignment.
       last = {...last,state:'已交回',failures:0,retryAt:''}
     }
-    const released = yielded.get(key)
-    const autoAfter = released?.action === action && !reopenedSince(released,item) &&
-      (action !== 'verify' || sameVerification(released,item,ctx.data.events)) ? released.autoAfter : undefined
-    const reason = blocked(ctx, w, action, last, rules, active)
+    function cooldown(agentId:string):string|undefined {
+      const release=yielded.get(key)?.get(agentId)
+      if (!release) return
+      return release.action===action && !reopenedSince(release,item) &&
+        (action!=='verify' || sameVerification(release,item,ctx.data.events)) ? release.autoAfter : undefined
+    }
+    let autoAfter=access ? cooldown(ctx.actor.id) : undefined
+    let reason = blocked(ctx, w, action, last, rules, active)
+    let eligibleCount:number|undefined, availability:string|undefined
+    if (!access) {
+      const allowed=inScope(w,rules) ? grants.filter(a=>a.capabilities?.includes(action) && permits(rules,a.id,action)) : []
+      const eligible=allowed.filter(a=>!assignment(item,action,a.name))
+      eligibleCount=eligible.length
+      if (!reason && !eligibleCount) {
+        const assigned=action!=='verify' && item.owner && ctx.data.agents.find(a=>a.name===item.owner)
+        if (assigned && !activeAgent(ctx,assigned.id)) reason='原负责人的委托已失效，等待管理者核对交回'
+        else if (assigned && !permits(rules,assigned.id,action)) reason='原负责人不在单项授权范围，等待管理者核对'
+        else if (!allowed.length) reason=rules.agentIds ? '单项范围内没有获授权的执行端' : '没有获授权的执行端'
+        else reason=action==='verify' ? '需要独立验证人' : '已有其他负责人'
+      }
+      if (!reason) {
+        const ready=eligible.filter(a=>!cooldown(a.id))
+        const seen=ready.some(a=>['daemon','scheduled'].includes(a.clientMode) && Date.parse(a.lastSeen)>now(ctx)-120000)
+        if (rules.mode==='mixed') availability='仅可按编号领取'
+        else if (!ready.length) {
+          autoAfter=eligible.map(a=>cooldown(a.id)!).sort()[0]
+          availability='等待主动交回后的自动领取间隔，可按编号领取'
+        } else availability=seen ? '等待执行端领取' : '可领取，近两分钟无自动执行端联系'
+      }
+    }
     const priority = item.block ? 0 : item.priority === '高' || req?.urgent ? 1 : item.priority === '低' ? 3 : 2
-    queue.push({ ...w, action, reason, last, priority, autoAfter, nextRound:(prior?.round ?? 0) + 1 })
+    queue.push({ ...w, action, reason, last, priority, autoAfter, rules, eligibleCount, availability, nextRound:(prior?.round ?? 0) + 1 })
   }
   return queue.sort((a,b) => a.priority - b.priority ||
     String(a.item.dueAt ?? a.item.updated ?? '').localeCompare(String(b.item.dueAt ?? b.item.updated ?? '')) ||

@@ -1,0 +1,73 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {emptyData} from '../types.ts'
+import {canHandoff,filterQueue,normalize,pendingDecisions,queue} from './model.ts'
+import {activity,executionIndex,visibleActivity} from './execution.ts'
+
+const pm={id:'ops',role:'pm',kind:'human',name:'产品'}
+const admin={...pm,id:'admin',role:'admin',name:'管理员'}
+const dev={...pm,id:'dev',role:'dev',name:'研发'}
+const scope=(tasks=[],patch={})=>normalize([{id:'R',version:'2.0',state:'已排期',stage:'进行中',tasks,...patch}],pm)[0]
+const decision=(id,fields={})=>({id,title:id,state:'待决策',req:'R',tasks:[],by:'研发',...fields})
+const task=(id,patch={})=>({id,owner:dev.name,state:'进行中',title:id,end:'前端',...patch})
+const now=Date.parse('2029-12-31T19:50:00Z')
+
+test('等我决定按转交身份过滤，补证仅进通知，延后项到点恢复且不改项目记录',()=>{
+  const data={...emptyData(),requirements:[scope()],decisions:[decision('默认'),decision('他人',{assignedId:'other'}),
+    decision('本人',{assignedId:pm.id,assignedName:pm.name}),decision('待补证',{supplement:{actorId:pm.id},revisitAt:'2000-01-01T00:00:00Z'}),
+    decision('复看',{revisitAt:'2030-01-01T03:50:01+08:00'}),decision('结案',{state:'已解决'}),decision('未知',{req:'其他项目'})]}
+  const before=structuredClone(data)
+  const visible=(user,ms=0)=>pendingDecisions(data,user,now+ms).map(x=>x.decision.id)
+  assert.deepEqual(visible(pm),['默认','本人']);assert.deepEqual(visible(pm,1000),['默认','本人','复看'])
+  assert.deepEqual(visible(admin),['默认','他人','本人']);assert.deepEqual(visible(dev),[])
+  assert.deepEqual(visible({...pm,id:'other'}),['默认','他人'])
+  assert.deepEqual(data,before)
+  data.decisions.find(d=>d.id==='复看').revisitAt='2999-01-01T03:50:01+08:00'
+  assert.deepEqual(queue(data,pm).filter(x=>x.tab===11).map(x=>[x.id,x.owner]),[['默认','研发'],['本人','产品']])
+})
+
+test('等我决定按置顶、有效时限、可解锁数、最早等待时间排序，忽略无效时间与其他阻塞',()=>{
+  const deadline='2030-01-01T03:50:00+08:00'
+  const data={...emptyData(),requirements:[scope([task('A'),task('B'),task('等待协助',{helper:'同事'}),task('多重',{pendingDecisions:['D2','D3']}),task('阻塞')])],
+    bugs:[{id:'B9',block:true,task:'阻塞',state:'已挂起'}],decisions:[
+    decision('无时限',{dueAt:'无效'}),decision('置顶',{pinned:true}),decision('D2',{tasks:['多重','阻塞','等待协助','A'],dueAt:deadline,time:'2029-12-31T19:30:00Z'}),
+    decision('D1',{tasks:['A','B'],dueAt:'2029-12-31T19:50:00Z'}),decision('优先',{tasks:['等待协助'],dueAt:'2030-01-01T03:40:00+08:00'}),
+    decision('较早',{tasks:['A'],dueAt:deadline,time:'2030-01-01T03:20:00+08:00'}),decision('空时间',{tasks:['A'],dueAt:deadline,time:'缺失'})]}
+  const rows=queue(data,pm).filter(x=>x.tab===11)
+  assert.deepEqual(rows.map(x=>x.id),['置顶','优先','D1','较早','D2','空时间','无时限'])
+  assert.match(rows[2].sub,/可解锁 2 项/);assert.match(rows[4].sub,/可解锁 1 项/)
+})
+
+test('人工交回限真人本人或产品负责人，保留协助中的原任务状态并排除未交回执行权',()=>{
+  const data={...emptyData(),members:[dev,{kind:'agent',name:'受托端'},{kind:'human',name:'示例',example:true}]}
+  const req=scope([task('A')])
+  const check=(user=dev,patch={},runs=[])=>canHandoff({...data,runs},user,req,task('A',patch))
+  for(const state of ['待领取','进行中','待返工']){
+    assert.ok(check(dev,{state}));assert.ok(check(pm,{state:'待协助',resumeState:state}))
+  }
+  for(const state of ['待联调','待测试','已完成'])assert.ok(!check(admin,{state}))
+  for(const owner of ['','受托端','示例','已移除'])assert.ok(!check(pm,{owner}))
+  assert.ok(!check({...dev,name:'其他人'}))
+  for(const state of ['运行中','已暂停','已接管','状态未知','已失败','已撤销','等待中'])assert.ok(!check(admin,{},[{workId:'A',state}]))
+  assert.ok(check(admin,{},[{workId:'A',state:'已接管'},{workId:'A',state:'已交回'}]))
+})
+
+test('解除预指派按真实授权和任务身份核对，过期及撤权后可解除，排除样例和任何运行记录',()=>{
+  const grant={kind:'agent',id:'worker',name:'开发代理',capabilities:['develop']}
+  const item=task('A',{state:'待领取',owner:grant.name,assignedTo:grant.name,assignedToId:grant.id})
+  const check=(patch={},data={},user=pm)=>canHandoff({...emptyData(),agents:[grant],members:[grant],...data},user,scope(),{...item,...patch})
+  assert.ok(check());assert.ok(check({state:'待协助',resumeState:'待领取'}))
+  assert.ok(check({assignedToId:undefined},{members:[],agents:[{...grant,revokedAt:'2025-01-01'}]},admin))
+  assert.ok(check({},{members:[],agents:[{...grant,expiresAt:'2025-01-01'}]}))
+  for(const patch of [{assignedTo:'其他'},{assignedToId:'其他'},{state:'进行中'},{claimedAt:'已领取'},{round:1},{code:'old'},{build:'old'},{rounds:[{}]}])assert.equal(check(patch),false)
+  for(const state of ['已接管','已完成','已交回','已暂停','已撤销','等待中'])assert.equal(check({},{runs:[{workId:item.id,state}]}),false)
+  for(const person of [{...grant,example:true},{...grant,id:'other'},{...grant,kind:'human'}])assert.equal(check({},{members:[person]}),false)
+  assert.equal(check({},{agents:[{...grant,example:true}]}),false);assert.equal(check({},{},dev),false)
+})
+
+test('已移出真人仅限核对最后交付身份后的返工，拒绝仅凭姓名或外部执行记录交回',()=>{
+  const last={by:dev.name,byId:dev.id}
+  const check=(round={},data={},user=admin)=>canHandoff({...emptyData(),...data},user,scope(),task('A',{state:'待返工',rounds:[{...last,...round}]}))
+  assert.ok(check());assert.ok(!check({issuedBy:'pm'}));assert.ok(!check({byId:''}));assert.ok(!check({by:'其他人'}))
+  assert.ok(!check({},{agents:[{id:dev.id}]}));assert.ok(!check({},{members:[{...dev,name:'已更名'}]}));assert.ok(!check({},{},dev))
+})

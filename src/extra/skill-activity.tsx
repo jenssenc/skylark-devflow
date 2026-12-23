@@ -20,11 +20,12 @@ export function Usage({skill,installation:i,close}:Dismiss & {skill:Skill;instal
   </Modal>
 }
 export function Stats({skill,close}:Dismiss & {skill:Skill}) {
-  const {act,project,navigate}=useDevflow()
+  const {act,project,navigate,data}=useDevflow()
+  const versions=data.installs.filter(i=>i.skill===skill.id).map(i=>i.version)
   const [values,set]=useState<any>()
   return <Modal title="使用统计" submit="查询统计" cancel="返回" close={close} onSubmit={async f=>set(await act('skill.stats',{id:skill.id,version:f.version}))}>
     <Fact label="项目">{project!.name}</Fact>
-    <Choice name="version" label="统计版本" items={unique([skill.version,...(skill.history?.map(h=>h.version) || [])])} onChange={()=>set(undefined)}/>
+    <Choice name="version" label="统计版本" items={unique([skill.version,...versions,...(skill.history?.map(h=>h.version) || [])])} onChange={()=>set(undefined)}/>
     {values && <><Fact label="登记使用">{values.uses} 次 · 已验证 {values.verified} 次</Fact>
       <Fact label="首次通过">{values.firstPass} 次</Fact><Fact label="返工">{values.reworked} 次</Fact>
       <Fact label="已知成本">{Object.entries(values.costs).map(([u,n])=>String(n)+' '+u).join('、') || '无记录'} · {values.unknownCost} 次未知</Fact>

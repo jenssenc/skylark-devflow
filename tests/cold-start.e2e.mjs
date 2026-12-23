@@ -64,7 +64,27 @@ test('独立启动 · 空库初始化，创建需求，重启数据库和服务�
   const db=database({host:cwd+'/.devflow',port:55497,database:'devflow',user:'devflow'})
   try{
     const {rows:[r]}=await db.query("select current_setting('server_version') version, (select count(*)::int from df_migration) migrations, (select count(*)::int from df_principal where local_demo) demo, (select count(*)::int from df_event where command='requirement.create') writes")
-    assert.equal(r.demo,0);assert.equal(r.writes,1);assert.ok(r.migrations>=2)
+    assert.equal(r.demo,0);assert.equal(r.writes,1);assert.ok(r.migrations>=3)
     t.diagnostic('PG '+r.version+' · '+r.migrations+' 条迁移，免密账号 0，创建事件 1')
+    const review=spawn(process.execPath,['server/main.ts','--web','--review'],{cwd,env:{...env,DEVFLOW_REVIEW_PORT:'0'},stdio:['ignore','pipe','inherit']})
+    try{
+      let address
+      for await(const line of createInterface({input:review.stdout})){
+        address=line.match(/(http:\/\/localhost:\d+)/)?.[1]
+        if(address)break
+      }
+      assert.ok(address)
+      const sample=await browser.newPage()
+      await sample.goto(address+'/#detail/PM-84')
+      await sample.getByRole('button',{name:'进入本地工作区'}).click()
+      await sample.getByText('提示导出 62 行',{exact:true}).waitFor()
+      await next.reload();await next.getByText(title,{exact:true}).waitFor()
+      const {rows:[counts]}=await db.query('select (select count(*)::int from public.df_principal where local_demo) original, (select count(*)::int from devflow_review_020.df_principal where local_demo) review')
+      assert.deepEqual(counts,{original:0,review:1})
+      await sample.close()
+      t.diagnostic('独立预览使用新版演示数据，原工作区保留刚创建的需求和原身份')
+    }finally{
+      if(review.exitCode===null&&review.signalCode===null){const closed=once(review,'exit');review.kill('SIGTERM');await closed}
+    }
   }finally{await db.end()}
 })

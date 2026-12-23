@@ -1,11 +1,24 @@
 import { z } from 'zod'
-import { actions, agentCommands, commands, id, kinds, runRef, type Command } from '../server/automation/contract.ts'
+import { actions, agentCommands, commands, id, kinds, objectRef, runRef, type Command } from '../server/automation/contract.ts'
 import { ApiError, type Api, type Json } from './api.ts'
 
 const operationId = z.string().regex(/^[A-Za-z0-9:_.-]{1,128}$/).refine(v => v !== '.' && v !== '..')
 const target = { kind:z.enum(kinds), id }
 const notFound = () => { throw new ApiError(404,'NOT_FOUND','目标不在可见范围') }
 function find(items: Json[], id: string): Json { return items.find(x => x.id === id) ?? notFound() }
+export function currentDecision(d:Json) {
+  return d.state==='已解决' && typeof d.answer==='string' && !!d.answer.trim() && !d.obsolete && !d.supersededBy
+}
+// An assigned worker can read a decision while a dependency still blocks the
+// claim. Never acknowledge every search hit or another worker's inbox.
+function assignedDecisions(d:Json, name:string, actions:string[]) {
+  const owned=d.queue.filter((q:Json)=>q.owner===name && actions.includes(q.action) &&
+    (q.action==='plan'||q.action==='develop') && q.mode==='auto' && !q.paused)
+  return d.decisions.filter((row:Json)=>currentDecision(row) && !row.acknowledgedAt && owned.some((q:Json)=>{
+    if ((q.req ?? q.id)!==row.req) return false
+    return (!row.tasks?.length && !row.task) || row.tasks?.includes(q.id) || row.task===q.id
+  }))
+}
 export function itemContext(d: Json, kind: string, id: string) {
   const queued = d.queue.find((q:Json) => q.kind === kind && q.id === id)
   const req = d.requirements.find((r:Json) => r.id === (kind === 'requirement' ? id : queued?.req))
@@ -16,7 +29,8 @@ export function itemContext(d: Json, kind: string, id: string) {
     (kind === 'requirement' || (!x.tasks?.length && !x.task) || x.tasks?.includes(id) || x.task === id))
   return {item, queue:queued, ...(req && kind !== 'requirement' ? {requirement:{id:req.id,revision:req.revision,
     title:req.title,desc:req.desc,version:req.version,criteria:req.criteria,ends:req.ends}} : {}),
-    decisions, handoffs:d.handoffs.filter((x:Json) => x.workId === id)}
+    ...(queued?.action==='develop' ? {skills:d.skills} : {}),
+    decisions, handoffs:d.handoffs.filter((x:Json) => x.workId === id && x.kind===kind)}
 }
 function list(d: Json, p: Json) {
   const rows = d.queue.filter((x:Json) => ['kind','version','state','action','claimable'].every(k => p[k] === undefined || x[k] === p[k]))
@@ -43,8 +57,10 @@ export function registry(client: Api, snapshot: Json) {
   function execute(name:string, description:string, command:Command) {
     write(name,description,{...runRef,payload:commands[command]},'automation.execute',p=>({...p,command}))
   }
-  read('get_project_context','读取当前项目、受托能力、策略、版本和个人运行。轮询时可传 includeRuns=false 省略运行历史。',
-    {includeRuns:z.boolean().optional()},p=>({project,revision,agent:find(d.agents,user.id),policy:d.policies[0],versions:d.versions,
+  read('get_project_context','读取项目、本人授权和策略。includeRuns=false 省略运行历史，decisionActions 可选读取本人所负责工作中尚未确认的决定。',
+    {includeRuns:z.boolean().optional(),decisionActions:z.array(z.enum(actions)).max(actions.length).optional()},
+    p=>({project,revision,agent:find(d.agents,user.id),policy:d.policies[0],versions:d.versions,
+      ...(p.decisionActions ? {decisions:assignedDecisions(d,user.name,p.decisionActions)} : {}),
       ...(p.includeRuns===false ? {} : {runs:d.runs}),
       skills:d.skills.map(({id,name,version}:Json)=>({id,name,version}))}))
   read('list_tasks','按版本、类型、动作和状态列出工作。claimable 只筛选可领性，cursor 为结果偏移。',
@@ -52,6 +68,15 @@ export function registry(client: Api, snapshot: Json) {
       claimable:z.boolean().optional(),cursor:z.int().nonnegative().optional(),limit:z.int().min(1).max(100).optional()},p=>list(d,p))
   read('get_work','读取单项正文、交接记录、当前决定和可领条件。',target,p=>itemContext(d,p.kind,p.id))
   if (has('plan','develop','verify','fix')) {
+    if(user.memory)read('search_project_history','按当前委托范围查找已排期需求、决策、交付与验证、关联提案、发布和复盘。obsolete 为 true 的决定已被替代。',
+      {query:z.string().trim().max(256),req:id.optional(),limit:z.int().min(1).max(50).optional(),cursor:z.int().nonnegative().optional()},
+      async p=>(await client.command('memory.search',p)).result)
+    write('ack_decision','确认已读取本人获准的有效决定。只用实际收到的决定编号和修订，不领取工作或上报开工',objectRef,
+      'agent.ackDecision',p=>{
+        const row=find(d.decisions,p.id)
+        if (!currentDecision(row) || row.revision!==p.revision) throw new ApiError(409,'STALE_DECISION','请重新读取当前有效决定')
+        return p
+      })
     read('search_decisions','按编号、问题、理由或依据查找当前授权工作中的产品决定。obsolete 为 true 的结论已被取代。',
       {query:z.string().trim().max(256),limit:z.int().min(1).max(50).optional()},p=>{
         const items=d.decisions.filter((q:Json)=>[q.req,q.id,q.title,q.reason,q.answer,q.rationale,q.evidence,q.resolutionEvidence]
@@ -75,7 +100,7 @@ export function registry(client: Api, snapshot: Json) {
   const lifecycle = [
     ['claim_task','按原编号及修订领取，保存 run 和 lease。本人已收到技术协助时可传 resumeReason 说明结果并重新领取','automation.claim'],
     ['renew_execution','续期并返回新运行修订，心跳不代表进展','automation.renew'],
-    ['report_progress','回写本轮已完成事实、风险和下一步','automation.progress'],
+    ['report_progress','回写本轮进展、风险和下一步。可附单轮累计实际费用 cost 与 costUnit，保持同单位且累计不减。达到费用上限会返回已暂停，请立即停止作业并等待核对','automation.progress'],
     ['write_handoff','保存可交接的工作摘要，不传对话原文和凭据','automation.handoff'],
     ['release_execution','确认外部已停止并主动交还执行权','automation.release'],
     ['report_failure','确认作业已停止，登记失败和可重试性','automation.fail'],
@@ -84,6 +109,7 @@ export function registry(client: Api, snapshot: Json) {
   if (d.policies[0]?.mode === 'auto') write('claim_next','原子领取下一项就绪工作，无活返回 null',agentCommands['automation.next'].shape,'automation.next')
   if (has('plan')) execute('plan_requirement','按父修订批量拆分，dependsOn 引用本次计划内唯一的 key','plan')
   if (has('develop')) {
+    if (d.skills.length) execute('record_skill_use','登记当前开发任务中实际使用的已授权技能版本。只记录事实并保留执行权','skill.use')
     execute('submit_delivery','按任务修订提交变更、自测证据、候选构建和预览','task.deliver')
     execute('request_assistance','保留归属，等待其他成员协助','task.assist')
   }

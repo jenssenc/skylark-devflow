@@ -5,15 +5,20 @@ import {type Actor,type Context,type ProjectData,uid,fail} from './core.ts'
 import {transaction,type Database,type Connection} from './db.ts'
 import * as automation from './automation/index.ts'
 import * as work from './work/index.ts'
+import {archiveOutdatedGuide} from './work/requirements.ts'
 import * as extra from './extra/index.ts'
+import {acknowledge,checkDecision,manageDecision,notifyDecision} from './decision-notices.ts'
+import {readCatalog,commitCatalog} from './catalog.ts'
+import {projectMemory} from './project-memory.ts'
 import type {FastifyRequest} from 'fastify'
 
 const nameParams=z.object({id:z.uuid()})
 const operation=z.string().regex(/^[A-Za-z0-9:_.-]{1,128}$/)
-const readCommands=new Set(['requirement.list','proposal.list','bug.list','version.list','skill.list','version.lookup','version.check','version.preview','skill.check','skill.stats'])
+const readCommands=new Set(['requirement.list','proposal.list','bug.list','version.list','skill.list','version.lookup','version.check','version.preview','skill.check','skill.stats','memory.search'])
 const command=z.strictObject({type:z.string().regex(/^[a-z]+\.[a-zA-Z]+$/),payload:z.record(z.string(),z.unknown()).default({}),operationId:operation})
 const person=z.strictObject({username,password,name:display,role:z.enum(['pm','dev','qa','release','member'])})
-const agent=z.strictObject({name:display,capabilities:z.array(z.enum(automation.CAPABILITIES)).min(1).max(6),expiresAt:z.iso.datetime({offset:true})})
+const agent=z.strictObject({name:display,capabilities:z.array(z.enum(automation.CAPABILITIES)).min(1).max(6),expiresAt:z.iso.datetime({offset:true}),memory:z.boolean().optional()})
+  .refine(g=>!g.memory||g.capabilities.some(c=>['plan','develop','fix','verify'].includes(c)))
 
 function projectContext(id:string,prefix:string,data:ProjectData,actor:Actor){
   const now=new Date().toISOString()
@@ -28,7 +33,14 @@ function projectContext(id:string,prefix:string,data:ProjectData,actor:Actor){
       automation.guard(ctx,type,p)
       const group=type.split('.')[0]
       if(group==='automation'||group==='agent')return automation.handle(ctx,type,p)
-      if(['requirement','task','decision','comment'].includes(group))return work.handle(ctx,type,p)
+      if(['requirement','task','decision','comment'].includes(group)){
+        if(type==='decision.manage')return manageDecision(ctx,p)
+        if(type==='decision.resolve'||type==='decision.resolveGroup')checkDecision(ctx,type,p)
+        const result=work.handle(ctx,type,p)
+        if(type==='decision.resolve')notifyDecision(ctx,result)
+        if(type==='decision.resolveGroup'&&'decisions' in result)for(const decision of result.decisions)notifyDecision(ctx,decision)
+        return result
+      }
       if(['version','bug','skill','proposal'].includes(group))return extra.handle(ctx,type,p)
       fail(400,'未知业务操作','UNKNOWN_COMMAND')
     }}
@@ -56,15 +68,23 @@ export async function scope(conn:Connection,req:FastifyRequest,write=false){
     user.expiresAt=grant.expiresAt
   }
   const project={id,name:row.name,prefix:row.prefix,role:row.role}
+  for(const r of row.state.requirements)if(r.guide&&r.history?.length)archiveOutdatedGuide(r)
   const ctx=projectContext(id,row.prefix,row.state,user)
   return {project,user,ctx,revision:Number(row.revision)}
 }
 export async function snapshot(db:Database,req:FastifyRequest){
   return transaction(db,async conn=>{
     const {project,user,ctx,revision}=await scope(conn,req)
+    const catalogRevision=await readCatalog(conn,ctx)
+    if(user.kind==='agent'&&ctx.data.agents.some(a=>a.id===user.id&&a.memory))user.memory=true
+    const readers=new Set(ctx.data.agents.filter(a=>a.memory).map(a=>a.id))
     automation.publicData(ctx)
-    if(user.kind==='human' && !['admin','pm'].includes(user.role))ctx.data.installs=ctx.data.installs.filter(i=>i.userId===user.id)
-    return {project,user,data:ctx.data,revision}
+    if(user.kind==='human'){
+      for(const a of ctx.data.agents)if(readers.has(a.id))a.memory=true
+      if(!['admin','pm'].includes(user.role))ctx.data.installs=ctx.data.installs.filter(i=>i.userId===user.id)
+      else if(user.role==='pm')ctx.data.installs=ctx.data.installs.filter(i=>i.userId===user.id||i.kind==='agent')
+    }
+    return {project,user,data:ctx.data,revision,...(user.kind==='human'?{catalogRevision}:{})}
   })
 }
 async function store(conn:Connection,ctx:Context,command:string,subject:unknown){
@@ -104,12 +124,18 @@ export async function execute(db:Database,req:FastifyRequest){
   return transaction(db,async conn=>{
     const readOnly=readCommands.has(type)
     const {ctx,revision:initial}=await scope(conn,req,!readOnly)
+    if(type==='memory.search')return {revision:initial,result:projectMemory(ctx,payload)}
     const prior=await previous(conn,ctx,req,operationId,hash)
     if(prior)return prior
-    const res=ctx.dispatch(type,payload)
-    const result=res??null
+    const skill=type.startsWith('skill.')||(type==='automation.execute'&&payload.command==='skill.use')
+    if(skill)await readCatalog(conn,ctx,readOnly?undefined:type)
+    const receipt=type==='agent.ackDecision'||type==='decision.ack'
+    if(receipt)automation.guard(ctx,type,payload)
+    const duplicate=receipt&&!acknowledge(ctx,type,payload)
+    const result=receipt?null:(ctx.dispatch(type,payload)??null)
     if(readOnly || (type==='automation.next'&&result===null))return {revision:initial,result}
-    const revision=await store(conn,ctx,type,payload.id??result?.id??result?.run?.workId)
+    if(skill)await commitCatalog(conn,ctx,type,result)
+    const revision=duplicate?initial:await store(conn,ctx,type,payload.id??result?.id??result?.run?.workId)
     await conn.query('INSERT INTO df_operation(project_id,principal_id,operation_id,command,fingerprint,result,revision) VALUES($1,$2,$3,$4,$5,$6,$7)',[ctx.projectId,ctx.actor.id,operationId,type,hash,JSON.stringify(ctx.actor.kind==='agent'?sealReceipt(req,operationId,result):result),revision])
     return {result,revision}
   })
@@ -148,7 +174,7 @@ export async function membership(db:Database,req:FastifyRequest,action:'member'|
       const ttl=Date.parse(grant.expiresAt)-Date.now()
       if(ttl<=0||ttl>90*86400000)fail(400,'授权需在未来 90 天内到期','INVALID_EXPIRY')
       const token='dfa_'+secret()
-      const agent={...publicMember,capabilities:[...new Set(grant.capabilities)],expiresAt:grant.expiresAt,issuedBy:user.id,issuedByName:user.name,createdAt:ctx.now}
+      const agent={...publicMember,capabilities:[...new Set(grant.capabilities)],expiresAt:grant.expiresAt,issuedBy:user.id,issuedByName:user.name,createdAt:ctx.now,...(grant.memory?{memory:true}:{})}
       ctx.data.agents.push(agent)
       await conn.query('INSERT INTO df_session (digest,principal_id,project_id,expires_at) VALUES($1,$2,$3,$4)',[digest(token),id,ctx.projectId,agent.expiresAt])
       result={token,agent}
@@ -186,7 +212,9 @@ export async function accessChange(db:Database,req:FastifyRequest){
       if(!member||member.kind!=='human'||member.example||member.role==='admin'||member.id===user.id)fail(403,'该成员不支持此操作','FORBIDDEN')
       if(member.role!==input.previous)fail(409,'项目角色已变更，请重新核对','REVISION_CONFLICT')
       const remove=input.action==='remove'
-      if(remove&&data.versions.some(v=>v.state!=='已上线'&&v.signers?.includes(member.name)))fail(409,'该成员仍是待发布版本的指定签收人','SIGNER_REQUIRED')
+      if(data.decisions.some(d=>d.state==='待决策'&&((remove&&d.supplement?.actorId===id)||
+        ((remove||input.role!=='pm')&&d.assignedId===id))))fail(409,'此成员仍有裁决或补证，请先转交或恢复裁决','DECISION_REQUIRED')
+      if(remove&&data.versions.some(v=>!['已上线','复盘'].includes(v.state)&&v.signers?.includes(member.name)))fail(409,'该成员仍是待发布版本的指定签收人','SIGNER_REQUIRED')
       if(remove&&[...data.requirements.flatMap(r=>r.stage==='已上线'?[]:[r,...r.tasks]),...data.bugs,...data.maintenance].some(i=>(i.owner===member.name||i.helper===member.name)&&!['已完成','已关闭','已撤销'].includes(i.state)))fail(409,'请先交接该成员的在办工作','HANDOFF_REQUIRED')
       const role=remove?member.role:input.role
       await conn.query('UPDATE df_member SET active=$1,role=$2 WHERE project_id=$3 AND principal_id=$4',[!remove,role,project.id,id])

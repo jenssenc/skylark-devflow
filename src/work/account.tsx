@@ -1,4 +1,5 @@
 import {ProjectHistory} from './ProjectHistory'
+import {pendingReceipt} from './DecisionReceipts'
 import {useEffect,useState} from 'react'
 import {Bell,Blocks,Bot,Check,ChevronDown,Folder,LogOut,Moon,Plus,Sun,UserPlus,Users} from 'lucide-react'
 import {Alert,Avatar,Input,Segmented,Checkbox,Select} from '../ui'
@@ -6,7 +7,8 @@ import {useDevflow} from '../client'
 import type {Role} from '../types'
 import {Btn,Count,Fact,Link,Sheet,Tool,Unread,Who,options} from './controls'
 import {useWork} from './context'
-import {inTab,roles,selectItem,stamp} from './model'
+import {inTab,isPM,ref,roles,selectItem,stamp,unreadRejections} from './model'
+import {ProgressSummary} from './ProgressSummary'
 import {Blocks as Skills,Bug,Columns3,Files,GitBranch,Inbox,Sparkles,SquareCheck} from 'lucide-react'
 
 const nav=[['board','需求看板',Columns3],['ideas','AI 提案',Sparkles],['pool','需求池',Inbox],['detail','迭代记录',Files],['mine','我的任务',SquareCheck],['bugs','Bug 管理',Bug],['versions','版本管理',GitBranch],['skills','Skill 管理',Skills]] as const
@@ -42,9 +44,12 @@ export function Login(){
     </form></section></main>
 }
 export function Header(){
-  const {project,user,data,items,page,go,open,dark,setDark}=useWork()
+  const {project,user,data,items,page,go,open,dark,setDark,loading,error}=useWork()
+  const ready=!!project&&!loading&&!error
   const active=page==='list'?'board':page
   const unread=data.requirements.reduce((n,r)=>n+r.unread,0)
+  const rejected=unreadRejections(data.requirements,user.id).length
+  const answers=data.decisions.filter(d=>pendingReceipt(d,user.id)||d.supplement?.actorId===user.id).length
   useEffect(()=>{
     document.querySelector('.topnav .active')?.scrollIntoView({block:'nearest',inline:'nearest'})
     const title=nav.find(([name])=>name===active)?.[1]||'Agent 管理'
@@ -52,24 +57,59 @@ export function Header(){
   },[page,project?.name])
   function item([key,name,Icon]:typeof nav[number]) {
     const n=key==='ideas'?data.proposals.filter(p=>p.state==='待审核').length:key==='mine'?items.filter(x=>inTab(x,0)).length:null
-    return <button key={key} className={'navitem '+(active===key?'active':'')} aria-current={active===key?'page':undefined} onClick={()=>go(key)}><Icon size={17} strokeWidth={1.75}/>{name}{n!==null&&<Count n={n}/>}</button>
+    return <button key={key} className={'navitem '+(active===key?'active':'')} aria-current={active===key?'page':undefined} onClick={()=>go(key)}><Icon size={17} strokeWidth={1.75}/>{name}{ready&&n!==null&&<Count n={n}/>}</button>
   }
   return <header className="topbar work-header"><button className="brand" onClick={()=>go('board')}><Brand/></button>
     <button className="project" title={project?.name} onClick={()=>open({kind:'project'})}><Folder className="blue" size={16}/><span>{project?.name||'选择项目'}</span><ChevronDown size={14}/></button>
     <nav className="topnav" aria-label="项目导航">{project&&nav.slice(0,7).map(item)}</nav><div className="account">{project&&item(nav[7])}<i className="divider"/>
-      {project&&<button className="work-bell" aria-label={'通知，'+unread+' 条未读讨论'} title="通知" onClick={()=>open({kind:'notifications'})}><Bell size={16}/><Unread n={unread}/></button>}
+      {ready&&<button className="work-bell" aria-label={'通知，'+unread+' 条未读讨论'+(answers?'，'+answers+' 条待确认或补证':'')+(rejected?'，'+rejected+' 条需求否决通知':'')} title="通知" onClick={()=>open({kind:'notifications'})}><Bell size={16}/><Unread n={unread+answers+rejected}/></button>}
       <Tool label={dark?'切换浅色':'切换深色'} icon={dark?Sun:Moon} onClick={()=>setDark(!dark)}/>
       <button className="person" aria-label="个人中心" onClick={()=>open({kind:'account'})}><Avatar name={user.name} src="/brand/profile.svg" size="sm"/><span>{user.name}</span><ChevronDown size={14}/></button></div>
   </header>
 }
 const events:Record<string,string>={'requirement.create':'新建需求','requirement.edit':'更新需求','requirement.schedule':'排期','requirement.move':'调整阶段','requirement.accept':'产品验收','requirement.reject':'否决需求','requirement.restore':'恢复评估','requirement.claim':'领取需求','requirement.comment':'发表讨论','task.create':'拆分任务','task.claim':'领取任务','task.deliver':'提交联调','task.feedback':'预览退回','task.integrate':'完成联调','task.verify':'提交验证结论','task.invalidate':'要求复验','task.assist':'请求协助','task.resume':'解除协助','decision.create':'请求决策','decision.resolve':'答复决策','bug.create':'提交缺陷','bug.fix':'提交修复','bug.retest':'复测','version.release':'登记发布','proposal.adopt':'采纳提案'}
+Object.assign(events,{'decision.manage':'跟进决定','decision.ack':'确认收到决定','agent.ackDecision':'执行端确认收到决定',
+  'task.resources':'更新工作范围','task.negotiate':'协商重叠','task.changeBasis':'更新交付依据','task.reviewImpact':'核对复验范围',
+  'task.handoff':'交回开发任务','bug.handoff':'交回缺陷','proposal.review':'提交复盘'})
 function Notifications(){
-  const {data,show,open,close,go,items,setMineTab}=useWork()
+  const {data,user,show,open,close,go,items,setMineTab,act,notify}=useWork()
+  const rejected=unreadRejections(data.requirements,user.id)
+  const [reading,setReading]=useState('')
+  const answers=data.decisions.filter(d=>pendingReceipt(d,user.id))
   const pending=items.filter(x=>x.tab===11)
+  const later=data.decisions.filter(d=>d.state==='待决策'&&(d.supplement?.actorId===user.id||
+    (isPM(user)&&(d.supplement||Date.parse(d.revisitAt)>Date.now()))))
   const unread=data.requirements.filter(r=>r.unread)
   const recent=data.events.filter(e=>events[e.type]).slice(-40).reverse()
   return <Sheet title="通知" close={close}>
+    {rejected.length>0&&<><h3>我提出的需求 · 否决通知</h3>{rejected.map(({req,notice})=>{
+      const key=req.id+'/'+notice.revision
+      return <section key={key} className="ref">
+        <b>{req.id} · {req.title}</b>
+        <p className="noteText">{notice.reason}</p>
+        <small>{notice.by} · {stamp(notice.time,true)}{notice.restoredAt?' · 此后已恢复评估':''}</small>
+        <Btn size="sm" disabled={!!reading} loading={reading===key} onClick={async()=>{
+          setReading(key)
+          try{await act('requirement.readRejection',{...ref(req),rejectionRevision:notice.revision});show(req,req.version?2:0)}
+          catch(e){notify(e instanceof Error?e.message:'请刷新后再查看通知')}
+          finally{setReading('')}
+        }}>查看 {req.id} 并标为已读</Btn>
+      </section>
+    })}</>}
     {pending.length>0&&<Link onClick={()=>{go('mine');setMineTab(11)}}>等我决定 · {pending.length}</Link>}
+    {later.length>0&&<><h3>待补证与复看</h3>{later.map(decision=>{
+      const req=data.requirements.find(r=>r.id===decision.req)
+      return req&&<button type="button" key={decision.id} className="row projectrow" onClick={()=>open({kind:'resolve',req,decision})}>
+        <b>{decision.id}</b><span>{decision.title}</span><span className="grow"/><small>{decision.supplement?.name||'推迟'} · {stamp(decision.revisitAt)}</small>
+      </button>
+    })}</>}
+    {isPM(user)&&<ProgressSummary/>}
+    {answers.length>0&&<><h3>待确认的答复</h3>{answers.map(decision=>{
+      const req=data.requirements.find(r=>r.id===decision.req)
+      return req&&<button type="button" key={decision.id} className="row projectrow" onClick={()=>open({kind:'resolve',req,decision})}>
+        <b>{decision.id}</b><span>{decision.title}</span><span className="grow"/><small>{decision.resolvedBy} · {stamp(decision.resolvedAt)}</small>
+      </button>
+    })}</>}
     <h3>未读讨论</h3>{!unread.length&&<small>没有未读讨论</small>}
     {unread.map(r=><button type="button" key={r.id} className="row projectrow" onClick={()=>show(r,1)}><b>{r.id}</b><span>{r.title}</span><span className="grow"/><Unread n={r.unread}/></button>)}
     <h3>项目动态</h3>{!recent.length&&<small>暂无新动态</small>}

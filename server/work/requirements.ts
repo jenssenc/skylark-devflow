@@ -1,5 +1,5 @@
 import { fail, nextId, uid, type Context } from '../core.ts'
-import { active, allow, check, checkExecution, ensure, flag, human, link, list, member, openVersion, pm, record, refreshStage,
+import { active, allow, check, checkExecution, checkOwnerChange, ensure, flag, human, link, list, member, openVersion, pm, record, refreshStage,
   required, requirement, requirements, revision, stamp, text, touchTask, unblocked,
   type Input, type Requirement, type Stage } from './model.ts'
 import { accept, criteria, scopeChanged } from './evidence.ts'
@@ -33,7 +33,7 @@ function create(ctx: Context, p: Input) {
   const r: Requirement = {
     title: required(p.title, '需求标题', 256), desc: text(p.desc, '需求说明', 64000), tag: text(p.tag, '标签', 128),
     ends: list(p.ends, '涉及端'), criteria: criteria(p.criteria), attachments: attachments(p.attachments),
-    baseline: link(p.baseline, '基线'), design: link(p.design, '设计'), source, author: ctx.actor.name, owner, version,
+    baseline: link(p.baseline, '基线'), design: link(p.design, '设计'), source, author: ctx.actor.name, authorId: ctx.actor.id, owner, version,
     urgent, state: version ? '已排期' : '待评估', stage: '待领取', revision: 1, scopeRevision: 1, updated: ctx.now,
     tasks: [], logs: [], comments: [], reads: {}, id: nextId(ctx.data, ctx.prefix),
   }
@@ -46,6 +46,20 @@ function snapshot(ctx: Context, r: Requirement) {
   r.history.push({ ...stamp(ctx), revision: r.revision, scopeRevision: r.scopeRevision, version: r.version,
     owner: r.owner, title: r.title, desc: r.desc, criteria: [...(r.criteria ?? [])], ends: [...r.ends], tag: r.tag,
     urgent: r.urgent, baseline: r.baseline, design: r.design, attachments: r.attachments?.map(a => ({ ...a })) })
+}
+// Older demo projects may still carry an example after an edit. Resolve this
+// from the saved pre-edit content, without depending on a particular demo ID.
+export function archiveOutdatedGuide(r: Requirement) {
+  if (!r.guide || !r.history?.length) return
+  const keys = ['title', 'desc', 'criteria', 'ends', 'design', 'baseline'] as const
+  const prior = r.history.find((old, i, history) => {
+    const next = history[i+1] ?? r
+    return keys.some(key => JSON.stringify(old[key] ?? '') !== JSON.stringify(next[key] ?? ''))
+  })
+  if (prior) {
+    prior.guide ??= r.guide
+    delete r.guide
+  }
 }
 function edit(ctx: Context, r: Requirement, p: Input) {
   allow(pm(ctx) || (!r.version && r.author === ctx.actor.name && r.state === '待评估'))
@@ -66,6 +80,7 @@ function edit(ctx: Context, r: Requirement, p: Input) {
   check(changed.length, '需求内容没有变化')
   snapshot(ctx, r)
   Object.assign(r, patch)
+  archiveOutdatedGuide(r)
   const substantive = changed.some(k => !['urgent', 'tag'].includes(k))
   if (substantive) scopeChanged(ctx, r, '需求内容已变更')
   record(ctx, r, 'requirement.edit', substantive ? '编辑需求内容' : '调整加急或标签', { changed, scopeRevision: r.scopeRevision })
@@ -78,7 +93,7 @@ function schedule(ctx: Context, r: Requirement, p: Input) {
   const owner = p.owner === undefined || p.owner === r.owner ? r.owner : member(ctx, p.owner, '需求协调人', 'plan')
   const urgent = p.urgent === undefined ? r.urgent : flag(p.urgent, '加急')
   const from = r.version
-  if (owner !== r.owner) checkExecution(ctx, r)
+  if (owner !== r.owner) checkOwnerChange(ctx, r)
   snapshot(ctx, r)
   if (owner !== r.owner) delete r.claimedAt
   Object.assign(r, { owner, version, urgent, state: '已排期' })
@@ -143,19 +158,34 @@ export function handleRequirement(ctx: Context, type: string, p: Input) {
   switch (type) {
     case 'requirement.edit': edit(ctx, r, p); break
     case 'requirement.schedule': schedule(ctx, r, p); break
-    case 'requirement.reject':
+    case 'requirement.reject': {
       allow(pm(ctx))
       ensure(!r.version && r.state === '待评估', '只可否决待评估需求')
       r.reason = required(p.reason, '否决原因')
       r.state = '已否决'
+      const creator = r.logs[0]
+      const authorId = r.authorId ?? (creator?.by === r.author && creator.action.startsWith('创建需求') ? creator.byId : undefined)
+      const recipient = ctx.data.members.find(m => m.kind === 'human' && !m.example && m.id === authorId)
+      r.rejections ??= []
+      r.rejections.push({ ...stamp(ctx), revision: r.revision + 1, reason: r.reason, recipientId: recipient?.id })
       record(ctx, r, type, '否决需求 · ' + r.reason, { author: r.author })
       break
-    case 'requirement.restore':
+    }
+    case 'requirement.readRejection': {
+      const notice = r.rejections?.find(n => n.revision === p.rejectionRevision)
+      allow(!!notice && notice.recipientId === ctx.actor.id && ctx.actor.kind === 'human', '仅提出人可标记本次否决已读')
+      notice.readAt ??= ctx.now
+      break
+    }
+    case 'requirement.restore': {
       allow(pm(ctx))
       ensure(!r.version && r.state === '已否决', '只可恢复已否决需求')
       r.state = '待评估'
+      const notice = r.rejections?.at(-1)
+      if (notice) notice.restoredAt = ctx.now
       record(ctx, r, type, '恢复评估', { author: r.author })
       break
+    }
     case 'requirement.claim':
       allow(human(ctx, 'dev', 'pm') || ctx.actor.kind === 'agent')
       active(ctx, r)

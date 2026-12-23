@@ -1,31 +1,47 @@
 import { fail, type Context } from '../core.ts'
 import { guard } from '../automation/index.ts'
+import { reviewStatus } from '../automation/queue.ts'
 
 export type Input = Record<string, unknown>
 export type Stage = '待领取' | '进行中' | '待协作' | '待发起人确认' | '受阻' | '待讨论' | '待完善' | '联调中' | '待测试' | '已验收' | '已上线'
 export type TaskState = '待领取' | '进行中' | '待协助' | '待联调' | '待测试' | '待返工' | '已完成'
 export type Stamp = { by: string, byId: string, time: string, issuedBy?: string }
-export type Verification = Stamp & { pass: boolean, verdict: string, build: string, criteria: string[], scopeRevision: number }
+export type Resources = { worktree: string, resources: string[], resourceUntil: string }
+export type Occupation = Resources & { id: string, resourceRevision: number, owner: string }
+export type Negotiation = Stamp & { id: string, state: '协商中' | '已解除', reason: string, common: string[], left: Occupation, right: Occupation }
+export type Basis = { criterion: string, code: string, build: string, api: string, schema: string, environment: string }
+export type BasisChange = Stamp & {
+  kind: 'api' | 'schema' | 'environment', from: string, to: string, reason: string, criteria: string[],
+  state: '待人工复核' | '已确认影响' | '已人工复核', scopeRevision: number, build: string, round: number,
+  before: Basis[], after: Basis[]
+}
+export type Verification = Stamp & { pass: boolean, verdict: string, build: string, criteria: string[], scopeRevision: number, basis?: Basis[] }
 export type Delivery = Stamp & {
   round: number, code: string, build: string, evidence: string, reqRevision: number, scopeRevision: number,
   criteria: string[], extraCriteria?: string[], preview: string, expiresAt: string, repo: string, environment: string, path: string,
   device: string, risk: string, checks: Verification[], pass?: boolean, verdict?: string, tester?: string, testedAt?: string,
-  feedback?: (Stamp & { reason: string, build: string, path: string, device: string, criterion: string, region: string })[],
-  invalidations?: (Stamp & { reason: string, criteria: string[], scopeRevision: number })[]
+  api?: string, schema?: string, basis?: Basis[], basisFromCheck?: number, changes?: BasisChange[],
+  feedback?: (Stamp & { reason: string, build: string, path: string, device: string, criterion: string, region: string,
+    code: string, round: number, scopeRevision: number, basis: Basis, criterionNote?: string })[],
+  invalidations?: (Stamp & { reason: string, criteria: string[], scopeRevision: number, afterChecks?: number })[]
 }
 export type Task = {
   id: string, title: string, desc: string, end: string, owner: string, state: TaskState, revision: number,
-  key?: string, assignedTo?: string, assignedResources?: string[], updated?: string, claimedAt?: string,
+  key?: string, assignedTo?: string, assignedToId?: string, assignedResources?: string[], updated?: string, claimedAt?: string,
   author?: string, reqRevision?: number, scopeRevision?: number,
   code?: string, build?: string, evidence?: string, preview?: string, round?: number, rounds?: Delivery[], criteria?: string[],
   dependsOn?: string[], resources?: string[], resourceUntil?: string, pendingDecisions?: string[],
-  helper?: string, reason?: string, resumeState?: TaskState, needsReview?: string[],
+  worktree?: string, resourceRevision?: number, assignedWorktree?: string, assignedUntil?: string,
+  resourceHistory?: (Stamp & Occupation & { reason: string })[], negotiations?: Negotiation[],
+  helper?: string, reason?: string, resumeState?: TaskState, needsReview?: string[], pendingImpact?: BasisChange,
   assists?: (Stamp & { helper: string, reason: string, resolvedBy?: string, resolvedAt?: string, result?: string })[]
 }
 export type Signoff = Stamp & { revision: number, scopeRevision: number, version: string, evidence: string,
   tasks: { id: string, code: string, build: string, round: number, tester: string }[] }
 export type Requirement = {
   id: string, title: string, desc: string, author: string, owner: string, version: string, stage: Stage,
+  authorId?: string, rejections?: (Stamp & { revision: number, recipientId?: string, reason: string, readAt?: string, restoredAt?: string })[],
+  guide?: { why: string, points: string[], heading: string, change: string, cases: string[][], acceptance: string },
   state: '待评估' | '已否决' | '已排期', urgent: boolean, tag: string, ends: string[], source: string,
   revision: number, updated: string, tasks: Task[], comments: (Stamp & { id: string, body: string })[],
   logs: (Stamp & { action: string })[], reads?: Record<string, number>, reason?: string, criteria?: string[],
@@ -33,7 +49,7 @@ export type Requirement = {
   pendingDecisions?: string[], acceptance?: Signoff, acceptances?: Signoff[],
   baseline?: string, design?: string, attachments?: { name: string, url: string }[],
   history?: (Stamp & Pick<Requirement, 'revision' | 'scopeRevision' | 'version' | 'owner' | 'title' | 'desc' | 'criteria' |
-    'ends' | 'tag' | 'urgent' | 'baseline' | 'design' | 'attachments'>)[]
+    'ends' | 'tag' | 'urgent' | 'baseline' | 'design' | 'attachments' | 'guide'>)[]
 }
 export type Decision = Stamp & {
   id: string, req: string, task?: string, tasks: string[], title: string, options: string[], state: '待决策' | '已解决',
@@ -134,13 +150,20 @@ export function taskById(ctx: Context, id: unknown) {
 export function openVersion(ctx: Context, name: string) {
   const v = ctx.data.versions.find(row => row.name === name)
   check(v, '请选择本项目的版本')
-  ensure(!['已上线', '已归档', '复盘', '已关闭', '已发布'].includes(v.state), '版本不再接收工作')
+  ensure(['进行中', '待发布'].includes(v.state), '仅进行中或待发布的版本可接收工作')
 }
-// Scheduling and batch actions bypass the corresponding per-item command.
-// Reuse the same run and verification-round checks before any mutation.
-export function checkExecution(ctx: Context, work: Requirement | Task) {
-  if ('tasks' in work) guard(ctx, 'requirement.claim', work)
-  else if (work.state !== '已完成') guard(ctx, 'task.integrate', work)
+// Batch actions reuse the per-item execution and verification-round checks.
+export function checkExecution(ctx: Context, work: Task) {
+  if (work.state !== '已完成') guard(ctx, 'task.integrate', work)
+}
+// Changing ownership must not bypass a pending automation reconciliation.
+// A completed QA takeover may still have its original state in run history.
+export function checkOwnerChange(ctx: Context, item: Requirement | Task) {
+  const kind = 'tasks' in item ? 'requirement' : 'task'
+  const run = ctx.data.runs.findLast(row => row.kind === kind && row.workId === item.id)
+  if (!run || ['已交回','已完成'].includes(run.state)) return
+  ensure('rounds' in item && item.rounds?.length && run.action === 'verify' && reviewStatus(ctx, run, item)?.state === '已交回',
+    '当前有未交回的执行记录，请先核对运行和工作区，再通过执行管理交回', 'RUN_REVIEW_REQUIRED')
 }
 export function active(ctx: Context, r: Requirement, allowAccepted = false) {
   ensure(r.state === '已排期' && r.version, '请先将需求排期')
@@ -180,10 +203,11 @@ export function record(ctx: Context, r: Requirement, type: string, action: strin
   r.logs.push({ ...stamp(ctx), action })
   ctx.emit(type, { id: r.id, req: r.id, revision: r.revision, stage: r.stage, ...detail })
 }
-export function saveTask(ctx: Context, r: Requirement, t: Task, type: string, action: string) {
+export function saveTask(ctx: Context, r: Requirement, t: Task, type: string, action: string, handoffId?: string) {
   if (type !== 'task.create') touchTask(ctx, t)
   refreshStage(r)
   record(ctx, r, type, action + ' · ' + t.id, { id: t.id, task: t.id, revision: t.revision, reqRevision: r.revision + 1,
-    owner: t.owner, state: t.state, helper: t.helper || '', round: t.rounds?.length ?? 0 })
+    owner: t.owner, state: t.state, helper: t.helper || '', round: t.rounds?.length ?? 0,
+    ...(handoffId ? { handoffId } : {}) })
   return t
 }

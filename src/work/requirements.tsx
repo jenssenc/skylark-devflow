@@ -3,15 +3,16 @@ import {Ellipsis, Inbox, Pencil, MessageCircle, ExternalLink} from 'lucide-react
 import {Alert,Checkbox} from '../ui'
 import {Btn, Checks, Create, Empty, External, Fact, Link, Reference, Sheet, Status, Table, Tool, Tools, Unknown, Unread, Who, useFields} from './controls'
 import {useWork, type Panel} from './context'
-import {blockers, closed, completed, ends, isPM, lines, matched, scheduled, stamp, tags, unique, waiting, type Requirement} from './model'
+import {blockers, closed, completed, ends, isPM, lines, matched, scheduled, schedulingVersions, stamp, tags, unique, waiting, type Requirement} from './model'
 import {evidenceGap} from './relations'
 import {useRevision} from './revision'
 import {Discussion} from './discussion'
 
-export function Source({r}:{r:Requirement}) {
+export function Source({r,attribution=false}:{r:Requirement,attribution?:boolean}) {
   const {data,go}=useWork()
   const p=data.proposals.find(p=>p.id===r.source||p.req===r.id)
-  return p?<Link icon={ExternalLink} onClick={()=>go('ideas',p.id)}>AI 提案 {p.id} · {p.author}</Link>:<>{r.source==='人工'?'人工提交':r.source||'—'}</>
+  if(p)return <><Link icon={ExternalLink} onClick={()=>go('ideas',p.id)}>AI 提案 {p.id}</Link>　·　{p.author} 提案{attribution&&' · '+r.author+' 创建需求'}</>
+  return <>{r.source==='人工'?'人工提交':r.source||'—'}{attribution&&'　·　'+r.author+' 提出'}</>
 }
 export function Pool() {
   const {data,open,id,selected,poolFilters:f,setPoolFilters:change,go,setTab}=useWork()
@@ -31,7 +32,7 @@ export function Pool() {
 export function Editor({req:r}:{req?:Requirement}) {
   const {user,version,data,page,close,coordinators,act,locate,notify}=useWork()
   const pm=isPM(user)
-  const versions=data.versions.filter(v=>!['已上线','已归档','已关闭','已发布','复盘'].includes(v.state)).map(v=>v.name)
+  const versions=schedulingVersions(data.versions)
   const {values:v,field,choice}=useFields({title:r?.title||'',desc:r?.desc||'',version:pm&&page!=='pool'&&versions.includes(version?.name)?version?.name:'暂不排期',owner:'未指派',tag:r?.tag||'',criteria:r?.criteria?.join('\n')||'',baseline:r?.baseline||'',design:r?.design||'',attachments:(r?.attachments||[]).map((a:any)=>a.name+' | '+a.url).join('\n')})
   const [urgent,setUrgent]=useState(!!r?.urgent)
   const [selected,setSelected]=useState(r?r.ends:[ends[0]])
@@ -61,10 +62,12 @@ export function Editor({req:r}:{req?:Requirement}) {
       locate(created);notify(created.id+(created.version?' 已排期':' 已加入需求池'))
     }
   }
-  return <Sheet title={r?'编辑需求':'新建需求'} close={close} label={r?'保存修改':'创建需求'} disabled={edit.changed} submit={submit}>
+  const outdated=!r&&v.version!=='暂不排期'&&!versions.includes(v.version)
+  return <Sheet title={r?'编辑需求':'新建需求'} close={close} label={r?'保存修改':'创建需求'} disabled={edit.changed||outdated} submit={submit}>
     {edit.notice}{r&&<Fact label="需求编号">{r.id}</Fact>}
     {field('title','需求标题','简要描述需要解决的问题','text',true)}{field('desc','需求说明','使用场景、预期结果与验收条件','area')}
     {!r&&pm&&<div className="pair">{choice('version','计划版本',['暂不排期',...versions])}{choice('owner','负责人',['未指派',...coordinators])}</div>}
+    {outdated&&<Alert title="计划版本已停止接收需求，请重新选择" tone="warning"/>}
     {!r&&!pm&&<small>新需求将进入需求池，等待产品负责人评估。</small>}
     <Checks label="涉及端" items={unique([...ends,...selected]).map(id=>({id,label:id}))} value={selected} onChange={setSelected}/>
     {pm&&<Checkbox label="标记为加急" checked={urgent} onCheckedChange={v=>setUrgent(v===true)}/>}
@@ -72,25 +75,29 @@ export function Editor({req:r}:{req?:Requirement}) {
       {choice('tag','标签',[...tags,...data.requirements.map(r=>r.tag)])}{field('criteria','验收条款','每行一条','area')}
       {field('baseline','线上基线','https://','url')}{field('design','设计稿','https://','url')}{field('attachments','附件引用','名称 | HTTPS 地址，每行一条','area')}
     </div></details>
+    {r?.guide&&<small>更改标题、说明、涉及端、验收条款或设计基线后，原场景示例将移至历史修订。</small>}
     {r?.tasks.length?<small>改变范围会撤回已有验收，相关交付需复验。</small>:null}
   </Sheet>
 }
 export function RequirementDialog({panel}:{panel:Extract<Panel,{kind:'evaluate'|'reject'|'restore'|'schedule'|'edit'|'split'|'claim'|'accept'|'decision'|'move'|'preview'}>}) {
   const {user,data,version,assignees,coordinators,close,open,go,locate,act,notify,tab,setTab}=useWork()
   const {kind,req:r}=panel
-  const versions=data.versions.filter(v=>!['已上线','已归档','已关闭','已发布','复盘'].includes(v.state)).map(v=>v.name)
+  const versions=schedulingVersions(data.versions)
   const live=data.requirements.find(x=>x.id===r.id)
   const rev=useRevision(r,live,kind==='claim')
   const pm=isPM(user)
   const [urgent,setUrgent]=useState(r.urgent)
-  const {field,choice,values:v}=useFields({version:r.version||(versions.includes(version?.name)?version?.name:versions[0])||'',owner:r.owner||'未指派',stage:panel.stage||r.hold?.from||(closed(r)?'待测试':'受阻'),responsible:'默认责任人'})
+  const authorId=r.authorId??(r.logs[0]?.action.startsWith('创建需求')&&r.logs[0]?.by===r.author?r.logs[0].byId:undefined)
+  const canNotify=data.members.some(m=>m.kind==='human'&&!m.example&&m.id===authorId)
+  const {field,choice,values:v}=useFields({version:(versions.includes(r.version)?r.version:versions.includes(version?.name)?version?.name:versions[0])||'',owner:r.owner||'未指派',stage:panel.stage||r.hold?.from||(closed(r)?'待测试':'受阻'),responsible:'默认责任人'})
+  const targetVersion=v.version===r.version?rev.base.version:v.version
   const head=<Reference item={rev.base}><Status s={scheduled(rev.base)?rev.base.stage:rev.base.state}/></Reference>
   const common={close,disabled:rev.changed}
   const run=async (command:string,payload:object={},message='')=>{
     const result=await act('requirement.'+command,{...rev.ref,...payload})
     if(command==='schedule')locate(result)
     else close()
-    notify(message||result.id+' · '+(result.version?result.stage:result.state))
+    notify(command==='reject'&&result.rejections?.at(-1)?.recipientId?'已保留否决原因并通知提出人':message||result.id+' · '+(result.version?result.stage:result.state))
   }
   switch(kind){
     case 'evaluate': {
@@ -104,15 +111,17 @@ export function RequirementDialog({panel}:{panel:Extract<Panel,{kind:'evaluate'|
         {row.criteria?.length?<Fact label="验收条款">{row.criteria.join('、')}</Fact>:null}
         {row.attachments?.map((a:any)=><External key={a.url} url={a.url}>{a.name}</External>)}
         {rejected&&<Alert title="否决原因" tone="warning">{row.reason||'未记录否决原因'}</Alert>}
+        {!rejected&&row.reason&&<Alert title="已恢复评估 · 上次否决原因" tone="info">{row.reason}</Alert>}
+        {(row.rejections?.length??0)>1&&<details><summary>全部否决记录 · {row.rejections?.length}</summary>{row.rejections?.toReversed().map(n=><p key={n.revision} className="noteText">{n.by} · {stamp(n.time,true)} · {n.reason}</p>)}</details>}
         <Link icon={MessageCircle} onClick={()=>setTab(tab===1?0:1)}>{tab===1?'收起讨论':'讨论 · '+row.comments.length}</Link>
         {tab===1&&<Discussion r={row} compact/>}
         {rejected&&rev.notice}
       </Sheet>
     }
-    case 'reject':return <Sheet title="否决与原因" {...common} label="确认否决" danger submit={()=>run('reject',{reason:v.reason},'已保留否决原因')}>{rev.notice}{head}{field('reason','原因','说明当前判断和后续建议','area',true)}<Alert title="保留原始需求" tone="warning">后续可以恢复评估。</Alert></Sheet>
-    case 'schedule':return <Sheet title="排期与加急" {...common} label={versions.length?'确认排期':'前往版本管理'} submit={()=>versions.length?run('schedule',{version:v.version===r.version?rev.base.version:v.version,owner:v.owner===(r.owner||'未指派')?undefined:v.owner==='未指派'?'':v.owner,urgent:urgent===r.urgent?undefined:urgent},r.id+' 已安排到 '+(v.version===r.version?rev.base.version:v.version)):go('versions')}>
+    case 'reject':return <Sheet title="否决与原因" {...common} label="确认否决" danger submit={()=>run('reject',{reason:v.reason},'已保留否决原因')}>{rev.notice}{head}{field('reason','原因','说明当前判断和后续建议','area',true)}<Alert title={canNotify?'将通知提出人':'提出人无可用项目账号'} tone="warning">原需求仍可查阅，后续可以恢复评估。{!canNotify&&'本次仅保留记录。'}</Alert></Sheet>
+    case 'schedule':return <Sheet title="排期与加急" {...common} disabled={rev.changed||!!versions.length&&!versions.includes(targetVersion)} label={versions.length?'确认排期':'前往版本管理'} submit={()=>versions.length?run('schedule',{version:targetVersion,owner:v.owner===(r.owner||'未指派')?undefined:v.owner==='未指派'?'':v.owner,urgent:urgent===r.urgent?undefined:urgent},r.id+' 已安排到 '+targetVersion):go('versions')}>
       {rev.notice}{head}{versions.length?<>{choice('version','目标版本',versions)}{choice('owner','负责人',['未指派',r.owner,...coordinators])}<Checkbox label="在看板优先标记为加急" checked={urgent} onCheckedChange={v=>setUrgent(v===true)}/>
-        <Fact label="计划发布">{stamp(data.versions.find(x=>x.name===v.version)?.date,true)}</Fact>
+        {versions.includes(targetVersion)?<Fact label="计划发布">{stamp(data.versions.find(x=>x.name===targetVersion)?.date,true)}</Fact>:<Alert title="目标版本已停止接收需求，请重新选择" tone="warning"/>}
         {r.version&&v.version!==r.version&&<Alert title="改期需重新核对交付" tone="warning">已有 {r.tasks.length} 个任务，{blockers(r,data.bugs).length} 项阻塞。改期后原验收失效。</Alert>}
       </>:<Alert title="暂无可排期版本">请先在版本管理中新建版本。</Alert>}
     </Sheet>
@@ -130,12 +139,13 @@ export function RequirementDialog({panel}:{panel:Extract<Panel,{kind:'evaluate'|
       const row=live??r
       const blocks=blockers(row,data.bugs)
       const pending=data.decisions.filter(d=>d.req===r.id&&d.state==='待决策')
-      const ready=!closed(row)&&row.tasks.length>0&&row.tasks.every(t=>!evidenceGap(t,row.scopeRevision??1))&&!blocks.length&&!pending.length&&!row.hold
+      const ready=!closed(row)&&row.tasks.length>0&&row.tasks.every(t=>!evidenceGap(t,row.scopeRevision??1,row))&&!blocks.length&&!pending.length&&!row.hold
       return <Sheet title="产品验收" {...common} label="确认验收" disabled={!ready||rev.changed} submit={()=>run('accept',{evidence:v.evidence})}>
         {rev.notice}{head}{row.tasks.map(t=>{
-          const round=t.rounds?.at(-1),gap=evidenceGap(t,row.scopeRevision??1)
+          const round=t.rounds?.at(-1),gap=evidenceGap(t,row.scopeRevision??1,row)
           return <Fact key={t.id} label={t.id}>{t.title} · {t.state} · {t.build||'无构建'} · {round?.tester||'待验证'}
             {gap&&gap!==t.state&&<small className="orange">{gap}</small>}
+            <Link onClick={()=>open({kind:'task',req:row,task:t})}>{t.pendingImpact?'人工复核影响':'查看任务与验证记录'}</Link>
             {round?.verdict&&<small>第 {round.round} 轮 · {round.verdict}</small>}
           </Fact>
         })}

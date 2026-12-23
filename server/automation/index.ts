@@ -7,6 +7,8 @@ import { change, completeMaintenance, event, handoff, manage, transfer } from '.
 import { baseline, candidates, checkRevision, conflict, deny, digest, findWork, invalid, iso, liveReason,
   now, policy, rights, running, verificationKey, type Row, type Work } from './queue.ts'
 import { itemView, overlaps, pick, runView } from './view.ts'
+import { costLimit, policyForWork } from './limits.ts'
+import { materialize, schedule } from './maintenance.ts'
 export { CAPABILITIES } from './contract.ts'
 export { guard } from './guard.ts'
 export { revokeRuns } from './lifecycle.ts'
@@ -26,13 +28,15 @@ function checkPublicFields(p:Row) {
   }
 }
 function claim(ctx: Context, p: Row, automatic: boolean) {
-  const { agent, rules } = rights(ctx)
-  if (automatic && rules.mode !== 'auto') deny('项目未开放持续取活')
-  const queue = candidates(ctx)
-  const selected = automatic ? queue.find(c => !c.reason && !c.autoAfter && (!p.actions || p.actions.includes(c.action))) :
+  const { agent, rules:project, capabilities } = rights(ctx)
+  if (automatic && project.mode !== 'auto') deny('项目未开放持续取活')
+  const due = automatic && !project.paused && capabilities.includes('maintain') && (!p.actions || p.actions.includes('maintain'))
+    ? schedule(ctx).filter(s=>!s.reason).map(s=>s.work) : []
+  const queue = candidates(ctx,due)
+  const selected = automatic ? queue.find(c => c.rules.mode==='auto' && !c.reason && !c.autoAfter && (!p.actions || p.actions.includes(c.action))) :
     queue.find(c => c.kind === p.kind && c.item.id === p.id && (!p.action || c.action === p.action))
   if (!selected) return automatic ? null : deny('工作项不可领取')
-  const { item, kind, action, last, reason } = selected
+  const { item, kind, action, last, reason, rules } = selected
   if (!automatic) checkRevision(item,p.revision)
   // Asking for help ends a lease. Only the original owner can explicitly
   // acknowledge receipt and resume through a fresh, revision-checked claim.
@@ -43,12 +47,14 @@ function claim(ctx: Context, p: Row, automatic: boolean) {
     const resumed = candidates(ctx).find(c => c.kind === kind && c.item.id === item.id)
     if (!resumed || resumed.reason) conflict(resumed?.reason || '任务仍不可执行')
   } else if (reason) conflict(reason)
+  if (selected.rule) materialize(ctx,selected)
   const resources = [...new Set<string>([...(item.resources ?? []), ...(p.resources ?? [])])]
   if (action !== 'verify') {
     if (kind === 'maintenance') {
       Object.assign(item,{owner:ctx.actor.name, state:'进行中', revision:item.revision + 1, updated:ctx.now})
     } else if ((kind === 'requirement' ? item.stage === '待领取' : ['待领取','待返工','复测驳回'].includes(item.state))) {
-      dispatch(ctx,kind + '.claim',{id:item.id, revision:item.revision, ...(kind === 'task' ? {resources} : {})})
+      dispatch(ctx,kind + '.claim',{id:item.id, revision:item.revision,
+        ...(kind === 'task' ? {resources,...(p.workspace && {worktree:p.workspace})} : {})})
     }
     if (item.owner !== ctx.actor.name) conflict('领取结果与委托身份不一致')
   }
@@ -59,10 +65,12 @@ function claim(ctx: Context, p: Row, automatic: boolean) {
   const run = {
     id:uid(), revision:1, kind, workId:item.id, workRevision:item.revision, title:item.title, action,
     agentId:ctx.actor.id, agent:ctx.actor.name, issuedBy:agent.issuedBy ?? '', policyRevision:rules.revision,
+    automatic, limits:rules.limits ?? [],
     round:selected.nextRound, state:running, startedAt:ctx.now, updated:ctx.now, heartbeatAt:ctx.now,
     deadline:iso(deadline), expiresAt:iso(Math.min(deadline,now(ctx) + rules.leaseSeconds * 1000)),
     failures:last?.failures ?? 0, rejections:last?.rejections ?? 0, workspace:p.workspace ?? '', resources,
-    conflicts:overlaps(ctx,resources,visible), cost:null, progress:'', next:'', reason:'', risk:'',
+    conflicts:overlaps(ctx,resources,visible), cost:null, costUnit:rules.costUnit, maxCost:rules.maxCost,
+    progress:'', next:'', reason:'', risk:'',
     _leaseHash:digest(lease), _baseline:baseline(selected),
     ...(action === 'verify' ? {_verification:verificationKey(item)} : {}),
   }
@@ -77,9 +85,10 @@ function current(ctx: Context, p: Row) {
   if (r.state !== running) conflict('运行已结束')
   checkRevision(r,p.revision)
   const work = findWork(ctx,r)
-  const reason = liveReason(ctx,r,work)
+  const rules = policyForWork(ctx,policy(ctx))(work)
+  const reason = liveReason(ctx,r,work,rules)
   if (reason) conflict(reason)
-  return {r,work}
+  return {r,work,rules}
 }
 function plan(ctx: Context, req: Row, p: Row) {
   checkRevision(req,p.revision)
@@ -116,6 +125,10 @@ function perform(ctx: Context, r: Row, w: Work, command: Command, payload: Row) 
   const { item, req, kind } = w
   const p = parse(commands[command],payload)
   if (command === 'plan' && r.action === 'plan') return plan(ctx,item,p)
+  if (command === 'skill.use') {
+    if (r.action!=='develop' || kind!=='task' || item.owner!==ctx.actor.name) deny('仅当前开发任务可登记受托技能')
+    return pick(dispatch(ctx,command,{...p,task:item.id}),'skill version task')
+  }
   if (command === 'maintenance.complete' && r.action === 'maintain' && p.id === item.id) return completeMaintenance(ctx,p)
   if (command === 'requirement.comment' && req && req.id === p.id) {
     const result = dispatch(ctx,command,p)
@@ -123,7 +136,8 @@ function perform(ctx: Context, r: Row, w: Work, command: Command, payload: Row) 
   }
   if (command === 'decision.create' && req && p.req === req.id && ['plan','develop'].includes(r.action) &&
       (kind === 'task' ? p.task === item.id : !p.task)) return pick(dispatch(ctx,command,p),'id req task state revision title options')
-  if (command === 'bug.create' && req && rights(ctx).capabilities.includes('report')) {
+  if (command === 'bug.create' && req && rights(ctx).capabilities.includes('report') &&
+      policyForWork(ctx,policy(ctx))(w).capabilities.includes('report')) {
     if ((p.req && p.req !== req.id) || (p.task && p.task !== w.task?.id)) deny()
     const result = dispatch(ctx,command,{...p,req:req.id,task:w.task?.id ?? '',source:'devflow/' + item.id,
       key:p.key ?? digest(JSON.stringify([item.build ?? '',p.title,p.expect]))})
@@ -140,12 +154,12 @@ function perform(ctx: Context, r: Row, w: Work, command: Command, payload: Row) 
 function execute(ctx: Context, r: Row, work: Work, p: Row) {
   const { command, payload } = p
   const result = perform(ctx,r,work,command,payload)
-  const keep = ['requirement.comment','bug.create','task.integrate'].includes(command)
+  const keep = ['requirement.comment','bug.create','task.integrate','skill.use'].includes(command)
   const wait = ['decision.create','task.assist'].includes(command)
   const rejected = ['task.verify','bug.retest'].includes(command) && payload.pass === false
   const verified = ['task.verify','bug.retest'].includes(command) && ['已完成','已关闭'].includes(work.item.state)
   const rejections = verified ? 0 : r.rejections + Number(rejected)
-  const exceeded = rejected && rejections > policy(ctx).maxRetries
+  const exceeded = rejected && rejections > policyForWork(ctx,policy(ctx))(work).maxRetries
   const state = keep ? running : wait ? '等待中' : exceeded ? '已失败' : '已完成'
   const patch = { state, workRevision:work.item.revision, _baseline:baseline(work), command, rejections,
     failures:keep ? r.failures : 0, reason:exceeded ? '返工次数超过项目上限，请核对历史证据' : wait ? payload.title || payload.reason : '',
@@ -153,14 +167,23 @@ function execute(ctx: Context, r: Row, work: Work, p: Row) {
   return { run:change(ctx,'automation.execute',r,patch), result }
 }
 function update(ctx: Context, type: string, p: Row) {
-  const {r,work} = current(ctx,p)
+  const {r,work,rules} = current(ctx,p)
   if (type === 'automation.execute') return execute(ctx,r,work,p)
   if (type === 'automation.renew') {
     rights(ctx).agent.lastSeen = ctx.now
-    const until = Math.min(Date.parse(r.deadline), now(ctx) + policy(ctx).leaseSeconds * 1000)
+    const until = Math.min(Date.parse(r.deadline), now(ctx) + rules.leaseSeconds * 1000)
     return change(ctx,type,r,{expiresAt:iso(until),heartbeatAt:ctx.now})
   }
-  if (type === 'automation.progress') return change(ctx,type,r,{progress:p.progress, next:p.next ?? r.next, risk:p.risk ?? r.risk})
+  if (type === 'automation.progress') {
+    if ((p.cost===undefined)!==(p.costUnit===undefined)) invalid('请一起提交本轮累计费用与单位')
+    const expected=r.costUnit || rules.costUnit
+    if (p.costUnit && expected && p.costUnit!==expected) conflict('费用单位与本轮约定不一致')
+    if (p.cost!==undefined && r.cost!=null && p.cost<r.cost) conflict('本轮累计费用不能减少')
+    const cost=p.cost ?? r.cost ?? null
+    const {maxCost,costUnit,reason}=costLimit({cost,costUnit:p.costUnit ?? expected,maxCost:r.maxCost},rules)
+    return change(ctx,type,r,{progress:p.progress, next:p.next ?? r.next, risk:p.risk ?? r.risk, cost,costUnit,maxCost,
+      ...(reason ? {state:'已暂停',reason,retryAt:''} : {})})
+  }
   handoff(ctx,r,p)
   if (type === 'automation.handoff') return change(ctx,type,r,{progress:p.summary, next:p.next, risk:p.risk ?? r.risk})
   if (type === 'automation.release') {
@@ -168,7 +191,7 @@ function update(ctx: Context, type: string, p: Row) {
     return change(ctx,type,r,{state:'已交回',reason:p.reason,autoAfter:iso(now(ctx)+30000)})
   }
   const failures = r.failures + 1
-  const retryAt = p.retryable && failures <= policy(ctx).maxRetries ? iso(now(ctx) + Math.min(300000,1000 * 2 ** failures)) : ''
+  const retryAt = p.retryable && failures <= rules.maxRetries ? iso(now(ctx) + Math.min(300000,1000 * 2 ** failures)) : ''
   return change(ctx,type,r,{ state:'已失败', failures, reason:p.reason, retryAt })
 }
 export function handle(ctx: Context, type: string, raw: any): any {

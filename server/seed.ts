@@ -2,6 +2,7 @@ import {readFile} from 'node:fs/promises'
 import {transaction,type Database} from './db.ts'
 import {createProject,hashPassword,secret,username,password,display} from './identity.ts'
 import {uid,emptyData,type Actor} from './core.ts'
+import {sourceFingerprint} from './extra/proposals.ts'
 
 async function sample(){
   const data=emptyData()
@@ -13,9 +14,12 @@ async function sample(){
   data.members=[...people,...helpers]
   data.versions=source.versions.map((v:any,i:number)=>({...v,id:uid(),revision:1,noteRevision:1,confirmations:[],signers:[],date:v.date.replaceAll('/','-').replace(/\s+/,'T')+':00+08:00',note:i?'已完成上一版本的验证和发布。':source.note,updated:now}))
   data.requirements=[...source.requirements,...source.pool].map((r:any)=>{
-    const comments=Array.from({length:r.unread},(_,i)=>({id:uid(),by:source.members[1+i],body:i?'已补充验收场景，请核对。':'请核对「'+r.title+'」的验收范围。',time:now}))
+    const comments=Array.from({length:r.unread},(_,i)=>({id:uid(),by:!i&&r.discussion?source.agents[0]:source.members[1+i],body:!i&&r.discussion?r.discussion:i?'已补充验收场景，请核对。':'请核对「'+r.title+'」的验收范围。',time:now}))
     const tasks=r.tasks.map((t:any)=>({...t,desc:t.title,revision:1,updated:now,rounds:[],dependsOn:[],criteria:[]}))
-    return {...r,unread:undefined,tasks,comments,reads:{},revision:1,scopeRevision:1,stage:source.stages[r.stage],version:r.version||'',updated:now,state:r.version?'已排期':r.state,logs:[{by:r.author,action:'创建需求',time:now}],criteria:r.id==='PM-84'?['筛选条件在导出后保持一致','只导出有权访问的可见列','导出列顺序与列表一致']:[]}
+    const logs=[{by:r.author,action:'创建需求 · '+r.id,time:now}]
+    if(r.version)logs.push({by:r.author,action:'将需求排入 '+r.version,time:now},
+      {by:r.owner||source.members[0],action:'更新需求状态为「'+source.stages[r.stage]+'」',time:now})
+    return {...r,unread:undefined,discussion:undefined,tasks,comments,reads:{},revision:1,scopeRevision:1,stage:source.stages[r.stage],version:r.version||'',updated:now,state:r.version?'已排期':r.state,logs,criteria:r.criteria??[]}
   })
   data.bugs=source.bugs.map((b:any)=>({...b,task:b.task??'',updated:now,revision:1,...(b.id==='BUG-03'?{fix:'对导出列应用可见性过滤',code:'e84a93c',build:'example-1.7.0',round:1,rounds:[{round:1,fix:'对导出列应用可见性过滤',code:'e84a93c',build:'example-1.7.0',evidence:'演示数据，待独立复测',by:b.owner,time:now}]}:{rounds:[]})}))
   // The design supplies local month/day and time in the year of its active version.
@@ -25,10 +29,17 @@ async function sample(){
     return {...p,impact:source.levels[p.impact]??'',cost:source.costs[p.cost]??'',priority:source.priorities[p.priority],source:source.sources[p.from],state:source.ideaStates[p.state],revision:1,period:String(p.period),time,updated:time}
   })
   data.files=Array.from(new Set(data.proposals.map(p=>p.period))).map(period=>{
-    const items=data.proposals.filter(p=>p.period===period)
-    return {id:uid(),name:'项目建议 · 第 '+period+' 期',author:'宋知夏',period,time:items[0].time,count:items.length,ids:items.map(p=>p.id),content:items.map(p=>p.title).join('\n')}
+    const rows=data.proposals.filter(p=>p.period===period)
+    const items=rows.map(({id,title,desc,source,impact,cost,priority,tag})=>({externalId:id,title,desc,source,
+      ...(impact?{impact}:{}),...(cost?{cost}:{}),priority,tag}))
+    const ids=rows.map(p=>p.id)
+    const id=uid()
+    for(const row of rows){row.file=id;row.externalId=row.id}
+    const content=JSON.stringify({period,items},null,2)
+    return {id,revision:1,name:'项目建议 · 第 '+period+' 期.json',author:'宋知夏',period,time:rows[0].time,
+      count:items.length,ids,itemIds:ids,items,content,fingerprint:sourceFingerprint(period,items,content)}
   })
-  data.skills=source.skills.map((s:any)=>({...s,id:uid(),scope:s.scope==='全局'?'全局':'项目',permissions:['读取项目公开说明'],revision:1,updated:now}))
+  data.skills=source.skills.map((s:any)=>({...s,id:uid(),scope:s.scope==='全局'?'全局':'项目',permissions:['读取本项目需求、任务和公开说明'],revision:1,updated:now}))
   return data
 }
 export async function initialize(db:Database,localDemo:boolean){
@@ -40,6 +51,7 @@ export async function initialize(db:Database,localDemo:boolean){
     const key=localDemo?secret():password.parse(process.env.DEVFLOW_ADMIN_PASSWORD)
     const actor:Actor={id:uid(),kind:'human',role:'admin',name}
     await conn.query('INSERT INTO df_principal (id,name,kind,username,password_hash,local_demo) VALUES($1,$2,$3,$4,$5,$6)',[actor.id,name,actor.kind,login,await hashPassword(key),localDemo])
+    await conn.query('UPDATE df_skill_registry SET publisher_id=$1 WHERE publisher_id IS NULL',[actor.id])
     await createProject(conn,actor,'协作空间','PM',localDemo?await sample():emptyData())
     if(localDemo)await createProject(conn,actor,'新项目','NEW')
   })

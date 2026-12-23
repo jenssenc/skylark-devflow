@@ -1,4 +1,4 @@
-import { nextId, type Context } from '../core.ts'
+import { nextId, uid, type Context } from '../core.ts'
 import { activeAgent, frozen, lastRuns, reviewStatus, running, takenOver, workKey } from '../automation/queue.ts'
 import { bool, change, choice, conflict, denied, entity, event, expected, human, invalid, isSelf, optional, required, stamp, state, unsupported, type Row } from './shared.ts'
 
@@ -20,16 +20,74 @@ function locked(ctx: Context, bug: Row, run?: Row) {
   return status === running || frozen.includes(status)
 }
 
+// A reservation is not a claim. Only a human manager can reserve a repair,
+// and the execution queue still checks the live policy when an agent claims it.
+function reservation(ctx: Context, requested: unknown) {
+  const name = ctx.actor.kind === 'human' ? optional(requested, '预指派修复人', 128) : ''
+  if (!name) return { owner: '' }
+  human(ctx, 'pm')
+  const member = ctx.data.members.find(m => m.name === name)
+  const eligible = member?.kind === 'agent' ? activeAgent(ctx, member.id)?.capabilities?.includes('fix') :
+    member?.kind === 'human' && ['dev', 'admin'].includes(member.role)
+  if (!member || member.example || !eligible) invalid('请选择有修复权限的真人成员或有效修复委托')
+  return { owner: name, assignedTo: name, assignedToId: member.id }
+}
+
+function claimableBy(ctx: Context, bug: Row) {
+  if (!bug.owner) return true
+  if (bug.owner !== ctx.actor.name) return false
+  return bug.state !== '待领取' || ((!bug.assignedTo || bug.assignedTo === bug.owner) &&
+    (!bug.assignedToId || bug.assignedToId === ctx.actor.id))
+}
+
+function previousOwner(ctx: Context, bug: Row) {
+  const { data } = ctx
+  const reserved = bug.state === '待领取'
+  const name = bug.owner
+  if (reserved || name !== ctx.actor.name) human(ctx, 'pm')
+  state(bug, '待领取', '修复中', '复测驳回')
+  if (!name) conflict('此缺陷没有待交接的修复人')
+  const run = data.runs.findLast(r => r.kind === 'bug' && r.workId === bug.id)
+  if (reserved && (run || bug.claimedAt || bug.round || bug.rounds?.length || bug.code || bug.build || bug.fix ||
+      (bug.assignedTo && bug.assignedTo !== name))) {
+    conflict('仅可解除尚未领取且没有运行记录的预指派')
+  }
+  // An ended verification takeover may still be present in the audit history.
+  if (run && !['已完成', '已交回'].includes(reviewStatus(ctx, run, bug)?.state ?? run.state)) {
+    conflict('此缺陷仍有关联执行权，请先在运行记录中核对并交回')
+  }
+  const member = data.members.find(m => m.name === name)
+  const agent = data.agents.find(a => a.name === name)
+  const knownId = member?.id ?? agent?.id
+  if ((agent && member && (member.kind !== 'agent' || member.id !== agent.id)) ||
+      (reserved && bug.assignedToId && knownId && bug.assignedToId !== knownId)) {
+    conflict('预指派身份已变更，请核对原始记录')
+  }
+  if (member?.kind !== 'human') {
+    human(ctx, 'pm')
+    const hasRepairRun = data.runs.some(r => r.kind === 'bug' && r.workId === bug.id && r.action === 'fix')
+    const canContinue = agent && activeAgent(ctx, agent.id)?.capabilities?.includes('fix')
+    if (((member || agent) && hasRepairRun) || (!reserved && canContinue)) conflict('请先核对修复执行权和运行记录')
+  }
+  // Legacy snapshots can lack the member. Use persisted identity evidence,
+  // never the request or the identity of the manager recording the handoff.
+  const claim = bug.logs?.findLast((l: Row) => l.action === 'bug.claim' && l.by === name)
+  const last = bug.rounds?.at(-1)
+  const id = knownId ?? claim?.byId ?? (last?.by === name ? last.byId : undefined) ??
+    (bug.assignedTo === name ? bug.assignedToId : undefined) ?? ''
+  return { name, id }
+}
+
 export function myBugs(ctx: Context, rows: Row[]) {
   const latest = lastRuns(ctx)
   return rows.filter(b => {
     const run = latest.get(workKey('bug', b.id))
     if (locked(ctx, b, run)) return false
     if (b.state === '待复测') {
-      if (run?.action === 'verify' && takenOver(run, b) && run.takenBy !== ctx.actor.name) return false
+      if (run?.action === 'verify' && takenOver(run, b, ctx.data.events) && run.takenBy !== ctx.actor.name) return false
       return canRetest(ctx, b)
     }
-    if (b.state === '待领取' || (b.state === '复测驳回' && !b.owner)) return ['dev', 'admin'].includes(ctx.actor.role)
+    if (b.state === '待领取' || (b.state === '复测驳回' && !b.owner)) return ['dev', 'admin'].includes(ctx.actor.role) && claimableBy(ctx, b)
     return ['修复中', '复测驳回'].includes(b.state) && b.owner === ctx.actor.name
   })
 }
@@ -61,8 +119,9 @@ function create(ctx: Context, p: Row) {
       return prior
     }
   }
+  const assigned = reservation(ctx, p.owner)
   const bug = {
-    ...fields, id: nextId(data, 'BUG'), author: actor.name, authorId: actor.id, owner: '', state: '待领取',
+    ...fields, ...assigned, id: nextId(data, 'BUG'), author: actor.name, authorId: actor.id, state: '待领取',
     revision: 1, created: now, updated: now, fix: '', verdict: '', round: 0, rounds: [],
     logs: [{ ...stamp(ctx), action: 'bug.create', from: '', to: '待领取', reason: '' }],
   }
@@ -91,17 +150,33 @@ export function bugCommand(ctx: Context, type: string, p: Row) {
   const by = actor.name
   const rounds: Row[] = bug.rounds ?? []
   const last = rounds.at(-1)
-  function transition(next: string, patch: Row = {}, reason = '') {
-    const log = { ...stamp(ctx), action: type, from: bug.state, to: next, reason }
+  function transition(next: string, patch: Row = {}, reason = '', handoffId?: string) {
+    const log = { ...stamp(ctx), action: type, from: bug.state, to: next, reason, ...(handoffId ? { handoffId } : {}) }
     return change(ctx, type, bug, { ...patch, state: next, reason, logs: [...(bug.logs ?? []), log] }, {
       req: bug.req, task: bug.task, state: next, round: patch.round ?? bug.round ?? rounds.length,
     })
   }
   switch (type) {
+    case 'bug.handoff': {
+      const owner = previousOwner(ctx, bug)
+      if (!bool(p.checked, '现场核对')) invalid('请核对现场、已有变更和未提交成果')
+      const handoff = {
+        id: uid(), runId: '', kind: 'bug', action: 'fix', workId: bug.id, workRevision: bug.revision + 1,
+        round: rounds.length, fromOwner: owner.name, previousOwner: owner.name, fromOwnerId: owner.id, ...stamp(ctx), checked: true,
+        reason: required(p.reason, '交回原因', 4000), summary: required(p.summary, '接续摘要', 4000),
+        next: required(p.next, '下一步', 4000), evidence: required(p.evidence, '交接证据', 4000), risk: optional(p.risk, '风险', 2000),
+      }
+      const text = [handoff.reason, handoff.summary, handoff.next, handoff.evidence, handoff.risk].join('\n')
+      if (/dfa_[A-Za-z0-9_-]{20,}|Bearer +[A-Za-z0-9_.-]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----/i.test(text)) {
+        invalid('请移除凭据，只提交可共享的交接资料')
+      }
+      data.handoffs.push(handoff)
+      return transition('待领取', { owner: '', claimedAt: '' }, handoff.reason, handoff.id)
+    }
     case 'bug.claim': {
       if (!agent) human(ctx, 'dev')
       state(bug, '待领取', '复测驳回')
-      if (bug.owner && bug.owner !== by) conflict('此缺陷已有修复人')
+      if (!claimableBy(ctx, bug)) conflict('此缺陷已有修复人')
       return transition('修复中', { owner: by, claimedAt: now })
     }
     case 'bug.fix': {

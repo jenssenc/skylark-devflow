@@ -1,3 +1,4 @@
+import {unchecked,withFallback} from './coverage.ts'
 import type {Entity, Person, Requirement, Task} from './model'
 
 // Edges point from the prerequisite to every consumer. Keep resource matches
@@ -47,9 +48,10 @@ export function independent(task: Task, user: Person) {
 export function reviewCriteria(r: Requirement, t: Task) {
   const d = t.rounds?.at(-1)
   const inherited = t.criteria?.length ? t.criteria : r.criteria ?? []
-  return [...new Set<string>([...inherited, ...(d?.extraCriteria ?? d?.criteria ?? [])])]
+  return withFallback([...new Set<string>([...inherited, ...(d?.extraCriteria ?? d?.criteria ?? [])])])
 }
-export function evidenceGap(t: Task, scopeRevision = 1) {
+export function evidenceGap(t: Task, scopeRevision = 1, req?:Requirement) {
+  if(t.pendingImpact)return '待人工复核交付依据'
   const d = t.rounds?.at(-1)
   if (t.needsReview?.length) return '需复验 · ' + t.needsReview.join('、')
   if (t.state !== '已完成') return t.state
@@ -57,6 +59,11 @@ export function evidenceGap(t: Task, scopeRevision = 1) {
   if (!d.pass || !d.tester || !d.verdict || d.tester === t.owner || d.tester === d.by) return '缺少独立验证结论'
   const check = d.checks?.at(-1)
   if (!check?.pass || check.by !== d.tester || check.build !== d.build || check.scopeRevision !== scopeRevision) return '缺少当前范围与构建的独立验证'
+  if(req){
+    if(t.round!==d.round||d.feedback?.length||!d.by||check.verdict!==d.verdict)return '当前轮次验证依据不完整'
+    const gaps=unchecked(t,reviewCriteria(req,t),scopeRevision)
+    if(gaps.length)return '缺少当前依据的验证 · '+gaps.join('、')
+  }
   return ''
 }
 

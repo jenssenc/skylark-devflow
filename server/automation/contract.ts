@@ -14,18 +14,24 @@ const remarks = z.string().trim().max(2000).optional()
 const scope = { workspace: z.string().regex(/^[\p{L}\p{N}_-][\p{L}\p{N}_.-]{0,79}$/u).optional(), resources: labels.optional() }
 export const runRef = { id, revision, lease: id }
 export const objectRef = { id, revision }
-const proof = { build: id, round: revision, pass: z.boolean() }
+const proof = { build: z.string().trim().min(1).max(256), round: revision, pass: z.boolean() }
+const basis = z.strictObject({criterion:note,api:remarks,schema:remarks,environment:remarks})
+const amount = z.number().nonnegative()
+// JSON Schema consumers also validate this pattern without JS unicode flags.
+const unit = z.string().trim().min(1).max(32).regex(/^[^\u0000-\u001F\u007F-\u009F]+$/)
+export const reportedCost = { cost:amount.optional(), costUnit:unit.optional() }
 export const policySchema = z.strictObject({
   id: z.literal('default'), revision: z.int().nonnegative(), mode: z.enum(['manual', 'mixed', 'auto']),
   paused: z.boolean().optional(), leaseSeconds: z.int().min(5).max(3600).optional(),
   maxMinutes: z.int().min(1).max(1440).optional(), maxConcurrent: z.int().min(1).max(128).optional(),
   maxRetries: z.int().min(0).max(20).optional(), versions: labels.optional(), ends: labels.optional(),
+  maxCost: amount.nullable().optional(), costUnit: z.union([unit,z.literal('')]).optional(),
   capabilities: z.array(z.enum(CAPABILITIES)).max(CAPABILITIES.length).optional(),
 })
 export type Policy = Required<z.infer<typeof policySchema>>
 export const defaults: Policy = {
   id: 'default', revision: 0, mode: 'manual', paused: false, leaseSeconds: 120, maxMinutes: 60,
-  maxConcurrent: 4, maxRetries: 2, versions: [], ends: [], capabilities: [...CAPABILITIES],
+  maxConcurrent: 4, maxRetries: 2, maxCost:null, costUnit:'', versions: [], ends: [], capabilities: [...CAPABILITIES],
 }
 const task = z.strictObject({
   key: id, title: id, end: id, desc: remarks, criteria: z.array(note).max(32).optional(),
@@ -33,12 +39,14 @@ const task = z.strictObject({
 })
 export const commands = {
   plan: z.strictObject({ revision, tasks: z.array(task).min(1).max(50) }),
-  'task.deliver': z.strictObject({ ...objectRef, code: id, evidence: note, build: id.optional(),
+  'task.deliver': z.strictObject({ ...objectRef, code: proof.build, evidence: note, build: proof.build.optional(),
     preview: remarks, expiresAt: z.iso.datetime({offset:true}).optional(), environment: remarks, path: remarks, device: remarks, risk: remarks, repo: remarks,
-    criteria: z.array(note).max(32).optional() }),
+    api:remarks, schema:remarks, basis:z.array(basis).max(64).optional(), criteria: z.array(note).max(32).optional() }),
   'task.assist': z.strictObject({ ...objectRef, helper: id, reason: note }),
+  'skill.use': z.strictObject({skill:id,version:id,permission:z.string().trim().min(1).max(120).optional(),
+    cost:z.number().nonnegative().optional(),costUnit:z.string().trim().min(1).max(32).optional()}),
   'task.integrate': z.strictObject({ ...objectRef, evidence: note.optional() }),
-  'task.verify': z.strictObject({ ...objectRef, ...proof, evidence: note, code: id.optional(), criteria: z.array(note).max(32).optional() }),
+  'task.verify': z.strictObject({ ...objectRef, ...proof, evidence: note, code: proof.build.optional(), criteria: z.array(note).max(64).optional() }),
   'decision.create': z.strictObject({ req: id, revision, task: id.optional(), title: id,
     options: z.array(id).min(2).max(12), reason: remarks, against: remarks, evidence: remarks, dueAt: id.optional() }),
   'requirement.comment': z.strictObject({ ...objectRef, body: note }),
@@ -51,11 +59,17 @@ export const commands = {
 export type Command = keyof typeof commands
 const managerTarget = { ...objectRef, reason: note, checked: z.literal(true), summary: remarks, next: remarks,
   risk: remarks, evidence: note.optional() }
+const maintenance = z.strictObject({ source: id, key: id, title: id, desc: remarks,
+  dueAt: z.iso.datetime({offset:true}).optional(), version: z.string().trim().max(128).optional(),
+  end: z.string().trim().max(128).optional() })
+const itemPolicy = policySchema.pick({mode:true,paused:true,maxMinutes:true,leaseSeconds:true,maxRetries:true,
+  capabilities:true}).partial().extend({kind:z.enum(kinds),id,revision:policySchema.shape.revision,agentIds:labels.optional()})
 export const management = {
   'automation.policy': policySchema,
-  'automation.maintenance': z.strictObject({ source: id, key: id, title: id, desc: remarks,
-    dueAt: z.iso.datetime({offset:true}).optional(), version: z.string().trim().max(128).optional(),
-    end: z.string().trim().max(128).optional() }),
+  'automation.itemPolicy': itemPolicy,
+  'automation.maintenance': maintenance,
+  'automation.maintenanceRule': maintenance.extend({intervalMinutes:z.int().min(1).max(525600)}),
+  'automation.ruleStatus': z.strictObject({...objectRef,enabled:z.boolean()}),
   'automation.pause': z.strictObject({ ...objectRef, reason: note }),
   'automation.takeover': z.strictObject(managerTarget),
   'automation.requeue': z.strictObject(managerTarget),
@@ -67,7 +81,7 @@ export const agentCommands = {
     resumeReason:note.optional(), ...scope }),
   'automation.next': z.strictObject({ actions: z.array(z.enum(actions)).min(1).max(actions.length).optional(), ...scope }),
   'automation.renew': z.strictObject(runRef),
-  'automation.progress': z.strictObject({ ...runRef, progress: note, next: remarks, risk: remarks }),
+  'automation.progress': z.strictObject({ ...runRef, progress: note, next: remarks, risk: remarks, ...reportedCost }),
   'automation.handoff': z.strictObject({ ...runRef, summary: note, next: note, risk: remarks, evidence: note.optional() }),
   'automation.release': z.strictObject({ ...runRef, reason: note }),
   'automation.fail': z.strictObject({ ...runRef, reason: note, retryable: z.boolean().optional() }),

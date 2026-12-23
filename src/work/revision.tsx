@@ -11,8 +11,8 @@ export function useRevision<T extends Entity>(initial:T,current:T|undefined,clai
   const [base,setBase]=useState(initial)
   const changed=current?.revision!==base.revision
   const taken=claim && current && changed && (current.owner!==base.owner||current.state!==base.state||current.stage!==base.stage)
-  const fields=['title','desc','owner','version','stage','state','urgent','tag','ends','criteria','build','code','helper','reason','tasks','options','scopeRevision','attachments','baseline','design','dependsOn','needsReview','answer','against','evidence','dueAt']
-  const labels=['标题','说明','负责人','版本','阶段','状态','加急','标签','涉及端','验收条款','构建','提交','协作人','原因','关联任务','备选方案','范围修订','附件','线上基线','设计稿','前置任务','需复验','答复','反对意见','依据','答复期限']
+  const fields=['title','desc','owner','version','stage','state','urgent','tag','ends','criteria','build','code','helper','reason','tasks','options','scopeRevision','attachments','baseline','design','dependsOn','needsReview','answer','against','evidence','dueAt','worktree','resources','resourceUntil','resourceRevision','negotiations']
+  const labels=['标题','说明','负责人','版本','阶段','状态','加急','标签','涉及端','验收条款','构建','提交','协作人','原因','关联任务','备选方案','范围修订','附件','线上基线','设计稿','前置任务','需复验','答复','反对意见','依据','答复期限','工作树别名','工作范围','占用截止','占用修订','协商记录']
   const show=(value:any):string=>Array.isArray(value)?value.map(item=>typeof item==='string'?item:item.url?item.name+' '+item.url:item.id+' '+item.state).join('、')||'无':typeof value==='boolean'?value?'是':'否':String(value||'无')
   const notice=changed && <div className="work-revision" role="alert">
     <Alert title={taken?'领取冲突':current?'内容或归属已变更':'此项已不可访问'} tone="warning">
@@ -21,6 +21,6 @@ export function useRevision<T extends Entity>(initial:T,current:T|undefined,clai
     {current && fields.map((key,i)=>show(base[key])!==show(current[key])&&<small key={key}>{labels[i]}　{show(base[key])} → {show(current[key])}</small>)}
     {current&&!taken?<Link onClick={()=>setBase(current)}>已核对，使用修订 {current.revision} 继续</Link>:<Link onClick={()=>void refresh().then(close).catch((e:Error)=>notify(e.message))}>刷新待办</Link>}
   </div>
-  return {notice,changed,base,ref:ref(base)}
+  return {notice,changed,base,ref:ref(base),taken:taken?current:undefined}
 }
 export function iso(s:string|undefined){return s ? new Date(s+'+08:00').toISOString():undefined}

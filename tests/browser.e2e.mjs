@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdir} from 'node:fs/promises'
+import {mkdir,readFile} from 'node:fs/promises'
 import {existsSync} from 'node:fs'
 import {chromium} from 'playwright'
 import {preview} from 'vite'
@@ -25,11 +25,18 @@ async function submit(p,name){
 }
 async function pageAt(t,{simulateFailure=false}={}){
   await mkdir(out,{recursive:true})
-  const f=await fixture(t,{sample:true})
-  const web=await preview({configFile:false,build:{outDir:'dist/client'},logLevel:'error',preview:{host:'127.0.0.1',port:0,strictPort:false,proxy:{'/api':{target:f.url,changeOrigin:false}}}})
-  const root='http://127.0.0.1:'+web.httpServer.address().port+'/'
-  const browser=await chromium.launch({channel:process.env.DEVFLOW_BROWSER_CHANNEL||(existsSync('/Applications/Google Chrome.app')?'chrome':undefined)})
+  const f=await fixture(null,{sample:true})
+  let web,browser
   const errors=[]
+  // Stop SSE consumers and their proxy before dropping the API and its schema.
+  t.after(async()=>{
+    try{await browser?.close()}
+    finally{try{await web?.close()}finally{await f.dispose()}}
+    assert.deepEqual(errors,[])
+  })
+  web=await preview({configFile:false,build:{outDir:'dist/client'},logLevel:'error',preview:{host:'127.0.0.1',port:0,strictPort:false,proxy:{'/api':{target:f.url,changeOrigin:false}}}})
+  const root='http://127.0.0.1:'+web.httpServer.address().port+'/'
+  browser=await chromium.launch({channel:process.env.DEVFLOW_BROWSER_CHANNEL||(existsSync('/Applications/Google Chrome.app')?'chrome':undefined)})
   const open=async()=>{
     const p=await browser.newPage({viewport:{width:1536,height:960},locale:'zh-CN',timezoneId:'Asia/Shanghai',reducedMotion:'reduce'})
     p.setDefaultTimeout(5500)
@@ -39,10 +46,6 @@ async function pageAt(t,{simulateFailure=false}={}){
     return p
   }
   const p=await open()
-  t.after(async()=>{
-    await browser.close();await web.close()
-    assert.deepEqual(errors,[])
-  })
   return {f,open,p,root}
 }
 
@@ -52,15 +55,21 @@ test('Web · 八个模块、项目切换、主题、窄屏及跨角色交付', {
     await click(p,'进入本地工作区')
     await text(p,'PM-84').waitFor()
     await screen(p,'board')
-    await click(p,'定位列');await dialog(p).getByText(/待测试/).first().waitFor();await close(p)
+    await click(p,'定位列');await dialog(p).getByText(/待测试/).first().waitFor();await screen(p,'locate');await close(p)
     await text(p,'列表').click();await p.locator('table').first().waitFor();await screen(p,'list')
     await text(p,'看板').click();await p.locator('.rental-kanban').first().waitFor()
     await p.getByRole('searchbox').first().fill('无匹配结果-231')
-    await click(p,'清除筛选');await text(p,'PM-84').waitFor()
-    await text(p,'PM-84').click();await text(p,'验收条件').waitFor();await screen(p,'detail')
-    await click(p,'专注阅读');await click(p,'退出专注')
-    await click(p,'编辑需求');await dialog(p).getByText('需求标题',{exact:true}).waitFor();await close(p)
-    await click(p,'提交关联 Bug');await dialog(p).waitFor();await close(p)
+    await button(p,'清除筛选').waitFor();await screen(p,'none');await click(p,'清除筛选');await text(p,'PM-84').waitFor()
+    await text(p,'PM-84').click();await text(p,'为什么做').waitFor();await text(p,'2. 验收条件').waitFor();await screen(p,'detail')
+    await text(p,'提示导出 62 行').waitFor();await text(p,'不得包含该字段').waitFor()
+    const [download]=await Promise.all([p.waitForEvent('download'),click(p,'验收清单.md')])
+    assert.match(await readFile(await download.path(),'utf8'),/为什么做.+核对导出范围.+提示导出 62 行.+权限发生变化/s)
+    await p.locator('.detailTitle').getByRole('tab',{name:/讨论/}).click();await button(p,'发布评论').waitFor();await screen(p,'discussion')
+    await p.locator('.detailTitle').getByRole('tab',{name:/记录/}).click();await text(p,'操作记录').waitFor();await screen(p,'history')
+    await p.locator('.detailTitle').getByRole('tab',{name:/详情/}).click();await text(p,'2. 验收条件').waitFor()
+    await click(p,'专注阅读');await button(p,'退出专注').waitFor();await screen(p,'focus');await click(p,'退出专注')
+    await click(p,'编辑需求');await dialog(p).getByText('需求标题',{exact:true}).waitFor();await screen(p,'edit');await close(p)
+    await click(p,'提交关联 Bug');await dialog(p).waitFor();await screen(p,'report');await close(p)
     const pages=[['ideas',/^AI 提案/,'提案池'],['pool','需求池','编号'],['mine',/^我的任务/,'全部待办'],['bugs','Bug 管理','BUG-03'],['versions','版本管理','发布须知'],['skills','Skill 管理','分支与环境核对']]
     for(const [key,name,marker] of pages){
       await click(p,name);await p.locator('.canvas').getByText(marker,{exact:false}).first().waitFor();await screen(p,key)
@@ -70,13 +79,28 @@ test('Web · 八个模块、项目切换、主题、窄屏及跨角色交付', {
       }
       if(key==='versions'||key==='skills'){
         const buttons=key==='versions'?['发布检查','新建版本','编辑发布须知','代码反查','版本预演']:['类型管理','创建 Skill']
-        for(const label of buttons){await click(p,label);await dialog(p).waitFor();await close(p)}
+        const keys=key==='versions'?['gate','newver','notes','lookup','preview']:['types','newskill']
+        for(const [index,label] of buttons.entries()){await click(p,label);await dialog(p).waitFor();await screen(p,keys[index]);await close(p)}
       }
     }
-    await click(p,'个人中心');await click(dialog(p),'Agent 授权与运行');await text(p,'纯人工 · 停止新取活').waitFor();await screen(p,'agents')
+    await click(p,'个人中心');await dialog(p).waitFor();await screen(p,'account');await click(dialog(p),'Agent 授权与运行');await text(p,'纯人工 · 停止新取活').waitFor();await screen(p,'agents')
     for(const label of ['自动化规则','授权 Agent','新建维护任务']){await click(p,label);await dialog(p).waitFor();await close(p)}
-    await click(p,'协作空间');await click(dialog(p),/^新项目/);await text(p,'这个项目还没有需求').waitFor();assert.equal(await text(p,'PM-84').count(),0)
+    await click(p,'协作空间');await dialog(p).waitFor();await screen(p,'project');await click(dialog(p),/^新项目/);await text(p,'这个项目还没有需求').waitFor();await screen(p,'empty');assert.equal(await text(p,'PM-84').count(),0)
     await click(p,'新项目');await click(dialog(p),/^协作空间/);await text(p,'PM-84').waitFor()
+    await p.keyboard.press('/');await p.waitForFunction(()=>document.activeElement?.matches('input[type=search]'))
+    await p.keyboard.press('Escape');await click(p,'新建需求');await dialog(p).waitFor();await p.keyboard.press('Tab')
+    assert.equal(await dialog(p).evaluate(d=>d.contains(document.activeElement)),true)
+    await close(p);await p.waitForFunction(()=>document.activeElement?.textContent?.includes('新建需求'))
+    for(const [width,height] of [[1280,720],[1440,900],[2560,1228],[390,844]]){
+      await p.setViewportSize({width,height})
+      for(const [key,name,marker] of [['board','需求看板','PM-84'],['detail','迭代记录','验收条件'],...pages]){
+        await click(p,name);await p.locator('.canvas').getByText(marker,{exact:false}).first().waitFor({state:'attached'})
+        await p.evaluate(()=>document.fonts.ready)
+        assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),key+' 横向溢出 '+width)
+        await screen(p,key+'-'+width)
+      }
+    }
+    await p.setViewportSize({width:1536,height:960});await click(p,'需求看板');await text(p,'PM-84').waitFor()
     await click(p,'切换深色');await button(p,'切换浅色').waitFor();await screen(p,'dark')
     for(const width of [1536,390]){
       await p.setViewportSize({width,height:width===390?844:960})
@@ -97,10 +121,12 @@ test('Web · 八个模块、项目切换、主题、窄屏及跨角色交付', {
     }
     await p.setViewportSize({width:1536,height:960});await click(p,'切换浅色')
     await click(p,'需求池');await click(p,'新建需求');await fill(dialog(p),'需求标题','验收会话 · 导出列序');await fill(dialog(p),'需求说明','按当前可见顺序输出')
-    await submit(p,'创建需求');await p.reload();await text(p,'验收会话 · 导出列序').click()
-    await click(dialog(p),'排期与加急');await submit(p,'确认排期')
+    await screen(p,'create');await submit(p,'创建需求');await p.reload();await text(p,'验收会话 · 导出列序').click()
+    await button(dialog(p),'否决').waitFor();await screen(p,'poolitem');await click(dialog(p),'否决')
+    await button(dialog(p),'确认否决').waitFor();await screen(p,'reject');await close(p)
+    await text(p,'验收会话 · 导出列序').click();await click(dialog(p),'排期与加急');await button(dialog(p),'确认排期').waitFor();await screen(p,'schedule');await submit(p,'确认排期')
     await text(p,'验收会话 · 导出列序').click();await click(p,'拆分子任务');await fill(dialog(p),'子任务名称','按序导出')
-    await submit(p,'添加子任务')
+    await screen(p,'split');await submit(p,'添加子任务')
     const r=(await f.view()).data.requirements.find(r=>r.title==='验收会话 · 导出列序')
     assert.equal(r.tasks.length,1)
     const tid=r.tasks[0].id
@@ -109,12 +135,13 @@ test('Web · 八个模块、项目切换、主题、窄屏及跨角色交付', {
     const dev=await open()
     await fill(dev,'用户名','workspace-dev');await fill(dev,'密码',password);await click(dev,'登录')
     await button(dev,'个人中心').waitFor()
-    await p.goto(root+'#detail/'+tid);await button(dialog(p),'确认领取').waitFor()
+    await p.goto(root+'#detail/'+tid);await button(dialog(p),'确认领取').waitFor();await screen(p,'claim')
     await dev.goto(root+'#detail/'+tid);await submit(dev,'确认领取')
     await text(dialog(p),'领取冲突').waitFor();await screen(p,'conflict')
     await click(dialog(p),'刷新待办');await dialog(p).waitFor({state:'hidden'})
-    await dev.goto(root+'#detail/'+tid);await fill(dialog(dev),'提交标识','accepted-42')
-    await fill(dialog(dev),'自测说明','三组列序一致');await submit(dev,'提交联调')
+    await dev.goto(root+'#detail/'+tid);await click(dialog(dev),'请求协助');await button(dialog(dev),'发送协助请求').waitFor();await screen(dev,'assist')
+    await dev.reload();await fill(dialog(dev),'提交标识','accepted-42')
+    await fill(dialog(dev),'自测说明','三组列序一致');await screen(dev,'deliver');await submit(dev,'提交联调')
     await p.locator('.detail').getByText(/accepted-42/).first().waitFor()
     await p.goto(root+'#detail/'+tid);await fill(dialog(p),'验证证据','第二身份复核通过');await submit(p,'提交验证结论')
     await click(p,'产品验收');await submit(p,'确认验收')
@@ -149,7 +176,7 @@ test('Web · 成员与项目链接、加载、重试、权限、决策合并及�
     await fill(dialog(p),'裁决理由','按可见列权限逐列校验');await click(dialog(p),'一并答复 2 条')
     await text(dialog(p),'共同裁决').waitFor();await screen(p,'decision-group');await close(p)
     await click(p,'个人中心');await click(dialog(p),'查询决策与交付记录')
-    await dialog(p).getByRole('searchbox').fill('逐列校验');await button(dialog(p),new RegExp(b.id+' · 保留')).waitFor();await screen(p,'history')
+    await dialog(p).getByRole('searchbox').fill('逐列校验');await button(dialog(p),new RegExp(b.id+' · 保留')).waitFor();await screen(p,'project-memory')
     await click(dialog(p),new RegExp(b.id+' · 保留'));await text(dialog(p),'最终答复').waitFor();await close(p)
     await click(p,'协作空间');await click(dialog(p),/^新项目/);await text(p,'这个项目还没有需求').waitFor()
     assert.equal(p.url(),alt+'#board')
@@ -186,16 +213,16 @@ test('Web · 提案批量、原文、采纳、Bug 复测、技能授权及撤销
   const {p,f}=await pageAt(t)
   try{
     await click(p,'进入本地工作区');await click(p,/^AI 提案/)
-    await text(p,'提案文件').click();await p.locator('table .textbtn').first().click();await screen(p,'proposal-file');await close(p)
+    await text(p,'提案文件').click();await p.locator('table .textbtn').first().waitFor();await screen(p,'files');await p.locator('table .textbtn').first().click();await screen(p,'proposal-file');await close(p)
     await text(p,'提案池').first().click();await p.getByRole('checkbox',{name:'选择 P-027'}).click()
     await click(p,'批量处理');await screen(p,'batch');await click(dialog(p),'确认处理 1 条');await text(dialog(p),'批量处理结果').waitFor();await close(p)
     await p.locator('.ideaText').filter({hasText:'批量操作前显示'}).click();await screen(p,'review');await click(dialog(p),'采纳入池')
     await screen(p,'adopt');await click(dialog(p),'确认入池');await text(dialog(p),'需求评估').waitFor();await close(p)
     await click(p,'Bug 管理');await text(p,'隐藏列重新出现，导出文件与列表展示不一致').click()
-    await click(dialog(p),'开始复测');await fill(dialog(p),'复测结果与依据','隔离项目复测可见列通过');await submit(p,'通过并关闭')
+    await button(dialog(p),'开始复测').waitFor();await screen(p,'bug');await click(dialog(p),'开始复测');await fill(dialog(p),'复测结果与依据','隔离项目复测可见列通过');await screen(p,'retest');await submit(p,'通过并关闭')
     assert.equal((await f.view()).data.bugs.find(x=>x.id==='BUG-03').state,'已关闭')
-    await click(p,'Skill 管理');await text(p,'分支与环境核对').click();await click(dialog(p),'安装 Skill')
-    await check(p,/已核对项目/);await screen(p,'skill-install');await click(dialog(p),'确认安装')
+    await click(p,'Skill 管理');await text(p,'分支与环境核对').click();await button(dialog(p),'安装 Skill').waitFor();await screen(p,'skill');await click(dialog(p),'安装 Skill')
+    await check(p,/已核对项目/);await screen(p,'install');await click(dialog(p),'确认安装')
     await click(dialog(p),'核验授权');await dialog(p).getByText(/已核验/).waitFor()
     await click(dialog(p),'撤销授权');await click(dialog(p),'确认撤销');await button(dialog(p),'安装 Skill').waitFor()
     const data=(await f.view()).data
@@ -219,7 +246,7 @@ test('Web · 用 DevFlow 跟进本地项目记忆改进，记录实际构建、�
   const dev=await member('pilot-dev','试点研发','dev')
   const qa=await member('pilot-qa','试点复核','qa')
   const idea=await act('proposal.create',{title:'从决定理由搜索项目记录',desc:'遇到相同问题时，查回原讨论依据和对应任务。'},dev)
-  const version=await act('version.create',{name:'0.1.0-pilot',date:new Date().toISOString(),note:'核对项目记忆的关键词匹配与隔离。若失败，停用本地预览并恢复上一个构建。'})
+  const version=await act('version.create',{name:'0.2.0-pilot',date:new Date().toISOString(),note:'核对项目记忆的关键词匹配与隔离。若失败，停用本地预览并恢复上一个构建。'})
   const adopted=await act('proposal.adopt',{id:idea.id,revision:idea.revision,target:'裁决理由可检索',guardrail:'项目间零串读',window:'一次本机验收'})
   const req=async()=>(await read()).requirements.find(x=>x.id===adopted.req)
   const ref=x=>({id:x.id,revision:x.revision})
@@ -259,5 +286,107 @@ test('Web · 用 DevFlow 跟进本地项目记忆改进，记录实际构建、�
   assert.equal(result.release,data.releases[0].id);assert.equal(result.evidence,build)
   assert.equal(data.releases[0].details[0].tasks[0].delivery.tester,'试点复核')
   assert.deepEqual(data.releases[0].requirements,[adopted.req])
+  await click(p,'个人中心');await click(dialog(p),'查询决策与交付记录')
+  await dialog(p).getByRole('searchbox').fill('试点仅检索');await click(dialog(p),'追溯 '+adopted.req)
+  for(const label of ['复盘','发布','交付与验证','决策','需求','提案'])await dialog(p).getByText(new RegExp('^'+label+' · ')).first().waitFor()
+  await screen(p,'pilot-memory');await click(dialog(p),'版本 · '+version.name);await text(p,'已定位构建 '+build).waitFor()
   t.diagnostic([idea.id,adopted.req,task.id,decision.id,build,result.actual,result.decision].join(' → '))
+})
+
+test('Web · 全局目录跨项目通知、版本变化及个人授权，补证、确认、回查原文', {timeout:80000},async t=>{
+  const {p,open,root,f}=await pageAt(t)
+  const alt=root+'?project='+f.projects[1].id
+  const account='rec-'+Date.now(),password=crypto.randomUUID()
+  await f.call(f.base+'/members',{username:account,password,name:'核对成员',role:'dev'},f.pm)
+  const headers=await f.login(account,password)
+  const r=await f.act('requirement.create',{title:'回执试点',version:'1.7.0',owner:'核对成员'})
+  const d=await f.act('decision.create',{req:r.id,revision:r.revision,title:'试点回执',options:['需要','暂缓']},headers)
+  const q=await open(),altPage=await open()
+  try{
+    await p.goto(root+'?project='+f.project+'#detail/'+r.id);await click(p,'进入本地工作区')
+    await fill(q,'用户名',account);await fill(q,'密码',password);await click(q,'登录');await text(q,'PM-84').waitFor()
+    const pick=new RegExp(d.id+'.*试点回执')
+    await click(p,pick);await click(dialog(p),'请补证');await choose(p,'补证责任人','核对成员')
+    await fill(dialog(p),'复看时间（北京时间）','2035-02-03T13:59');await fill(dialog(p),'待核实的问题','核对版本差异')
+    await submit(p,'确认请补证');await click(q,/通知，.*待确认或补证/);await click(dialog(q),pick)
+    await click(dialog(q),'提交补证');await fill(dialog(q),'补充证据','补证记录 key-333');await submit(q,'确认提交补证')
+    await p.reload();await click(p,pick);await dialog(p).getByText(/补证记录 key-333/).waitFor()
+    await choose(p,'选择方案','需要');await fill(dialog(p),'裁决理由','按项目核对')
+    await click(dialog(p),'确认答复');await dialog(p).getByText(/已写入通知/).first().waitFor()
+    await click(q,/通知，.*待确认或补证/);await click(dialog(q),pick);await click(dialog(q),'确认收到决定')
+    await dialog(p).getByText(/核对成员 · 已确认收到/).waitFor();await screen(p,'receipts');await close(p)
+    await click(p,'个人中心');await click(dialog(p),'查询决策与交付记录');await dialog(p).getByRole('searchbox').fill('key-333')
+    await click(dialog(p),'追溯 '+r.id);await click(dialog(p),new RegExp(r.id+' · 回执试点'));await text(p,'验收条件').waitFor()
+    await altPage.goto(alt+'#skills');await click(altPage,'进入本地工作区');await text(altPage,'暂无 Skill').waitFor()
+    await click(p,'Skill 管理');await click(p,'创建 Skill');await fill(dialog(p),'名称','目录试点')
+    await fill(dialog(p),'来源标识','catalog-pilot');await choose(p,'范围','全局');await fill(dialog(p),'说明','共享规则，不共享项目内容')
+    await submit(p,'创建 Skill')
+    await text(altPage,'目录试点').click();await click(dialog(altPage),'安装 Skill');await dialog(altPage).getByText(/授权期限与次数/).click();await fill(dialog(altPage),'登记次数上限','3')
+    await check(altPage,/已核对项目/);await click(dialog(altPage),'确认安装');await button(dialog(altPage),'核验授权').waitFor()
+    await text(p,'目录试点').click();await click(dialog(p),'更新版本');await fill(dialog(p),'新版本号','2.0.0');await click(dialog(p),'发布新版本')
+    await button(dialog(altPage),'安装 Skill').waitFor();await dialog(altPage).getByText(/2.0.0/).first().waitFor()
+    await dialog(altPage).getByText(/授权记录/).click();await text(dialog(altPage),'需重新授权').waitFor();await screen(altPage,'catalog-revision')
+    assert.ok(!JSON.stringify((await f.view(headers)).data.installs).includes('catalog-pilot'))
+  }catch(e){for(const page of [p,q,altPage])console.error(page.url(),(await page.locator('body').innerText()).slice(-420));throw e}
+})
+
+test('Web · 设置单轮费用，MCP 从未知回报零与触顶，解除限制不恢复旧轮次',{timeout:60000},async t=>{
+  const {p,root,f}=await pageAt(t)
+  const {connect}=await import('../connector/session.ts')
+  const bot=await f.grant('费用核对端',['maintain'])
+  const client=await connect(bot.config)
+  t.after(()=>client.close())
+  await f.act('automation.maintenance',{title:'跨端费用验证',source:'回归',key:'cost-limit'})
+  const url=root+'?project='+f.project+'#agents'
+  await p.goto(url);await click(p,'进入本地工作区');await click(p,'自动化规则')
+  await choose(p,'协作模式','全自动');await dialog(p).getByText(/单轮费用 · 未设上限/).click()
+  await fill(dialog(p),'单轮费用上限','1.25');await click(dialog(p),'保存规则')
+  await dialog(p).getByText(/请同时填写非负的单轮费用上限/).waitFor()
+  await fill(dialog(p),'费用单位','点');await submit(p,'保存规则')
+  await p.getByText(/单轮上限 1.25 点/).waitFor()
+  const {run,lease}=await client.write('claim_next',{actions:['maintain']})
+  const progress=(revision,cost)=>client.write('report_progress',{id:run.id,revision,lease,cost,costUnit:'点',progress:'核对累计用量 '+cost})
+  await p.goto(url+'/'+run.id);await dialog(p).getByText(/未知 · 本轮上限 1.25 点/).waitFor()
+  const zero=await progress(run.revision,0)
+  await dialog(p).getByText(/0 点 · 本轮上限 1.25 点/).waitFor()
+  const full=await progress(zero.revision,1.25)
+  assert.equal(full.state,'已暂停')
+  await text(dialog(p),'已暂停').waitFor();await dialog(p).getByText(/1.25 点 · 本轮上限 1.25 点/).waitFor()
+  await dialog(p).getByText(/进展记录 · 最近/).click();await text(dialog(p),'0 点').waitFor();await text(dialog(p),'1.25 点').waitFor()
+  await screen(p,'run-cost');await close(p);await click(p,'自动化规则')
+  await fill(dialog(p),'单轮费用上限','');await fill(dialog(p),'费用单位','');await submit(p,'保存规则')
+  const {data}=await f.view()
+  assert.equal(data.policies[0].maxCost,null);assert.equal(data.runs[0].state,'已暂停');assert.equal(data.runs[0].cost,1.25)
+  assert.equal(await client.write('claim_next',{actions:['maintain']}),null)
+})
+
+test('Web · 提出人实收否决通知，恢复评估保留原因，清单与正文同步归档旧示例',{timeout:60000},async t=>{
+  const {f,p,open,root}=await pageAt(t)
+  const username='applicant-'+Date.now(),password=crypto.randomUUID()
+  await f.call(f.base+'/members',{username,password,name:'需求提出人',role:'member'},f.pm)
+  const author=await f.login(username,password)
+  const req=await f.act('requirement.create',{title:'列表导出申请'},author)
+  const q=await open()
+  await fill(q,'用户名',username);await fill(q,'密码',password);await click(q,'登录');await text(q,'PM-84').waitFor()
+  await p.goto(root+'?project='+f.project+'#pool/'+req.id);await click(p,'进入本地工作区')
+  await click(dialog(p),'否决');await text(dialog(p),'将通知提出人').waitFor()
+  await fill(dialog(p),'原因','缺少最新的字段约定');await submit(p,'确认否决')
+  const notice=/通知，.*1 条需求否决通知/
+  await button(q,notice).waitFor();assert.equal(await button(p,notice).count(),0)
+  await text(p,req.title).click();await text(dialog(p),'缺少最新的字段约定').waitFor();await submit(p,'恢复评估')
+  await q.reload();await click(q,notice);await text(dialog(q),'缺少最新的字段约定').waitFor();await dialog(q).getByText(/此后已恢复评估/).waitFor()
+  await screen(q,'rejection-notice');await click(dialog(q),'查看 '+req.id+' 并标为已读')
+  await text(dialog(q),'已恢复评估 · 上次否决原因').waitFor();await text(dialog(q),'缺少最新的字段约定').waitFor()
+  await q.reload();await text(dialog(q),'已恢复评估 · 上次否决原因').waitFor();assert.equal(await button(q,notice).count(),0)
+  const row=(await f.view()).data.requirements.find(r=>r.id===req.id)
+  assert.equal(row.state,'待评估');assert.equal(row.reason,'缺少最新的字段约定');assert.ok(row.rejections[0].readAt)
+  await p.goto(root+'?project='+f.project+'#detail/PM-84');await text(p,'提示导出 62 行').waitFor();await click(p,'编辑需求')
+  await dialog(p).locator('summary').filter({hasText:'标签、验收条款与附件'}).click()
+  await fill(dialog(p),'验收条款','仅按本次新条款核对表头');await submit(p,'保存修改')
+  await p.reload();await text(p,'仅按本次新条款核对表头').waitFor();assert.equal(await text(p,'提示导出 62 行').count(),0)
+  const [download]=await Promise.all([p.waitForEvent('download'),click(p,'验收清单.md')])
+  const content=await readFile(await download.path(),'utf8')
+  assert.match(content,/仅按本次新条款核对表头/);assert.doesNotMatch(content,/提示导出 62 行|为什么做|权限发生变化/)
+  await p.locator('.detailTitle').getByRole('tab',{name:/记录/}).click();await p.locator('summary').filter({hasText:/修订 1 · 列表导出/}).click()
+  await text(p,'原场景示例 · 已归档').waitFor();await text(p,'提示导出 62 行').waitFor();await screen(p,'archived-guide')
 })

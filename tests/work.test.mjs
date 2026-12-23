@@ -291,7 +291,7 @@ test('整项等待、任务等待和人工暂停独立，恢复后仍要求显�
 test('前置交付失效沿硬依赖传递，未涉及任务和仅声明相同资源的任务保持已验证', () => {
   const {create,task,claim,deliver,verify,accept,reject,update} = fixture()
   const r = create()
-  const root = task(r,{resources:['规则:字段权限']})
+  const root = task(r,{resources:['规则:字段权限'],criteria:['列顺序']})
   const child = task(r,{dependsOn:[root.id]})
   const nested = task(r,{dependsOn:[root.id,child.id]})
   const independent = task(r,{resources:['规则:字段权限']})
@@ -417,4 +417,347 @@ test('换条款后复核当前约定与交付额外用例，原条款仍可追�
   reject(409,pm,'requirement.accept',ref(r))
   last.scopeRevision = 2
   accept(r); assert.equal(r.acceptance.scopeRevision,2)
+})
+
+test('版本阶段限定新建时直排、从池排期和已排期改期，待发布仍可接收新需求', () => {
+  const {data,create,reject,update} = fixture()
+  const pool = create({version:''}), current = create()
+  const target = data.versions[1]
+  for (const state of ['草拟','复盘','已上线','已归档']) {
+    target.state = state
+    reject(409,pm,'requirement.create',{title:'直排',version:target.name})
+    for (const r of [pool,current]) reject(409,pm,'requirement.schedule',{...ref(r),version:target.name})
+  }
+  target.state = '待发布'
+  for (const r of [pool,current]) assert.equal(update(pm,'requirement.schedule',r,{version:target.name}).version,target.name)
+  assert.equal(create({version:target.name}).state,'已排期')
+})
+
+test('R15 跨需求同规则及工作树提示，双向协商和解除保留快照，不改变领取归属和硬依赖', () => {
+  const {create,task,update,reject,deliver,verify,ctx} = fixture()
+  const left = create(), right = create({version:'1.8.0'})
+  const a = task(left,{key:'web',resources:['规则/导出','模块/Admin',' 模块/admin '],worktree:'Tree-A'})
+  const b = task(right,{owner:second.name,resources:['规则/导出','模块/表格'],worktree:'tree-a'})
+  assert.deepEqual(a.resources,['规则/导出','模块/Admin'])
+  reject(409,pm,'task.create',{req:left.id,revision:left.revision,title:a.title,end:'前端',key:'web',worktree:'tree-b',resources:a.resources})
+  reject(400,dev,'task.claim',{...ref(a),worktree:'/Users/test/tmp'})
+  update(dev,'task.claim',a,{resourceUntil:'2026-12-01T19:00:00+08:00'})
+  const msg = (peer,state='协商中') => ({peer:peer.id,peerRevision:peer.revision,state,reason:'一方写接口，另一方先对照协议'})
+  const firstRef = ref(a)
+  reject(403,qa,'task.negotiate',{...ref(a),...msg(b)})
+  reject(400,pm,'task.negotiate',{...ref(a),...msg(a)})
+  reject(400,pm,'task.negotiate',{...ref(a),...msg(b),reason:''})
+  reject(409,dev,'task.negotiate',{...ref(a),...msg(b),peerRevision:b.revision+1})
+  const initialLeft = left.revision, initialRight = right.revision
+  update(dev,'task.negotiate',a,msg(b))
+  assert.equal(left.revision,initialLeft+1); assert.equal(right.revision,initialRight+1)
+  assert.equal(a.negotiations[0].byId,dev.id)
+  assert.deepEqual(new Set(a.negotiations[0].common),new Set(['规则/导出','工作树/Tree-A']))
+  assert.equal(a.negotiations[0].left.resourceUntil,'2026-12-01T11:00:00.000Z')
+  assert.deepEqual(a.negotiations,b.negotiations)
+  reject(409,second,'task.negotiate',{...firstRef,...msg(b,'已解除')})
+  update(second,'task.negotiate',b,msg(a,'已解除'))
+  reject(409,dev,'task.negotiate',{...ref(a),...msg(b,'已解除')})
+  assert.deepEqual(a.negotiations.map(row=>row.state),['协商中','已解除'])
+  assert.equal(b.negotiations[1].byId,second.id)
+  assert.equal(a.state,'进行中'); assert.equal(b.owner,second.name); assert.deepEqual(a.dependsOn,[])
+  const old = structuredClone(a.negotiations)
+  reject(403,second,'task.resources',{...ref(a),resources:[],reason:'无权操作'})
+  reject(400,dev,'task.resources',{...ref(a),worktree:'..',reason:'提交路径'})
+  reject(400,dev,'task.resources',{...ref(a),resourceUntil:ctx.now,reason:'已到期'})
+  update(dev,'task.resources',a,{resources:['模块/新建'],reason:'移出规则'})
+  assert.equal(a.worktree,'Tree-A'); assert.equal(a.resourceUntil,'2026-12-01T11:00:00.000Z')
+  assert.notEqual(a.resourceRevision,old[1].right.resourceRevision)
+  update(dev,'task.negotiate',a,msg(b,'已解除'))
+  assert.deepEqual(a.negotiations[2].common,['工作树/Tree-A'])
+  assert.deepEqual(a.negotiations.slice(0,2),old)
+  update(dev,'task.resources',a,{resources:[],worktree:'',resourceUntil:'',reason:'交回占用'})
+  reject(409,pm,'task.negotiate',{...ref(a),...msg(b)})
+  assert.equal(a.resourceHistory.at(-1).reason,'交回占用')
+  assert.equal(a.resourceHistory[1].worktree,'Tree-A')
+  update(dev,'task.resources',a,{resources:['规则/导出'],resourceUntil:'2026-12-01T10:05:00Z',reason:'再次开发'})
+  ctx.now='2026-12-01T10:05:00.000Z'
+  reject(409,dev,'task.negotiate',{...ref(a),...msg(b)})
+  update(dev,'task.resources',a,{resourceUntil:'',reason:'延期'})
+  update(dev,'task.negotiate',a,msg(b))
+  deliver(a); verify(a)
+  assert.equal(a.resourceUntil,ctx.now); assert.equal(a.owner,dev.name)
+  reject(409,dev,'task.resources',{...ref(a),resources:['已完成'],reason:'迟到'})
+  update(qa,'task.invalidate',a,{reason:'核对协议'})
+  reject(409,dev,'task.negotiate',{...ref(a),...msg(b)})
+})
+
+test('R15 工作树与自由标签分开，同一任务对可重开提示，前置未完成仍不可领取', () => {
+  const {create,task,update,reject} = fixture()
+  const r = create()
+  const a = task(r,{owner:dev.name,worktree:'api'})
+  const b = task(r,{owner:second.name,resources:['工作树/api']})
+  const c = task(r,{dependsOn:[a.id],worktree:'api'})
+  const note = state => ({peer:b.id,peerRevision:b.revision,state,reason:'拆分相邻文件'})
+  reject(409,dev,'task.negotiate',{...ref(a),...note('协商中')})
+  update(second,'task.resources',b,{worktree:'API',reason:'迁入同工作树'})
+  const before = r.revision
+  for (const step of ['已解除','协商中']) update(dev,'task.negotiate',a,note(step))
+  assert.equal(r.revision,before+2); assert.equal(a.negotiations.at(-1).state,'协商中')
+  reject(409,second,'task.claim',ref(c))
+})
+
+test('R17 按条款核对接口与结构，变更仅失效命中项，检查索引防止同毫秒旧结论重新放行', () => {
+  const {create,task,claim,deliver,verify,accept,update,reject} = fixture()
+  const r = create({criteria:['筛选','排序','表头']})
+  const t = task(r); claim(t)
+  const terms = [ {criterion:'筛选',api:'过滤-v1',schema:'条件-v1'}, {criterion:'排序',environment:'桌面'} ]
+  reject(400,dev,'task.deliver',{...ref(t),...delivery,basis:[{criterion:'多余'}]})
+  reject(400,dev,'task.deliver',{...ref(t),...delivery,basis:[terms[0],terms[0]]})
+  deliver(t,{api:'字段-v1',schema:'表格-v1',environment:'平板',basis:terms})
+  const d = t.rounds[0]
+  assert.deepEqual(d.basis.map(x=>[x.criterion,x.api,x.schema,x.environment]),[
+    ['筛选','过滤-v1','条件-v1','平板'],['排序','字段-v1','表格-v1','桌面'],['表头','字段-v1','表格-v1','平板']])
+  verify(t); accept(r)
+  const original = structuredClone(d.checks[0])
+  const change = {kind:'api',from:'过滤-v1',to:'过滤-v2',reason:'过滤方式改变',build:d.build,round:1}
+  reject(403,dev,'task.changeBasis',{...ref(t),...change})
+  reject(409,pm,'task.changeBasis',{...ref(t),...change,round:2})
+  reject(400,qa,'task.changeBasis',{...ref(t),...change,kind:'other'})
+  update(qa,'task.changeBasis',t,change)
+  assert.deepEqual(t.needsReview,['筛选']); assert.equal(r.acceptance,undefined)
+  assert.equal(d.changes[0].before[0].api,'过滤-v1'); assert.equal(d.changes[0].after[0].api,'过滤-v2')
+  assert.deepEqual(d.checks[0],original); assert.equal(d.invalidations[0].afterChecks,1)
+  reject(400,qa,'task.verify',{...ref(t),...result,criteria:['排序']})
+  verify(t); assert.equal(d.checks[1].basis[0].api,'过滤-v2')
+  update(pm,'task.changeBasis',t,{...change,from:'过滤-v2',to:'过滤-v1',reason:'回退到原接口'})
+  verify(t)
+  const latest = d.checks.pop()
+  assert.equal(latest.time,d.checks[0].time)
+  reject(409,pm,'requirement.accept',ref(r))
+  d.checks.push(latest); accept(r)
+  update(pm,'task.changeBasis',t,{...change,kind:'schema',from:'表格-v1',to:'表格-v2'})
+  assert.deepEqual(t.needsReview,['排序','表头']); verify(t,{criteria:['表头']})
+  update(qa,'task.changeBasis',t,{...change,kind:'environment',from:'平板',to:'手机'})
+  assert.deepEqual(t.needsReview,['排序','筛选','表头']); verify(t)
+  const current = d.checks.at(-1).basis[0]
+  assert.equal(current.schema,'表格-v2'); current.schema='过时结构'
+  reject(409,pm,'requirement.accept',ref(r))
+  current.schema='表格-v2'; accept(r)
+  assert.equal(r.acceptances.length,3); assert.deepEqual(d.checks[0],original)
+})
+
+test('R17 影响未定位时人工确认与独立复验分开，已命中和未首次验证的条款不得遗漏', () => {
+  const {create,task,claim,deliver,verify,accept,reject,update} = fixture()
+  const r = create({criteria:['筛选','排序','表头']})
+  const t = task(r), down = task(r,{dependsOn:[t.id]}), other = task(r)
+  for (const item of [t,down,other]) {
+    claim(item); deliver(item,{basis:[{criterion:'筛选',api:'筛选-v1'},{criterion:'排序',api:'排序-v1'}]}); verify(item)
+  }
+  accept(r)
+  const change = {build:t.build,round:1,kind:'api',from:'筛选-v1',to:'筛选-v2',reason:'核对隐藏字段'}
+  update(qa,'task.changeBasis',t,change)
+  assert.equal(t.pendingImpact.state,'待人工复核'); assert.equal(t.state,'待测试')
+  assert.equal(down.state,'待测试'); assert.equal(other.state,'已完成'); assert.equal(r.acceptance,undefined)
+  reject(409,qa,'task.verify',{...ref(t),...result})
+  reject(409,pm,'task.changeBasis',{...ref(t),...change})
+  reject(409,pm,'requirement.accept',ref(r))
+  const confirm = {build:t.build,round:1,criteria:['表头'],reason:'表头也读取同一个接口'}
+  reject(403,dev,'task.reviewImpact',{...ref(t),...confirm})
+  reject(400,pm,'task.reviewImpact',{...ref(t),...confirm,criteria:[]})
+  reject(400,qa,'task.reviewImpact',{...ref(t),...confirm,criteria:['不存在']})
+  update(pm,'task.reviewImpact',t,confirm)
+  assert.equal(t.pendingImpact,undefined); assert.deepEqual(t.needsReview,['筛选','表头'])
+  const d = t.rounds[0]
+  assert.deepEqual(d.changes.map(c=>c.state),['待人工复核','已人工复核'])
+  assert.equal(d.changes[1].by,pm.name); assert.equal(d.basis[1].api,'排序-v1')
+  reject(409,qa,'task.verify',{...ref(down),...result})
+  verify(t); verify(down); accept(r)
+  update(qa,'task.changeBasis',other,{...change,kind:'environment',from:'',to:'桌面'})
+  update(pm,'task.reviewImpact',other,{...confirm,criteria:['排序']})
+  assert.deepEqual(other.needsReview,['排序']); verify(other)
+  const first = task(r); claim(first); deliver(first)
+  update(pm,'task.changeBasis',first,{...change,from:''})
+  update(qa,'task.reviewImpact',first,confirm)
+  assert.deepEqual(first.needsReview,r.criteria)
+  verify(first); accept(r)
+})
+
+test('R11 只允许当前有效条款退回，等于有效截止时间即只读，预览证据及历史签收保留', () => {
+  const {ctx,create,task,claim,deliver,verify,accept,reject,update} = fixture()
+  const r = create({criteria:['原条款']})
+  const t = task(r); claim(t)
+  deliver(t,{criteria:['原条款','额外检查'],api:'列-v1',expiresAt:'2026-12-01T18:01:00+08:00'})
+  verify(t); accept(r)
+  update(pm,'requirement.edit',r,{criteria:['现条款']})
+  verify(t); accept(r)
+  const feedback = {build:t.build,round:1,code:t.code,path:'列表→查看',device:'390×844',criterion:'额外检查',reason:'遮挡',region:'20,40,100,10'}
+  for (const criterion of ['原条款','虚构','整体复核']) {
+    reject(400,pm,'task.feedback',{...ref(t),...feedback,criterion})
+    reject(400,qa,'task.invalidate',{...ref(t),criteria:[criterion],reason:'重新检查'})
+  }
+  ctx.now = '2026-12-01T10:01:00.000Z'
+  reject(409,pm,'task.feedback',{...ref(t),...feedback})
+  assert.equal(t.rounds[0].checks.length,2); assert.equal(r.acceptances.length,2)
+  ctx.now = '2026-12-01T10:00:59.999Z'
+  update(pm,'task.feedback',t,feedback)
+  const note = t.rounds[0].feedback[0]
+  assert.equal(note.criterion,'额外检查'); assert.equal(note.scopeRevision,2)
+  assert.equal(note.basis.api,'列-v1'); assert.equal(note.round,1); assert.equal(note.code,t.code)
+  assert.equal(t.state,'待返工'); assert.equal(r.acceptance,undefined)
+})
+
+const handoff = {checked:true,reason:'本轮开发者调整',summary:'已准备字段清单',next:'补齐隐藏列校验',evidence:'列清单 v2',risk:'注意旧客户端'}
+
+test('R06 / R14 真人交回保留协助、决定和硬依赖，产品可释放预分配，不替执行端开工', () => {
+  const {data,create,task,update,claim,decide,resolve,reject,deliver,verify}=fixture()
+  const r=create({owner:dev.name})
+  const first=task(r,{resources:['规则/字段']})
+  const assigned=task(r,{owner:second.name,dependsOn:[first.id]})
+  assert.equal(assigned.state,'待领取')
+  const prior=assigned.revision
+  update(pm,'task.handoff',assigned,handoff)
+  assert.equal(assigned.owner,''); assert.equal(assigned.revision,prior+1)
+  assert.equal(data.handoffs[0].previousOwner,second.name); assert.equal(data.handoffs[0].by,pm.name)
+  assert.equal(data.handoffs[0].fromOwnerId,second.id); assert.equal(data.events.at(-1).detail.handoffId,data.handoffs[0].id)
+  assert.equal(data.handoffs[0].workRevision,assigned.revision); assert.deepEqual(assigned.dependsOn,[first.id])
+  reject(409,second,'task.claim',ref(assigned))
+  update(dev,'task.claim',first,{worktree:'table-view',resources:['组件/侧栏']})
+  update(dev,'task.assist',first,{helper:qa.name,reason:'补充输入样例'})
+  const pending=decide(r,{task:first.id})
+  for(const actor of [author,qa,second]) reject(403,actor,'task.handoff',{...ref(first),...handoff})
+  for(const bad of [{checked:false},{checked:1},{reason:''},{summary:' '},{next:''},{risk:'a'.repeat(4001)}]) {
+    reject(400,dev,'task.handoff',{...ref(first),...handoff,...bad})
+  }
+  update(dev,'task.handoff',first,handoff)
+  assert.equal(first.owner,''); assert.equal(first.claimedAt,undefined); assert.equal(first.state,'待协助')
+  assert.equal(first.resumeState,'待领取'); assert.equal(first.worktree,''); assert.deepEqual(first.resources,['规则/字段'])
+  assert.equal(r.owner,dev.name); assert.deepEqual(first.pendingDecisions,[pending.id]); assert.equal(first.helper,qa.name)
+  assert.equal(data.runs.length,0); assert.equal(data.handoffs.length,2)
+  assert.equal(data.handoffs[1].kind,'task'); assert.equal(data.handoffs[1].action,'develop')
+  assert.equal(data.handoffs[1].runId,''); assert.equal(data.handoffs[1].byId,dev.id)
+  assert.equal(data.handoffs[1].workId,first.id); assert.equal(data.handoffs[1].round,0)
+  resolve(pending); reject(409,dev,'task.claim',ref(first))
+  update(qa,'task.resume',first,{reason:'已提供样例'})
+  assert.equal(first.state,'待领取'); claim(first); deliver(first)
+  reject(409,dev,'task.handoff',{...ref(first),...handoff})
+  verify(first); reject(409,pm,'task.handoff',{...ref(first),...handoff})
+  update(second,'task.claim',assigned); assert.equal(assigned.owner,second.name)
+  assert.equal(data.handoffs.length,2); assert.equal(r.tasks.length,2)
+})
+
+test('R14 真人返工可交回，原开发与失败轮次保留。冻结、接管、等待或失败均须核对原运行', () => {
+  const {data,create,task,claim,deliver,verify,reject,update}=fixture()
+  const r=create(), t=task(r); claim(t); deliver(t); verify(t,{pass:false})
+  const rejected=structuredClone(t.rounds[0])
+  for (const state of ['运行中','已暂停','已撤销','状态未知','已接管','已失败','等待中']) {
+    data.runs.push({kind:'task',workId:t.id,action:'develop',state,takenBy:dev.name})
+    for (const who of [dev,pm]) reject(409,who,'task.handoff',{...ref(t),...handoff})
+  }
+  assert.equal(data.handoffs.length,0)
+  data.runs.at(-1).state='已交回'
+  update(pm,'task.handoff',t,handoff)
+  assert.equal(data.handoffs[0].round,1); assert.equal(t.state,'待领取')
+  update(second,'task.claim',t); update(second,'task.deliver',t,{...delivery,build:'new'})
+  verify(t,{round:2,build:'new'})
+  assert.deepEqual(t.rounds[0],rejected); assert.equal(t.rounds[1].by,second.name)
+})
+
+test('R06 需求协调人通过原版本排期解除，保留身份历史且不绕过未核对的计划运行', () => {
+  const {data,create,update,reject}=fixture()
+  const r=create(); update(dev,'requirement.claim',r)
+  assert.equal(r.owner,dev.name); assert.equal(r.stage,'进行中')
+  const release={version:r.version,owner:''}
+  update(pm,'requirement.schedule',r,release)
+  assert.equal(r.owner,''); assert.equal(r.claimedAt,undefined); assert.equal(r.stage,'待领取')
+  assert.equal(r.history.at(-1).owner,dev.name); assert.equal(r.scopeRevision,1)
+  update(second,'requirement.claim',r)
+  data.runs.push({kind:'requirement',workId:r.id,state:'已接管',action:'plan',takenBy:second.name})
+  reject(409,pm,'requirement.schedule',{...ref(r),...release})
+  assert.equal(r.owner,second.name)
+})
+
+test('R11 未声明条款的构建只用整体复核，旧版无预览自由描述留作备注', () => {
+  const {create,task,claim,deliver,reject,update}=fixture()
+  const r=create(), a=task(r), b=task(r)
+  claim(a); claim(b); deliver(a,{preview:''}); deliver(b)
+  const note={build:a.build,path:'列表',device:'手机',reason:'字段遗漏',criterion:'备注性描述'}
+  reject(400,pm,'task.feedback',{...ref(a),...note,code:a.code,round:1})
+  reject(400,pm,'task.feedback',{...ref(b),...note})
+  update(pm,'task.feedback',b,{...note,criterion:'整体复核',round:1,code:b.code})
+  update(pm,'task.feedback',a,note)
+  assert.equal(a.rounds[0].feedback[0].criterionNote,note.criterion)
+  for(const t of [a,b]){
+    const feedback=t.rounds[0].feedback[0]
+    assert.equal(feedback.criterion,'整体复核'); assert.equal(feedback.basis.criterion,'整体复核')
+  }
+})
+
+
+function reservedAgent() {
+  const f=fixture()
+  const agent={id:'agent-web',name:'预指派开发端',kind:'agent',role:'agent',capabilities:['develop'],
+    issuedBy:pm.id,expiresAt:'2026-12-02T00:00:00.000Z'}
+  f.data.members.push({...agent});f.data.agents.push({...agent})
+  const r=f.create(),t=f.task(r,{owner:agent.name,assignedToId:dev.id})
+  return {...f,agent,r,t}
+}
+
+test('R14 解除未领取的预指派仍需 PM/admin 核对，不改变未决等待，也不信任请求中的原身份',()=>{
+  const {data,agent,r,t,reject,decide,resolve,claim,update}=reservedAgent()
+  assert.equal(t.assignedToId,agent.id)
+  const pending=decide(r,{task:t.id})
+  const payload={...ref(t),...handoff,fromOwner:dev.name,fromOwnerId:dev.id,by:dev.name}
+  for(const actor of [agent,dev,qa,author]) reject(403,actor,'task.handoff',payload)
+  for(const change of [{checked:false},{checked:'true'},{summary:''},{next:''},{reason:''}]) {
+    reject(400,pm,'task.handoff',{...payload,...change})
+  }
+  update(admin,'task.handoff',t,payload)
+  assert.equal(t.owner,'');assert.equal(t.state,'待协助');assert.equal(t.resumeState,'待领取')
+  assert.deepEqual(t.pendingDecisions,[pending.id]);assert.equal(data.runs.length,0)
+  const h=data.handoffs[0]
+  assert.equal(h.by,admin.name);assert.equal(h.fromOwner,agent.name);assert.equal(h.fromOwnerId,agent.id)
+  assert.equal(h.checked,true);assert.equal(h.runId,'');assert.equal(h.round,0)
+  reject(409,pm,'task.handoff',{...ref(t),...handoff})
+  reject(409,dev,'task.claim',ref(t));resolve(pending);claim(t);assert.equal(t.owner,dev.name)
+})
+
+test('R14 不能冒领样例、身份不匹配的预指派、领取痕迹和任何既有运行',()=>{
+  const {agent,t,data,reject}=reservedAgent()
+  const denied=()=>reject(409,pm,'task.handoff',{...ref(t),...handoff,assignedTo:agent.name,assignedToId:agent.id})
+  for(const change of [{assignedTo:'另一端'},{assignedToId:dev.id},{claimedAt:'2026-12-01T10:00:00Z'},
+    {state:'进行中'},{state:'待返工'},{state:'已完成',resumeState:'待领取'},{rounds:[{by:agent.name}]},
+    {code:'already-delivered'},{build:'already-built'},{round:1}]) {
+    const copy=structuredClone(t)
+    Object.assign(t,change);denied()
+    for(const key of Object.keys(change))delete t[key]
+    Object.assign(t,copy)
+  }
+  for(const state of ['已交回','已完成','运行中','已接管','已暂停','已撤销','状态未知','已失败','等待中']) {
+    data.runs=[{kind:'task',workId:t.id,state,action:'develop'}];denied()
+  }
+  data.runs=[{workId:t.id,state:'已暂停'}];denied();data.runs=[]
+  const original=data.members.pop()
+  for(const change of [{example:true},{id:'mismatch'},{kind:'human'}]) {
+    data.members.push({...original,...change});denied();data.members.pop()
+  }
+  data.agents=[{...agent,example:true}];denied()
+  data.agents=[];denied();data.members.push(original);denied()
+  assert.equal(data.handoffs.length,0)
+})
+
+test('R14 真人移出后复验驳回只能依最新真人交付核对，不能按未知姓名、Agent 或其他成员的交付交回',()=>{
+  const {data,create,task,claim,deliver,verify,update,reject}=fixture()
+  const t=task(create());claim(t);deliver(t);verify(t)
+  data.members=data.members.filter(m=>m.id!==dev.id)
+  update(qa,'task.invalidate',t,{reason:'移动端需复验'})
+  verify(t,{pass:false,evidence:'列标题截断'})
+  const original=structuredClone(t.rounds[0])
+  const payload={...ref(t),...handoff}
+  reject(403,qa,'task.handoff',payload)
+  for(const change of [{by:second.name},{byId:''},{byId:second.id},{issuedBy:pm.id}]) {
+    t.rounds[0]={...original,...change};reject(409,pm,'task.handoff',payload)
+  }
+  t.rounds[0]=original
+  data.agents=[{id:dev.id,name:'曾用名',kind:'agent'}];reject(409,pm,'task.handoff',payload)
+  data.agents=[]
+  data.runs=[{kind:'task',workId:t.id,state:'已暂停',action:'develop'}];reject(409,pm,'task.handoff',payload)
+  data.runs=[]
+  update(pm,'task.handoff',t,handoff)
+  assert.deepEqual(t.rounds[0],original);assert.equal(data.handoffs[0].fromOwnerId,dev.id);assert.equal(t.state,'待领取')
 })

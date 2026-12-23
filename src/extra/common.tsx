@@ -72,9 +72,9 @@ export function Fact({label,children}: {label:string;children:ReactNode}) {
 export function Reference({id,title,children}: {id:string;title:string;children?:ReactNode}) {
   return <section className="ref"><div className="row wrap"><b>{id}</b>{children}</div><strong>{title}</strong></section>
 }
-export function Tick({name,label,initial=false,value='yes',required=false}:{name:string;label:string;initial?:boolean;value?:string;required?:boolean}) {
+export function Tick({name,label,initial=false,value='yes',required=false,onChange}:{name:string;label:string;initial?:boolean;value?:string;required?:boolean;onChange?:(checked:boolean)=>void}) {
   const [checked,set]=useState(initial)
-  return <><Checkbox label={label} checked={checked} required={required} onCheckedChange={v=>set(v===true)}/>{checked && <input type="hidden" name={name} value={value}/>}</>
+  return <><Checkbox label={label} checked={checked} required={required} onCheckedChange={v=>{set(v===true);onChange?.(v===true)}}/>{checked && <input type="hidden" name={name} value={value}/>}</>
 }
 export const errorText = (reason:unknown) => reason instanceof Error?reason.message:'请求失败，请稍后重试'
 export const values = (form:FormData) => Object.fromEntries(Array.from(form,([k,v])=>[k,String(v).trim()])) as Record<string,string>
@@ -115,11 +115,13 @@ export function Modal({title,children,submit,onSubmit,extra,danger,disabled,clos
       onOpenAutoFocus={()=>{parent.current=document.activeElement as HTMLElement}}
       onCloseAutoFocus={e=>{if(parent.current?.isConnected && !document.querySelector('[role=dialog]')) {e.preventDefault();parent.current.focus({preventScroll:true})}}}>
       <form onSubmit={send} aria-busy={busy}>
-        <fieldset className="ex-fieldset" disabled={busy}>
+        <div className="ex-scroll"><fieldset className="ex-fieldset" disabled={busy}>
           <div className="fields">{children}
             {stale && <Alert title="记录已更新，草稿仍在" tone="warning">当前表单基于修订 {revision}，最新修订 {current ?? '不可用'}。请先核对最新内容。{onReload && <Link onClick={onReload}>放弃输入并重新载入</Link>}</Alert>}
             {error && <div ref={feedback} className="red" role="alert">{error}</div>}
           </div>
+        </fieldset></div>
+        <fieldset className="ex-fieldset" disabled={busy}>
           <div className="footer row wrap"><span className="grow"/><Btn onClick={close}>{cancel || (submit?'取消':'关闭')}</Btn>
             {submit && <Btn type="submit" loading={busy} disabled={disabled || stale} variant={danger?'danger':'primary'}>{submit}</Btn>}
             {extra && <div className="row wrap ex-extra">{extra}</div>}

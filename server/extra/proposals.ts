@@ -35,6 +35,10 @@ function create(ctx: Context, input: Fields, issue: string, file = '') {
   return event(ctx, 'proposal.create', row, { file })
 }
 
+export function sourceFingerprint(issue:string,rows:Row[],content:string){
+  return createHash('sha256').update(JSON.stringify([issue,rows.map(fields),content])).digest('hex')
+}
+
 function importFile(ctx: Context, p: Row) {
   const name = required(p.name, '文件名', 240)
   const issue = period(p.period)
@@ -53,7 +57,7 @@ function importFile(ctx: Context, p: Row) {
     if (!Array.isArray(raw) || raw.length !== items.length || raw.some((item, i) =>
       JSON.stringify(fields(record(item))) !== JSON.stringify(items[i]))) invalid('提案条目与原始文件不一致')
   }
-  const fingerprint = createHash('sha256').update(JSON.stringify([issue, items, content])).digest('hex')
+  const fingerprint = sourceFingerprint(issue,items,content)
   const { data } = ctx
   const existing = (sourceId && data.files.find(f => f.sourceId === sourceId)) || data.files.find(f => f.fingerprint === fingerprint)
   if (existing) {
@@ -62,13 +66,17 @@ function importFile(ctx: Context, p: Row) {
   }
   const id = uid()
   const byId = new Map<string, Row>()
+  // Preserve each source row even if multiple observations resolve to the
+  // same proposal. The separate ids array is still unique for period counts.
+  const itemIds: string[] = []
   for (const item of items) {
     const proposal = create(ctx, item, issue, id)
+    itemIds.push(proposal.id)
     byId.set(proposal.id, proposal)
   }
   const file = {
     id, revision: 1, name, period: issue, author: ctx.actor.name, authorId: ctx.actor.id, time: ctx.now, sourceId, content,
-    fingerprint, items, ids: [...byId.keys()], count: byId.size,
+    fingerprint, items, itemIds, ids: [...byId.keys()], count: byId.size,
   }
   data.files.unshift(file)
   event(ctx, 'proposal.import', file, { count: file.count })
@@ -79,27 +87,45 @@ function metric(value: unknown, label: string) {
   if (typeof value === 'number' && Number.isFinite(value)) return value
   return optional(value, label, 1000) || null
 }
+function unobserved(value: number | string | null) {
+  return value == null || (typeof value === 'string' && /^(?:|未测|未观测|未知|无数据|暂无数据|待采集|未提供|n\/?a|[-—]+)$/i.test(value))
+}
 function review(ctx: Context, row: Row, p: Row) {
   state(row, '待复盘')
-  const release = ctx.data.releases.find(r => r.id === row.release)
-  if (!row.req || !release?.requirements?.includes(row.req) ||
-      !release.details?.some((r: Row) => r.id === row.req && r.source === row.id)) {
+  const contains = (r: Row) => r.requirements?.includes(row.req) &&
+    r.details?.some((item: Row) => item.id === row.req && item.source === row.id)
+  const original = ctx.data.releases.find(r => r.id === row.release && contains(r))
+  const releaseId = optional(p.releaseId, '发布编号', 128) || row.release
+  const release = ctx.data.releases.find(r => r.id === releaseId && r.versionId === original?.versionId && contains(r))
+  if (!row.req || !original?.versionId || !release) {
     conflict('请先核对原提案、需求与发布登记的关联')
   }
   const decision = choice(p.decision ?? '继续观察', '复盘决定', ['保留', '调整', '回退', '继续观察'])
   const actual = metric(p.actual, '实测结果')
   const evidence = optional(p.evidence, '复盘证据')
+  const guardrailActual = metric(p.guardrailActual, '保护指标实测值')
+  const guardrailEvidence = optional(p.guardrailEvidence, '保护指标证据')
+  const causalEvidence = optional(p.causalEvidence, '因果证据')
+  const gaps: string[] = []
+  if (!release.visibleAt || !(Date.parse(release.visibleAt) <= Date.parse(ctx.now))) gaps.push('用户可见时间')
+  if (unobserved(actual)) gaps.push('实测结果')
+  if (unobserved(evidence)) gaps.push('复盘证据')
+  if (row.guardrail?.trim()) {
+    if (unobserved(guardrailActual)) gaps.push('保护指标实测值')
+    if (unobserved(guardrailEvidence)) gaps.push('保护指标证据')
+  }
   const nextReview = optional(p.nextReview, '下次复盘日期', 10)
   if (nextReview && (!/^\d{4}-\d{2}-\d{2}$/.test(nextReview) || !Number.isFinite(Date.parse(nextReview)) ||
     new Date(nextReview).toISOString().slice(0, 10) !== nextReview)) invalid('请填写有效的下次复盘日期')
   const review = {
     by: ctx.actor.name, byId: ctx.actor.id, time: ctx.now, release: release.id, req: row.req, visibleAt: release.visibleAt ?? null,
     result: required(p.result, '复盘说明'), decision, actual, evidence, limitations: optional(p.limitations, '观测限制'), nextReview,
-    assessment: actual === null || !evidence || !release.visibleAt ? '证据不足' : '已记录观测',
+    baseline: row.baseline ?? null, target: row.target ?? null, window: row.window ?? '', guardrail: row.guardrail ?? '',
+    guardrailActual, guardrailEvidence, causalEvidence, gaps, assessment: gaps.length ? '证据不足' : '已记录观测',
   }
   return change(ctx, 'proposal.review', row, {
     state: decision === '继续观察' ? '待复盘' : '已结案', reviews: [...(row.reviews ?? []), review],
-  }, { req: row.req, decision })
+  }, { req: row.req, release: release.id, decision })
 }
 
 // Keep item-level business validation separate from writes. A failed nested
@@ -118,10 +144,10 @@ function prepare(ctx: Context, type: string, p: Row): () => Row {
   if (row.req || ctx.data.requirements.some(r => r.source === row.id)) conflict('请核对提案与既有需求的关联')
   const reason = type === 'proposal.reject' ? required(p.reason, '未采纳原因') : optional(p.reason, '评审说明')
   const stamp = { by: ctx.actor.name, byId: ctx.actor.id, time: ctx.now, action: type, reason }
-  const history = [...(row.history ?? []), stamp]
   if (type === 'proposal.research' || type === 'proposal.reject') {
     if (type === 'proposal.research') state(row, '待审核')
     const next = type === 'proposal.research' ? '待调研' : '未采纳'
+    const history = [...(row.history ?? []), stamp]
     return () => change(ctx, type, row, { state: next, reason, history }, { state: next })
   }
   if (type !== 'proposal.adopt') return unsupported()
@@ -131,6 +157,7 @@ function prepare(ctx: Context, type: string, p: Row): () => Row {
     source: row.id, tag: optional(p.tag ?? row.tag, '标签', 60), ends: strings(p.ends, '需求端', 32),
   }
   const assessment = ratings({ ...row, ...p })
+  const history = [...(row.history ?? []), { ...stamp, before: ratings(row), after: assessment }]
   const plan = {
     baseline: metric(p.baseline, '基线'), target: metric(p.target, '目标'),
     window: optional(p.window, '观察期', 500), guardrail: optional(p.guardrail, '保护指标', 1000),

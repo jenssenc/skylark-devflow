@@ -4,12 +4,25 @@ import { actions } from '../server/automation/contract.ts'
 import { ApiError, type Json } from './api.ts'
 import { runAdapter, type Local } from './adapter.ts'
 import type { Session } from './session.ts'
+import { currentDecision } from './tools.ts'
+
+// A receipt means this worker has received the answer. It is not a claim,
+// progress milestone, or a statement that the adapter has implemented it.
+async function consumeDecisions(session:Session, rows:Json[] | undefined, signal:AbortSignal) {
+  for (const row of rows ?? []) {
+    if (row.acknowledgedAt || !currentDecision(row)) continue
+    signal.throwIfAborted()
+    const {id,revision}=row
+    await session.write('ack_decision',{id,revision},'decision:'+id+':'+revision)
+  }
+}
 
 const tools = new Map([
   ['plan','plan_requirement'], ['task.deliver','submit_delivery'], ['task.assist','request_assistance'],
   ['task.integrate','transition_work'], ['task.verify','submit_verification'], ['bug.create','report_bug'],
   ['bug.fix','submit_fix'], ['bug.retest','submit_retest'], ['maintenance.complete','complete_maintenance'],
   ['decision.create','request_decision'], ['requirement.comment','comment_requirement'],
+  ['skill.use','record_skill_use'],
 ])
 async function job(session:Session, ticket:Json, local:Local, workspace:string, signal:AbortSignal) {
   let run = ticket.run
@@ -20,6 +33,7 @@ async function job(session:Session, ticket:Json, local:Local, workspace:string, 
   let watchdog: ReturnType<typeof setTimeout> | undefined
   let renewal: ReturnType<typeof setTimeout> | undefined
   let lost = false
+  let paused = false
   // The adapter sees one immutable input. Carry forward only revisions caused
   // by this job's own acknowledged non-terminal commands, never a newer GET.
   const revisions = new Map<string,{initial:number, current:number}>()
@@ -38,9 +52,21 @@ async function job(session:Session, ticket:Json, local:Local, workspace:string, 
     },Math.max(250, Math.min(5000,Math.floor(left/3))))
   }
   async function write(name:string,p:Json) {
+    // A renewal might already be queued behind the last progress report.
+    if (paused) return
     if (lost || Date.parse(run.expiresAt) <= Date.now()) throw new ApiError(409,'LEASE_ENDED','执行权失效')
+    // Stop local work immediately on a known threshold. Still send the full
+    // reading using this lease, even if the policy changed during this job.
+    if (name==='report_progress' && run.maxCost!=null && p.costUnit===run.costUnit && p.cost>=run.maxCost) {
+      controller.abort()
+    }
     const response = await session.write(name,{...p,id:run.id,revision:run.revision,lease:ticket.lease})
     run = response.run ?? response
+    if (run.state==='已暂停') {
+      paused=true
+      controller.abort()
+      return
+    }
     if (name === 'transition_work' || name === 'comment_requirement') {
       const target = revisions.get(response.result.id)
       if (target && response.result.id === p.payload.id) target.current = response.result.revision
@@ -72,12 +98,15 @@ async function job(session:Session, ticket:Json, local:Local, workspace:string, 
       for (const item of [context.item,context.requirement]) {
         if (item) revisions.set(item.id,{initial:item.revision,current:item.revision})
       }
+      await consumeDecisions(session,context.decisions,stop)
       await enqueue('renew_execution',{})
       schedule()
       const input = { ...context, action:run.action, kind:run.kind, round:run.round, workspace,
-        deadline:run.deadline, resources:run.resources, conflicts:run.conflicts }
+        deadline:run.deadline, resources:run.resources, conflicts:run.conflicts,
+        maxCost:run.maxCost ?? null,costUnit:run.costUnit ?? '',cost:run.cost ?? null }
       terminal = await runAdapter(local,workspace,input,stop,send)
     } catch(error) {
+      if (paused) return
       if (lost || signal.aborted || (error instanceof ApiError && error.code !== 'ADAPTER_PROTOCOL')) throw error
       terminal = {type:'fail',retryable:false,reason:timeout.aborted ? '适配器执行超时，进程已停止，请核对工作区' :
         '适配器执行失败或未交付有效结果，进程已停止，请核对工作区'}
@@ -100,7 +129,8 @@ async function job(session:Session, ticket:Json, local:Local, workspace:string, 
         || error.code === 'IDEMPOTENCY_CONFLICT' || error.code === 'LEASE_ENDED') throw error
     await write('report_failure',{retryable:false,reason:'工作项请求被拒绝（HTTP '+error.status+'），请核对当前修订、权限和本轮产物'})
   }
-  return {id:run.id,state:run.state,workId:run.workId,round:run.round,workspace}
+  return {id:run.id,state:run.state,workId:run.workId,round:run.round,workspace,
+    ...(run.cost!=null || run.maxCost!=null ? {cost:run.cost ?? null,costUnit:run.costUnit,maxCost:run.maxCost ?? null} : {})}
 }
 export function filters(env = process.env) {
   const requested = env.DEVFLOW_ACTIONS?.split(',').map(a=>a.trim()) ?? [...actions]
@@ -109,10 +139,12 @@ export function filters(env = process.env) {
 }
 export async function runOnce(session:Session, local:Local, requested:string[], signal:AbortSignal) {
   signal.throwIfAborted()
-  const {policy,agent} = await session.call('get_project_context',{includeRuns:false})
+  const {policy,agent,decisions} = await session.call('get_project_context',{includeRuns:false,decisionActions:requested})
   if (policy.mode !== 'auto' || policy.paused) return null
   const allowed = requested.filter(a=>agent.capabilities.includes(a))
   if (!allowed.length) return null
+  await consumeDecisions(session,decisions,signal)
+  signal.throwIfAborted()
   const workspace = 'job-' + randomUUID()
   const ticket = await session.write('claim_next',{actions:allowed,workspace})
   if (!ticket) return null

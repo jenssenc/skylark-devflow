@@ -49,7 +49,7 @@ function go(id,keep=false){
  if(id==='list'&&old==='create')F=clean();
  if(id==='newskill')form={type:skillTypes[0],scope:project};
  else if(id==='create')form={version:navId(old)==='pool'?'暂不排期':version.state==='进行中'?version.name:'暂不排期',owner:'未指派',end:ends[0]};
- else if(id==='edit')form={title:req.title,desc:walkthroughs[req.id.slice(3)]&&req.desc.startsWith('让用户在当前页面')?walkthroughs[req.id.slice(3)][1]:req.desc};
+ else if(id==='edit')form={title:req.title,desc:req.desc};
  else if(id==='schedule')form={owner:item.owner||members[0],version:versions.find(v=>v.state==='进行中')?.name,urgent:!!item.urgent};
  else if(id==='split')form={end:ends[0],owner:'待领取'};
  else if(id==='adopt')form={title:idea.title,desc:idea.desc};
@@ -179,20 +179,18 @@ function poolView(){return html`<main className="workspace"><section className="
 
 // 04 · 迭代工作区
 function openTask(r,t){parentReq=r;task=t;go(t.owner===members[0]?'deliver':'claim')}
-function documentView(r){const isExport=r.id==='PM-84',sample=walkthroughs[r.id.slice(3)];const cases=isExport?[
- ['筛选后跨页','筛选后共有 62 行，每页显示 20 行','提示导出 62 行','按当前顺序导出全部 62 行'],['调整可见列','隐藏更新时间，调换两列顺序','预览最新表头','导出文件只保留可见列'],['没有匹配记录','筛选结果为空','提示调整筛选条件','不生成空文件'],['权限发生变化','导出前撤销一个字段的查看权限','提示权限已变化','不得包含该字段']
- ]:sample?[[r.id,sample[1],sample[2],'保留未选中内容和原有权限']]:[['正常路径','使用有效的项目数据','提示操作成功','关联记录同步更新'],['取消','关闭正在编辑的弹窗','保留原记录','无新增记录'],['异常恢复','模拟服务连接中断','可重新尝试','保留原有输入']];return html`<article className="prose">
+function documentView(r){const g=r.guide,cases=g?.cases||[['正常路径','使用有效的项目数据','提示操作成功','关联记录同步更新'],['取消','关闭正在编辑的弹窗','保留原记录','无新增记录'],['异常恢复','模拟服务连接中断','可重新尝试','保留原有输入']];return html`<article className="prose">
  <div className="progressnote">${r.tasks.length?r.tasks.length+' 个任务已完成 '+completed(r)+' 个，'+count(r.tasks,t=>!t.owner)+' 个待领取。':'需求尚未拆分。'} ${r.owner?'负责人为 '+r.owner+'。':'暂无负责人。'}</div>
  <blockquote>来源　${r.source.startsWith('P-')?link('AI 提案 '+r.source,()=>{idea=ideas.find(i=>i.id===r.source);go('review')},'ExternalLink'):r.source}　·　${r.source.startsWith('P-')?(ideas.find(i=>i.id===r.source)?.author||r.author)+' 提案 · '+r.author+' 创建需求':r.author+' 提出'}</blockquote>
- <p>${sample&&r.desc.startsWith('让用户在当前页面')?sample[1]:r.desc}</p><p><b>涉及范围</b>　${r.ends.join('、')||'等待确认'}</p>
- <div className="row tags">${btn('验收清单.md','ArrowDownToLine',()=>download(r.id+'-验收清单.md',[r.title,sample?.[0]||r.desc,...cases.map(c=>c.join(' / '))].join(String.fromCharCode(10))),'secondary','filebtn')}${r.id==='PM-84'&&link('查看关联 BUG-03',()=>openBug(bugs.find(b=>b.id==='BUG-03')),'Bug')}</div>
- <h2>为什么做</h2><p>${isExport?'团队整理周报时，需要从筛选后的列表提取指定记录。当前导出会多出无关的行和隐藏字段，每次都要打开表格重新整理。':sample?.[0]||'根据原始反馈核对使用场景和预期结果。'}</p>
- ${isExport&&html`<ul><li>导出范围覆盖当前筛选下的所有页，不能只取当前页。</li><li>隐藏字段和无权查看的字段都不应出现在文件中。</li></ul>`}
- <h2>改什么</h2><h3>1. ${isExport?'核对导出范围':sample?r.title:'核对主要操作路径'}</h3>
- <p>${isExport?'读取当前筛选条件、排序和可见列，生成文件前重新核对查看权限。导出前说明预计行数，完成后提供下载入口。':sample?'验证以下操作，并检查相关成员看到的结果。':'在以下三种情形中检查页面反馈与关联数据。'}</p>
+ <p>${r.desc}</p><p><b>涉及范围</b>　${r.ends.join('、')||'等待确认'}</p>
+ <div className="row tags">${btn('验收清单.md','ArrowDownToLine',()=>download(r.id+'-验收清单.md',[r.title,g?.why||r.desc,...cases.map(c=>c.join(' / '))].join(String.fromCharCode(10))),'secondary','filebtn')}${r.id==='PM-84'&&link('查看关联 BUG-03',()=>openBug(bugs.find(b=>b.id==='BUG-03')),'Bug')}</div>
+ <h2>为什么做</h2><p>${g?.why||'根据原始反馈核对使用场景和预期结果。'}</p>
+ ${!!g?.points.length&&html`<ul>${g.points.map(point=>html`<li key=${point}>${point}</li>`)}</ul>`}
+ <h2>改什么</h2><h3>1. ${g?.heading||'核对主要操作路径'}</h3>
+ <p>${g?.change||'在以下三种情形中检查页面反馈与关联数据。'}</p>
  <div className="tableScroll">${table(['场景','操作条件','界面反馈','预期结果'],cases.map(c=>html`<tr key=${c[0]}>${c.map(v=>html`<td key=${v}>${v}</td>`)}</tr>`),'rules')}</div>
- <h3>2. 验收条件</h3><p>${isExport?'将文件与筛选结果逐行比对，确认行数、字段权限和表头顺序一致。桌面与移动端均需覆盖隐藏列和空结果。':sample?.[2]||'完成主操作后，核对关联记录，返回页面时保留原来的筛选条件。'}</p></article>`}
-function discussion(r){const comments=r.comments||[{by:'前端助手',body:r.id==='PM-84'?'桌面端已验证导出行数和列顺序，移动端仍需复测隐藏列。':'已梳理需求范围，下一步核对验收条件。',time:'今天 10:32'}];return html`<article className="prose"><h2>讨论 · ${comments.length}</h2>${comments.map((c,i)=>html`<div className="comment" key=${i}><div className="row">${who(c.by,true)}<small>${c.time}</small></div><p>${c.body}</p></div>`)}<form className="reply" onSubmit=${e=>{e.preventDefault();const body=form.reply?.trim();if(!body)return;r.comments=[...comments,{body,by:members[0],time:'刚刚'}];form.reply='';say('已添加评论')}}>${field('reply','添加讨论','写下进展或需要确认的问题…','area')}<div className="row">${right}${btn('发布评论','Send',undefined,'primary','',{type:'submit',disabled:!form.reply?.trim()})}</div></form></article>`}
+ <h3>2. 验收条件</h3><p>${g?.acceptance||'完成主操作后，核对关联记录，返回页面时保留原来的筛选条件。'}</p></article>`}
+function discussion(r){const comments=r.comments||[{by:'前端助手',body:r.discussion||'已梳理需求范围，下一步核对验收条件。',time:'今天 10:32'}];return html`<article className="prose"><h2>讨论 · ${comments.length}</h2>${comments.map((c,i)=>html`<div className="comment" key=${i}><div className="row">${who(c.by,true)}<small>${c.time}</small></div><p>${c.body}</p></div>`)}<form className="reply" onSubmit=${e=>{e.preventDefault();const body=form.reply?.trim();if(!body)return;r.comments=[...comments,{body,by:members[0],time:'刚刚'}];form.reply='';say('已添加评论')}}>${field('reply','添加讨论','写下进展或需要确认的问题…','area')}<div className="row">${right}${btn('发布评论','Send',undefined,'primary','',{type:'submit',disabled:!form.reply?.trim()})}</div></form></article>`}
 function historyView(r){return html`<article className="prose"><h2>操作记录</h2>${[...(r.logs||[]),[r.owner||'林悦','更新需求状态为「'+stages[r.stage]+'」','今天 10:24'],['宋知夏','将需求排入 '+r.version,'昨天 16:40'],[r.author,'创建需求 · '+r.id,'昨天 14:30']].map(([by,line,time],i)=>html`<div className="history row" key=${i}>${ic('History',17,'blue')}<b>${by}</b>${line}${right}<small>${time}</small></div>`)}</article>`}
 function iteration(view){let list=matched(rowsByVer());const selected=list.includes(req)?req:list[0];const focus=view==='focus',tab=['detail','discussion','history'].indexOf(view),r=selected;
  return html`<main className=${'workspace iter '+(focus?'focus':'')}>

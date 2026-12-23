@@ -4,11 +4,9 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
-import {existsSync} from 'node:fs'
-import {readFile,readdir} from 'node:fs/promises'
-import {chromium} from 'playwright'
-import {build} from 'vite'
-import {fixture,ref} from '../../tests/fixture.mjs'
+import {readFile} from 'node:fs/promises'
+import {ref} from '../../tests/fixture.mjs'
+import {session,web} from './workspace.fixture.mjs'
 
 const role=(p,name,kind='button')=>p.getByRole(kind,{name,exact:typeof name==='string'})
 const click=(p,name,kind)=>role(p,name,kind).click()
@@ -27,43 +25,11 @@ async function choose(p,label,option){
   await click(dialog(p),label,'combobox')
   await click(p,option,'option')
 }
-async function web(t){
-  const bundle=await build({logLevel:'silent',configLoader:'native',build:{write:false,copyPublicDir:false}})
-  const files=new Map((Array.isArray(bundle)?bundle[0]:bundle).output.map(a=>['/'+a.fileName,a.code||a.source]))
-  for (const name of await readdir('public/brand')) if(name.endsWith('.svg'))files.set('/brand/'+name,await readFile('public/brand/'+name))
-  files.set('/baseline.html','<!DOCTYPE html><meta charset=utf-8><p>原版导出</p>')
-  files.set('/candidate.html','<!DOCTYPE html><meta charset=utf-8><p>候选版本</p>')
-  const browser=await chromium.launch({channel:process.env.DEVFLOW_BROWSER_CHANNEL||(existsSync('/Applications/Google Chrome.app')?'chrome':undefined)})
-  const errors=[]
-  t.after(async()=>{await browser.close();assert.deepEqual(errors,[])})
-  return async (f,route,account)=>{
-    const page=await browser.newPage({viewport:{width:1440,height:900},locale:'zh-CN',timezoneId:'Asia/Shanghai',reducedMotion:'reduce'})
-    page.setDefaultTimeout(6000)
-    page.on('pageerror',e=>errors.push(e.message))
-    page.on('response',r=>{if(r.status()>=500)errors.push(r.status()+' '+r.url())})
-    await page.route('**/*',async request=>{
-      const {origin,pathname}=new URL(request.request().url())
-      if(origin!==f.url)return request.abort()
-      if(pathname.startsWith('/api/'))return request.continue()
-      const path=pathname==='/'?'/index.html':pathname
-      const contentType=path.endsWith('.html')?'text/html; charset=utf-8':path.endsWith('.svg')?'image/svg+xml':path.endsWith('.js')?'text/javascript':'text/css'
-      return request.fulfill({status:files.has(path)?200:404,contentType,body:files.get(path)||''})
-    })
-    await page.goto(f.url+'/?project='+f.project+'#'+route)
-    if(!account)await click(page,'进入本地工作区')
-    else {
-      await fill(page,'用户名',account.username);await fill(page,'密码',account.password);await click(page,'登录')
-    }
-    await page.locator('header.work-header').waitFor()
-    return page
-  }
-}
-
-const isolated={timeout:90000,skip:process.env.DEVFLOW_DATABASE_URL?'仅在 DevFlow 私有套接字上验证':false}
+const isolated={timeout:150000,skip:process.env.DEVFLOW_DATABASE_URL?'仅在 DevFlow 私有套接字上验证':false}
 test('研发工作台 · 当前前端与独立 PG 项目',isolated,async t=>{
   const open=await web(t)
   await t.test('搜索定位与焦点恢复、跨身份抢单、协助、按条款独立验证和复验',async t=>{
-    const f=await fixture(t)
+    const f=await session(t)
     const member={name:'开发者乙',username:'dev-check',password:randomUUID(),role:'dev'}
     await f.call(f.base+'/members',member,f.pm)
     const version=await f.act('version.create',{name:'2.1.0',date:'2030-01-01'})
@@ -74,7 +40,9 @@ test('研发工作台 · 当前前端与独立 PG 项目',isolated,async t=>{
     await role(dialog(p),'确认领取').waitFor()
     await submit(dev,'确认领取','task.claim')
     await visible(dialog(p),'领取冲突')
-    assert.equal(await role(dialog(p),'确认领取').isDisabled(),true)
+    assert.equal(await role(dialog(p),'确认领取').count(),0)
+    await visible(dialog(p),member.name)
+    assert.doesNotMatch(await dialog(p).innerText(),/待领取|未指派/)
     await click(dialog(p),'刷新待办');await dialog(p).waitFor({state:'hidden'})
     const card=/提供可见列 NEW-/
     await click(dev,card);await click(dialog(dev),'请求协助')
@@ -116,7 +84,7 @@ test('研发工作台 · 当前前端与独立 PG 项目',isolated,async t=>{
   })
 
   await t.test('依赖图、双预览圈选、本轮反馈与关联交付失效、过期只读',async t=>{
-    const f=await fixture(t)
+    const f=await session(t)
     const dev=await f.newUser('dev-preview','导出开发','dev')
     const version=await f.act('version.create',{name:'2.2.0',date:'2030-01-01'})
     const r=await f.act('requirement.create',{title:'导出对比',version:version.name,criteria:['字段正确'],baseline:f.url+'/baseline.html'})
@@ -148,11 +116,11 @@ test('研发工作台 · 当前前端与独立 PG 项目',isolated,async t=>{
     assert.equal(updated.tasks[0].state,'待返工');assert.deepEqual(updated.tasks[1].needsReview,['字段正确'])
     await click(p,'预览交付');await choose(p,'当前预览',new RegExp(b.id))
     await visible(dialog(p),'此预览已过期');await visible(dialog(p),'导出校验')
-    assert.equal(await frames.count(),0);await p.close()
+    assert.equal(await frames.count(),0);assert.equal(await role(dialog(p),'退回返工').count(),0);await p.close()
   })
 
   await t.test('同一构建改验收范围后不提交隐藏的旧条款，也不自动勾选新条款',async t=>{
-    const f=await fixture(t)
+    const f=await session(t)
     const dev=await f.newUser('dev-scope','导出开发','dev')
     const version=await f.act('version.create',{name:'2.4.0',date:'2030-01-01'})
     const r=await f.act('requirement.create',{title:'切换验收范围',version:version.name,criteria:['旧列序','字段权限']})
@@ -188,7 +156,10 @@ test('研发工作台 · 当前前端与独立 PG 项目',isolated,async t=>{
     for(const term of ['新列序','字段权限','千行样本'])await role(sheet,term,'checkbox').waitFor()
     await click(sheet,'取消')
     await click(p,'预览交付')
-    assert.equal(await sheet.getByLabel('验收条款',{exact:true}).inputValue(),'新列序')
+    assert.match(await role(sheet,'验收条款','combobox').innerText(),/新列序/)
+    await click(sheet,'验收条款','combobox')
+    assert.equal(await role(p,'旧列序','option').count(),0)
+    await click(p,'千行样本','option')
     await click(sheet,'取消')
     await click(p,'产品验收')
     const accepted=await submit(p,'确认验收','requirement.accept')
@@ -197,8 +168,282 @@ test('研发工作台 · 当前前端与独立 PG 项目',isolated,async t=>{
     await p.close()
   })
 
+  await t.test('跨需求协商核对双方修订，解除后更新占用再次提示并可释放',async t=>{
+    const f=await session(t)
+    const {user}=await f.view()
+    const version=await f.act('version.create',{name:'3.1.0',date:'2030-01-01'})
+    const add=title=>f.act('requirement.create',{title,version:version.name})
+    const other=await add('列表字段权限')
+    const peer=await f.act('task.create',{req:other.id,revision:other.revision,title:'字段可见性',end:'后端',owner:user.name,resources:['规则/导出权限'],worktree:'tables'})
+    const r=await add('按列导出')
+    const item=await f.act('task.create',{req:r.id,revision:r.revision,title:'导出列',end:'前端'})
+    const p=await open(f,'detail/'+item.id)
+    const sheet=dialog(p)
+    const reopen=async()=>click(p,/导出列 NEW-.*进行中/)
+    await sheet.getByText('声明工作范围',{exact:true}).click()
+    await fill(sheet,'工作树别名','TABLES');await fill(sheet,'工作范围','规则/导出权限')
+    await visible(sheet,'存在相同工作范围，请先与负责人核对')
+    const claimed=await submit(p,'确认领取','task.claim')
+    assert.equal(claimed.worktree,'TABLES')
+    await reopen();await click(sheet,'协商范围 · '+peer.id)
+    await fill(sheet,'协商说明','共同确定接口')
+    await f.act('task.resources',{...ref(peer),resources:['规则/导出权限','接口/权限'],reason:'范围扩充'})
+    await visible(sheet,'内容或归属已变更');assert.ok(await role(sheet,'保存协商').isDisabled())
+    await click(sheet,/^已核对/);assert.equal(await sheet.getByLabel('协商说明').inputValue(),'共同确定接口')
+    const opened=await submit(p,'保存协商','task.negotiate')
+    assert.deepEqual(opened.negotiations.at(-1).common,['规则/导出权限','工作树/TABLES'])
+    await reopen();await click(sheet,'协商范围 · '+peer.id)
+    await choose(p,'协商结论','已解除');await fill(sheet,'协商说明','约定兼容后分开处理')
+    const clear=await submit(p,'保存协商','task.negotiate')
+    assert.equal(clear.negotiations.at(-1).state,'已解除')
+    assert.deepEqual((await f.view()).data.requirements.find(row=>row.id===other.id).tasks[0].negotiations,clear.negotiations)
+    await reopen();await visible(sheet,'已解除的重叠 · 1');assert.equal(await sheet.getByText('工作范围重叠',{exact:true}).count(),0)
+    await click(sheet,'更新工作范围');await fill(sheet,'工作树别名','export-v2');await fill(sheet,'变更原因','改用独立工作树')
+    const updated=await submit(p,'保存范围','task.resources')
+    assert.equal(updated.resourceRevision,claimed.resourceRevision+1)
+    await reopen();await visible(sheet,'工作范围重叠');await click(sheet,'释放占用');await fill(sheet,'释放原因','已完成核对')
+    const released=await submit(p,'确认释放','task.resources')
+    assert.equal(released.worktree,'');assert.deepEqual(released.resources,[]);assert.equal(released.owner,user.name)
+    assert.equal(released.negotiations.length,2);assert.equal(released.resourceHistory.at(-1).reason,'已完成核对')
+    await p.close()
+  })
+
+  await t.test('逐条依据、已验收后精准复验、影响不明先人工复核，独立重验再签收',async t=>{
+    const f=await session(t)
+    const dev={name:'字段开发',username:'dev-basis',password:randomUUID(),role:'dev'}
+    await f.call(f.base+'/members',dev,f.pm)
+    const version=await f.act('version.create',{name:'3.2.0',date:'2030-01-01'})
+    const r=await f.act('requirement.create',{title:'按列导出',version:version.name,criteria:['列序一致','隐藏列过滤']})
+    const task=await f.act('task.create',{req:r.id,revision:r.revision,title:'导出字段',end:'前端',owner:dev.name})
+    const page=await open(f,'detail/'+task.id,dev)
+    const d=dialog(page)
+    await fill(d,'提交标识','commit-21');await fill(d,'自测说明','样例通过')
+    await d.getByText('候选构建、预览和风险',{exact:true}).click()
+    await fill(d,'候选构建','build-21');await fill(d,'测试环境','集成环境')
+    await d.getByText('按条款记录交付依据',{exact:true}).click()
+    await fill(d,'接口版本','export-v1');await fill(d,'数据结构版本','columns-v1')
+    await d.locator('summary').filter({hasText:'隐藏列过滤'}).click()
+    await fill(d,'接口 · 隐藏列过滤','permissions-v1')
+    const saved=await submit(page,'提交联调','task.deliver')
+    assert.deepEqual(saved.rounds[0].basis.map(b=>[b.criterion,b.api,b.schema,b.environment]),[
+      ['列序一致','export-v1','columns-v1','集成环境'],['隐藏列过滤','permissions-v1','columns-v1','集成环境']])
+    await page.close()
+    const p=await open(f,'detail/'+task.id),sheet=dialog(p)
+    const reopen=()=>click(p,/导出字段 NEW-/)
+    const verify=async s=>{await fill(sheet,'验证证据',s);return submit(p,'提交验证结论','task.verify')}
+    await verify('首次验证通过');await click(p,'产品验收');await submit(p,'确认验收','requirement.accept')
+    await reopen();await click(sheet,'记录依据变更')
+    await choose(p,'原标识','permissions-v1');await fill(sheet,'新标识','permissions-v2');await fill(sheet,'变化原因','权限接口升级')
+    const specific=await submit(p,'提交变更','task.changeBasis')
+    assert.deepEqual(specific.needsReview,['隐藏列过滤'])
+    assert.equal((await f.view()).data.requirements[0].acceptance,undefined)
+    await reopen();assert.equal(await role(sheet,'列序一致','checkbox').count(),0)
+    const verified=await verify('验证权限接口')
+    assert.deepEqual(verified.rounds[0].checks.map(c=>c.basis.at(-1).api),['permissions-v1','permissions-v2'])
+    await reopen();await click(sheet,'记录依据变更');await choose(p,'变更类型','环境');await choose(p,'原标识','影响不明，人工复核')
+    await fill(sheet,'新标识','验收环境');await fill(sheet,'变化原因','部分环境迁移')
+    const uncertain=await submit(p,'提交变更','task.changeBasis');assert.equal(uncertain.pendingImpact.kind,'environment')
+    await reopen();assert.equal(await role(sheet,'提交验证结论').count(),0)
+    await click(sheet,'人工复核影响');assert.ok(await role(sheet,'确认复验范围').isDisabled());await click(sheet,'列序一致','checkbox')
+    await fill(sheet,'复核结论','仅列序依赖新环境')
+    const manual=await submit(p,'确认复验范围','task.reviewImpact')
+    assert.deepEqual(manual.needsReview,['列序一致']);assert.equal(manual.pendingImpact,undefined)
+    await reopen();const final=await verify('列序验证通过')
+    assert.deepEqual(final.rounds[0].basis.map(b=>b.environment),['验收环境','集成环境'])
+    assert.equal(final.rounds[0].checks.length,3);assert.equal(final.rounds[0].changes.length,3)
+    await click(p,'产品验收');const signed=await submit(p,'确认验收','requirement.accept')
+    assert.equal(signed.acceptances.length,2);await p.close()
+  })
+
+  await t.test('真人交回已领取及预留的开发任务，协助和依赖仍有效，下一位可核对交接再领取',async t=>{
+    const f=await session(t)
+    const dev={name:'研发同事',username:'dev-handoff',password:randomUUID(),role:'dev'}
+    await f.call(f.base+'/members',dev,f.pm)
+    const version=await f.act('version.create',{name:'3.4.0',date:'2030-01-01'})
+    const r=await f.act('requirement.create',{title:'导出字段调整',version:version.name})
+    const item=await f.act('task.create',{req:r.id,revision:r.revision,title:'字段设置',end:'前端'})
+    const reserved=await f.act('task.create',{req:r.id,revision:(await f.view()).data.requirements[0].revision,title:'字段说明',end:'前端',owner:dev.name,dependsOn:[item.id]})
+    assert.equal(reserved.state,'待领取')
+    async function transfer(p,reason){
+      const sheet=dialog(p)
+      await click(sheet,'交回共享队列')
+      await fill(sheet,'交回原因',reason);await fill(sheet,'接续摘要','已核对字段说明');await fill(sheet,'下一步','继续筛选回归')
+      await fill(sheet,'交接证据','docs-318');await fill(sheet,'交接风险','关注空字段')
+      assert.ok(await role(sheet,'确认交回').isDisabled())
+      await click(sheet,'已核对工作区及未提交成果','checkbox')
+      const next=await submit(p,'确认交回','task.handoff')
+      assert.equal(next.owner,'');return next
+    }
+    const p=await open(f,'detail/'+reserved.id)
+    const cleared=await transfer(p,'解除人工预留')
+    assert.deepEqual(cleared.dependsOn,[item.id]);assert.equal(cleared.state,'待领取')
+    const page=await open(f,'detail/'+item.id,dev)
+    await submit(page,'确认领取','task.claim')
+    await click(page,/字段设置 NEW-.*进行中/);await click(dialog(page),'请求协助')
+    await fill(dialog(page),'需要对方做什么','请确认字段范围');await submit(page,'发送协助请求','task.assist')
+    await click(page,/字段设置 NEW-.*待协助/)
+    const handed=await transfer(page,'安排交接')
+    assert.equal(handed.state,'待协助');assert.equal(handed.resumeState,'待领取')
+    assert.equal(handed.helper,(await f.view()).user.name)
+    const {data}=await f.view();assert.deepEqual(data.runs,[])
+    assert.equal(data.handoffs.length,2);assert.equal(data.handoffs[0].previousOwner,dev.name)
+    assert.deepEqual(data.handoffs.map(h=>[h.workId,h.runId,h.checked,h.evidence,h.next]),[reserved.id,item.id].map(id=>[id,'',true,'docs-318','继续筛选回归']))
+    await p.locator('.prose summary').filter({hasText:'人工交接 · 2'}).waitFor()
+    await click(p,/字段设置 NEW-.*待协助/);await fill(dialog(p),'处理结果','确认通过');await submit(p,'解除协助','task.resume')
+    await click(p,/字段设置 NEW-.*待领取/);await visible(dialog(p),'已核对字段说明');await visible(dialog(p),'交接证据 · docs-318')
+    const next=await submit(p,'确认领取','task.claim');assert.equal(next.owner,(await f.view()).user.name)
+    await click(p,/字段说明 NEW-.*待领取/);assert.equal(await role(dialog(p),'确认领取').count(),0)
+    await p.close();await page.close()
+  })
+
+  await t.test('人工交回后受托端读取交接，同卡多执行端进度、筛选、暂停和接管入口',async t=>{
+    const f=await session(t)
+    const {user}=await f.view()
+    const version=await f.act('version.create',{name:'3.5.0',date:'2030-01-01'})
+    const r=await f.act('requirement.create',{title:'协作导出',version:version.name})
+    const first=await f.act('task.create',{req:r.id,revision:r.revision,title:'前端列序',end:'前端',owner:user.name})
+    const second=await f.act('task.create',{req:r.id,revision:(await f.view()).data.requirements[0].revision,title:'后端字段',end:'后端'})
+    await f.act('requirement.create',{title:'单独人工需求',version:version.name})
+    await f.act('automation.policy',{id:'default',revision:0,mode:'mixed'})
+    const a=await f.grant('联调前端',['develop']),b=await f.grant('联调后端',['develop'])
+    const p=await open(f,'detail/'+first.id)
+    await click(dialog(p),'交回共享队列')
+    await fill(dialog(p),'交回原因','转协作');await fill(dialog(p),'接续摘要','已核对接口');await fill(dialog(p),'下一步','开发列序')
+    await fill(dialog(p),'交接证据','test-07');await click(dialog(p),'已核对工作区及未提交成果','checkbox')
+    const handed=await submit(p,'确认交回','task.handoff')
+    const notes=(await f.view(a.headers)).data.handoffs
+    assert.equal(notes[0].summary,'已核对接口');assert.equal(notes[0].evidence,'test-07')
+    const claim=(task,agent)=>f.act('automation.claim',{...ref(task),kind:'task'},agent.headers)
+    const one=await claim(handed,a),two=await claim(second,b)
+    await click(p,'需求看板')
+    const current=p.locator('.work-activity').first()
+    await current.getByText(/联调前端.*已领取.*尚未报告进展/).waitFor()
+    const renewed=await f.act('automation.renew',{...ref(one.run),lease:one.lease},a.headers)
+    const progress=await f.act('automation.progress',{...ref(renewed),lease:one.lease,progress:'列序单测完成',next:'补空值'},a.headers)
+    await current.getByText(/联调前端.*列序单测完成.*下一步 补空值/).waitFor()
+    await f.act('automation.progress',{...ref(two.run),lease:two.lease,progress:'权限校验完成',next:'确认字段'},b.headers)
+    await current.getByText(/联调后端.*权限校验完成/).waitFor()
+    await f.act('automation.pause',{...ref(progress),reason:'检查未提交变更'})
+    await click(p,'待接管 1');await current.getByText(/联调前端.*待接管.*检查未提交变更/).waitFor()
+    assert.equal(await p.locator('[data-card-id]').count(),1)
+    await click(p,'待接管 1');await click(p,'筛选 Agent','combobox');await click(p,'联调后端','option')
+    await current.getByText(/联调后端.*权限校验完成/).waitFor();assert.doesNotMatch(await current.innerText(),/联调前端/)
+    await p.setViewportSize({width:390,height:844})
+    assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+    await click(p,/^我的任务/);await click(p,'筛选 Agent','combobox');await click(p,'联调前端','option')
+    const rows=p.locator('.taskTable tbody tr');await rows.first().getByText(/检查未提交变更/).waitFor()
+    assert.equal(await rows.count(),1);await click(p,'前端列序')
+    await role(dialog(p),'交回队列').waitFor();assert.equal(await role(dialog(p),'交回共享队列').count(),0)
+    await p.close()
+  })
+
+  await t.test('通用样例逐条呈现 23 份说明和 26 行场景，清单与实际条款、原提案和讨论记录一致',async t=>{
+    const f=await session(t,{sample:true})
+    const {data}=await f.view()
+    const examples=data.requirements.filter(r=>r.version)
+    assert.equal(examples.length,23)
+    assert.equal(examples.reduce((n,r)=>n+r.guide.cases.length,0),26)
+    const target=examples.find(r=>r.guide.cases.length===4)
+    const p=await open(f,'detail/'+target.id)
+    const body=p.locator('article.prose')
+    const source=data.proposals.find(x=>x.id===target.source)
+    await visible(body,'AI 提案 '+source.id)
+    assert.ok((await body.locator('blockquote').innerText()).includes(source.author+' 提案 · '+target.author+' 创建需求'))
+    const [download]=await Promise.all([p.waitForEvent('download'),click(p,'验收清单.md')])
+    const file=await readFile(await download.path(),'utf8')
+    for(const text of [target.desc,target.guide.why,...target.guide.points,target.guide.change,target.guide.acceptance,
+      ...target.guide.cases.flat(),...target.criteria,...target.tasks.map(t=>t.title)])assert.ok(file.includes(text),text)
+    await click(p,/^讨论/,'tab');await visible(body,target.comments[0].body)
+    await click(p,'记录','tab');assert.deepEqual(await body.locator('.history>span:not(.grow)').allTextContents(),target.logs.toReversed().map(x=>x.action))
+    await click(p,'详情','tab');await click(p,'专注阅读');await role(p,'退出专注').waitFor()
+    await p.setViewportSize({width:390,height:844});await click(p,'切换深色')
+    await p.waitForFunction(()=>document.querySelector('.work-cases')?.parentElement.clientWidth>0)
+    for(const row of examples){
+      await p.goto(f.url+'/?project='+f.project+'#detail/'+row.id)
+      await visible(body,row.guide.why)
+      const text=await body.innerText()
+      for(const value of [row.desc,...row.guide.points,row.guide.heading,row.guide.change,row.guide.acceptance,...row.criteria])assert.ok(text.includes(value),row.id+' '+value)
+      assert.deepEqual(await body.locator('.work-cases th').allTextContents(),['场景','操作条件','界面反馈','预期结果'])
+      assert.deepEqual(await body.locator('.work-cases tbody td').allTextContents(),row.guide.cases.flat())
+      assert.ok(await body.evaluate(e=>e.scrollWidth<=e.clientWidth+1&&document.documentElement.scrollWidth<=innerWidth+1),row.id+' 页面溢出')
+    }
+    await p.close()
+  })
+
+  await t.test('PM 核对已撤权 Agent 的预指派身份，解除后保留原任务和交接，研发可接续',async t=>{
+    const f=await session(t)
+    const version=await f.act('version.create',{name:'4.0.1',date:'2030-01-01'})
+    const r=await f.act('requirement.create',{title:'撤权交接',version:version.name})
+    const {agent}=await f.grant('待调整的执行端',['develop'])
+    const initial=await f.act('task.create',{req:r.id,revision:r.revision,title:'权限隔离',end:'后端',owner:agent.name})
+    assert.equal(initial.assignedToId,agent.id)
+    const dev={username:'work-after-dev',password:randomUUID()}
+    await f.call(f.base+'/members',{...dev,name:'接续研发',role:'dev'},f.pm)
+    const manager={username:'work-reservation-pm',password:randomUUID()}
+    await f.call(f.base+'/members',{...manager,name:'交接产品',role:'pm'},f.pm)
+    const p=await open(f,'detail/'+initial.id,manager)
+    await click(dialog(p),'解除预指派');await visible(dialog(p),'有效 · 尚未领取，无执行记录')
+    await f.call(f.base+'/agents/'+agent.id,undefined,f.pm,200,'DELETE')
+    await visible(dialog(p),'已撤权 · 尚未领取，无执行记录')
+    const q=await open(f,'detail/'+initial.id,dev)
+    await visible(dialog(q),'任务详情');assert.equal(await role(dialog(q),'解除预指派').count(),0)
+    await q.keyboard.press('Escape')
+    const d=dialog(p)
+    await fill(d,'交回原因','原执行端已撤权');await fill(d,'接续摘要','还未领取，验收范围不变');await fill(d,'下一步','先核对权限表')
+    assert.equal(await role(d,'确认交回').isDisabled(),true)
+    await click(d,'已核对工作区及未提交成果','checkbox')
+    const row=await submit(p,'确认交回','task.handoff')
+    assert.equal(row.id,initial.id);assert.equal(row.owner,'');assert.equal(row.state,'待领取')
+    const {data}=await f.view();assert.equal(data.runs.length,0);assert.equal(data.handoffs.at(-1).fromOwnerId,agent.id)
+    await click(q,/权限隔离 NEW-.*未指派/);await visible(dialog(q),'还未领取，验收范围不变')
+    const owned=await submit(q,'确认领取','task.claim');assert.equal(owned.id,row.id);assert.equal(owned.owner,'接续研发')
+  })
+
+  await t.test('窄屏编辑与拆分取消后，切换专注、页签或需求从正文顶部开始，同页滚动保持',async t=>{
+    const f=await session(t,{sample:true})
+    const rows=(await f.view()).data.requirements
+    const target=rows.find(r=>r.guide?.cases.length===4)
+    const next=rows.find(r=>r.version===target.version&&r.id!==target.id)
+    const p=await open(f,'detail/'+target.id)
+    await p.setViewportSize({width:390,height:844})
+    await click(p,'切换深色')
+    const reading=p.locator('.work-iter .reading')
+    const positions=[]
+    async function position(step,selector){
+      await reading.locator(selector).first().waitFor()
+      const coords=await reading.evaluate(async el=>{
+        await document.fonts.ready
+        await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())))
+        const container=el.getBoundingClientRect(),body=el.querySelector('.prose').getBoundingClientRect()
+        return {scroll:el.scrollTop,container:Math.round(container.top),body:Math.round(body.top)}
+      })
+      positions.push({step,...coords})
+    }
+    for(const action of ['编辑需求','拆分子任务']){
+      await click(p,action);await click(dialog(p),'取消');await dialog(p).waitFor({state:'hidden'})
+    }
+    assert.ok(await reading.evaluate(el=>el.scrollTop>0),'已滚到子任务区')
+    await click(p,'专注阅读');await position('focus','.progressnote')
+    await reading.evaluate(el=>{el.scrollTop=240})
+    await click(p,'退出专注');await position('exit','.progressnote')
+    for(const [tab,step,selector] of [[/^讨论/,'discussion','.comment'],['记录','history','.history'],['详情','detail','.progressnote']]){
+      await reading.evaluate(el=>{el.scrollTop=el.scrollHeight})
+      await click(p,tab,'tab');await position(step,selector)
+    }
+    await reading.evaluate(el=>{el.scrollTop=180})
+    await click(p,'切换浅色');await role(p,'切换深色').waitFor()
+    assert.equal(await reading.evaluate(el=>el.scrollTop),180)
+    await p.locator('.reqscroll').getByTitle(next.title,{exact:true}).click()
+    await visible(p.locator('.detailTools'),next.id);await position('switch','.progressnote')
+    t.diagnostic(JSON.stringify(positions))
+    for(const {step,scroll,container,body} of positions){
+      assert.equal(scroll,0,step+' 不应保留上一页的滚动位置')
+      assert.ok(Math.abs(container-body)<=1&&body>=0&&body<844,step+' 正文应从阅读区顶部显示')
+    }
+  })
+
   await t.test('未读筛选只标记当前讨论，离开时保留草稿，旧修订不会覆盖新内容',async t=>{
-    const f=await fixture(t)
+    const f=await session(t)
     const member=await f.newUser('work-comment','讨论人','dev')
     const version=await f.act('version.create',{name:'2.3.0',date:'2030-01-01'})
     const add=async title=>{

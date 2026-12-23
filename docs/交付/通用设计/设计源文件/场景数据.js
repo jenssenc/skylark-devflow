@@ -40,7 +40,7 @@ const requirements=[
  [49,'更新任务详情中的附件预览',10,1,'林悦','前端',0,0,null,'1.6.0']
 ].map(([num,title,stage,tag,owner,fields,unread,urgent=0,tasks,version='1.7.0'],i)=>({
  id:'PM-'+num,title,stage,tag:tags[tag],owner,ends:fields?fields.split(' '):[],unread,urgent:!!urgent,version,author:'宋知夏',
- desc:num===84?'成员从列表导出文件时，默认只导出符合当前筛选的记录，并按可见列的顺序生成表头。没有查看权限的字段不得写入文件。':'让用户在当前页面完成操作。保留原入口，遇到异常时明确下一步，并验证移动端和桌面端的一致性。',
+ desc:num===84?'成员从列表导出文件时，默认只导出符合当前筛选的记录，并按可见列的顺序生成表头。没有查看权限的字段不得写入文件。':'',
  tasks:tasks||(stage>1?fields.split(' ').map((e,j)=>makeTask(200+i*3+j,title+' · '+e,e,owner,stage>=8||j&&i%2?'已完成':'进行中')):[]), updated:i+2+' 分钟前',source:num===84?'P-018':'人工提交'
 }));
 const pool=[
@@ -126,3 +126,28 @@ const walkthroughs={
  56:['报障时需要让支持人员准确识别当前应用版本。','打开关于页面并复制当前版本，和应用发布记录对照。','复制结果与展示值一致，版本号没有重复前缀。'],
  49:['成员希望查看附件时保留原任务的阅读位置。','预览一份文档，再打开暂不支持预览的文件。','支持的文档可阅读，其余文件提供下载，关闭后仍停留在原任务。']
 };
+
+// 画面 14 的详情和新建演示库共用同一份正文。验收示例与真实交付或验证分开。
+const exportGuide={
+ why:'团队整理周报时，需要从筛选后的列表提取指定记录。当前导出会多出无关的行和隐藏字段，每次都要打开表格重新整理。',
+ points:['导出范围覆盖当前筛选下的所有页，不能只取当前页。','隐藏字段和无权查看的字段都不应出现在文件中。'],
+ heading:'核对导出范围',change:'读取当前筛选条件、排序和可见列，生成文件前重新核对查看权限。导出前说明预计行数，完成后提供下载入口。',
+ cases:[
+ ['筛选后跨页','筛选后共有 62 行，每页显示 20 行','提示导出 62 行','按当前顺序导出全部 62 行'],['调整可见列','隐藏更新时间，调换两列顺序','预览最新表头','导出文件只保留可见列'],['没有匹配记录','筛选结果为空','提示调整筛选条件','不生成空文件'],['权限发生变化','导出前撤销一个字段的查看权限','提示权限已变化','不得包含该字段']
+ ],
+ acceptance:'将文件与筛选结果逐行比对，确认行数、字段权限和表头顺序一致。桌面与移动端均需覆盖隐藏列和空结果。'
+};
+for(const r of requirements){
+ const sample=walkthroughs[r.id.slice(3)];
+ if(r.id==='PM-84'){
+  r.guide=exportGuide;
+  r.criteria=['筛选条件在导出后保持一致','只导出有权访问的可见列','导出列顺序与列表一致'];
+  r.discussion='桌面端已验证导出行数和列顺序，移动端仍需复测隐藏列。';
+ }else if(sample){
+  const [why,operation,acceptance]=sample;
+  r.desc=operation;
+  r.guide={why,points:[],heading:r.title,change:'验证以下操作，并检查相关成员看到的结果。',
+   cases:[[r.id,operation,acceptance,'保留未选中内容和原有权限']],acceptance};
+  r.criteria=[acceptance];
+ }
+}

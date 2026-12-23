@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
@@ -215,4 +215,177 @@ test('隔离 PG17、Fastify、MCP stdio、CLI 与外部执行端', {timeout:9000
       }
     })
   } finally {await rm(host,{recursive:true,force:true})}
+})
+
+test('AF-02 两个常驻 worker 在真实时钟跨期领取，每期一个 MT，停用后无新领取', {timeout:48000}, async t=>{
+  const factory=await clientSetup(t)
+  const p=await factory('跨期自动维护')
+  const users=await Promise.all(['维护甲','维护乙'].map(name=>p.grant(name,['maintain'])))
+  const host=await mkdtemp(resolve('connector/.tmp-automation-'))
+  const jobs=[]
+  try {
+    // The next fixed minute boundary is close enough for a real recurrence,
+    // without changing the server clock or editing the fixture's state.
+    const input={title:'检查列表字段',source:'每日校验',key:'check-columns',intervalMinutes:1,
+      dueAt:new Date(Date.now()-48000).toISOString()}
+    const created=await Promise.all([p.act('automation.maintenanceRule',input),p.act('automation.maintenanceRule',input)])
+    assert.equal(created[0].id,created[1].id)
+    const before=await p.read()
+    assert.equal(before.maintenance.length,0)
+    assert.equal(before.maintenanceRules.length,1)
+    for (const user of users) jobs.push(subprocess('worker.ts',[],{...user.env,DEVFLOW_POLL_MS:'100',
+      DEVFLOW_WORK_ROOT:host,DEVFLOW_ADAPTER:resolve('connector/testing/export.mjs')}))
+    const done=await until(p.read,d=>d.maintenance.length===2 && d.maintenance.every(m=>m.state==='已完成'),jobs,36)
+    const [first,second]=done.maintenance
+    assert.deepEqual(done.maintenance.map(m=>m.occurrence),[1,2])
+    assert.notEqual(first.id,second.id)
+    assert.equal(Date.parse(second.dueAt)-Date.parse(first.dueAt),60000)
+    assert.equal(done.runs.length,2)
+    assert.equal(done.events.filter(e=>e.type==='automation.occurrence').length,2)
+    for (const r of done.runs) {
+      assert.equal(r.automatic,true)
+      assert.equal(r.action,'maintain')
+      const item=done.maintenance.find(m=>m.id===r.workId)
+      assert.equal(item.ruleId,created[0].id)
+      assert.equal(await readFile(join(host,r.workspace,'export.json'),'utf8'),item.evidence)
+      assert.deepEqual(JSON.parse(item.evidence),[['序号','名称'],[2,'乙']])
+    }
+    assert.ok(done.agents.every(a=>a.clientMode==='daemon'))
+    const stop=await p.act('automation.ruleStatus',{...ref(done.maintenanceRules[0]),enabled:false})
+    assert.equal(stop.enabled,false)
+    assert.equal((await p.read()).maintenanceRules[0].queueReason,'规则已停用')
+    // A second already-due rule is stopped in the same isolated project
+    // after the two daemons exit. Verify a due poll has no side effect.
+  } finally {
+    for (const job of jobs) job.child.kill('SIGTERM')
+    await Promise.all(jobs.map(job=>job.done))
+    await rm(host,{recursive:true,force:true})
+  }
+  const disabled=await p.act('automation.maintenanceRule',{title:'停用项',source:'维护',key:'disabled',intervalMinutes:5})
+  await p.act('automation.ruleStatus',{...ref(disabled),enabled:false})
+  const snapshots=await Promise.all(users.map(user=>user.client.command('automation.next',{})))
+  assert.ok(snapshots.every(r=>r.result===null))
+  assert.equal((await p.read()).maintenance.length,2)
+})
+
+test('费用 · MCP 与 CLI 同轮累计、重复确认、达到上限保留真实费用，旧执行权全部失效',{timeout:60000},async t=>{
+  const factory=await clientSetup(t)
+  const p=await factory('单轮费用回报')
+  const actor=await p.grant('带用量的执行端',['maintain'])
+  const session=await connect(actor.options)
+  t.after(()=>session.close())
+  const tool=(await session.list()).tools.find(x=>x.name==='report_progress')
+  assert.equal(tool.inputSchema.properties.cost.minimum,0)
+  assert.equal(tool.inputSchema.properties.costUnit.maxLength,32)
+  const pattern=new RegExp(tool.inputSchema.properties.costUnit.pattern)
+  assert.ok(pattern.test('CNY') && pattern.test('元') && !pattern.test('元\n点'))
+  const work=await p.act('automation.maintenance',{title:'导出检查',source:'CI',key:'budget'})
+  const ticket=await session.write('claim_next',{})
+  const current=()=>({...ref(ticket.run),lease:ticket.lease})
+  assert.equal(ticket.run.cost,null)
+  assert.equal(ticket.run.maxCost,null)
+  const first={...current(),progress:'已取得回报',cost:0,costUnit:'元',operationId:randomUUID()}
+  const cli=subprocess('cli.ts',['report_progress'],actor.env)
+  cli.child.stdin.end(JSON.stringify(first))
+  const receipt=await cli.done
+  assert.equal(receipt.code,0,receipt.errors)
+  ticket.run=JSON.parse(receipt.output).result
+  assert.equal(ticket.run.cost,0)
+  assert.deepEqual(await session.write('report_progress',first,first.operationId),ticket.run)
+  ticket.run=await session.write('report_progress',{...current(),progress:'第一批',cost:0.5,costUnit:'元'})
+  const prior=await p.read()
+  await assert.rejects(()=>session.write('report_progress',{...current(),progress:'回退',cost:0.25,costUnit:'元'}),denied(409))
+  await assert.rejects(()=>session.write('report_progress',{...current(),progress:'改单位',cost:1,costUnit:'次'}),denied(409))
+  await assert.rejects(()=>session.write('report_progress',{...current(),progress:'缺单位',cost:1}),denied(400))
+  assert.deepEqual((await p.read()).runs,prior.runs)
+  await p.act('automation.policy',{id:'default',revision:1,mode:'auto',maxCost:1.25,costUnit:'元'})
+  const op=randomUUID()
+  const over={...current(),progress:'最后一次实测',cost:1.35,costUnit:'元'}
+  const [run,duplicate]=await Promise.all([session.write('report_progress',over,op),session.write('report_progress',over,op)])
+  assert.deepEqual(run,duplicate)
+  ticket.run=run
+  assert.equal(run.state,'已暂停')
+  assert.equal(run.cost,1.35)
+  assert.equal(run.maxCost,1.25)
+  assert.equal(run.costUnit,'元')
+  assert.match(run.reason,/费用上限/)
+  assert.deepEqual(run.milestones.map(m=>m.cost),[0,0.5,1.35])
+  const data=await p.read()
+  assert.equal(data.events.filter(e=>e.type==='automation.progress').length,3)
+  assert.equal(data.maintenance[0].id,work.id)
+  assert.equal(data.maintenance[0].evidence,undefined)
+  assert.equal(data.runs[0].cost,run.cost)
+  assert.equal((await session.call('get_project_context')).runs[0].state,'已暂停')
+  assert.equal(await session.write('claim_next',{}),null)
+  await assert.rejects(()=>session.write('renew_execution',current()),denied(403))
+  await assert.rejects(()=>session.write('report_failure',{...current(),reason:'不应重试',retryable:true}),denied(403))
+  await assert.rejects(()=>session.write('complete_maintenance',{...current(),payload:{...ref(ticket.item),evidence:'超限后提交'}}),denied(403))
+  assert.deepEqual((await p.read()).runs,data.runs)
+})
+
+test('费用 · worker 在本机和服务端两种触顶路径均终止适配器，丢弃同批交付且不重试',{timeout:90000},async t=>{
+  const factory=await clientSetup(t)
+  const p=await factory('适配器费用限制')
+  const worker=await p.grant('计量端',['maintain'])
+  const host=await mkdtemp(resolve('connector/.tmp-automation-'))
+  const env={...worker.env,DEVFLOW_POLL_MS:'100',DEVFLOW_WORK_ROOT:host,DEVFLOW_ADAPTER:resolve('connector/testing/meter.mjs')}
+  const set=async maxCost=>p.act('automation.policy',{id:'default',revision:(await p.read()).policies[0].revision,
+    mode:'auto',maxConcurrent:1,leaseSeconds:30,maxCost,costUnit:'次'})
+  const add=key=>p.act('automation.maintenance',{source:'计量',key,title:'检查列序 '+key})
+  try {
+    for (const key of ['known','lower']) {
+      const cap=key==='known'?2:6
+      await set(cap)
+      const task=await add(key)
+      const proc=subprocess('worker.ts',['--once'],env)
+      try {
+        if (key==='lower') {
+          const started=await until(p.read,d=>d.runs.some(r=>r.workId===task.id && r.cost===1),[proc])
+          const running=started.runs.at(-1)
+          assert.equal(running.state,'运行中')
+          assert.equal(running.maxCost,6)
+          await set(2)
+          assert.equal((await p.read()).runs.at(-1).maxCost,2)
+          await writeFile(join(host,running.workspace,'ready'),'continue')
+        }
+        const state=await until(p.read,d=>d.runs.at(-1)?.workId===task.id && d.runs.at(-1)?.state==='已暂停',[proc])
+        const stopped=state.runs.at(-1)
+        const timeout=AbortSignal.timeout(10000)
+        const result=await Promise.race([proc.done,once(timeout,'abort').then(()=>assert.fail('adapter was not stopped'))])
+        assert.equal(result.code,0,result.errors)
+        const summary=JSON.parse(result.output)
+        assert.deepEqual([summary.state,summary.cost,summary.maxCost,summary.costUnit],['已暂停',2,2,'次'])
+        assert.equal(stopped.id,summary.id)
+        assert.equal(stopped.failures,0)
+        assert.ok(!stopped.retryAt)
+        assert.deepEqual(stopped.milestones.map(m=>m.cost),[1,2])
+        assert.equal(state.maintenance.at(-1).evidence,undefined)
+        const meter=JSON.parse(await readFile(join(host,stopped.workspace,'meter.json'),'utf8'))
+        assert.equal(meter.maxCost,cap)
+        assert.equal(meter.cost,null)
+        assert.throws(()=>process.kill(meter.pid,0),error=>error.code==='ESRCH')
+        assert.equal((await worker.client.command('automation.next',{})).result,null)
+      } finally {
+        if (proc.child.exitCode===null) proc.child.kill('SIGTERM')
+        await proc.done
+      }
+    }
+    await set(5)
+    const available=await add('under')
+    const normal=subprocess('worker.ts',['--once'],env)
+    try {
+      const result=await normal.done
+      assert.equal(result.code,0,result.errors)
+      assert.equal(JSON.parse(result.output).state,'已完成')
+      const final=await p.read()
+      assert.deepEqual(final.runs.map(r=>[r.state,r.cost]),[['已暂停',2],['已暂停',2],['已完成',2]])
+      assert.equal(final.runs[2].workId,available.id)
+      assert.equal(final.maintenance[2].evidence,'两组可见列检查通过')
+      assert.equal(final.events.filter(e=>e.type==='automation.complete').length,1)
+      assert.equal(final.events.filter(e=>e.type==='automation.fail').length,0)
+    } finally {
+      if (normal.child.exitCode===null) normal.child.kill('SIGTERM')
+      await normal.done
+    }
+  } finally { await rm(host,{recursive:true,force:true}) }
 })

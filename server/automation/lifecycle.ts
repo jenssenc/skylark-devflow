@@ -1,16 +1,19 @@
-import { nextId, uid, type Context } from '../core.ts'
-import { checkRevision, conflict, deny, findWork, frozen, invalid, iso, lastRuns, liveReason, lostOwner, manager, now, policy, reviewStatus, running, verificationKey, workKey, type Row, type Work } from './queue.ts'
+import { uid, type Context } from '../core.ts'
+import { checkRevision, conflict, deny, findWork, frozen, invalid, iso, lastRuns, liveReason, lostOwner, manager, now, objects, policy, reviewStatus, running, verificationKey, workKey, type Row, type Work } from './queue.ts'
+import { costLimit, policyForWork } from './limits.ts'
+import { maintenance, maintenanceRule, ruleStatus } from './maintenance.ts'
 import { runView } from './view.ts'
 
 export function event(ctx: Context, type: string, r: Row) {
   ctx.emit(type, { id:r.id, revision:r.revision, kind:r.kind, workId:r.workId, state:r.state, round:r.round,
-    agentId:r.agentId, by:ctx.actor.name, progress:r.progress, next:r.next, risk:r.risk, reason:r.reason })
+    agentId:r.agentId, by:ctx.actor.name, progress:r.progress, next:r.next, risk:r.risk, reason:r.reason,
+    cost:r.cost, costUnit:r.costUnit, maxCost:r.maxCost })
 }
 export function change(ctx: Context, type: string, run: Row, patch: Row) {
   Object.assign(run, patch, { revision: run.revision + 1, updated:ctx.now })
   if (type === 'automation.progress') {
     run.milestones = [...(run.milestones ?? []), {time:ctx.now, revision:run.revision,
-      progress:run.progress, next:run.next, risk:run.risk}].slice(-20)
+      progress:run.progress, next:run.next, risk:run.risk, cost:run.cost ?? null, costUnit:run.costUnit ?? ''}].slice(-20)
   }
   if (run.state !== running) {
     delete run._leaseHash
@@ -77,34 +80,59 @@ function configure(ctx: Context, p: Row) {
   if (!manager(ctx)) deny()
   const before = policy(ctx)
   checkRevision(before,p.revision)
+  if (p.maxCost===null) {
+    if (p.costUnit) invalid('清除费用上限时请同时清空单位')
+    p.costUnit=''
+  } else if ((p.maxCost===undefined && p.costUnit!==undefined) || (p.maxCost!==undefined && !p.costUnit)) {
+    invalid('设置费用上限时请同时填写非负金额与单位')
+  }
   const rule = { ...before, ...p, revision: before.revision + 1, by:ctx.actor.name, updated:ctx.now }
   ctx.data.policies[0] = rule
+  reconcile(ctx)
+  ctx.emit('automation.policy', {id:rule.id, revision:rule.revision, mode:rule.mode, paused:rule.paused, by:ctx.actor.name})
+  return rule
+}
+function configureItem(ctx: Context,p:Row) {
+  if (!manager(ctx)) deny()
+  findWork(ctx,{kind:p.kind,workId:p.id})
+  const policies:Row[]=ctx.data.itemPolicies ??= []
+  const i=policies.findIndex(row=>row.kind===p.kind && row.id===p.id)
+  checkRevision(policies[i] ?? {revision:0},p.revision)
+  if (p.agentIds?.some((id:string)=>!ctx.data.agents.some(a=>a.id===id))) invalid('请选择本项目的执行端')
+  const record={...p,revision:p.revision+1,by:ctx.actor.name,updated:ctx.now}
+  if (i<0) policies.push(record)
+  else policies[i]=record
+  reconcile(ctx,w=>w.kind===p.kind && w.item.id===p.id || p.kind==='requirement' && w.req?.id===p.id ||
+    p.kind==='task' && w.task?.id===p.id)
+  ctx.emit('automation.itemPolicy',{id:p.id,kind:p.kind,revision:record.revision})
+  return record
+}
+function reconcile(ctx:Context, affected?:(work:Work)=>boolean) {
   // Lowering budgets never extends an existing grant or deadline.
+  const resolve=policyForWork(ctx,policy(ctx))
+  const entries=new Map([...objects(ctx)].map(w=>[workKey(w.kind,w.item.id),w]))
   let slots = 0
-  for (const r of ctx.data.runs) {
+  for (const [key,r] of lastRuns(ctx)) {
+    const work = entries.get(key)
+    if (!work || (affected && !affected(work))) continue
+    const rule = resolve(work)
+    if (r.state==='已失败' && r.retryAt && r.failures>rule.maxRetries) {
+      change(ctx,'automation.limit',r,{retryAt:'',reason:'故障次数超过当前重试上限，请核对后交回'})
+    }
     if (r.state !== running) continue
-    const work = findWork(ctx,r)
+    // The delegated caller can still submit its next report under the same
+    // revision when only the project ceiling changes below its previous cap.
+    const {maxCost,costUnit}=costLimit(r,rule)
+    Object.assign(r,{maxCost,costUnit})
     const deadline = Math.min(Date.parse(r.deadline), Date.parse(r.startedAt) + rule.maxMinutes * 60000)
     const until = Math.min(Date.parse(r.expiresAt), now(ctx) + rule.leaseSeconds * 1000, deadline)
-    const reason = liveReason(ctx,r,work) || (until <= now(ctx) ? '执行预算已耗尽' : ++slots > rule.maxConcurrent ? '并发额度已变更' : '')
+    const reason = liveReason(ctx,r,work,rule) || (until <= now(ctx) ? '执行预算已耗尽' :
+      !affected && ++slots > rule.maxConcurrent ? '并发额度已变更' : '')
     if (reason) change(ctx, 'automation.pause', r, {state:'已暂停', reason})
     else if (until < Date.parse(r.expiresAt) || deadline < Date.parse(r.deadline)) {
       change(ctx,'automation.limit',r,{expiresAt:iso(until), deadline:iso(deadline)})
     }
   }
-  ctx.emit('automation.policy', {id:rule.id, revision:rule.revision, mode:rule.mode, paused:rule.paused, by:ctx.actor.name})
-  return rule
-}
-function maintenance(ctx: Context, p: Row) {
-  if (!manager(ctx) && ctx.actor.role !== 'dev') deny()
-  const prior = ctx.data.maintenance.find((m:Row) => m.source === p.source && m.key === p.key)
-  if (prior) return prior
-  if (p.version && !ctx.data.versions.some((v:Row) => v.name === p.version && v.state !== '已上线')) invalid('请选择开放版本')
-  const item = { id:nextId(ctx.data,'MT'), ...p, desc:p.desc ?? '', dueAt:p.dueAt ? iso(Date.parse(p.dueAt)) : ctx.now,
-    version:p.version ?? '', end:p.end ?? '', owner:'', state:'待领取', revision:1, author:ctx.actor.name, updated:ctx.now }
-  ctx.data.maintenance.push(item)
-  ctx.emit('automation.maintenance', {id:item.id, revision:1, by:ctx.actor.name})
-  return item
 }
 export function completeMaintenance(ctx: Context, p: Row) {
   const item = ctx.data.maintenance.find((m:Row) => m.id === p.id)
@@ -120,7 +148,14 @@ export function completeMaintenance(ctx: Context, p: Row) {
 export function manage(ctx: Context, type: string, p: Row) {
   if (ctx.actor.kind !== 'human') deny()
   if (type === 'automation.policy') return configure(ctx,p)
+  if (type === 'automation.itemPolicy') return configureItem(ctx,p)
   if (type === 'automation.maintenance') return maintenance(ctx,p)
+  if (type === 'automation.maintenanceRule') return maintenanceRule(ctx,p)
+  if (type === 'automation.ruleStatus') {
+    const rule=ruleStatus(ctx,p)
+    if (!rule.enabled) reconcile(ctx,w=>w.kind==='maintenance' && w.item.ruleId===rule.id)
+    return rule
+  }
   if (type === 'automation.complete') return completeMaintenance(ctx,p)
   const r = ctx.data.runs.find((r: Row) => r.id === p.id)
   if (!r || (!manager(ctx) && ctx.actor.role !== (r.action === 'verify' ? 'qa' : 'dev'))) deny()

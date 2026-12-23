@@ -108,19 +108,20 @@ export function createApi(db:Database,{localDemo=false,secure=false,allowedOrigi
   api.delete('/api/projects/:id/agents/:agentId',req=>membership(db,req,'revoke'))
   api.get('/api/projects/:id/events',async(req,reply)=>{
     const {revision,project,user}=await transaction(db,conn=>scope(conn,req))
-    const send=(n:number)=>reply.raw.write('data: '+JSON.stringify({revision:n})+'\n\n')
+    const send=(n:number,catalogRevision?:number)=>reply.raw.write('data: '+JSON.stringify({revision:n,catalogRevision})+'\n\n')
     reply.hijack()
     reply.raw.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache, no-store','X-Accel-Buffering':'no'})
     send(revision)
-    let last=revision,checking=false,ticks=0
+    let last=revision,catalog:number|undefined,checking=false,ticks=0
     const timer=setInterval(async()=>{
       if(checking)return
       checking=true
       try{
-        const {rows:[row]}=await db.query('SELECT p.revision FROM df_session s JOIN df_member m ON m.principal_id=s.principal_id AND m.active JOIN df_project p ON m.project_id=p.id WHERE s.digest=$1 AND m.project_id=$2 AND s.principal_id=$3 AND s.revoked_at IS NULL AND s.expires_at>now()',[sessionDigest(req),project.id,user.id])
+        const {rows:[row]}=await db.query('SELECT p.revision, (SELECT revision FROM df_skill_registry) AS catalog FROM df_session s JOIN df_member m ON m.principal_id=s.principal_id AND m.active JOIN df_project p ON m.project_id=p.id WHERE s.digest=$1 AND m.project_id=$2 AND s.principal_id=$3 AND s.revoked_at IS NULL AND s.expires_at>now()',[sessionDigest(req),project.id,user.id])
         if(!row){reply.raw.end();return}
         const n=Number(row.revision)
-        if(n!==last){send(n);last=n}
+        const next=user.kind==='human'?Number(row.catalog):undefined
+        if(n!==last||next!==catalog){send(n,next);last=n;catalog=next}
         else if(++ticks%12===0)reply.raw.write(': heartbeat\n\n')
       }catch{reply.raw.end()}finally{checking=false}
     },1250)

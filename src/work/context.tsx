@@ -1,4 +1,6 @@
 import {createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode} from 'react'
+import {executionIndex} from './execution'
+import {useExpiry} from './expiry'
 import {useDevflow} from '../client'
 import {normalize, queue, scheduled, selectItem, selectVersion, type Entity, type Filters, type Person, type Requirement, type Snapshot, type Task} from './model'
 
@@ -20,7 +22,12 @@ function useWorkspace() {
   const {page,id,project,user,data}=client
   const actor:Person={...user!,role:project?.role??user!.role}
   const snapshot:Snapshot=useMemo(()=>({...data,requirements:normalize(data.requirements,user!)}),[data,user])
-  const items=useMemo(()=>queue(snapshot,actor),[snapshot,actor.id,actor.role,actor.name])
+  const deadlines=[...snapshot.runs.filter(r=>r.state==='运行中').map(r=>r.expiresAt),
+    ...snapshot.decisions.filter(d=>d.state==='待决策'&&!d.supplement&&d.revisitAt).map(d=>d.revisitAt)]
+  const now=useExpiry(deadlines)
+  const expired=deadlines.filter(value=>Date.parse(value)<=now).length
+  const execution=useMemo(()=>executionIndex(snapshot),[snapshot,expired])
+  const items=useMemo(()=>queue(snapshot,actor,execution),[snapshot,actor.id,actor.role,actor.name,execution])
   const [dialog,setDialog]=useState<Panel|null>(null)
   const [versionName,chooseVersion]=useState('')
   const [boardFilters,setBoardFilters]=useState<Filters>({})
@@ -86,9 +93,9 @@ function useWorkspace() {
       if(task)setDialog({kind:'task',req,task})
     }
   },[page,id,selected?.req?.id,selected?.task?.id])
-  return { ...client,user:actor,data:snapshot,items,version,versionRows,chooseVersion,boardFilters,setBoardFilters,
+  return { ...client,user:actor,data:snapshot,items,execution,version,versionRows,chooseVersion,boardFilters,setBoardFilters,
     poolFilters,setPoolFilters,dialog,open:setDialog,close,go,show,locate,tab,setTab,mineTab,setMineTab,
-    drafts,setDrafts,assignees,coordinators,confirmLeave,returnView,scroll,selected }
+    drafts,setDrafts,members,assignees,coordinators,confirmLeave,returnView,scroll,selected }
 }
 export function Workspace({children}:{children:ReactNode}) {
   const value=useWorkspace()

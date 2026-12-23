@@ -59,7 +59,8 @@ export function list(ctx: Context, type: string, p: Row) {
     }
     case 'version.list': {
       const filter = exact('author')
-      rows = data.versions.filter(v => filter(v) && match(v.name, v.build, v.author))
+      const historical = new Set(data.releases.filter(r => match(r.build)).map(r => r.versionId))
+      rows = data.versions.filter(v => filter(v) && (match(v.name, v.build, v.author) || historical.has(v.id)))
       break
     }
     case 'skill.list': {

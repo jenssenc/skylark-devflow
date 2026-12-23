@@ -109,7 +109,7 @@ test('实际守卫与三条业务线串联，主动拆分、等 PM、返工、�
   const confirmed = act(release,'version.confirm',{...ref(version),noteRevision:version.noteRevision})
   const gate = act(release,'version.check',{id:version.id})
   assert.equal(gate.ready,true)
-  const manifest = act(release,'version.release',{...ref(confirmed),scopeRevision:gate.scopeRevision,build:'release-export'})
+  const manifest = act(release,'version.release',{...ref(confirmed),scopeRevision:gate.scopeRevision,build:'release-export',rollbackChecked:true,published:true})
   assert.equal(req().stage,'已上线'); assert.equal(manifest.details[0].tasks.length,2)
   assert.equal(ctx.data.proposals[0].state,'待复盘')
   assert.equal(next(coder),null)
@@ -174,4 +174,105 @@ test('人工接管验证后整批提测和反馈同样核对本轮执行权，�
   act(dev,'task.deliver',{...ref(task(t.id)),...delivery,build:'candidate-b'})
   promote(pm)
   assert.equal(task(t.id).state,'待测试'); assert.equal(task(t.id).round,2)
+})
+
+test('R15 与执行端协商仅更新协商记录，既有开发执行权可继续交付', () => {
+  const {ctx,act,req,task,next,exec} = project()
+  const make=(title,owner)=>act(pm,'task.create',{req:req().id,revision:req().revision,title,end:'后端',owner,
+    worktree:'export',resources:['规则/列序']})
+  const first=make('处理列位置',dev.name), second=make('生成文件','')
+  const lease=next(coder); assert.equal(lease.item.id,second.id)
+  const talk=state=>act(dev,'task.negotiate',{...ref(task(first.id)),peer:second.id,peerRevision:task(second.id).revision,
+    reason:'用样例文件确认列位置',state})
+  talk('协商中'); talk('已解除')
+  assert.equal(task(second.id).negotiations.length,2)
+  assert.equal(task(second.id).revision,lease.item.revision)
+  const snapshot=structuredClone(ctx.data)
+  automation.publicData({...ctx,actor:pm,data:snapshot})
+  assert.equal(snapshot.runs.at(-1).state,'运行中')
+  assert.throws(()=>act(pm,'task.resources',{...ref(task(second.id)),worktree:'another',reason:'换工作树'}),status(409))
+  exec(coder,lease,'task.deliver',{...ref(lease.item),...delivery})
+  assert.equal(task(second.id).state,'待联调')
+  assert.equal(task(first.id).state,'进行中')
+})
+
+test('R17 Agent 可交付和查看逐条依据，影响未明时不能自动取走验证，明确范围后只验受影响项', () => {
+  const {act,req,task,next,exec} = project()
+  const t=act(pm,'task.create',{req:req().id,revision:req().revision,title:'导出',end:'数据',criteria:['列位置','列名']})
+  const lease=next(coder)
+  exec(coder,lease,'task.deliver',{...ref(lease.item),...delivery,api:'export-1',schema:'v1',environment:'桌面',
+    basis:[{criterion:'列名',schema:'v1.1'}]})
+  const test=next(tester)
+  assert.deepEqual(test.item.rounds[0].basis.map(x=>x.schema),['v1','v1.1'])
+  exec(tester,test,'task.verify',{...ref(test.item),...verification})
+  act(pm,'requirement.accept',ref(req()))
+  const build={build:delivery.build,round:1}
+  act(qa,'task.changeBasis',{...ref(task(t.id)),...build,kind:'environment',from:'',to:'移动端',reason:'设备支持范围变更'})
+  assert.equal(next(tester),null)
+  assert.throws(()=>act(tester,'automation.claim',{...ref(task(t.id)),kind:'task',action:'verify'}),status(409))
+  act(pm,'task.reviewImpact',{...ref(task(t.id)),...build,criteria:['列名'],reason:'仅小屏长标题展示有变化'})
+  const again=next(tester)
+  assert.deepEqual(again.item.needsReview,['列名'])
+  const d=again.item.rounds[0]
+  assert.equal(d.checks[0].basis[1].environment,'桌面')
+  assert.equal(d.basis[1].environment,'移动端')
+  assert.equal(d.changes.at(-1).state,'已人工复核')
+  assert.throws(()=>exec(tester,again,'task.verify',{...ref(again.item),...verification,criteria:['列位置']}),status(400))
+  exec(tester,again,'task.verify',{...ref(again.item),...verification,criteria:['列名']})
+  assert.deepEqual(task(t.id).rounds[0].checks.at(-1).criteria,['列名'])
+  assert.equal(act(pm,'requirement.accept',ref(req())).stage,'已验收')
+})
+
+test('R14 已接管的外部开发不能借真人入口交回，保留原执行记录直到核对并走 requeue', () => {
+  const {act,req,task,next,ctx}=project()
+  const item=act(pm,'task.create',{req:req().id,revision:req().revision,title:'导出顺序',end:'前端'})
+  const first=next(coder)
+  const notes={checked:true,reason:'核对现场',summary:'字段顺序已核对',next:'接续开发'}
+  const humanReturn=who=>act(who,'task.handoff',{...ref(task(item.id)),...notes})
+  assert.throws(()=>humanReturn(pm),status(409))
+  const paused=act(pm,'automation.pause',{...ref(first.run),reason:'交接前暂停'})
+  assert.throws(()=>humanReturn(pm),status(409))
+  const managed=act(dev,'automation.takeover',{...ref(paused),...notes})
+  assert.equal(task(item.id).owner,dev.name)
+  const before=ctx.data.handoffs.length
+  assert.throws(()=>humanReturn(dev),status(409)); assert.throws(()=>humanReturn(pm),status(409))
+  assert.equal(ctx.data.handoffs.length,before)
+  act(dev,'automation.requeue',{...ref(managed),...notes})
+  assert.equal(task(item.id).owner,''); assert.equal(ctx.data.handoffs.length,before+1)
+  act(dev,'task.claim',ref(task(item.id)))
+  humanReturn(dev)
+  assert.equal(ctx.data.handoffs.at(-1).runId,'')
+  assert.equal(next(peer).item.id,item.id)
+})
+
+test('R06 需求已由人工领取后改排解除原协调人，受托规划端可自动领取并沿用原编号拆一项',()=>{
+  const {act,ctx,req,next,exec}=project()
+  act(dev,'requirement.claim',ref(req()))
+  assert.equal(next(planner),null)
+  act(pm,'requirement.schedule',{...ref(req()),version:req().version,owner:''})
+  const released=req()
+  assert.equal(released.stage,'待领取');assert.equal(released.history.at(-1).owner,dev.name)
+  const plan=next(planner)
+  assert.equal(plan.item.id,released.id);assert.equal(plan.item.owner,planner.name)
+  const split=exec(planner,plan,'plan',{revision:plan.item.revision,tasks:[{key:'only',title:'保留导出列头',end:'前端'}]})
+  assert.equal(split.result.length,1);assert.equal(req().tasks[0].id,split.result[0].id)
+  assert.equal(ctx.data.requirements.length,1);assert.equal(next(coder).item.id,split.result[0].id)
+})
+
+test('R15 旧占用到期后的首次自动领取，新工作树参与重叠协商，过期声明保留历史',()=>{
+  const {act,req,ctx,task,exec}=project()
+  const first=act(pm,'task.create',{req:req().id,revision:req().revision,title:'文件输出',end:'后端',owner:dev.name,worktree:'export'})
+  const target=act(pm,'task.create',{req:req().id,revision:req().revision,title:'处理列名',end:'前端',
+    worktree:'old-tree',resourceUntil:'2030-01-01T01:00:00Z'})
+  ctx.now='2030-01-01T01:00:00.000Z'
+  const next=act(coder,'automation.next',{workspace:'export'})
+  assert.equal(next.item.id,target.id); assert.equal(next.item.worktree,'export')
+  assert.equal(next.item.resourceUntil,'')
+  const prior=task(target.id).resourceHistory[0]
+  assert.equal(prior.worktree,'old-tree'); assert.equal(prior.resourceUntil,ctx.now)
+  const note=act(dev,'task.negotiate',{...ref(first),peer:next.item.id,peerRevision:next.item.revision,
+    state:'已解除',reason:'已分开处理输出和列名'})
+  assert.deepEqual(note.negotiations[0].common,['工作树/export'])
+  exec(coder,next,'task.deliver',{...ref(next.item),...delivery})
+  assert.equal(task(target.id).state,'待联调')
 })

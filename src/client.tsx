@@ -4,7 +4,7 @@ import {emptyData,type Actor,type Project,type Role,type ProjectData} from './ty
 import {Toast,theme} from './ui'
 
 interface Session {user:Actor;projects:Project[]}
-interface View {user:Actor;project:Project;data:ProjectData;revision:number}
+interface View {user:Actor;project:Project;data:ProjectData;revision:number;catalogRevision?:number}
 const fresh=emptyData()
 const cache = new QueryClient({defaultOptions:{queries:{retry:false,staleTime:15000}}})
 class ApiError extends Error {
@@ -60,11 +60,16 @@ function useService(){
   const view=useQuery({queryKey:key,enabled:!!projectId,queryFn:({signal})=>request<View>(base,undefined,signal),refetchInterval:45000})
   const revision=useRef(0)
   revision.current=view.data?.revision??0
+  const catalog=useRef(0)
+  catalog.current=view.data?.catalogRevision??0
   const userId=session.data?.user.id
   useEffect(()=>{
     if(!projectId)return
     const es=new EventSource('/api'+base+'/events')
-    es.onmessage=e=>{if(JSON.parse(e.data).revision>revision.current)void client.invalidateQueries({queryKey:['project',userId,projectId]})}
+    es.onmessage=e=>{
+      const update=JSON.parse(e.data)
+      if(update.revision>revision.current||update.catalogRevision>catalog.current)void client.invalidateQueries({queryKey:['project',userId,projectId]})
+    }
     es.onerror=()=>{void client.invalidateQueries({queryKey:['session']})}
     return ()=>es.close()
   },[base,client,projectId,userId])
@@ -105,7 +110,7 @@ function useService(){
   async function changeAccess(input:Record<string,string>){
     await request(base+'/access',input);await changed()
   }
-  async function issueAgent(input:{name:string;capabilities:string[];expiresAt:string}){
+  async function issueAgent(input:{name:string;capabilities:string[];expiresAt:string;memory?:boolean}){
     const issued=await request<{token:string;agent:Actor&{capabilities:string[];expiresAt:string}}>(base+'/agents',input);await changed();return issued
   }
   async function revokeAgent(id:string){await request(base+'/agents/'+encodeURIComponent(id),undefined,undefined,'DELETE');await changed()}
