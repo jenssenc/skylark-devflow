@@ -1,5 +1,6 @@
 import {useLayoutEffect, useRef, useState, type ComponentProps} from 'react'
 import {ArrowUpRight, Blocks, CalendarCheck, ChevronLeft, ChevronRight, CircleCheck, CircleDot, CirclePlay, Clock3, HandHelping, Handshake, Inbox, MessagesSquare, Monitor, Network, Pencil, Rocket, ScanLine, Server, Smartphone, SquarePen, UserRoundCheck, Zap, type LucideIcon} from 'lucide-react'
+import {isMotionReduced} from '@admin/app/motionPreferences'
 import {KanbanBoard, Progress, Segmented, t} from '../ui'
 import {Btn, Count, Create, Empty, Sheet, Status, Table, Tool, Tools, Unread, Who, options} from './controls'
 import {AgentFilter,CardActivity} from './RunStatus'
@@ -44,7 +45,7 @@ function rail() {return document.querySelector<HTMLElement>('.rental-kanban [cla
 function moveTo(i:number) {
   const scroll=rail(), target=scroll?.querySelectorAll<HTMLElement>('[class*="kanban-board_columnHead"]')[i]
   if(target&&scroll){
-    scroll.scrollBy({left:target.getBoundingClientRect().left-scroll.getBoundingClientRect().left,behavior:'smooth'})
+    scroll.scrollBy({left:target.getBoundingClientRect().left-scroll.getBoundingClientRect().left,behavior:isMotionReduced()?'instant':'smooth'})
     target.tabIndex=-1;target.focus({preventScroll:true})
   }
 }
@@ -154,9 +155,9 @@ export function Board({state}:{state?:React.ReactNode}) {
     {project&&!state&&<Summary/>}
     {!state&&<div className="toolbar"><Tools kind="board" f={f} change={change} rows={versionRows} version={version?.name} onVersion={v=>{chooseVersion(v);change({})}}/>
       <span className="grow"/><div className="row tools-end">{!list&&<div className="locator">
-        <Tool label="向左移动" icon={ChevronLeft} onClick={()=>rail()?.scrollBy({left:-300,behavior:'smooth'})}/>
+        <Tool label="向左移动" icon={ChevronLeft} onClick={()=>rail()?.scrollBy({left:-300,behavior:isMotionReduced()?'instant':'smooth'})}/>
         <Btn icon={ScanLine} variant="ghost" disabled={!rows.length} onClick={()=>setLocating(true)}>定位列</Btn>
-        <Tool label="向右移动" icon={ChevronRight} onClick={()=>rail()?.scrollBy({left:300,behavior:'smooth'})}/></div>}
+        <Tool label="向右移动" icon={ChevronRight} onClick={()=>rail()?.scrollBy({left:300,behavior:isMotionReduced()?'instant':'smooth'})}/></div>}
         <Segmented label="显示方式" className="segments" options={options(['看板','列表'])} value={list?'列表':'看板'} onValueChange={v=>go(v==='列表'?'list':'board')}/></div></div>}
     {state||!rows.length?<div className="panel blank">{state || (versionRows.length?<Empty onClick={()=>change({})}/>:data.requirements.length?<Empty title="当前版本暂无需求" detail="可以从需求池安排版本，或选择其他版本查看。" action="查看需求池" icon={Inbox} onClick={()=>go('pool')}/>:<Empty title="这个项目还没有需求" detail="创建第一条需求，安排到版本或留在需求池。" action="新建需求" icon={Inbox} onClick={can('request')?create:undefined}/>)}</div>:
       list?<div className="panel"><Table cols={['编号','需求','状态','负责人','端','子任务','更新']} rows={rows.map(r=><tr key={r.id} onClick={()=>show(r)}><td>{r.id} <Unread n={r.unread}/></td><td><button className="link" data-work-id={r.id}>{r.title}</button><CardActivity req={r}/></td><td><Status s={r.stage}/></td><td><Who name={r.owner}/></td><td>{r.ends.join('、')||'待拆分'}</td><td>{due(r)}</td><td>{stamp(r.updated)}</td></tr>)}/></div>:<BoardCards rows={rows}/>}

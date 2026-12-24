@@ -60,29 +60,33 @@ function useWorkspace() {
   function confirmLeave(){return !hasDraft||window.confirm('还有未发布的讨论。确定放弃草稿并离开当前项目吗？')}
   function close(){
     setDialog(null)
-    if(page==='pool' && id)client.navigate('pool')
+    if(page==='pool' && id){
+      if(returnView==='mine'&&mineReturn.current)goBack()
+      else client.navigate('pool')
+    }
     if(page==='detail' && selected?.task)client.navigate('detail',selected.req?.id)
   }
-  function go(next:string,key?:string) {
+  function go(next:string,key?:string,from?:'board'|'list'|'mine') {
     setDialog(null)
     if(next!=='detail'||key!==id)setTab(0)
-    if(next==='mine' && page!=='mine'){
-      setMineTab(0)
-      mineReturn.current=null
+    if(next==='mine' && page!=='mine')setMineTab(0)
+    // Preserve the source across detail tabs and browser back/forward only.
+    if(from || next!=='detail' || page!=='detail'){
+      setReturnView(from??'board')
+      if(from!=='mine')mineReturn.current=null
     }
-    if(next==='detail'&&page!=='detail'&&!key)setReturnView('board')
     client.navigate(next,key)
   }
   function show(r: Requirement, section=0) {
-    if(!scheduled(r)) {go('pool',r.id);setTab(section);if(page==='pool'&&id===r.id)setDialog({kind:'evaluate',req:r});return}
-    if(page!=='detail')setReturnView(page==='mine'&&mineReturn.current?'mine':page==='list'?'list':'board')
+    const from=page==='mine'&&mineReturn.current?'mine':page==='list'?'list':undefined
+    if(!scheduled(r)) {go('pool',r.id,from);setTab(section);if(page==='pool'&&id===r.id)setDialog({kind:'evaluate',req:r});return}
     if(page==='board'||page==='list') {
       const rail = document.querySelector<HTMLElement>('.rental-kanban [class*="kanban-board_scroller"],.board>.panel:not(.summary)')
       const inner=rail?.querySelector('.tableScroll')
       scroll.current={left:inner?.scrollLeft||rail?.scrollLeft||0,top:rail?.scrollTop||0,id:r.id,view:page}
     }
     chooseVersion(r.version)
-    go('detail',r.id)
+    go('detail',r.id,from)
     setTab(section)
   }
   function goBack(){

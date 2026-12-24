@@ -4,7 +4,7 @@ import {Textarea} from '../ui'
 import {AgentFilter} from './RunStatus'
 import {useWork} from './context'
 import {Create, Empty, Fact, Pick, Reference, SearchBox, Sheet, Status, Strip, Table, Toggle, Tool, Who, useTabPanel} from './controls'
-import {canCoordinate,canDevelop,ends,filterQueue,inTab,isPM,ownMaintenance,scheduled,stamp,tabs,type Entity,type Filters,type QueueItem} from './model'
+import {canCoordinate,canDevelop,ends,filterQueue,inTab,isPM,ownMaintenance,stamp,tabs,type Entity,type Filters,type QueueItem} from './model'
 import {Changes} from './Throughput'
 import {prioritize} from './updates'
 import {useRevision} from './revision'
@@ -34,7 +34,6 @@ export function Mine(){
   useLayoutEffect(()=>{
     const previous=mineReturn.current
     if(!previous)return
-    mineReturn.current=null
     const main=document.querySelector('.work-mine')
     const canvas=main?.closest('.canvas'),table=main?.querySelector('.tableScroll')
     if(canvas)canvas.scrollTop=previous.top
@@ -76,11 +75,9 @@ export function Mine(){
     if(x.decision)return open({kind:'resolve',req:x.req,decision:x.decision})
     if(x.tab===1)return open({kind:'claim',req:x.req})
     if(x.type==='产品验收')return open({kind:'accept',req:x.req})
-    if(scheduled(x.req)){
-      const main=document.querySelector('.work-mine')
-      mineReturn.current={filters:f,row:x.tab+'-'+x.id,top:main?.closest('.canvas')?.scrollTop??0,
-        left:main?.querySelector('.tableScroll')?.scrollLeft??0}
-    }
+    const main=document.querySelector('.work-mine')
+    mineReturn.current={filters:f,row:x.tab+'-'+x.id,top:main?.closest('.canvas')?.scrollTop??0,
+      left:main?.querySelector('.tableScroll')?.scrollLeft??0}
     show(x.req)
   }
   const create=()=>open({kind:'create'})

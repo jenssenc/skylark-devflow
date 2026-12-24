@@ -13,7 +13,7 @@ const pending='等待排期及跨团队评估 '+('PlanPageDisplayBoundaries'.rep
 const detailTab=(p,name)=>get(p,'tab',name)
 const snap=async(p,name)=>{
   if(!process.env.DF_LINE_01_CAPTURE)return
-  const dir='.runtime/qa/line-01';await mkdir(dir,{recursive:true})
+  const dir=process.env.DF_LINE_01_CAPTURE_DIR||'.runtime/qa/line-01';await mkdir(dir,{recursive:true})
   await p.screenshot({path:dir+'/'+name+'.png'})
 }
 async function noOverflow(p,name){
