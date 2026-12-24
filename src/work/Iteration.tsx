@@ -1,6 +1,6 @@
 import {useEffect, useLayoutEffect, useRef, useState} from 'react'
 import {ArrowDownToLine,ArrowUpDown,Bot,Bug,CalendarClock,Eye,Files,Inbox,Layers,Maximize2,Minimize2,Paperclip,Pencil,Plus,X,Zap} from 'lucide-react'
-import {Btn,Count,Create,Empty,External,Link,Status,Strip,Table,Tool,Tools,Unknown,Urgent,Who} from './controls'
+import {Btn,Count,Create,Empty,External,Link,Status,Strip,Table,Tool,Tools,Unknown,Urgent,Who,useTabPanel} from './controls'
 import {useWork} from './context'
 import {checklist} from './guide'
 import {ScenarioGuide} from './ScenarioGuide'
@@ -71,8 +71,9 @@ function DocumentView({r}:{r:Requirement}){
   </article>
 }
 function Detail({r,focus,setFocus}:{r:Requirement,focus:boolean,setFocus:(v:boolean)=>void}){
-  const {user,data,open,tab,show,go,returnView,can}=useWork()
+  const {user,data,open,tab,show,go,returnView,backFromDetail,can}=useWork()
   const reading=useRef<HTMLDivElement>(null)
+  const panel=useTabPanel(tab)
   // On narrow screens the article and tasks share the outer scroller. Reset
   // that scroller only on navigation, leaving live updates and desktop panes alone.
   useLayoutEffect(()=>{
@@ -82,9 +83,9 @@ function Detail({r,focus,setFocus}:{r:Requirement,focus:boolean,setFocus:(v:bool
   const splitTask=()=>open({kind:'split',req:r})
   return <section className="detail panel"><div className="row detailTools"><b>{r.id}</b><Status s={r.stage}/>{r.urgent&&<Urgent/>}<span className="grow"/>
     {isPM(user)&&r.stage!=='已上线'&&<>{can('request')&&<Tool label="编辑需求" icon={Pencil} onClick={()=>open({kind:'edit',req:r})}/>}{can('plan')&&<Btn size="sm" icon={CalendarClock} onClick={()=>open({kind:'schedule',req:r})}>排期与加急</Btn>}</>}
-    {can('bug')&&<Tool label="提交关联 Bug" icon={Bug} onClick={()=>go('bugs','new-'+r.id)}/>}<Tool label={focus?'退出专注':'专注阅读'} icon={focus?Minimize2:Maximize2} onClick={()=>setFocus(!focus)}/><Tool label="返回看板" icon={X} onClick={()=>go(returnView)}/></div>
-    <div className="row detailTitle"><h2>{r.title}</h2><span className="grow"/><Who name={r.author}/><Strip labels={['详情','讨论','记录']} active={tab} counts={[undefined,r.comments.length]} onChange={i=>show(r,i)}/></div>
-    <div className="reading" ref={reading}><section key={tab} className="bodyScroll">{tab===1?<Discussion r={r}/>:tab===2?<HistoryView r={r}/>:<DocumentView r={r}/>}</section>
+    {can('bug')&&<Tool label="提交关联 Bug" icon={Bug} onClick={()=>go('bugs','new-'+r.id)}/>}<Tool label={focus?'退出专注':'专注阅读'} icon={focus?Minimize2:Maximize2} onClick={()=>setFocus(!focus)}/><Tool label={returnView==='mine'?'返回我的任务':returnView==='list'?'返回需求列表':'返回看板'} icon={X} onClick={backFromDetail}/></div>
+    <div className="row detailTitle"><h2>{r.title}</h2><span className="grow"/><Who name={r.author}/><Strip panelId={panel.id} labels={['详情','讨论','记录']} active={tab} counts={[undefined,r.comments.length]} onChange={i=>show(r,i)}/></div>
+    <div className="reading" ref={reading}><section key={tab} className="bodyScroll" {...panel}>{tab===1?<Discussion r={r}/>:tab===2?<HistoryView r={r}/>:<DocumentView r={r}/>}</section>
       <aside className="tasksAside"><div className="row"><h3>子任务</h3><Count n={r.tasks.length}/><span className="grow"/>{split&&<Tool label="拆分子任务" icon={Plus} onClick={splitTask}/>}</div>
         {r.tasks.map(t=><button key={t.id} className="subtask" onClick={()=>open({kind:'task',req:r,task:t})}>
           <div className="row"><span className={'tile '+(t.end==='后端'?'jade':'blue')}><EndIcon end={t.end}/></span><div><b>{t.title}</b><small>{t.id}　/　{t.end}</small></div></div>

@@ -1,5 +1,6 @@
 import { fail, nextId, type Context } from '../core.ts'
-import { active, allow, blockers, check, contentRevision, decisions, dependencies, ensure, instant, list, pm, record, refreshStage,
+import { activeAgent, frozen, lastRuns, liveReason, running, workKey, type Row } from '../automation/queue.ts'
+import { active, allow, blockers, canReceive, check, contentRevision, decisions, dependencies, ensure, instant, list, pm, record, refreshStage,
   required, requirement, revision, stamp, text, touchTask, type Decision, type Input, type Requirement, type Task } from './model.ts'
 import { resume, suspend } from './tasks.ts'
 import { reviewImpact } from './evidence.ts'
@@ -51,9 +52,22 @@ function create(ctx: Context, p: Input) {
 
 // Answering a decision releases only the matching wait. Availability is not an
 // acknowledgement by a client and cannot start work or clear another blocker.
-function canContinue(ctx: Context, r: Requirement, t: Task) {
-  return !r.hold && !r.pendingDecisions?.length && !t.pendingDecisions?.length && !t.helper && t.state !== '待协助' &&
-    !dependencies(r, t).length && !blockers(ctx, r, t).length
+function canContinue(ctx: Context, r: Requirement, t: Task, run?: Row) {
+  if (r.hold || r.pendingDecisions?.length || t.pendingDecisions?.length || t.helper || t.state === '待协助' ||
+      t.pendingImpact || dependencies(r, t).length || blockers(ctx, r, t).length) return false
+  // A reservation can lose its owner before the first run. Once delivered,
+  // the next action belongs to an independent verifier, not the developer.
+  if (t.owner && ['待领取','进行中','待返工'].includes(t.state)) {
+    const owner = ctx.data.members.find(m => m.name === t.owner)
+    if (!owner) return false
+    if (owner.kind === 'agent') {
+      if (!activeAgent(ctx,owner.id)?.capabilities?.includes('develop')) return false
+    } else if (!['dev','admin'].includes(owner.role) || !canReceive(owner,'task.deliver')) return false
+  }
+  // A decision does not return an invalid lease. Keep it in the blocked
+  // count until the execution owner or manager reconciles the run.
+  return !run || (!frozen.includes(run.state) &&
+    (run.state !== running || !liveReason(ctx, run, { kind:'task', item:t, task:t, req:r })))
 }
 // Validate each decision and its parent before releasing any of the waits.
 function pending(ctx: Context, ref: Input) {
@@ -109,16 +123,20 @@ function resolve(ctx: Context, p: Input, group: boolean) {
   }
   // Emit only final results. A task waiting on two selected requests cannot
   // appear blocked on the first receipt and ready on the second.
+  for (const { d, r } of requests) {
+    Object.assign(d, { answer, rationale, resolutionEvidence, review, resolvedBy: ctx.actor.name, resolvedById: ctx.actor.id,
+      resolvedAt: ctx.now, revision: d.revision + 1, state: '已解决', ...(group ? { grouped: ids } : {}) })
+    refreshStage(r)
+  }
+  const latest = lastRuns(ctx)
   const ready = new Set<string>(), blocked = new Set<string>()
   for (const { d, r, tasks } of requests) {
     const available: string[] = [], held: string[] = []
     for (const t of tasks.length || d.informational ? tasks : r.tasks.filter(t => t.state !== '已完成')) {
-      if (canContinue(ctx, r, t)) { available.push(t.id); ready.add(t.id) }
+      if (canContinue(ctx, r, t, latest.get(workKey('task',t.id)))) { available.push(t.id); ready.add(t.id) }
       else { held.push(t.id); blocked.add(t.id) }
     }
-    Object.assign(d, { answer, rationale, resolutionEvidence, review, resolvedBy: ctx.actor.name, resolvedById: ctx.actor.id,
-      resolvedAt: ctx.now, ready: available, blocked: held, revision: d.revision + 1, state: '已解决', ...(group ? { grouped: ids } : {}) })
-    refreshStage(r)
+    Object.assign(d, { ready: available, blocked: held })
     record(ctx, r, 'decision.resolve', '决定 · ' + d.title + ' · ' + answer,
       { id: d.id, revision: d.revision, tasks: d.tasks, ready: available, blocked: held, requester: d.by })
   }

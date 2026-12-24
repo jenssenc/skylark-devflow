@@ -11,8 +11,11 @@ export interface Actor {
 export type User = Actor
 export type Member = Actor
 export interface Project {id:string; name:string; prefix:string; role:Role}
+export interface AccountAppearance {themeColor:string|null; revision:number}
+export interface ProjectRadii {container:number; button:number; input:number; revision:number}
 export interface Entity {id:string; revision:number; [key:string]:any}
 export interface ProjectData {
+  radii?: ProjectRadii
   members: Actor[]
   requirements: any[]
   decisions: any[]

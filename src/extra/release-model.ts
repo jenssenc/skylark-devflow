@@ -9,7 +9,7 @@ export type Version=Revision & {
 }
 export type GateResult={
   ready:boolean;archived?:boolean;releaseId?:string;build?:string
-  checks:{key:string;label:string;ok:boolean;detail:string;ids:string[]}[]
+  checks:{key:string;label:string;ok:boolean;detail:string;ids:string[];recheckIds?:string[]}[]
   requirements:string[];scopeRevision:string;noteRevision:number
 }
 export type StageAction={state:string;label:string;description:string;repeat?:boolean}

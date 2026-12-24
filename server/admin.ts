@@ -71,6 +71,11 @@ async function setProfile(conn:Connection,a:Access,v:Extract<Action,{action:'pro
   if(old&&old.base!==v.base)fail(409,'要改变基础职责，请另建角色并重新分配','BASE_CHANGED')
   const choices=available(v.base),allowed=choices.filter(key=>v.permissions.includes(key))
   if(allowed.length!==v.permissions.length||[...Object.values(bases),'平台管理员','管理员','项目管理员','外部 Agent'].includes(v.name))fail(400,'角色名已保留或包含基础职责之外的权限','INVALID_ROLE')
+  // Give role editors a stable domain error instead of leaking the generic
+  // database uniqueness message. The advisory lock in administer serializes
+  // this check with every other account and role mutation.
+  const {rows:[sameName]}=await conn.query<{id:string}>('SELECT id FROM df_access_role WHERE name=$1 AND id<>$2',[v.name,id])
+  if(sameName)fail(409,'已有同名自定义角色，请换一个名称','ROLE_NAME_TAKEN')
   if(!old)await conn.query('INSERT INTO df_access_role (id,name,base,permissions) VALUES($1,$2,$3,$4)',[id,v.name,v.base,allowed])
   else{
     // Lock every affected project in the same order as account changes. Writers

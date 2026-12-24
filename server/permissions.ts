@@ -53,6 +53,12 @@ function required(type:string,p:Record<string,any>,data?:ProjectData){
 }
 export function authorize(actor:Actor,type:string,p:Record<string,any>={},data?:ProjectData){
   if(actor.kind!=='human'||!actor.profileId)return
+  // Either duty can reach the command. resources.ts checks each duty against
+  // its own side of the overlap, including the other task in a negotiation.
+  if(type==='task.resources'||type==='task.negotiate'){
+    if(actor.permissions?.includes('plan')||actor.permissions?.includes('develop'))return
+    fail(403,'当前项目角色未获任务协调或开发授权，请联系平台管理员','ROLE_PERMISSION')
+  }
   for(const key of required(type,p,data))if(!actor.permissions?.includes(key)){
     const name=groups.find(g=>g[0]===key)?.[1]??'此操作'
     fail(403,'当前项目角色未获授权「'+name+'」，请联系平台管理员','ROLE_PERMISSION')

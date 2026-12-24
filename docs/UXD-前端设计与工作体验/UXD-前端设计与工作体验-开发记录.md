@@ -4,6 +4,18 @@
 
 [本次归并](#album) · [样例复核](#general-results) · [工作台](#line-1) · [扩展界面](#line-2) · [待核对事项](#pending)
 
+
+<a id="appearance-021"></a>
+## 0.2.1 外观、反馈与恢复
+
+基于 172226e 的工作区，个人中心沿用 ZELO 外观与音效设置，复用 UIARC 颜色选择、单选卡、滑块和开关。主题色只接受不透明值，快速切换以最近选择为准。回执复制共用 CopyButton 和中文反馈。见 `tests/appearance-input.e2e.mjs` 与 `tests/receipt-reload.e2e.mjs`。
+
+按账号和项目隔离当前标签页待查的操作号，重载后仍可查询。业务内容和令牌不进入此清单。需求编辑遇到结果未知时先查原回执，原样重试沿用原操作号。扩展页面覆盖见 `src/extra/line02-recovery.e2e.mjs`。画册 46～75 继续只作设计参考。
+
+## 缺陷关联与发布核对
+
+UXD-06、07 · 24、26 分列父需求与任务。31 以 e84a93c 反查并直达 PM-118 或 BUG-03。32 在 1.7.0 样例中补齐需复核签收分组，阻塞时保留回退核对，不能登记上线。基于 172226e 工作区，tests/extended-ui.e2e.mjs 的 05–09 联测与 tests/extra-api.test.mjs 的发布检查分列用例均通过。未执行生产发布。
+
 <a id="efficiency"></a>
 ## 2026-12-23 · 原入口协作提效
 

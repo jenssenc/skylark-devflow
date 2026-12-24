@@ -1,0 +1,16 @@
+.workspace { display: grid; grid-template-columns: var(--rental-settings-nav-width) minmax(0, 1fr); gap: var(--rental-insight-gap); min-width: 0; align-items: start; }
+.nav { display: flex; flex-direction: column; gap: var(--space-1); position: sticky; top: var(--space-2); min-width: 0; }
+.nav button { position: relative; display: flex; width: 100%; min-height: 38px; align-items: center; padding: var(--space-3); color: var(--rental-content-secondary); border: 0; border-radius: var(--rental-ui-radius-button); background: none; cursor: pointer; font: inherit; font-size: var(--rental-list-primary-size); text-align: start; }
+.nav button:hover { color: var(--rental-content-primary); background: var(--ux-head); }
+.nav button[aria-selected="true"] { color: var(--foreground); font-weight: 600; }
+.nav button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.active { position: absolute; inset: 0; border-radius: inherit; background: var(--ux-selected); }
+.label { position: relative; display: block; }
+.label small { display: block; color: var(--rental-content-secondary); font-size: var(--rental-list-secondary-size); font-weight: 400; margin-top: var(--space-1); }
+.content { min-width: 0; max-width: 100%; }
+.panel { min-width: 0; container: settings-panel / inline-size; }
+.panel[hidden] { display: none; }
+.workspace[data-compact] { grid-template-columns: 1fr; gap: var(--space-3); }
+.workspace[data-compact] .nav { position: static; flex-direction: row; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; scrollbar-color: var(--border) transparent; padding: var(--space-1); }
+.workspace[data-compact] .nav button { width: auto; flex: 0 0 auto; white-space: nowrap; }
+.workspace[data-compact] .label small { display: none; }

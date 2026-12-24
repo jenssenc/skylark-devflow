@@ -24,8 +24,9 @@ const tools = new Map([
   ['decision.create','request_decision'], ['requirement.comment','comment_requirement'],
   ['skill.use','record_skill_use'],
 ])
-async function job(session:Session, ticket:Json, local:Local, workspace:string, signal:AbortSignal) {
+async function job(session:Session, ticket:Json, local:Local, workspace:string, signal:AbortSignal, claimId:string) {
   let run = ticket.run
+  let started = false
   const basis = ticket.context
   const changed = () => new ApiError(409,'CONTEXT_CHANGED','执行依据已变化，请核对当前任务和授权')
   // A heartbeat or progress receipt can advance the snapshot. A read must
@@ -114,6 +115,7 @@ async function job(session:Session, ticket:Json, local:Local, workspace:string, 
   async function execute() {
     let terminal: Json
     try {
+      signal.throwIfAborted()
       const context = await session.call('get_work',{kind:run.kind,id:run.workId})
       for (const item of [context.item,context.requirement]) {
         if (item) revisions.set(item.id,{initial:item.revision,current:item.revision})
@@ -130,7 +132,7 @@ async function job(session:Session, ticket:Json, local:Local, workspace:string, 
       if (serialized.includes(ticket.lease) || /"(?:lease|_leaseHash|token|DEVFLOW_TOKEN|authorization)":|dfa_[a-z0-9_-]{43}/i.test(serialized)) {
         throw new ApiError(400,'PRIVATE_INPUT','执行输入包含私有字段，已停止传入适配器')
       }
-      terminal = await runAdapter(local,workspace,input,stop,send)
+      terminal = await runAdapter(local,workspace,input,stop,send,()=>{started=true})
     } catch(error) {
       if (paused) return
       if (lost || signal.aborted || (error instanceof ApiError && error.code !== 'ADAPTER_PROTOCOL')) throw error
@@ -148,6 +150,11 @@ async function job(session:Session, ticket:Json, local:Local, workspace:string, 
   try {
     await execute()
   } catch(error) {
+    // A confirmed claim can outlive shutdown during preflight. Give the
+    // caller the lookup key, but never obscure a later unsettled write.
+    if (signal.aborted && !started && !(error instanceof ApiError && error.code==='OUTCOME_UNKNOWN')) {
+      throw new ApiError(0,'CLAIM_NOT_STARTED','已领取，停机前未启动适配器。请查原领取回执并核对运行',claimId)
+    }
     // A definite business rejection after local exit must not occupy a slot
     // until timeout. This failure report is guarded by the exact same lease
     // and run revision. Unconfirmed writes, expiry and takeover stay untouched.
@@ -173,9 +180,10 @@ export async function runOnce(session:Session, local:Local, requested:string[], 
   await consumeDecisions(session,decisions,signal)
   signal.throwIfAborted()
   const workspace = 'job-' + randomUUID()
-  const ticket = await session.write('claim_next',{actions:allowed,workspace})
+  const claimId = randomUUID()
+  const ticket = await session.write('claim_next',{actions:allowed,workspace},claimId)
   if (!ticket) return null
-  return job(session,ticket,local,workspace,signal)
+  return job(session,ticket,local,workspace,signal,claimId)
 }
 export async function loop(session:Session, local:Local, options:{ signal:AbortSignal, once:boolean, actions:string[], pollMs:number,
     emit:(row:Json)=>void }) {
@@ -192,7 +200,11 @@ export async function loop(session:Session, local:Local, options:{ signal:AbortS
       if (once) return
       if (result) continue
     } catch(error) {
-      if (signal.aborted) return
+      if (signal.aborted) {
+        // Preserve lookup keys for confirmed claims and unsettled writes.
+        if (error instanceof ApiError && error.operationId) throw error
+        return
+      }
       if (once || !(error instanceof ApiError) || error.status === 401) throw error
       // A single paused run loses its lease. Keep polling unrelated work only
       // after a fresh read confirms that the delegation itself is still live.

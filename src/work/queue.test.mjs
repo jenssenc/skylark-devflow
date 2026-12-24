@@ -80,7 +80,7 @@ test('等我决定按转交身份过滤，补证仅进通知，延后项到点�
 
 test('等我决定按置顶、有效时限、可解锁数、最早等待时间排序，忽略无效时间与其他阻塞',()=>{
   const deadline='2030-01-01T03:50:00+08:00'
-  const data={...emptyData(),requirements:[scope([task('A'),task('B'),task('等待协助',{helper:'同事'}),task('多重',{pendingDecisions:['D2','D3']}),task('阻塞')])],
+  const data={...emptyData(),members:[pm,dev],requirements:[scope([task('A'),task('B'),task('等待协助',{helper:'同事'}),task('多重',{pendingDecisions:['D2','D3']}),task('阻塞')])],
     bugs:[{id:'B9',block:true,task:'阻塞',state:'已挂起'}],decisions:[
     decision('无时限',{dueAt:'无效'}),decision('置顶',{pinned:true}),decision('D2',{tasks:['多重','阻塞','等待协助','A'],dueAt:deadline,time:'2029-12-31T19:30:00Z'}),
     decision('D1',{tasks:['A','B'],dueAt:'2029-12-31T19:50:00Z'}),decision('优先',{tasks:['等待协助'],dueAt:'2030-01-01T03:40:00+08:00'}),
@@ -88,6 +88,17 @@ test('等我决定按置顶、有效时限、可解锁数、最早等待时间�
   const rows=queue(data,pm).filter(x=>x.tab===11)
   assert.deepEqual(rows.map(x=>x.id),['置顶','优先','D1','较早','D2','空时间','无时限'])
   assert.match(rows[2].sub,/可解锁 2 项/);assert.match(rows[4].sub,/可解锁 1 项/)
+})
+
+test('等我决定按当前委托截止和负责人资格计算，已交付项仍能交给独立验证人',()=>{
+  const agent={id:'robot',name:'开发端',kind:'agent',role:'agent'}
+  const data={...emptyData(),members:[pm,dev,agent],agents:[{...agent,capabilities:['develop'],issuedBy:pm.id,expiresAt:new Date(now+1000).toISOString()}],
+    requirements:[scope([task('A',{owner:agent.name,state:'待领取'}),task('B'),task('C',{state:'待协助',resumeState:'待测试'})])],decisions:[decision('统一确认')]}
+  const ready=time=>pendingDecisions(data,pm,time)[0].ready
+  assert.equal(ready(now),3)
+  assert.equal(ready(now+1000),2)
+  data.members=[custom(pm,'decide'),custom(dev,'discuss'),agent]
+  assert.equal(ready(now),1)
 })
 
 test('人工交回限真人本人或产品负责人，保留协助中的原任务状态并排除未交回执行权',()=>{

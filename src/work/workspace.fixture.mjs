@@ -9,7 +9,7 @@ const role=(p,name,kind='button')=>p.getByRole(kind,{name,exact:typeof name==='s
 const click=(p,name,kind)=>role(p,name,kind).click()
 const fill=(p,label,value)=>p.getByLabel(label,{exact:true}).fill(value)
 
-export async function web(t){
+export async function web(t,{expectedFailure=()=>false}={}){
   const bundle=await build({logLevel:'silent',configLoader:'native',build:{write:false,copyPublicDir:false}})
   const files=new Map((Array.isArray(bundle)?bundle[0]:bundle).output.map(a=>['/'+a.fileName,a.code||a.source]))
   for (const name of await readdir('public/brand')) if(name.endsWith('.svg'))files.set('/brand/'+name,await readFile('public/brand/'+name))
@@ -20,12 +20,14 @@ export async function web(t){
   const browser=await chromium.launch({channel:process.env.DEVFLOW_BROWSER_CHANNEL||(existsSync('/Applications/Google Chrome.app')?'chrome':undefined)})
   const errors=[]
   t.after(async()=>{await browser.close();assert.deepEqual(errors,[])})
-  return async (f,route,account)=>{
-    const page=await browser.newPage({viewport:{width:1440,height:900},locale:'zh-CN',timezoneId:'Asia/Shanghai',reducedMotion:'reduce'})
+  const open=async (f,route,account,context,alreadyLoggedIn=false)=>{
+    const page=context
+      ?await context.newPage()
+      :await browser.newPage({viewport:{width:1440,height:900},locale:'zh-CN',timezoneId:'Asia/Shanghai',reducedMotion:'reduce'})
     f.pages.add(page)
     page.setDefaultTimeout(12000)
     page.on('pageerror',e=>errors.push(e.message))
-    page.on('response',r=>{if(r.status()>=500)errors.push(r.status()+' '+r.url())})
+    page.on('response',r=>{if(r.status()>=500&&!expectedFailure(r))errors.push(r.status()+' '+r.url())})
     await page.route('**/*',async request=>{
       const {origin,pathname}=new URL(request.request().url())
       if(origin!==f.url)return request.abort()
@@ -35,13 +37,15 @@ export async function web(t){
       return request.fulfill({status:files.has(path)?200:404,contentType,body:files.get(path)||''})
     })
     await page.goto(f.url+'/?project='+f.project+'#'+route)
-    if(!account)await click(page,'进入本地工作区')
-    else {
+    if(!alreadyLoggedIn&&!account)await click(page,'进入本地工作区')
+    else if(!alreadyLoggedIn) {
       await fill(page,'用户名',account.username);await fill(page,'密码',account.password);await click(page,'登录')
     }
     await page.locator('header.work-header').waitFor()
     return page
   }
+  open.newContext=()=>browser.newContext({viewport:{width:1440,height:900},locale:'zh-CN',timezoneId:'Asia/Shanghai',reducedMotion:'reduce'})
+  return open
 }
 
 // An open SSE session can delay fixture disposal when an assertion fails.

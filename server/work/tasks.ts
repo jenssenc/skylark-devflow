@@ -18,12 +18,15 @@ function validateDependencies(r: Requirement, ids: string[], target?: string) {
     todo.push(...(t.dependsOn ?? []))
   }
 }
-function create(ctx: Context, p: Input) {
+function splitParent(ctx: Context, p: Input) {
   const r = requirement(ctx, p.req)
   allow(pm(ctx) || r.owner === ctx.actor.name, '仅协调人或产品负责人可拆分任务')
   contentRevision(r, p.revision)
   active(ctx, r)
   unblocked(r)
+  return r
+}
+function create(ctx: Context, r: Requirement, p: Input, batchSize?: number) {
   const key = text(p.key, '拆分标识', 128)
   const title = required(p.title, '子任务名称', 256)
   const desc = text(p.desc, '验收说明')
@@ -36,7 +39,8 @@ function create(ctx: Context, p: Input) {
   const { resources, worktree, resourceUntil } = declaration(ctx,p)
   const existing = key && r.tasks.find(t => t.key === key)
   if (existing) {
-    ensure(existing.title === title && existing.desc === desc && existing.end === end &&
+    ensure((existing.batchSize === undefined || existing.batchSize === batchSize) &&
+      existing.title === title && existing.desc === desc && existing.end === end &&
       (existing.assignedTo ?? '') === owner && existing.scopeRevision === (r.scopeRevision ?? 1) &&
       (existing.assignedWorktree ?? '') === worktree && (existing.assignedUntil ?? '') === resourceUntil &&
       JSON.stringify(existing.assignedResources ?? []) === JSON.stringify(resources) &&
@@ -44,12 +48,20 @@ function create(ctx: Context, p: Input) {
       '拆分标识已关联不同任务内容', 'SPLIT_CONFLICT')
     return existing
   }
+  // The editor switches to a plain title for a single remaining line. An
+  // earlier multi-line submission still owns the original key in this parent.
+  if (key && !batchSize && ctx.actor.kind === 'human') {
+    const first = r.tasks.find(t => t.key === key + ':0')
+    ensure(!first || (!first.batchSize && !r.tasks.some(t => t.key === key + ':1')),
+      '拆分标识已关联批量任务，请核对原计划', 'SPLIT_CONFLICT')
+  }
   const assigned = ctx.data.members.find(m => m.name === owner)
   const start = assigned?.kind === 'human' && dependsOn.every(id => r.tasks.some(t => t.id === id && t.state === '已完成'))
   const t: Task = { id: nextId(ctx.data, ctx.prefix), key, title, desc, end, owner, assignedTo: owner, state: start ? '进行中' : '待领取',
     revision: 1, updated: ctx.now, author: ctx.actor.name, reqRevision: r.revision, scopeRevision: r.scopeRevision ?? 1,
     criteria: terms, dependsOn, resources, worktree, resourceUntil, assignedWorktree: worktree, assignedUntil: resourceUntil,
     assignedResources: [...resources], rounds: [], pendingDecisions: [],
+    ...(batchSize ? { batchSize } : {}),
     ...(assigned ? { assignedToId: assigned.id } : {}),
     ...(start ? { claimedAt: ctx.now } : {}) }
   noteDeclaration(ctx,t,'拆分任务，声明工作范围')
@@ -163,15 +175,20 @@ export function handleTask(ctx: Context, type: string, p: Input) {
     const { items, ...shared } = p
     check(Array.isArray(items) && items.length > 0 && items.length <= 64, '每次可添加 1 至 64 个子任务')
     const key = required(p.key, '拆分标识', 120)
-    const parent = requirement(ctx, p.req)
-    contentRevision(parent, p.revision)
+    const parent = splitParent(ctx, p)
+    // Per-row comparisons alone accept a shorter prefix or append extra rows.
+    // Use the original indexed keys, including batches created before this check.
+    const keys = new Set(parent.tasks.map(t => t.key))
+    const reused = items.map((_, i) => keys.has(key + ':' + i))
+    ensure(!keys.has(key) && (!reused.some(Boolean) || (reused.every(Boolean) && !keys.has(key + ':' + items.length))),
+      '拆分标识已关联不同行数的任务，请核对原计划', 'SPLIT_CONFLICT')
     // Stage the full batch, including events, so a bad line creates no tasks.
     const draft = {...parent, tasks: [...parent.tasks], logs: [...parent.logs], ends: [...parent.ends]}
     const events: [string, Input][] = []
     const data = {...ctx.data, requirements: ctx.data.requirements.map(r => r === parent ? draft : r)}
     const staged: Context = {...ctx, data, emit: (type, detail) => events.push([type, detail])}
-    const created = items.map((row, i) => create(staged, {...shared, revision: draft.revision,
-      title: row?.title, end: row?.end, key: key + ':' + i}))
+    const created = items.map((row, i) => create(staged, draft, {...shared,
+      title: row?.title, end: row?.end, key: key + ':' + i}, items.length))
     // Object.assign does not propagate a deletion made by record() on the draft.
     if (draft.discussionBase == null) delete parent.discussionBase
     Object.assign(parent, draft)
@@ -179,7 +196,7 @@ export function handleTask(ctx: Context, type: string, p: Input) {
     for (const [event, detail] of events) ctx.emit(event, detail)
     return {...created[0], createdIds: created.map(t => t.id)}
   }
-  if (type === 'task.create') return create(ctx, p)
+  if (type === 'task.create') return create(ctx, splitParent(ctx,p), p)
   const { r, t } = taskById(ctx, p.id)
   revision(t, p.revision)
   active(ctx, r, ['task.feedback', 'task.invalidate', 'task.changeBasis'].includes(type))

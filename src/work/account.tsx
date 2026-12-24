@@ -1,6 +1,9 @@
 import {ProjectHistory} from './ProjectHistory'
+import {PendingReceipts} from '../ReceiptStatus'
 import {pendingReceipt} from './DecisionReceipts'
-import {useEffect,useState} from 'react'
+import {useEffect,useRef,useState} from 'react'
+import {Palette} from 'lucide-react'
+import {captureSoundScope,emitSoundEvent} from './appearance/soundService'
 import {Bell,Blocks,Bot,Check,ChevronDown,Folder,LogOut,Moon,Plus,Sun,UserPlus,Users} from 'lucide-react'
 import {Alert,Avatar,Input,Segmented,Checkbox,Select} from '../ui'
 import {useDevflow} from '../client'
@@ -49,11 +52,28 @@ export function Header(){
   const ready=!!project&&!loading&&!error
   const active=page==='list'?'board':page
   const unread=data.requirements.reduce((n,r)=>n+r.unread,0)
-  const rejected=unreadRejections(data.requirements,user.id).length
-  const answers=data.decisions.filter(d=>pendingReceipt(d,user.id)||permits(user,'discuss')&&d.supplement?.actorId===user.id).length
+  const rejections=unreadRejections(data.requirements,user.id)
+  const notifications=data.decisions.filter(d=>pendingReceipt(d,user.id)||permits(user,'discuss')&&d.supplement?.actorId===user.id)
+  const rejected=rejections.length,answers=notifications.length
+  const inbox=useRef<Set<string>|null>(null)
+  useEffect(()=>{
+    // Mirror the bell, never the global activity feed, on verified snapshots.
+    if(!ready){inbox.current=null;return}
+    const current=new Map<string,'notification'|'attention'>()
+    for(const {req,notice} of rejections)current.set('reject/'+req.id+'/'+notice.revision,'attention')
+    for(const d of notifications)current.set('decision/'+d.id+'/'+d.revision,d.supplement?'attention':'notification')
+    for(const r of data.requirements)if(r.unread)for(const c of r.comments.slice(r.reads?.[user.id]??0)){
+      if(c.by!==user.name)current.set('discussion/'+r.id+'/'+c.id,'notification')
+    }
+    const previous=inbox.current,scope=captureSoundScope()
+    inbox.current=new Set(current.keys())
+    if(scope&&previous)for(const [id,type] of current)if(!previous.has(id)){
+      void emitSoundEvent({...scope,id,type});break
+    }
+  },[ready,data,user.id,user.name])
   useEffect(()=>{
     document.querySelector('.topnav .active')?.scrollIntoView({block:'nearest',inline:'nearest'})
-    const title=page==='admin'?'平台管理':nav.find(([name])=>name===active)?.[1]||'Agent 管理'
+    const title=page==='admin'?'平台管理':page==='appearance'?'外观与音效':nav.find(([name])=>name===active)?.[1]||'Agent 管理'
     document.title=[page==='list'?'需求列表':title,project?.name,'DevFlow'].filter(Boolean).join(' · ')
   },[page,project?.name])
   function item([key,name,Icon]:typeof nav[number]) {
@@ -68,7 +88,7 @@ export function Header(){
       <button className="person" aria-label="个人中心" onClick={()=>open({kind:'account'})}><Avatar name={user.name} src="/brand/profile.svg" size="sm"/><span>{user.name}</span><ChevronDown size={14}/></button></div>
   </header>
 }
-const events:Record<string,string>={'requirement.create':'新建需求','requirement.edit':'更新需求','requirement.schedule':'排期','requirement.move':'调整阶段','requirement.accept':'产品验收','requirement.reject':'否决需求','requirement.restore':'恢复评估','requirement.claim':'领取需求','requirement.comment':'发表讨论','task.create':'拆分任务','task.claim':'领取任务','task.deliver':'提交联调','task.feedback':'预览退回','task.integrate':'完成联调','task.verify':'提交验证结论','task.invalidate':'要求复验','task.assist':'请求协助','task.resume':'解除协助','decision.create':'请求决策','decision.resolve':'答复决策','bug.create':'提交缺陷','bug.fix':'提交修复','bug.retest':'复测','version.release':'登记发布','proposal.adopt':'采纳提案'}
+const events:Record<string,string>={'requirement.create':'新建需求','requirement.edit':'更新需求','requirement.schedule':'排期','requirement.move':'调整阶段','requirement.accept':'产品验收','requirement.reject':'否决需求','requirement.restore':'恢复评估','requirement.claim':'领取需求','requirement.comment':'发表讨论','task.create':'拆分任务','task.claim':'领取任务','task.signal':'同步开发记录','task.reference':'补充依据','task.deliver':'提交联调','task.feedback':'预览退回','task.integrate':'完成联调','task.verify':'提交验证结论','task.invalidate':'要求复验','task.assist':'请求协助','task.resume':'解除协助','decision.create':'请求决策','decision.resolve':'答复决策','bug.create':'提交缺陷','bug.fix':'提交修复','bug.retest':'复测','version.release':'登记发布','proposal.adopt':'采纳提案'}
 Object.assign(events,{'decision.manage':'跟进决定','decision.ack':'确认收到决定','agent.ackDecision':'执行端确认收到决定',
   'task.resources':'更新工作范围','task.negotiate':'协商重叠','task.changeBasis':'更新交付依据','task.reviewImpact':'核对复验范围',
   'task.handoff':'交回开发任务','bug.handoff':'交回缺陷','proposal.review':'提交复盘'})
@@ -184,10 +204,11 @@ export function Account({kind}:{kind:string}){
       {rolePicker}</Sheet>
     default:return <Sheet title="个人中心" close={close} label="完成" submit={close} other={<Link icon={LogOut} onClick={()=>{if(confirmLeave())void logout().catch((e:Error)=>notify(e.message))}}>退出登录</Link>}>
       <div className="row"><Avatar name={user.name} size="lg" src="/brand/profile.svg"/><div><h2>{user.name}</h2><small>{user.profileName||roles[user.role]} · {project?.name}</small></div></div>
-      <Fact label="界面外观"><Segmented label="外观" className="segments" value={dark?'深色':'浅色'} options={options(['浅色','深色'])} onValueChange={v=>setDark(v==='深色')}/></Fact>
+      <Fact label="界面外观"><div className="row wrap"><Segmented label="外观" className="segments" value={dark?'深色':'浅色'} options={options(['浅色','深色'])} onValueChange={v=>setDark(v==='深色')}/><Link icon={Palette} onClick={()=>go('appearance')}>外观与音效</Link></div></Fact>
       <Fact label="账号安全"><Link onClick={()=>open({kind:'password'})}>{user.localDemo?'设置登录密码':'修改密码'}</Link></Fact>
       {user.platformAdmin===true&&<Fact label="平台"><Link icon={Users} onClick={()=>go('admin')}>平台管理</Link></Fact>}
-      {project&&<><Fact label="项目成员"><Link icon={Users} onClick={()=>open({kind:'members'})}>成员与角色 <Count n={data.members.length}/></Link></Fact>
+      {project&&<><PendingReceipts key={user.id+project.id} actor={user.id} project={project.id}/>
+        <Fact label="项目成员"><Link icon={Users} onClick={()=>open({kind:'members'})}>成员与角色 <Count n={data.members.length}/></Link></Fact>
         <Fact label="通知"><Link icon={Bell} onClick={()=>open({kind:'notifications'})}>未读讨论与项目动态</Link></Fact>
         <Fact label="项目记忆"><Link icon={Files} onClick={()=>open({kind:'history'})}>查询决策与交付记录</Link></Fact>
         <Fact label="技能授权"><Link icon={Blocks} onClick={()=>go('skills')}>查看 Skill 管理</Link></Fact>

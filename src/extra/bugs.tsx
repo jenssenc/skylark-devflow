@@ -1,11 +1,11 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { Bug as BugIcon, ChartNoAxesColumn, Plus, ShieldAlert } from 'lucide-react'
 import { Alert, Input, Textarea } from '../ui'
 import { useDevflow } from '../client'
 import {regressions,similar} from '../work/reuse'
 import {scenarioText,type Scenario} from '../work/scenario-data'
 import { useExpiry } from '../work/expiry'
-import { Btn, Choice, Empty, Fact, Filter, Link, Missing, Modal, Pill, Reference, ReqLink, SearchBox, Status, Strip, Table, Tick, Who, type Dismiss } from './common'
+import { Btn, Choice, command, Empty, Fact, Filter, Link, Missing, Modal, Pill, Reference, ReqLink, SearchBox, Status, Strip, Table, Tick, Who, type Dismiss } from './common'
 import { bugHandoff, mayReturnBug, bugRights, bugStates, can, closed, dateTime, levels, matches, ref, repairCandidates, unique, type Bug } from './model'
 
 const defaultFilters = {tab:'全部',priority:'',owner:'',q:'',block:false}
@@ -51,7 +51,7 @@ export default function Bugs() {
 }
 
 function Report({close,reset,req,task,scenario}:Dismiss & {reset:()=>void;req:string;task:string;scenario?:Scenario}) {
-  const {data,act,notify,project,navigate} = useDevflow()
+  const {data,notify,project,navigate} = useDevflow()
   const [parent,setParent] = useState(req)
   const [ownerId,assign]=useState('')
   const now=useExpiry(data.agents.map(a=>a.expiresAt))
@@ -66,9 +66,6 @@ function Report({close,reset,req,task,scenario}:Dismiss & {reset:()=>void;req:st
   const [reportTitle,setReportTitle]=useState(scenario?'复现 · '+scenario.criterion.slice(0,234):'')
   const [scene,linkScenario]=useState(scenario)
   const [observed,markObserved]=useState('')
-  const [error,failObservation]=useState('')
-  const [sending,setSending]=useState(false)
-  const observation=useRef<{key:string,id:string,input:Record<string,unknown>}|null>(null)
   const requirement=data.requirements.find(r=>r.id===parent)
   const tasks = requirement?.tasks || []
   const target=tasks.find((t:{id:string})=>t.id===selected)
@@ -88,20 +85,23 @@ function Report({close,reset,req,task,scenario}:Dismiss & {reset:()=>void;req:st
   const twins=similar(reportTitle||description.split('\n')[0],candidates)
   const prior=scene?candidates.filter(b=>b.scenario===scene.id||b.observations?.some(x=>x.scenario===scene.id)):[]
   const related=[...new Map([...prior,...twins].map(b=>[b.id,b])).values()].slice(0,3)
-  async function addObservation(b:Bug){
-    if(sending||!description.trim()||observation.current&&observation.current.id!==b.id)return
-    const same=scene&&scene.req===b.req&&scene.task===b.task&&scene.build===build
-    observation.current??={id:b.id,key:crypto.randomUUID(),input:{...ref(b),build:build??target?.build,detail:description,...(same&&{scenario:scene.id})}}
-    setSending(true);failObservation('')
-    try{const result=await act('bug.observe',observation.current.input,observation.current.key);markObserved(result.id);observation.current=null;notify('已补充复现 · '+result.id)}
-    catch(e){failObservation((e as Error).message);if((e as {code?:string}).code!=='OUTCOME_UNKNOWN')observation.current=null}
-    finally{setSending(false)}
-  }
-  return <Modal title={scene?'沿用场景报告缺陷':'提交 Bug'} submit="提交 Bug" close={close} disabled={unavailable||!!observed||sending||!!observation.current} onSubmit={async ({assignee,...f})=>{
+  return <Modal title={scene?'沿用场景报告缺陷':'提交 Bug'} submit="提交 Bug" close={close} disabled={unavailable||!!observed} onSubmit={({assignee,...f},intent)=>{
+    if(observed)return
+    if(intent){
+      const b=related.find(item=>item.id===intent)
+      if(!b || !description.trim())throw new Error('请核对原缺陷和复现内容')
+      const same=scene&&scene.req===b.req&&scene.task===b.task&&scene.build===build
+      return command('bug.observe',{...ref(b),build:build??target?.build,detail:description,...(same&&{scenario:scene.id})},result=>{
+        markObserved(result.id);notify('已补充复现 · '+result.id)
+      })
+    }
     if (assignee && !owner) throw new Error('请重新选择预指派修复人')
-    const bug = await act('bug.create',{...f,title:f.title||description.trim().split('\n')[0].slice(0,240),block:!!f.block,...(scene&&scene.build===f.build&&{scenario:scene.id}),...(owner && {owner:owner.name})})
-    notify('已提交 '+bug.id); reset(); close()
+    return command('bug.create',{...f,title:f.title||description.trim().split('\n')[0].slice(0,240),block:!!f.block,...(scene&&scene.build===f.build&&{scenario:scene.id}),...(owner && {owner:owner.name})},bug=>{
+      notify('已提交 '+bug.id);reset();close()
+    })
   }}>
+    {/* Enter in the title must never select the first suggested issue or skip validation. */}
+    {!!related.length && <button hidden type="submit" disabled={unavailable||!!observed}/>}
     <Textarea label="复现步骤与实际结果" name="desc" placeholder="描述异常，首行自动作为标题" rows={3} required value={description} onChange={e=>setDescription(e.target.value)}/>
     <Input name="title" label="问题标题" maxLength={240} value={reportTitle} onChange={e=>setReportTitle(e.target.value)} placeholder={description.trim().split('\n')[0].slice(0,240)||'自动使用首行，可另填'}/>
     <Choice label="关联需求" name="req" items={data.requirements.map(r=>({value:r.id,label:r.id+' · '+r.title}))} value={parent} onChange={id=>{setParent(id);selectTask('')}} empty="项目级问题"/>
@@ -110,10 +110,9 @@ function Report({close,reset,req,task,scenario}:Dismiss & {reset:()=>void;req:st
     {scene&&<small>沿用操作场景 · {scene.build} · {scene.task}</small>}
     {!!related.length&&<details open className="ex-options"><summary>可能是同一问题</summary>{related.map(b=><div className="row wrap" key={b.id}>
       <Link onClick={()=>navigate('bugs',b.id)}>{b.id} · {b.title} · {b.state}</Link>
-      <Btn size="sm" disabled={sending||!!observed||!description.trim()||!!observation.current&&observation.current.id!==b.id} onClick={()=>void addObservation(b)}>补充复现</Btn>
+      <Btn size="sm" type="submit" value={b.id} formNoValidate disabled={!!observed||!description.trim()}>补充复现</Btn>
     </div>)}</details>}
     {observed&&<Alert title={'已保留到原缺陷 '+observed}><Link onClick={()=>navigate('bugs',observed)}>查看缺陷和复现</Link></Alert>}
-    {error&&<Alert tone="warning" title={error}/>}
     <div className="pair"><Choice label="优先级" name="priority" items={levels} initial="中"/><Tick name="block" label="阻塞上线"/></div>
     <div className="ex-options">
       {!parent && <small>项目级问题标记阻塞后，会影响本项目所有版本。</small>}
@@ -130,7 +129,7 @@ function Report({close,reset,req,task,scenario}:Dismiss & {reset:()=>void;req:st
 
 type View = 'handoff'|'detail'|'retest'|'suspend'|'resume'|'cancel'|'reopen'
 function BugDetails({current,close}:Dismiss & {current:Bug}) {
-  const {act,notify,user,project,data,navigate,can:permit} = useDevflow()
+  const {notify,user,project,data,navigate,can:permit} = useDevflow()
   const [view,setView] = useState<View>('detail')
   const [b,setRow] = useState(current)
   const [draft,update]=useState<Record<string,string>>({})
@@ -151,15 +150,17 @@ function BugDetails({current,close}:Dismiss & {current:Bug}) {
   const transfers=data.handoffs.filter(h=>h.kind==='bug' && h.workId===b.id).toReversed()
   const base = {revision:b.revision,current:current.revision,onReload:()=>{setRow(current);setView('detail');update({})},close:view==='detail'?close:()=>setView('detail')}
   const reference = <Reference id={b.id} title={b.title}><Status state={b.state}/><span>提报人 · {b.author}</span></Reference>
-  async function commit(action:string, fields:object={}) {
-    const result = await act('bug.'+action,{...ref(b),...fields})
-    notify(b.id+' · '+result.state); close()
+  function commit(action:string, fields:object={}) {
+    return command('bug.'+action,{...ref(b),...fields},result=>{
+      notify(b.id+' · '+result.state);close()
+    })
   }
   if (view==='handoff') return <Modal key={view} {...base} title="交回队列" submit="确认交回队列" disabled={!handoff}
-    onSubmit={async f=>{
+    onSubmit={f=>{
       if (!handoff) return
-      const result=await act('bug.handoff',bugHandoff(b,f))
-      notify(result.id+' · 已交回队列');close()
+      return command('bug.handoff',bugHandoff(b,f),result=>{
+        notify(result.id+' · 已交回队列');close()
+      })
     }}>
     {reference}
     <Fact label="修复人员"><Who name={b.owner}/></Fact>

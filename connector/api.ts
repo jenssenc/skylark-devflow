@@ -22,12 +22,12 @@ export const unknownOutcome = (operationId:string) => new ApiError(0,'OUTCOME_UN
 export function safeError(error: unknown) {
   return error instanceof ApiError ? { error:error.message, code:error.code, status:error.status,
     ...(error.operationId && {operationId:error.operationId}) } :
-    {error:'连接器处理失败，请核对本地设置和执行端协议',code:'CONNECTOR_ERROR'}
+    {error:'连接器处理失败，请核对本地设置和执行端协议',code:'CONNECTOR_ERROR',status:0}
 }
-export function api(options: Config = config()) {
+export function api(options: Config = config(), signal?:AbortSignal) {
   const {url, project, token, timeout=10000} = options
-  const base = new URL(url)
-  if (!['127.0.0.1','[::1]','localhost'].includes(base.hostname) || !['http:','https:'].includes(base.protocol) ||
+  const base = URL.parse(url)
+  if (!base || !['127.0.0.1','[::1]','localhost'].includes(base.hostname) || !['http:','https:'].includes(base.protocol) ||
       base.username || base.password || base.pathname !== '/' || base.search || base.hash || base.port === '5432' ||
       !/^[a-zA-Z0-9_-]{1,128}$/.test(project) || !/^[a-zA-Z0-9_-]+$/.test(token)) {
     throw new ApiError(400,'CONFIG','需要本机 DEVFLOW_URL、DEVFLOW_PROJECT 和独立 DEVFLOW_TOKEN')
@@ -37,10 +37,12 @@ export function api(options: Config = config()) {
     let result: Json
     let response: Response
     try {
-      response = await fetch(path + endpoint, { method:body ? 'POST' : 'GET', redirect:'error', signal:AbortSignal.timeout(timeout),
+      const timer=AbortSignal.timeout(timeout)
+      response = await fetch(path + endpoint, { method:body ? 'POST' : 'GET', redirect:'error', signal:signal?AbortSignal.any([signal,timer]):timer,
         headers:{ Authorization:'Bearer ' + token, ...(body ? {'Content-Type':'application/json'} : {}) }, body })
       result = await response.json() as Json
     } catch {
+      signal?.throwIfAborted()
       throw new ApiError(0,'TRANSPORT','本地接口未返回可确认的结果，请核对同一操作标识')
     }
     if (!response.ok) throw new ApiError(response.status,result?.code ?? 'HTTP_ERROR',result?.error ?? '本地接口请求失败')
@@ -65,6 +67,9 @@ export function api(options: Config = config()) {
     const read=type==='automation.context' || type==='memory.search'
     let send=true
     for (let attempt=0;attempt<3;attempt++) {
+      // A cancellation may arrive during authorization or backoff. Never
+      // initiate another POST. An in-flight write may still commit remotely.
+      signal?.throwIfAborted()
       if (send) {
         try { return await receipt('/commands',body) }
         catch(error) {
@@ -72,7 +77,7 @@ export function api(options: Config = config()) {
           if (read && attempt===2) throw error
         }
       }
-      if (attempt<2) await sleep(100 * 2 ** attempt)
+      if (attempt<2) await sleep(100 * 2 ** attempt,undefined,{signal})
       if (read) continue // Read commands never produce a stored operation.
       try { return await operation(operationId) }
       catch (lookup) {

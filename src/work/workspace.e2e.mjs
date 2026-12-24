@@ -97,7 +97,9 @@ test('看板首屏 · 屏外提测卡、方向标签和返回定位',isolated,as
   await p.close()
 })
 
-test('研发工作台 · 当前前端与独立 PG 项目',isolated,async t=>{
+// The parent includes one build and all sequential browser/PG scenarios.
+// Each individual interaction still has its own 12 s timeout.
+test('研发工作台 · 当前前端与独立 PG 项目',{...isolated,timeout:420000},async t=>{
   const open=await web(t)
   await t.test('搜索定位与焦点恢复、跨身份抢单、协助、按条款独立验证和复验',async t=>{
     const f=await session(t)

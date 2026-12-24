@@ -1,19 +1,20 @@
 import {useState} from 'react'
 import {useDevflow} from '../client'
 import {Alert, Input, Textarea} from '../ui'
-import {Choice, Fact, Link, Modal, Reference, Status, Table, type Dismiss} from './common'
+import {Choice, command, Fact, Link, Modal, Reference, Status, Table, type Dismiss} from './common'
 import {can,dateTime,ref} from './model'
 import {cadence,frequencies,maintenanceRequest,type Rule} from './automation-model'
 
 export function NewMaintenance({close,done,recurring}:Dismiss & {done:(repeat:boolean)=>void;recurring:boolean}) {
-  const {data,act,notify,project}=useDevflow()
+  const {data,notify,project}=useDevflow()
   const manager=can(project!.role,'pm')
   const [frequency,change]=useState(manager && recurring?'daily':'once')
   const repeat=frequency!=='once'
-  return <Modal title={repeat?'新建周期维护':'新建维护任务'} close={close} submit={repeat?'创建维护规则':'提交维护任务'} onSubmit={async f=>{
+  return <Modal title={repeat?'新建周期维护':'新建维护任务'} close={close} submit={repeat?'创建维护规则':'提交维护任务'} onSubmit={f=>{
     const {type,payload}=maintenanceRequest(f)
-    const item=await act(type,payload)
-    notify((repeat?'已关联维护规则 ':'已关联维护任务 ')+item.id);done(repeat)
+    return command(type,payload,item=>{
+      notify((repeat?'已关联维护规则 ':'已关联维护任务 ')+item.id);done(repeat)
+    })
   }}>
     <Input label="任务标题" name="title" maxLength={128} required/>
     <Textarea label="维护说明" name="desc" maxLength={2000} rows={3} placeholder="目标、范围、验证步骤与停止条件"/>
@@ -35,16 +36,17 @@ export function RuleTable({rows,open,empty}:{rows:Rule[];open:(id:string)=>void;
   </Table>
 }
 export function RuleDetail({current,close}:Dismiss & {current:Rule}) {
-  const {data,act,project,notify,navigate}=useDevflow()
+  const {data,project,notify,navigate}=useDevflow()
   const [selected,select]=useState<Rule>()
   const r=selected ?? current
   const label=r.enabled?'停用规则':'恢复规则'
   const jobs=data.maintenance.filter(m=>m.ruleId===r.id).reverse()
   return <Modal title={selected?label:'周期维护'} close={selected?()=>select(undefined):close} submit={can(project!.role,'pm')?(selected?'确认'+label:label):''} danger={r.enabled}
-    revision={r.revision} current={current.revision} onReload={()=>select(undefined)} onSubmit={async()=>{
+    revision={r.revision} current={current.revision} onReload={()=>select(undefined)} onSubmit={()=>{
       if (!selected) return select(current)
-      const next=await act('automation.ruleStatus',{...ref(r),enabled:!r.enabled})
-      notify(r.id+' · '+(next.enabled?'已恢复':'已停用'));select(undefined)
+      return command('automation.ruleStatus',{...ref(r),enabled:!r.enabled},next=>{
+        notify(r.id+' · '+(next.enabled?'已恢复':'已停用'));select(undefined)
+      })
     }}>
     <Reference id={r.id} title={r.title}><Status state={r.enabled?'已启用':'已停用'}/></Reference>
     {selected && <Alert title={label} tone="warning">{r.enabled?'停用将阻止新领取并冻结该规则正在执行的工作，已完成记录会保留。':'按原周期恢复，停用期间不补跑。原先冻结的工作仍需人工核对后交回。'}</Alert>}

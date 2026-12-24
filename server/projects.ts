@@ -1,10 +1,12 @@
 import {z} from 'zod'
 import {authorize} from './permissions.ts'
+import {saveProjectRadii} from './appearance.ts'
 import {sealReceipt,openReceipt} from './receipts.ts'
 import {digest,session,secret,display,password,username,hashPassword} from './identity.ts'
 import {type Actor,type Context,type ProjectData,uid,fail} from './core.ts'
 import {transaction,type Database,type Connection} from './db.ts'
 import * as automation from './automation/index.ts'
+import {operationId as operation} from './automation/contract.ts'
 import * as work from './work/index.ts'
 import {captureScenario} from './work/scenarios.ts'
 import {importSignals} from './work/signals.ts'
@@ -17,9 +19,8 @@ import {projectMemory} from './project-memory.ts'
 import type {FastifyRequest} from 'fastify'
 
 const nameParams=z.object({id:z.uuid()})
-const operation=z.string().regex(/^[A-Za-z0-9:_.-]{1,128}$/)
 const readCommands=new Set(['requirement.list','proposal.list','bug.list','version.list','skill.list','version.lookup','version.check','version.preview','skill.check','skill.stats','memory.search','automation.context'])
-const command=z.strictObject({type:z.string().regex(/^[a-z]+\.[a-zA-Z]+$/),payload:z.record(z.string(),z.unknown()).default({}),operationId:operation})
+const command=z.strictObject({type:z.string().regex(/^[a-z]+\.[a-zA-Z]+$/),payload:z.record(z.string(),z.unknown()).default({}),operationId:operation,expectedActorId:z.uuid().optional()})
 const person=z.strictObject({username,password,name:display,role:z.enum(['pm','dev','qa','release','member'])})
 const agent=z.strictObject({name:display,capabilities:z.array(z.enum(automation.CAPABILITIES)).min(1).max(6),expiresAt:z.iso.datetime({offset:true}),memory:z.boolean().optional()})
   .refine(g=>!g.memory||g.capabilities.some(c=>['plan','develop','fix','verify'].includes(c)))
@@ -36,6 +37,7 @@ export function projectContext(id:string,prefix:string,data:ProjectData,actor:Ac
     dispatch(type,p){
       if(!readCommands.has(type))authorize(actor,type,p,ctx.data)
       automation.guard(ctx,type,p)
+      if(type==='project.radii')return saveProjectRadii(ctx,p)
       if(type==='task.signal')return importSignals(ctx,p)
       if(type==='discussion.convert')return convert(ctx,p)
       if(type==='scenario.capture')return captureScenario(ctx,p)
@@ -141,11 +143,13 @@ export async function operationResult(db:Database,req:FastifyRequest){
   })
 }
 export async function execute(db:Database,req:FastifyRequest){
-  const {type,payload,operationId}=command.parse(req.body)
+  const {type,payload,operationId,expectedActorId}=command.parse(req.body)
   const hash=digest(JSON.stringify([type,stable(payload)]))
   return transaction(db,async conn=>{
     const readOnly=readCommands.has(type)
     const {ctx,revision:initial}=await scope(conn,req,!readOnly)
+    // An old tab may still hold a draft when another account replaces its session cookie.
+    if(expectedActorId && expectedActorId!==ctx.actor.id)fail(403,'登录账号已变更，请刷新后再操作','ACCOUNT_CHANGED')
     if(type==='memory.search')return {revision:initial,result:projectMemory(ctx,payload)}
     if(type==='automation.context')return {revision:initial,result:ctx.dispatch(type,payload)}
     // A successful transition changes the stage used to authorize it. Check

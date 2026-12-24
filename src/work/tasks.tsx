@@ -182,7 +182,7 @@ export function TaskDialog({r,task}:{r:Requirement,task:Task}) {
       {req.hold&&<Alert tone="warning" title={req.hold.stage}>{req.hold.owner} · {req.hold.reason}</Alert>}
       <HandoffNotes task={t}/>
       {can('plan')&&canHandoff(data,user,req,t)&&<Link onClick={()=>setHandoff(true)}>{data.agents.some(a=>a.name===t.owner)?'解除预指派':'交回共享队列'}</Link>}
-      {mode!=='claim'&&<ScopeSummary req={req} task={t} edit={can('develop')?setScope:undefined}/>}
+      {mode!=='claim'&&<ScopeSummary req={req} task={t} edit={setScope}/>}
       {t.pendingImpact&&<ImpactAlert change={t.pendingImpact}/>}
       {canChange&&<Link onClick={()=>setBasis(true)}>{t.pendingImpact?'人工复核影响':'记录依据变更'}</Link>}
       {t.needsReview?.length?<Alert title="需复验" tone="warning">{t.needsReview.join('、')}</Alert>:null}

@@ -1,8 +1,7 @@
 import { z } from 'zod'
-import { actions, agentCommands, commands, id, kinds, objectRef, runRef, type Command } from '../server/automation/contract.ts'
+import { actions, agentCommands, commands, id, kinds, objectRef, operationId, runRef, type Command } from '../server/automation/contract.ts'
 import { ApiError, type Api, type Json } from './api.ts'
 
-const operationId = z.string().regex(/^[A-Za-z0-9:_.-]{1,128}$/).refine(v => v !== '.' && v !== '..')
 const target = { kind:z.enum(kinds), id }
 const notFound = () => { throw new ApiError(404,'NOT_FOUND','目标不在可见范围') }
 function find(items: Json[], id: string): Json { return items.find(x => x.id === id) ?? notFound() }
@@ -122,7 +121,7 @@ export function registry(client: Api, snapshot: Json) {
       agentCommands['automation.report'].shape,'automation.report')
     if (d.skills.length) execute('record_skill_use','登记当前开发任务中实际使用的已授权技能版本。只记录事实并保留执行权','skill.use')
     execute('submit_delivery','按任务修订提交变更、自测证据、候选构建和预览','task.deliver')
-    execute('request_assistance','保留归属，等待其他成员协助','task.assist')
+    execute('request_assistance','保留归属，helper 填有协作权限的真人项目成员姓名','task.assist')
   }
   if (has('plan','develop')) execute('request_decision','请求产品负责人裁决，暂停当前工作','decision.create')
   if (has('plan','develop','verify','fix')) execute('comment_requirement','向关联需求追加讨论','requirement.comment')
@@ -141,6 +140,8 @@ export async function listTools(client: Api) {
   return [...tools.entries()].map(([name,t]) => {
     const schema = z.toJSONSchema(t.schema,{target:'draft-7'})
     delete schema.$schema
+    // The server enforces this pair on the same command used by all clients.
+    if (name==='report_progress') schema.dependencies={cost:['costUnit'],costUnit:['cost']}
     return {name,description:t.description,inputSchema:{...schema,type:'object' as const},
       annotations:{readOnlyHint:t.readOnly,destructiveHint:false,idempotentHint:true,openWorldHint:false}}
   })

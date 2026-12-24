@@ -70,7 +70,10 @@ export function archiveOutdatedGuide(r: Requirement) {
 function edit(ctx: Context, r: Requirement, p: Input) {
   allow(pm(ctx) || (!r.version && r.author === ctx.actor.name && r.state === '待评估'))
   ensure(r.stage !== '已上线', '已上线需求不可再编辑')
-  if (p.urgent !== undefined) allow(pm(ctx) || p.urgent === r.urgent, '仅产品负责人可调整加急')
+  if (p.urgent !== undefined && p.urgent !== r.urgent) {
+    allow(pm(ctx), '仅产品负责人可调整加急')
+    authorize(ctx.actor,'requirement.schedule')
+  }
   const patch = {
     title: p.title === undefined ? r.title : required(p.title, '需求标题', 256),
     desc: p.desc === undefined ? r.desc : text(p.desc, '需求说明', 64000),
@@ -114,7 +117,11 @@ function schedule(ctx: Context, r: Requirement, p: Input) {
 const waits: Stage[] = ['受阻', '待协作', '待发起人确认', '待讨论', '待完善']
 function waitOwner(ctx: Context, r: Requirement, stage: Stage, value: unknown) {
   const explicit = member(ctx, value, '等待负责人')
-  if (explicit) return explicit
+  if (explicit) {
+    // Agents can coordinate the requirement, but cannot release a manual hold.
+    check(ctx.data.members.some(m => m.name === explicit && m.kind === 'human'), '人工等待须指定可解除等待的真人成员')
+    return explicit
+  }
   const { members } = ctx.data
   const author = stage === '待发起人确认' && members.find(m => m.name === r.author && (!r.authorId || m.id === r.authorId))
   if (author && canReceive(author,'requirement.move')) return author.name
@@ -126,7 +133,7 @@ function waitOwner(ctx: Context, r: Requirement, stage: Stage, value: unknown) {
 function move(ctx: Context, r: Requirement, p: Input) {
   active(ctx, r, true)
   const stage = required(p.stage, '目标阶段', 32) as Stage
-  const coordinator = pm(ctx) || r.owner === ctx.actor.name
+  const coordinator = pm(ctx) || (human(ctx, 'dev') && r.owner === ctx.actor.name)
   if (p.before !== undefined) {
     allow(pm(ctx))
     const rows = requirements(ctx)

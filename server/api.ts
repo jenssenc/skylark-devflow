@@ -1,5 +1,6 @@
 import send from '@fastify/send'
 import {directory,administer} from './admin.ts'
+import {accountAppearance,saveAccountAppearance} from './appearance.ts'
 import Fastify, {type FastifyReply,type FastifyRequest} from 'fastify'
 import {z} from 'zod'
 import {transaction,type Database} from './db.ts'
@@ -98,8 +99,10 @@ export function createApi(db:Database,{localDemo=false,secure=false,allowedOrigi
   })
   api.get('/api/session',async req=>{
     const a=await session(db,req),projects=await projectList(db,a)
-    return {user:{id:a.id,name:a.name,kind:a.kind,platformAdmin:a.platform_admin,role:projects[0]?.role??'member',localDemo:localDemo&&!!(await db.query('SELECT 1 FROM df_principal WHERE id=$1 AND local_demo',[a.id])).rowCount},projects}
+    const appearance=a.kind==='human'?await accountAppearance(db,a.id):undefined
+    return {user:{id:a.id,name:a.name,kind:a.kind,platformAdmin:a.platform_admin,role:projects[0]?.role??'member',localDemo:localDemo&&!!(await db.query('SELECT 1 FROM df_principal WHERE id=$1 AND local_demo',[a.id])).rowCount},projects,appearance}
   })
+  api.post('/api/appearance',req=>saveAccountAppearance(db,req))
   api.post('/api/projects',async req=>{
     const a=await session(db,req)
     if(a.kind!=='human')fail(403,'仅限成员创建项目','FORBIDDEN')

@@ -34,7 +34,7 @@ export type Delivery = Stamp & {
 }
 export type Task = {
   id: string, title: string, desc: string, end: string, owner: string, state: TaskState, revision: number,
-  key?: string, assignedTo?: string, assignedToId?: string, assignedResources?: string[], updated?: string, claimedAt?: string,
+  key?: string, batchSize?: number, assignedTo?: string, assignedToId?: string, assignedResources?: string[], updated?: string, claimedAt?: string,
   author?: string, reqRevision?: number, scopeRevision?: number,
   code?: string, build?: string, evidence?: string, preview?: string, round?: number, rounds?: Delivery[], criteria?: string[],
   dependsOn?: string[], resources?: string[], resourceUntil?: string, pendingDecisions?: string[],
@@ -140,6 +140,7 @@ export function member(ctx: Context, value: unknown, label = '负责人', duty?:
   check(!person.example, label + '不能使用演示身份')
   check(!person.disabled, label + '账号已停用')
   if (person.kind === 'agent') {
+    check(duty !== 'assist', '请选择有权处理协助请求的真人成员')
     const agent = activeAgent(ctx,person.id)
     check(agent && agent.name === name, label + '授权不可用')
     if (duty === 'plan' || duty === 'develop') check(agent.capabilities?.includes(duty), label + '缺少对应委托')
@@ -159,8 +160,11 @@ export function revision(record: { revision: number }, value: unknown) {
 // Reads still pin the exact revision. Only a contiguous tail of comments
 // may be skipped by commands that do not consume the discussion.
 export function contentRevision(r: Requirement, value: unknown) {
-  if (r.discussionBase != null && typeof value === 'number' && Number.isSafeInteger(value)
-      && value >= r.discussionBase && value <= r.revision) return
+  // A discussion-only tail permits a previously opened editor to save. Any
+  // subsequent domain transition, including an execution handoff that writes
+  // the parent log outside record(), closes that compatibility window.
+  if (r.discussionBase != null && r.logs.at(-1)?.action === '发表讨论' && typeof value === 'number' &&
+      Number.isSafeInteger(value) && value >= r.discussionBase && value <= r.revision) return
   revision(r, value)
 }
 export function requirement(ctx: Context, id: unknown) {

@@ -1052,10 +1052,10 @@ function go(id,keep=false){
  else if(id==='adopt')form={title:idea.title,desc:idea.desc};
  else if(id==='report')form={req:req.id,priority:'中',expect:req.criteria?.join('\n')};
  else if(id==='assist')form={owner:members[1]};
- else if(id==='lookup')form={code:'e84a93c'};
+ else if(id==='lookup')form={code:old?'':exampleFix.code};
  else if(id==='notes')form={desc:version.note??releaseSteps.map(r=>r[0]+'。'+r[1]).join(String.fromCharCode(10,10))};
  else form={};
- previous=old;page=id;group=navId(id);error='';result='';msg='';
+ previous=old;page=id;group=navId(id);error='';result=id==='lookup'?form.code:'';msg='';
  if(!layer)origin='';pmEnter(id);
  document.title=target[2]+' · '+project+' · DevFlow';
  if(window.parent!==window)window.parent.postMessage({type:'df:page',page:id,dark},'*');
@@ -1176,6 +1176,10 @@ function poolView(){return html`<main className="workspace"><section className="
 
 // 04 · 迭代工作区
 function openTask(r,t){parentReq=r;task=t;go(t.owner===members[0]?'deliver':'claim')}
+function taskLink(r,id){
+ const t=r?.tasks.find(task=>task.id===id);
+ return t?link(t.id,()=>openTask(r,t),'ArrowUpRight'):'关联内容不可用'
+}
 function quoteInto(r,page,values){req=r;go(page);Object.assign(form,values);refresh()}
 function documentView(r){const g=r.guide,cases=g?.cases||[['正常路径','使用有效的项目数据','提示操作成功','关联记录同步更新'],['取消','关闭正在编辑的弹窗','保留原记录','无新增记录'],['异常恢复','模拟服务连接中断','可重新尝试','保留原有输入']];return html`<article className="prose">
  <div className="progressnote">${r.tasks.length?r.tasks.length+' 个任务已完成 '+completed(r)+' 个，'+count(r.tasks,t=>!t.owner)+' 个待领取。':'需求尚未拆分。'} ${r.owner?'负责人为 '+r.owner+'。':'暂无负责人。'}</div>
@@ -1221,7 +1225,7 @@ function myWork(){const queue=mineTasks().map(({r,task:t})=>({title:t.title,type
 function issues(){const category=(b,i)=>i===0||i===1&&assignedBugs().includes(b)||b.state===bugStates[i];const rows=bugs.filter(b=>hit(b.id,b.title,b.req,b.task,b.author,b.owner,requirements.find(r=>r.id===b.req)?.version)&&(!F.priority||F.priority===b.priority)&&(!F.owner||F.owner===b.owner)&&(!F.block||b.block));
  return html`<main className="workspace"><section className="panel inset">${strip(bugStates,bugStates.map((_,i)=>count(rows,b=>category(b,i))),F.tab,tab=>change({tab}))}
  <div className="toolbar">${search('搜索 Bug、任务、版本或成员')}${filter('priority','优先级',['高','中','低'])}${filter('owner','修复人员',initials(bugs.map(b=>b.owner)),130)}${toggle('block','只看阻塞','ShieldAlert')}${right}${primary('提交 Bug','report')}</div>
- ${table(['编号','问题','关联需求或任务','优先级','状态','修复人员','提报人','更新'],rows.filter(b=>category(b,F.tab)).map(b=>{const r=requirements.find(r=>r.id===b.req);return html`<tr key=${b.id}><td>${b.id}</td><td className="subject"><button className="textbtn" onClick=${()=>openBug(b)}>${b.title}</button><small>${b.block&&pill('阻塞','red','ShieldAlert')} ${b.state==='已关闭'?'已修复 · ':''}${r?.version}</small></td><td>${link(b.req,()=>openReq(r),'ArrowUpRight')}${b.task&&html`<small>${b.task}</small>`}</td><td><span className="row">${ic('ChartNoAxesColumn',16,b.priority==='高'?'red':'orange')}${b.priority}</span></td><td>${status(b.state)}</td><td>${who(b.owner)}</td><td>${who(b.author,true)}</td><td>${b.updated}</td></tr>`}),'bugTable')}</section></main>`}
+ ${table(['编号','问题','关联需求或任务','优先级','状态','修复人员','提报人','更新'],rows.filter(b=>category(b,F.tab)).map(b=>{const r=requirements.find(r=>r.id===b.req);return html`<tr key=${b.id}><td>${b.id}</td><td className="subject"><button className="textbtn" onClick=${()=>openBug(b)}>${b.title}</button><small>${b.block&&pill('阻塞','red','ShieldAlert')} ${b.state==='已关闭'?'已修复 · ':''}${r?.version}</small></td><td>${link(b.req,()=>openReq(r),'ArrowUpRight')}${b.task&&html`<small>${taskLink(r,b.task)}</small>`}</td><td><span className="row">${ic('ChartNoAxesColumn',16,b.priority==='高'?'red':'orange')}${b.priority}</span></td><td>${status(b.state)}</td><td>${who(b.owner)}</td><td>${who(b.author,true)}</td><td>${b.updated}</td></tr>`}),'bugTable')}</section></main>`}
 // 07、08 · 发布文档与团队技能
 function releases(){const isCurrent=version.name==='1.7.0';return html`<main className="workspace"><div className="toolbar">${pick('版本',versions.map(v=>({label:v.name+' · '+v.state,value:v.name})),version.name,changeVersion,160)}${right}${btn('代码反查','Search','lookup')}${primary('新建版本','newver')}${tool('刷新','RefreshCw',()=>say('已更新版本视图'),'secondary')}</div>
  <section className="notice panel"><div className="row wrap">${ic('TriangleAlert',22,'orange')}<h1>发布须知</h1>${pill(version.state==='已上线'?'已归档':'上线前必须完成','orange')}${right}${btn('发布检查','ClipboardCheck','gate')}${version.state!=='已上线'&&btn('编辑发布须知','Pencil','notes')}</div>
@@ -1245,6 +1249,26 @@ const reference=(r,x)=>html`<section className="ref"><div className="row"><b>${r
 const relevant=()=>[...requirements,...pool].find(r=>r.id===idea.req);
 function log(r,action){r.logs=[[members[0],action,'刚刚'],...(r.logs||[])];r.updated='刚刚'}
 function makeReq(source='人工提交'){return {id:'PM-'+seed++,title:form.title.trim(),desc:form.desc?.trim()||'待补充说明',source,state:'待评估',stage:0,ends:form.end&&form.end!=='待拆分'?[form.end]:[],author:members[0],owner:form.owner==='未指派'?'':form.owner||'',tasks:[],urgent:!!form.urgent,unread:0,updated:'刚刚',tag:tags[0]}}
+// 同一笔演示修复只计一次，任务和需求是它的关联对象。
+const exampleFix={bug:'BUG-03',code:'e84a93c',build:'example-1.7.0',round:1};
+function codeLookup(){
+ const hits=[];
+ if(result){
+  const b=bugs.find(row=>row.id===exampleFix.bug),r=requirements.find(row=>row.id===b?.req);
+  if(r&&exampleFix.code===result)hits.push({r,taskId:b.task,record:b,issue:b,...exampleFix});
+  for(const {r,task:t} of allTasks())if(t.code===result)hits.push({r,taskId:t.id,record:t});
+ }
+ function showVersion(r){changeVersion(r.version);go('versions')}
+ return [html`${field('code','提交标识','输入完整提交编号','text',true)}
+  ${hits.map(({r,taskId,record,issue,build,round})=>html`<div className="ref" key=${record.id}>
+   <div className="row wrap">${ic('GitCommitHorizontal')}${result} ${link(r.version,()=>showVersion(r),'ArrowUpRight')}</div>
+   <b>${record.id} · ${record.title}</b><small>构建 ${build||'未记录'} · 第 ${round||'—'} 轮 · 无对应发布记录</small>
+   ${issue&&link('查看缺陷 '+issue.id,()=>openBug(issue),'ArrowUpRight')}
+   ${taskLink(r,taskId)}${link(r.id+' · '+r.title,()=>openReq(r),'ArrowUpRight')}</div>`)}
+  ${result&&!hits.length&&html`<p>未找到关联记录，请核对提交标识。</p>`}`,'查询',()=>{
+   result=form.code?.trim();if(!result)return fail('请输入完整提交编号');refresh()
+  }]
+}
 function modalContent(){const x=idea,r=req,b=bug,s=skill;const openVersions=versions.filter(v=>v.state==='进行中').map(v=>v.name);
  const reason=()=>field('reason','原因','说明当前判断和后续建议','area');
  const readIdea=()=>{const row=relevant();if(!row)return fail('未找到关联需求');if(pool.includes(row)){item=row;go('poolitem')}else openReq(row)};
@@ -1264,12 +1288,12 @@ function modalContent(){const x=idea,r=req,b=bug,s=skill;const openVersions=vers
  case 'deliver':return [html`${reference(task,status(task.state))}<details><summary>交接摘要与开发记录</summary>${info('所属需求',link(parentReq.id+' · '+parentReq.title,()=>openReq(parentReq)))}${info('当前状态',task.state)}${task.code&&info('提交标识',task.code)}${task.evidence&&info('最近验证',task.evidence)}${info('下一步','核对提交和自测结果后提交联调')}</details>${field('code','提交标识','例如 e84a93c','text',true)}${field('desc','自测说明','说明测试环境、过程与结果','area',true)}`,'提交联调',()=>{Object.assign(task,{state:'待联调',code:form.code,evidence:form.desc});log(parentReq,'提交联调 · '+task.id);finish('mine','已转为待联调')},btn('请求协助','HandHelping','assist')];
  case 'assist':return [html`${reference(task)}${choice('owner','协作人',available.filter(n=>n!==members[0]))}${field('desc','需要对方做什么','描述阻塞原因和需要的帮助','area',true)}`,'发送协助请求',()=>{task.state='待协助';log(parentReq,'向 '+form.owner+' 请求协助');finish('mine','已预览协助请求')}];
  case 'report':return [html`${field('desc','复现步骤与实际结果','描述异常，首行自动作为标题','area',true)}${field('title','问题标题',form.desc?.trim().split('\n')[0]||'自动使用首行，可另填')}${choice('req','关联需求',requirements.map(v=>({value:v.id,label:v.id+' · '+v.title})))}${field('expect','预期结果','正确时应该看到什么','area',true)}<div className="pair">${choice('priority','优先级',['高','中','低'])}${check('block','阻塞上线')}</div>`,'提交 Bug',()=>{bugs.unshift({...form,title:form.title?.trim()||form.desc.trim().split('\n')[0],id:'BUG-'+String(bugs.length+1).padStart(2,'0'),author:members[0],state:'待领取',updated:'刚刚'});finish('bugs','已添加问题')}];
- case 'bug':return [html`${reference(b,status(b.state))}${info('关联需求',link(b.req,()=>openReq(requirements.find(r=>r.id===b.req)),'ArrowUpRight'))}${b.task&&info('关联任务',b.task)}${info('修复人员',who(b.owner))}${info('优先级',b.priority+(b.block?' · 阻塞上线':''))}${info('实际表现',b.desc)}${info('预期结果',b.expect)}${b.state==='待复测'&&rule(b.fix||'e84a93c · 改用可见字段生成表头，已核对桌面端列顺序。','修复记录')}${b.verdict&&info('复测记录',b.verdict)}${['修复中','复测驳回'].includes(b.state)&&field('fix','修复说明','填写变更和验证步骤','area',true)}`,({'待复测':'开始复测','待领取':'领取修复','修复中':'提交复测','复测驳回':'重新提交复测'})[b.state]||'返回列表',()=>{if(b.state==='待复测')go('retest');else if(b.state==='已关闭')go('bugs');else{if(b.state==='待领取'){b.owner=members[0];b.state='修复中'}else{b.state='待复测';b.fix=form.fix}finish('bugs','已更新缺陷状态')}}];
+ case 'bug':return [html`${reference(b,status(b.state))}${info('关联需求',link(b.req,()=>openReq(requirements.find(r=>r.id===b.req)),'ArrowUpRight'))}${b.task&&info('关联任务',taskLink(requirements.find(r=>r.id===b.req),b.task))}${info('修复人员',who(b.owner))}${info('优先级',b.priority+(b.block?' · 阻塞上线':''))}${info('实际表现',b.desc)}${info('预期结果',b.expect)}${b.state==='待复测'&&rule(b.fix||'e84a93c · 改用可见字段生成表头，已核对桌面端列顺序。','修复记录')}${b.verdict&&info('复测记录',b.verdict)}${['修复中','复测驳回'].includes(b.state)&&field('fix','修复说明','填写变更和验证步骤','area',true)}`,({'待复测':'开始复测','待领取':'领取修复','修复中':'提交复测','复测驳回':'重新提交复测'})[b.state]||'返回列表',()=>{if(b.state==='待复测')go('retest');else if(b.state==='已关闭')go('bugs');else{if(b.state==='待领取'){b.owner=members[0];b.state='修复中'}else{b.state='待复测';b.fix=form.fix}finish('bugs','已更新缺陷状态')}}];
  case 'retest':{const conclude=pass=>{if(!form.desc?.trim())return fail('请填写复测结果与依据');b.verdict=form.desc;b.state=pass?'已关闭':'复测驳回';b.updated='刚刚';finish('bugs',pass?'复测通过，问题已关闭':'已退回修复人')};return [html`${reference(b)}${info('预期结果',b.expect)}${field('desc','复测结果与依据','测试版本、设备、结果和证据位置','area',true)}`,'通过并关闭',()=>conclude(true),btn('退回修复','',()=>conclude(false),'danger')]}
  case 'newver':return [html`${field('name','版本号','例如 1.8.0','text',true)}${field('date','计划发布时间','','datetime-local',true)}${field('note','版本目标','本次迭代希望解决的主要问题','area')}`,'新建版本',()=>{let name=form.name.trim();if(!/^[0-9]+[.][0-9]+[.][0-9]+$/.test(name)||versions.some(v=>v.name===name))return fail('请填写未使用的三段数字版本号');version={name,state:'进行中',date:form.date.replace('T',' '),goal:form.note};versions.unshift(version);finish('versions','已新建 '+name)}];
  case 'notes':return [html`${info('当前版本',version.name)}${field('desc','发布须知','按执行顺序列出检查与回退步骤','area',true)}${rule('保存后需重新核对发布检查表。','须知将生成新修订','warning')}`,'保存须知',()=>{version.note=form.desc;finish('versions','须知已更新')}];
- case 'lookup':{const hits=allTasks().filter(({task:t})=>(t.code||(t.id==='PM-118'?'e84a93c':'')).includes(form.code?.trim())&&form.code?.trim());return [html`${field('code','提交标识','输入提交编号','text',true)}${hits.map(({r,task:t})=>html`<div className="ref" key=${t.id}><div className="row">${ic('GitCommitHorizontal')}${t.code||'e84a93c'} ${pill(r.version,'blue')}</div><b>${t.id} · ${t.title}</b>${link('查看任务 '+t.id,()=>openTask(r,t),'ArrowUpRight')}<small>所属需求 ${r.id}</small></div>`)}${!hits.length&&html`<p>未找到关联记录，请核对提交标识。</p>`}`,'完成',close]}
- case 'gate':{const rows=rowsByVer(),blocks=bugs.filter(b=>b.block&&rows.some(r=>r.id===b.req)&&!['已关闭','已撤销'].includes(b.state)),waiting=count(rows,r=>r.stage<9);return [html`${rule('版本 '+version.name+' · '+rows.length+' 条需求',waiting||blocks.length?'仍有事项阻止发布':'核对版本范围',waiting||blocks.length?'warning':'info')}${info('待验收',waiting+' 条需求')}${info('阻塞问题',blocks.length+' 个')}${blocks.map(b=>link(b.id+' · '+b.title,()=>openBug(b),'Bug'))}${check('read','已阅读本次发布须知')}${check('rollback','已核对回退方案')}`,'返回版本',close,link('查看需求','list')]}
+ case 'lookup':return codeLookup();
+ case 'gate':{const rows=rowsByVer(),blocks=bugs.filter(b=>b.block&&rows.some(r=>r.id===b.req)&&!['已关闭','已撤销'].includes(b.state)),waiting=count(rows,r=>r.stage<9),recheck=version.name==="1.7.0"?rows.filter(r=>r.stage>=9&&["PM-56","PM-59","PM-61"].includes(r.id)):[];return [html`${rule('版本 '+version.name+' · '+rows.length+' 条需求',waiting||recheck.length||blocks.length?'仍有事项阻止发布':'核对版本范围',waiting||recheck.length||blocks.length?'warning':'info')}${info('待验收',waiting+' 条需求')}${recheck.length>0&&info('需复核签收',recheck.length+' 条需求')}${info('阻塞问题',blocks.length+' 个')}${blocks.map(b=>link(b.id+' · '+b.title,()=>openBug(b),'Bug'))}${recheck.length>0&&html`<details><summary>需复核签收 · ${recheck.length}</summary>${recheck.map(r=>html`<p key=${r.id}>${link(r.id+' · '+r.title,()=>openReq(r))}</p>`)}</details>`}${check('rollback','已核对回退方案')}<small>本次核对仅供检查，重新检查后需再次确认。</small>`,'返回版本',close,link('查看需求','list')]}
 
  case 'skill':return [html`${reference(s,pill(s.type,s.hue))}<p>${s.desc}</p>${info('维护人',who(s.author))}${info('来源',s.scope+' / '+s.slug)}${info('当前版本',s.version)}`,'安装 Skill',()=>go('install')];
  case 'install':return [html`${reference(s,pill(s.version,'blue'))}${info('授权项目',project)}${info('申请能力','读取本项目需求、任务和公开说明')}${rule('本地设计预览仅展示授权流程，不创建凭据，也不会连接到 Agent。','安装预览')}${check('allow','我已核对项目和申请的权限')}`,'预览安装结果',()=>{if(!form.allow)return fail('请先核对申请范围');s.installed=true;finish('skills','已完成安装预览，未实际授权')}];
@@ -1281,7 +1305,7 @@ function modalContent(){const x=idea,r=req,b=bug,s=skill;const openVersions=vers
  }
 }
 function overlay(){const [body,label,submit,other]=modalContent();return html`<${Dialog} open=${true} onOpenChange=${v=>{if(!v)close()}}><${DialogContent} title=${lookup(page)[2]} className="modal" aria-describedby=${undefined}><form onSubmit=${e=>{e.preventDefault();submit?.()}}><div className="fields">${body}${error&&html`<div role="alert" className="red">${error}</div>`}</div>
- ${label&&html`<div className="footer row wrap">${other}${right}${btn('取消','',close)}${btn(label,'',undefined,page==='reject'?'danger':'primary','',{type:'submit'})}</div>`}</form><//><//>`}
+ ${label&&html`<div className="footer row wrap">${other}${right}${btn(page==='lookup'?'完成':'取消','',close)}${btn(label,'',undefined,page==='reject'?'danger':'primary','',{type:'submit'})}</div>`}</form><//><//>`}
 function design(){const [tick,setTick]=React.useState(0);rerender=setTick;
  const view=isModal(page)?(origin||directModal[page]):page, currentGroup=navId(view);
  const render=({board,ideas:proposals,pool:poolView,detail:iteration,mine:myWork,bugs:issues,versions:releases,skills:directory})[currentGroup];

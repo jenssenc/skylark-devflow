@@ -1,0 +1,47 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {session,web} from './workspace.fixture.mjs'
+
+test('从我发起的或需求列表进入详情，返回原分组、筛选和焦点',async t=>{
+  const f=await session(t),open=await web(t)
+  const version=await f.act('version.create',{name:'1.2.1',date:'2030-12-20'})
+  const r=await f.act('requirement.create',{version:version.name,title:'导出筛选后的记录'})
+  await f.act('requirement.create',{version:version.name,title:'确认栏位权限'})
+  const p=await open(f,'mine')
+  const btn=name=>p.getByRole('button',{name,exact:typeof name==='string'})
+  const authored=p.getByRole('tab',{name:/^我发起的/})
+  const query=p.getByRole('searchbox')
+  const row=btn(r.title)
+  const shot=async key=>{
+    const dir=process.env.DF_LINE_01_CAPTURE_DIR
+    if(dir)await p.screenshot({path:dir+'/'+key+'.png',animations:'disabled'})
+  }
+  await p.setViewportSize({width:390,height:844})
+  await authored.click()
+  await query.fill(r.id)
+  await row.waitFor()
+  await shot('20-mine')
+  await row.press('Enter')
+  await p.getByRole('heading',{name:r.title}).waitFor()
+  await shot('14-from-mine')
+  assert.equal(await btn('返回我的任务').count(),1)
+  await p.getByRole('tab',{name:'记录'}).click()
+  await btn('返回我的任务').click()
+  await row.and(p.locator(':focus')).waitFor()
+  assert.equal(await authored.getAttribute('aria-selected'),'true')
+  assert.equal(await query.inputValue(),r.id)
+  assert.equal(await p.locator('tbody tr').count(),1)
+  await shot('20-return')
+  await btn('需求看板').click()
+  await btn('列表').click()
+  await query.fill(r.id)
+  await row.press('Enter')
+  await btn('返回需求列表').click()
+  await row.and(p.locator(':focus')).waitFor()
+  assert.equal(await query.inputValue(),r.id)
+  await btn('迭代记录').click()
+  await btn('返回看板').waitFor()
+  await btn(/^我的任务/).click()
+  assert.equal(await query.inputValue(),'')
+  assert.equal(await p.getByRole('tab',{name:/^全部待办/}).getAttribute('aria-selected'),'true')
+})

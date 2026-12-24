@@ -7,7 +7,7 @@ import { ApiError, api, config, unknownOutcome, type Config, type Json } from '.
 type Channel = { client: Client, transport: StdioClientTransport, ready: Promise<void> }
 const disconnected = () => new ApiError(0,'MCP_DISCONNECTED','本机 MCP 连接中断')
 
-export async function connect(options: Config = config()) {
+export async function connect(options: Config = config(), shutdown?:AbortSignal) {
   api(options)
   const env = {DEVFLOW_URL:options.url,DEVFLOW_PROJECT:options.project,DEVFLOW_TOKEN:options.token}
   let active: Channel | undefined
@@ -33,35 +33,44 @@ export async function connect(options: Config = config()) {
     if (active !== c || closed) throw disconnected()
     return c
   }
-  async function request<T>(fn:(client:Client)=>Promise<T>, retryRead:boolean):Promise<T> {
+  async function request<T>(fn:(client:Client)=>Promise<T>, retryRead:boolean, settle=false):Promise<T> {
+    const signal=settle ? undefined : shutdown
+    signal?.throwIfAborted()
     const c = await channel()
+    signal?.throwIfAborted()
     try { return await fn(c.client) }
     catch(error) {
+      if (retryRead) signal?.throwIfAborted()
       if (active === c && c.transport.pid) throw error
-      if (retryRead && !closed) return request(fn,false)
+      if (retryRead && !closed) return request(fn,false,settle)
       throw disconnected()
     }
   }
-  async function call(name:string,args:Json={}):Promise<Json> {
+  async function invoke(name:string,args:Json={},settle=false):Promise<Json> {
     const read = !Object.hasOwn(args,'operationId') || name === 'get_operation_result'
-    const response = await request(client=>client.callTool({name,arguments:args}),read)
+    // Stop waiting on reads during shutdown. An in-flight write is allowed
+    // to settle or look up its receipt, with no new calls or MCP replay on stop.
+    const signal=read && !settle ? shutdown : undefined
+    const response = await request(client=>client.callTool({name,arguments:args},undefined,{signal}),read,settle)
     const first = Array.isArray(response.content) ? response.content[0] : null
     if (!first || first.type !== 'text') throw new ApiError(0,'MCP_PROTOCOL','MCP 响应格式错误')
     const data = JSON.parse(first.text) as Json
     if (response.isError) throw new ApiError(data.status ?? 0,data.code,data.error,data.operationId)
     return data
   }
+  const call = (name:string,args?:Json) => invoke(name,args)
   async function write(name:string,p:Json,operationId:string=randomUUID()) {
     const input = {...structuredClone(p),operationId}
     for (let attempt=0;;attempt++) {
       try { return (await call(name,input)).result }
       catch (error) {
+        if (shutdown?.aborted && error===shutdown.reason) throw error
         if (error instanceof ApiError && error.status && error.status < 500 && error.code!=='OUTCOME_UNKNOWN') throw error
         // A missing receipt may race the original transaction. Replay at most
         // once after disconnect, with the original operation id and payload.
-        try { return (await call('get_operation_result',{operationId})).result }
+        try { return (await invoke('get_operation_result',{operationId},true)).result }
         catch (lookup) {
-          if (attempt===0 && error instanceof ApiError && error.code==='MCP_DISCONNECTED' &&
+          if (!shutdown?.aborted && attempt===0 && error instanceof ApiError && error.code==='MCP_DISCONNECTED' &&
               lookup instanceof ApiError && lookup.status===404) continue
           throw unknownOutcome(operationId)
         }
@@ -75,6 +84,7 @@ export async function connect(options: Config = config()) {
     if (c) await c.client.close()
   }
   await channel()
-  return { call, write, list:()=>request(client=>client.listTools(),true), close, get pid(){ return active?.transport.pid ?? null } }
+  return { call, write, list:()=>request(client=>client.listTools(undefined,{signal:shutdown}),true), close,
+    get pid(){ return active?.transport.pid ?? null } }
 }
 export type Session = Awaited<ReturnType<typeof connect>>

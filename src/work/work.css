@@ -7,6 +7,9 @@
 .work-login .panel{width:min(100%,390px);padding:24px}
 .work-login .heading{margin-bottom:24px}
 .work-fields{min-width:0;border:0;padding:0;margin:0}
+.receipt-number{min-width:0;gap:6px;margin-block:6px}
+.receipt-number small{min-width:0;overflow-wrap:anywhere}
+.receipt-number small span{user-select:all}
 .work-fields :is(.projectrow,.noteText,.fact,.work-revision,.work-view,.comment){overflow-wrap:anywhere}
 .work-fields .projectrow{text-align:left}
 .work-fields .projectrow small{flex-shrink:0}

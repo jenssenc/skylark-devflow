@@ -6,7 +6,19 @@ import { eligibleHuman, invalid, type Row } from './shared.ts'
 type Slot = { req: Requirement, task: Task, action: '开发' | '验证' }
 type Option = { person: Actor, slots: Slot[] }
 
-function impediment(ctx: Context, version: Row, req: Requirement, task: Task, last?: Row) {
+function inactiveOwner(ctx: Context, name: string, verification: boolean) {
+  const member = ctx.data.members.find(m => m.name === name)
+  const action = verification ? '验证' : '开发'
+  if (!member || member.example) return '原负责人不可用，需核对并交接' + action
+  if (member.disabled) return '原负责人已停用，需核对并交接' + action
+  if (!eligibleHuman(member, verification ? 'task.verify' : 'task.deliver') ||
+      !['admin', verification ? 'qa' : 'dev'].includes(member.role)) return '原负责人没有' + action + '权限，需核对并交接'
+  return ''
+}
+
+// A requirement-wide wait keeps the human owner and the task's current state.
+// Apply the same waits to work already assigned and to prospective assignments.
+function waitReason(ctx: Context, version: Row, req: Requirement, task: Task) {
   if (!['进行中','待发布'].includes(version.state)) return '版本未开放'
   if (req.state !== '已排期' || ['已验收','已上线'].includes(req.stage)) return '需求不在执行阶段'
   if (req.hold || ['受阻','待讨论','待完善'].includes(req.stage)) return '需求已暂停'
@@ -16,6 +28,12 @@ function impediment(ctx: Context, version: Row, req: Requirement, task: Task, la
   if (task.helper || task.state === '待协助') return '任务等待协助'
   const unmet = dependencies(req, task)
   if (unmet.length) return '前置未完成 ' + unmet.join('、')
+  return ''
+}
+
+function impediment(ctx: Context, version: Row, req: Requirement, task: Task, last?: Row) {
+  const wait = waitReason(ctx, version, req, task)
+  if (wait) return wait
   const bugs = blockers(ctx, req, task)
   if (bugs.length) return '阻塞缺陷 ' + bugs.map(b => b.id).join('、')
   if (last && (last.state === running || frozen.includes(last.state))) return '执行权尚未交回'
@@ -94,9 +112,13 @@ export function capacity(ctx: Context, version: Row, names: string[], defer: Set
       if (held) busy.add(run.takenBy)
       if (task.state === '进行中' && task.owner) busy.add(task.owner)
       if (req.version !== version.name) continue
-      const executing = run && (run.state === running || frozen.includes(run.state))
+      const guarded = run && (run.state === running || frozen.includes(run.state))
+      const currentOwner = held ? run.takenBy : task.state === '进行中' ? task.owner : ''
+      const unavailable = !guarded && currentOwner
+        ? inactiveOwner(ctx, currentOwner, !!held) || waitReason(ctx, version, req, task) : ''
+      const executing = guarded
         ? run.state === running && !liveReason(ctx, run, { kind: 'task', item: task, req, task })
-        : held || (task.state === '进行中' && task.owner)
+        : !!currentOwner && !unavailable
       if (executing) before++
       if (defer.has(req.id)) continue
       if (replace.has(req.id)) {
@@ -104,6 +126,8 @@ export function capacity(ctx: Context, version: Row, names: string[], defer: Set
         continue
       }
       if (executing) { retained++; continue }
+      // Waiting or losing permission does not release the original assignment.
+      if (unavailable) { blocked.push({ task: task.id, reason: unavailable }); continue }
       if (task.state === '已完成') continue
       const reason = impediment(ctx, version, req, task, run)
       if (reason) blocked.push({ task: task.id, reason })

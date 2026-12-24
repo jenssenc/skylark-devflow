@@ -1,8 +1,6 @@
-import {useEffect} from 'react'
+import {Component,lazy,Suspense,useEffect,type ReactNode} from 'react'
 import {CloudOff, Folder, LoaderCircle, LockKeyhole} from 'lucide-react'
 import {useDevflow} from './client'
-import Extra from './extra/index'
-import Admin from './Admin'
 import {Workspace, useWork} from './work/context'
 import {Account, Header, Login} from './work/account'
 import {Empty, Unknown} from './work/controls'
@@ -13,7 +11,21 @@ import {Mine} from './work/Mine'
 import {Split, TaskDialog} from './work/tasks'
 import {Decision, Resolve} from './work/decisions'
 import {Preview} from './work/preview'
+import './work/appearance/appearance.css'
 import './work/work.css'
+
+const Extra=lazy(()=>import('./extra/index'))
+const Admin=lazy(()=>import('./Admin'))
+const AppearancePage=lazy(()=>import('./work/appearance/AppearancePage').then(m=>({default:m.AppearancePage})))
+
+// A failed chunk load should leave navigation and project switching available.
+class PageBoundary extends Component<{children:ReactNode}>{
+  state={failed:false}
+  static getDerivedStateFromError(){return {failed:true}}
+  render(){
+    return this.state.failed?<Empty title="页面暂时无法打开" detail="请检查连接，重新载入当前页面。" action="重新载入" icon={CloudOff} onClick={()=>location.reload()}/>:this.props.children
+  }
+}
 
 function Overlay(){
   const {dialog:p}=useWork()
@@ -38,6 +50,7 @@ function Main(){
   const personalLink=restricted&&!loading&&!error&&!!project&&!!id&&items.some(x=>x.route==='mine'&&x.id===id)
   useEffect(()=>{if(personalLink)window.location.replace('#mine/'+encodeURIComponent(id))},[personalLink,id])
   if(page==='admin')return user.platformAdmin===true?<Admin/>:<Empty title="无平台管理权限" action="返回工作台" onClick={()=>go('board')} icon={LockKeyhole}/>
+  if(page==='appearance')return <AppearancePage/>
   if(loading||personalLink)return <Board state={<Loading/>}/>
   if(error){
     const denied=/无权|不可用|无权限|拒绝|无.*访问|已失效/.test(error)&&!error.includes('暂时')
@@ -66,7 +79,9 @@ function Shell(){
     window.addEventListener('keydown',focusSearch)
     return ()=>window.removeEventListener('keydown',focusSearch)
   },[])
-  return <><Header/><div className="canvas" key={page==='list'?'board':page}><Main/></div>{(!error||dialog?.kind==='project'||dialog?.kind==='account'||dialog?.kind==='newProject')&&<Overlay/>}</>
+  return <><Header/><div className="canvas" key={page==='list'?'board':page}>
+    <PageBoundary><Suspense fallback={<div className="skeleton" role="status">正在载入页面…</div>}><Main/></Suspense></PageBoundary>
+  </div>{(!error||dialog?.kind==='project'||dialog?.kind==='account'||dialog?.kind==='newProject')&&<Overlay/>}</>
 }
 export function App(){
   const {user,loading,project}=useDevflow()

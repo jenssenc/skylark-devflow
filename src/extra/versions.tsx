@@ -201,22 +201,35 @@ function Gate({current,close,release,releaseId,confirm,open}:Dismiss & {current:
 
 function CheckDetails({result}:{result:GateResult}) {
   const {data,navigate}=useDevflow()
-  const count=(name:string)=>result.checks.find(c=>c.key===name)?.ids ?? []
-  const waiting=count('acceptance'),blocked=count('bugs')
+  const acceptance=result.checks.find(c=>c.key==='acceptance')
+  const unresolved=acceptance?.ids ?? []
+  // Use the check snapshot, even if a live update has since moved a requirement.
+  const classified=new Set(acceptance?.recheckIds)
+  const recheck=unresolved.filter(id=>classified.has(id))
+  const waiting=unresolved.filter(id=>!classified.has(id))
+  const combined=!!unresolved.length && !acceptance?.recheckIds
+  const blocked=result.checks.find(c=>c.key==='bugs')?.ids ?? []
   const bugs=new Map(data.bugs.map(b=>[b.id,b]))
   const reqs=new Map(data.requirements.map(r=>[r.id,r]))
+  const links=(ids:string[])=>ids.map(id=><Link key={id} arrow onClick={()=>navigate('detail',id)}>{id}{reqs.get(id) && ' · '+reqs.get(id).title}</Link>)
   return <>
-    <Fact label="待验收">{waiting.length} 条需求</Fact>
+    <Fact label={combined?'待验收或复核':'待验收'}>{waiting.length} 条需求</Fact>
+    {!!recheck.length && <Fact label="需复核签收">{recheck.length} 条需求</Fact>}
     <Fact label="阻塞问题">{blocked.length} 个</Fact>
     {!!blocked.length && <div className="ex-cases ex-checks">{blocked.map(id=><Link key={id} arrow onClick={()=>navigate('bugs',id)}>{id}{bugs.get(id) && ' · '+bugs.get(id).title}</Link>)}</div>}
     <div className="ex-checks">{result.checks.map(c=>{
-      const label=c.ids.length && c.key==='acceptance'?'待验收或需重新签收 '+c.ids.length+' 条':
+      const label=c.ids.length && c.key==='acceptance'?'尚未通过 '+c.ids.length+' 条':
         c.ids.length && c.key==='evidence'?'缺少有效验证 '+c.ids.length+' 项':c.detail
       if (c.key==='bugs' && blocked.length) return null
       const summary=<><Status state={c.ok?'已通过':'待完善'}/><b>{c.label}</b><small>{label}</small></>
       if (!c.ids.length) return <div key={c.key} className="row wrap">{summary}</div>
       return <details key={c.key}><summary>{summary}<span className="blue">{c.key==='scope'?'查看需求':'查看明细'}</span></summary>
-        <div className="ex-cases ex-checks">{c.ids.map(id=><Link key={id} arrow onClick={()=>navigate('detail',id)}>{id}{reqs.get(id) && ' · '+reqs.get(id).title}</Link>)}</div>
+        <div className="ex-cases ex-checks">{c.key==='acceptance' && recheck.length ? <>
+          <b>需复核签收 · {recheck.length}</b>
+          <small>这些需求已标记为已验收或已上线，本次检查未能确认签收有效。</small>
+          {links(recheck)}
+          {!!waiting.length && <><b>待验收 · {waiting.length}</b>{links(waiting)}</>}
+        </> : links(c.ids)}</div>
       </details>
     })}</div>
   </>

@@ -1,4 +1,5 @@
 import {useState} from 'react'
+import {command} from '../client'
 import {Ellipsis, Inbox, Pencil, MessageCircle, ExternalLink} from 'lucide-react'
 import {Alert,Checkbox} from '../ui'
 import {Btn, Checks, Create, Empty, External, Fact, Link, Reference, Sheet, Status, Table, Tool, Tools, Unknown, Unread, Who, useFields} from './controls'
@@ -32,7 +33,7 @@ export function Pool() {
   </section></main>
 }
 export function Editor({req:r,scenario}:{req?:Requirement,scenario?:Scenario}) {
-  const {user,version,data,page,close,coordinators,act,locate,notify,can,show}=useWork()
+  const {user,version,data,page,close,coordinators,locate,notify,can,show}=useWork()
   const pm=isPM(user)&&can('plan')
   const versions=schedulingVersions(data.versions)
   const {values:v,field,choice}=useFields({title:r?.title??scenario?.criterion.slice(0,256)??'',desc:r?.desc??(scenario?scenarioText(scenario):''),version:pm&&page!=='pool'&&versions.includes(version?.name)?version?.name:'暂不排期',owner:'未指派',tag:r?.tag||'',criteria:r?.criteria?.join('\n')??scenario?.criterion??'',baseline:r?.baseline||'',design:r?.design||'',attachments:(r?.attachments||[]).map((a:any)=>a.name+' | '+a.url).join('\n')})
@@ -40,7 +41,7 @@ export function Editor({req:r,scenario}:{req?:Requirement,scenario?:Scenario}) {
   const [selected,setSelected]=useState<string[]>(r?.ends??[])
   const blank={id:'',revision:0}
   const edit=useRevision(r||blank,r?data.requirements.find(x=>x.id===r.id):blank,false,true)
-  async function submit(){
+  function prepare(){
     if(!v.title.trim())throw Error('请填写需求标题')
     const attachments=lines(v.attachments).map(line=>{
       const index=line.indexOf('|')
@@ -57,16 +58,15 @@ export function Editor({req:r,scenario}:{req?:Requirement,scenario?:Scenario}) {
         return JSON.stringify(before??(Array.isArray(value)?[]:''))!==JSON.stringify(value)
       }))
       if(!Object.keys(changes).length)throw Error('需求内容没有变化')
-      await act('requirement.edit',{...edit.ref,...changes});close();notify('已更新 '+r.id)
+      return command('requirement.edit',{...edit.ref,...changes},()=>{close();notify('已更新 '+r.id)})
     }
-    else {
-      const created=await act('requirement.create',{...body,...(scenario&&{sourceScenario:scenario.id}),version:v.version==='暂不排期'?'':v.version,owner:v.owner==='未指派'?'':v.owner})
+    return command('requirement.create',{...body,...(scenario&&{sourceScenario:scenario.id}),version:v.version==='暂不排期'?'':v.version,owner:v.owner==='未指派'?'':v.owner},created=>{
       locate(created);notify(created.id+(created.version?' 已排期':' 已加入需求池'))
-    }
+    })
   }
   const urgentToggle=<Checkbox label="标记为加急" checked={urgent} onCheckedChange={v=>setUrgent(v===true)}/>
   const outdated=!r&&v.version!=='暂不排期'&&!versions.includes(v.version)
-  return <Sheet title={r?'编辑需求':'新建需求'} close={close} label={r?'保存修改':'创建需求'} disabled={edit.changed||outdated} submit={submit}>
+  return <Sheet title={r?'编辑需求':'新建需求'} close={close} label={r?'保存修改':'创建需求'} disabled={edit.changed||outdated} prepare={prepare}>
     {edit.notice}{r&&<Fact label="需求编号">{r.id}</Fact>}
     {scenario&&<small>沿用 {scenario.req} · {scenario.build} 的操作场景</small>}
     {field('title','需求标题','简要描述需要解决的问题','text',true)}
@@ -88,7 +88,7 @@ export function Editor({req:r,scenario}:{req?:Requirement,scenario?:Scenario}) {
   </Sheet>
 }
 export function RequirementDialog({panel}:{panel:Extract<Panel,{kind:'evaluate'|'reject'|'restore'|'schedule'|'edit'|'split'|'claim'|'accept'|'decision'|'move'|'preview'}>}) {
-  const {user,data,version,assignees,can,coordinators,close,open,go,locate,act,notify,tab,setTab}=useWork()
+  const {user,data,version,waitOwners,can,coordinators,close,open,go,locate,act,notify,tab,setTab}=useWork()
   const {kind,req:r}=panel
   const versions=schedulingVersions(data.versions)
   const live=data.requirements.find(x=>x.id===r.id)
@@ -138,9 +138,13 @@ export function RequirementDialog({panel}:{panel:Extract<Panel,{kind:'evaluate'|
       const restoring=!!rev.base.hold, rollback=rev.base.stage==='已验收'
       const stages=moveStages(user,rev.base)
       const needsOwner=!restoring&&waiting.includes(v.stage)
-      return <Sheet title={restoring?'解除等待':rollback?'撤回验收':'调整阶段'} {...common} disabled={rev.changed||!stages.includes(v.stage)} label={restoring?'确认恢复':'确认调整'} submit={()=>run('move',{stage:v.stage,reason:v.reason,owner:needsOwner&&v.responsible!=='默认责任人'?v.responsible:undefined})}>
+      const owner=needsOwner&&v.responsible!=='默认责任人'?v.responsible:undefined
+      const lostOwner=!!owner&&!waitOwners.includes(owner)
+      return <Sheet title={restoring?'解除等待':rollback?'撤回验收':'调整阶段'} {...common} disabled={rev.changed||!stages.includes(v.stage)||lostOwner} label={restoring?'确认恢复':'确认调整'} submit={()=>run('move',{stage:v.stage,reason:v.reason,owner})}>
         {rev.notice}{head}{restoring&&<Alert title={'等待 '+rev.base.hold.owner} tone="warning">{rev.base.hold.reason}</Alert>}{choice('stage','目标阶段',stages)}
-        {needsOwner&&choice('responsible','责任人',['默认责任人',...assignees])}{field('reason',restoring?'处理结果':'变更原因','说明原因和下一步','area',needsOwner||rollback)}
+        {needsOwner&&choice('responsible','责任人',['默认责任人',...waitOwners])}
+        {lostOwner&&<Alert title="原责任人已无法解除等待，请重新选择" tone="warning"/>}
+        {field('reason',restoring?'处理结果':'变更原因','说明原因和下一步','area',needsOwner||rollback)}
       </Sheet>
     }
     case 'accept':{

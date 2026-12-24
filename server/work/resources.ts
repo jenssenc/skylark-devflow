@@ -41,7 +41,10 @@ export function completeResources(ctx: Context, t: Task) {
   noteDeclaration(ctx, t, '任务完成，结束占用')
 }
 function involved(ctx: Context, r: Requirement, t: Task) {
-  return pm(ctx) || ctx.actor.name === r.owner || ctx.actor.name === t.owner
+  const actor=ctx.actor
+  const can=(key:string)=>!actor.profileId||actor.permissions?.includes(key)===true
+  return (can('plan') && (pm(ctx) || (actor.role==='dev' && actor.name===r.owner))) ||
+    (can('develop') && actor.name===t.owner)
 }
 export function updateResources(ctx: Context, r: Requirement, t: Task, p: Input) {
   allow(involved(ctx, r, t), '仅任务负责人、需求协调人或产品负责人可修改工作范围')

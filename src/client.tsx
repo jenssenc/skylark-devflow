@@ -1,9 +1,14 @@
 import {createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode} from 'react'
 import {QueryClient, QueryClientProvider, useQuery, useQueryClient} from '@tanstack/react-query'
 import {emptyData,type Actor,type Project,type Role,type ProjectData} from './types'
-import {Toast,theme} from './ui'
+import {Toast} from './ui'
+import {rememberReceipt} from './pendingReceipts'
+import {GlobalInteractionSounds} from './work/appearance/GlobalInteractionSounds'
+import {withResultSound} from './work/appearance/soundService'
+import {useAppearance} from './work/appearance/preferences'
+import type {AccountAppearance} from './types'
 
-interface Session {user:Actor;projects:Project[]}
+interface Session {user:Actor;projects:Project[];appearance?:AccountAppearance}
 interface View {user:Actor;project:Project;data:ProjectData;revision:number;catalogRevision?:number}
 export const adminRequest=<T,>(body?:unknown)=>request<T>('/admin',body)
 const fresh=emptyData()
@@ -13,6 +18,18 @@ class ApiError extends Error {
   code:string
   constructor(status:number,code:string,message:string){super(message);this.status=status;this.code=code}
 }
+type Reply={result:any;revision:number}
+function checkedReply(value:Reply){
+  if(!Number.isSafeInteger(value.revision)||!Object.hasOwn(value,'result'))throw new TypeError('响应不完整')
+  return value
+}
+function ambiguous(error:unknown){
+  return error instanceof TypeError || (error instanceof ApiError && (error.status>=500 || error.status===408 || error.code==='SERVICE_ERROR'))
+}
+export function command(type:string,payload:Record<string,unknown>,done:(result:any)=>void){
+  return {type,payload,done,operationId:crypto.randomUUID()}
+}
+export type PendingCommand=ReturnType<typeof command>
 async function request<T>(path:string,body?:unknown,signal?:AbortSignal,method=body===undefined?'GET':'POST'):Promise<T>{
   const response=await fetch('/api'+path,{method,body:body===undefined?undefined:JSON.stringify(body),headers:body===undefined?{}:{'Content-Type':'application/json'},credentials:'same-origin',signal})
   const data=await response.json().catch(()=>null)
@@ -35,7 +52,6 @@ const route=()=>{
 function useService(){
   const client=useQueryClient()
   const [address,setAddress]=useState(route)
-  const [dark,setDarkState]=useState(()=>localStorage.getItem('devflow.theme')==='dark')
   const [message,setMessage]=useState({text:'',idx:0})
   const [chosen,setChosen]=useState(()=>projectInUrl()??sessionStorage.getItem('devflow.project')??'')
   const notify=useCallback((text:string)=>setMessage(m=>({text,idx:m.idx+1})),[])
@@ -44,8 +60,6 @@ function useService(){
     window.location.hash=page+(id?'/'+encodeURIComponent(id):'')
     setAddress(route())
   },[])
-  const setDark=useCallback((value:boolean)=>{localStorage.setItem('devflow.theme',value?'dark':'light');setDarkState(value)},[])
-  useEffect(()=>{document.documentElement.dataset.theme=dark?'dark':'light';theme(dark)},[dark])
   useEffect(()=>{const change=()=>setAddress(route());window.addEventListener('hashchange',change);return ()=>window.removeEventListener('hashchange',change)},[])
   const session=useQuery<Session|null>({queryKey:['session'],refetchInterval:q=>{
     const s=q.state.data
@@ -68,6 +82,21 @@ function useService(){
   const catalog=useRef(0)
   catalog.current=view.data?.catalogRevision??0
   const userId=session.data?.user.id
+  const appearance=session.data?.appearance
+  const preferences=useAppearance(appearance?.themeColor,view.data?.data.radii)
+  useEffect(()=>{
+    if(!userId)return
+    const sync=(e:StorageEvent)=>{if(e.key==='devflow.colorRevision.'+userId)void client.invalidateQueries({queryKey:['session']})}
+    window.addEventListener('storage',sync)
+    return ()=>window.removeEventListener('storage',sync)
+  },[client,userId])
+  async function saveTheme(themeColor:string|null,expectedRevision:number){
+    const saved=await withResultSound(()=>request<AccountAppearance>('/appearance',{accountId:userId,themeColor,expectedRevision}))
+    client.setQueryData<Session|null>(['session'],current=>current?.user.id===userId&&current&&(!current.appearance||current.appearance.revision<saved.revision)?{...current,appearance:saved}:current)
+    try{localStorage.setItem('devflow.colorRevision.'+userId,String(saved.revision))}catch{/* Other windows re-read on focus. */}
+    return saved
+  }
+  async function reloadTheme(){return (await session.refetch({throwOnError:true})).data?.appearance}
   useEffect(()=>{
     if(view.data&&view.data.project.role!==project?.role)void client.invalidateQueries({queryKey:['session']})
   },[client,view.data,project?.role])
@@ -126,22 +155,38 @@ function useService(){
     const issued=await request<{token:string;agent:Actor&{capabilities:string[];expiresAt:string}}>(base+'/agents',input);await changed();return issued
   }
   async function revokeAgent(id:string){await request(base+'/agents/'+encodeURIComponent(id),undefined,undefined,'DELETE');await changed()}
-  const receipt=(operationId:string)=>request<{result:any;revision:number}>(base+'/operations/'+encodeURIComponent(operationId))
+  async function receipt(operationId:string){
+    const reply=checkedReply(await request<Reply>(base+'/operations/'+encodeURIComponent(operationId)))
+    rememberReceipt(userId,projectId,operationId,false)
+    return reply
+  }
   async function act(type:string,payload:Record<string,any>={},operationId:string=crypto.randomUUID()):Promise<any>{
-    const op={type,payload,operationId}
+    const op={type,payload,operationId,expectedActorId:userId}
     try{
-      const call=()=>request<{result:any;revision:number}>(base+'/commands',op)
-      const reply=await call().catch(async(e:unknown)=>{
-        if(!(e instanceof TypeError))throw e
-        try{return await receipt(operationId)}catch(check){
-          if(check instanceof ApiError&&check.status===404)return call()
-          throw check
+      const call=()=>request<Reply>(base+'/commands',op).then(checkedReply)
+      const send=async()=>{
+        try{
+          return await call().catch(async(e:unknown)=>{
+            if(!ambiguous(e))throw e
+            try{return await receipt(operationId)}catch(check){
+              if(check instanceof ApiError&&check.status===404&&check.code==='NOT_FOUND')return call()
+              throw check
+            }
+          })
+        }catch(e){
+          if(ambiguous(e)){
+            if(!quiet)rememberReceipt(userId,projectId,operationId,true)
+            throw Object.assign(new Error('提交结果暂时未知，请先核对原操作回执'),{operationId,code:'OUTCOME_UNKNOWN'})
+          }
+          throw e
         }
-      })
+      }
+      const quiet=/[.](list|read|readRejection|ack|lookup|check|preview|stats|search|context)$/.test(type)
+      const reply=await (quiet?send():withResultSound(send,operationId))
+      if(!quiet)rememberReceipt(userId,projectId,operationId,false)
       if(reply.revision>revision.current)await changed()
       return reply.result
     }catch(e){
-      if(e instanceof TypeError)throw Object.assign(new Error('提交结果暂时未知，请先核对原操作回执'),{operationId,code:'OUTCOME_UNKNOWN'})
       if(e instanceof ApiError){
         if(e.status===409)await changed()
         if(e.status===401){client.setQueryData(['session'],null);client.removeQueries({queryKey:['project']})}
@@ -152,12 +197,13 @@ function useService(){
   const currentProject=view.data?.project??project
   const user=view.data?.user?{...view.data.user,localDemo:session.data?.user.localDemo,platformAdmin:session.data?.user.platformAdmin}:session.data?.user??null
   const can=(key:string)=>!user?.profileId||user.permissions?.includes(key)===true
-  return {user,can,project:currentProject,projects,data:view.data?.data??fresh,loading:session.isLoading||view.isLoading,error:unavailable?'当前项目不可用':session.error?.message??view.error?.message??'',login,logout,changeAccess,changePassword,switchProject,createProject,createMember,issueAgent,revokeAgent,act,receipt,refresh,notify,navigate,...address,dark,setDark,message,closeToast}
+  return {user,can,project:currentProject,projects,data:view.data?.data??fresh,loading:session.isLoading||view.isLoading,error:unavailable?'当前项目不可用':session.error?.message??view.error?.message??'',login,logout,changeAccess,changePassword,switchProject,createProject,createMember,issueAgent,revokeAgent,act,receipt,refresh,notify,navigate,...address,...preferences,appearance,saveTheme,reloadTheme,message,closeToast}
 }
 const Client=createContext<ReturnType<typeof useService>|null>(null)
 function State({children}:{children:ReactNode}){
   const api=useService()
-  return <Client.Provider value={api}>{children}{api.message.text&&<Toast key={api.message.idx} open title={api.message.text} onOpenChange={api.closeToast} duration={3600}/>}</Client.Provider>
+  const scope=api.user&&!api.error?api.user.id+'/'+(api.project?.id??''):null
+  return <Client.Provider value={api}><GlobalInteractionSounds scope={scope}/>{children}{api.message.text&&<Toast key={api.message.idx} open title={api.message.text} onOpenChange={api.closeToast} duration={3600}/>}</Client.Provider>
 }
 export function ClientProvider({children}:{children:ReactNode}){return <QueryClientProvider client={cache}><State>{children}</State></QueryClientProvider>}
 export function useDevflow(){const state=useContext(Client);if(!state)throw Error('缺少项目上下文');return state}

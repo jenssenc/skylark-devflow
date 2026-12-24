@@ -2,17 +2,16 @@ import { useState } from 'react'
 import { Alert, Input, Textarea } from '../ui'
 import {regressions} from '../work/reuse'
 import { useDevflow } from '../client'
-import { Btn, Choice, Fact, Link, Modal, Reference, Tick, type Dismiss } from './common'
+import { Btn, Choice, command, Fact, Link, Modal, Reference, Tick, type Dismiss } from './common'
 import { costFields, ref, terms, unique, type Install, type Skill } from './model'
 
 export function Usage({skill,installation:i,close}:Dismiss & {skill:Skill;installation:Install}) {
-  const {act,data,user,notify}=useDevflow()
+  const {data,user,notify}=useDevflow()
   const tasks=data.requirements.flatMap(r=>r.tasks ?? []).filter(t=>t.owner===user!.name && ['进行中','待返工'].includes(t.state))
   return <Modal title="登记使用" submit={tasks.length?'确认登记':''} close={close} revision={i.revision} current={data.installs.find(x=>x.id===i.id)?.revision} onReload={close}
-    onSubmit={async f=>{
-      await act('skill.use',{...ref(i),task:f.task,...costFields(f.cost,f.unit),permission:f.permission || undefined})
+    onSubmit={f=>command('skill.use',{...ref(i),task:f.task,...costFields(f.cost,f.unit),permission:f.permission || undefined},()=>{
       notify('已登记本轮使用');close()
-    }}>
+    })}>
     <Reference id={skill.version} title={skill.name}/>
     {tasks.length?<><Choice label="本人的任务" name="task" items={tasks.map(t=>({value:t.id,label:t.id+' · '+t.title}))}/>
       {!!i.permissions?.length && <Choice label="使用能力" name="permission" items={i.permissions} empty="不指定"/>}
@@ -23,12 +22,22 @@ export function Usage({skill,installation:i,close}:Dismiss & {skill:Skill;instal
 export function Stats({skill,close}:Dismiss & {skill:Skill}) {
   const {act,project,navigate,data}=useDevflow()
   const versions=data.installs.filter(i=>i.skill===skill.id).map(i=>i.version)
-  const [values,set]=useState<any>()
+  const [values,set]=useState<{
+    uses:number; verified:number; pendingReview:number; pendingResult:number
+    firstPass:number; firstPassBase:number; firstPassRate:number|null
+    reworked:number; reworkBase:number; reworkRate:number|null
+    costs:Record<string,number>; unknownCost:number; tasks:string[]
+  }>()
+  const rate=(value:number|null,count:number,base:number)=>value==null?'未知 · 暂无有效样本':
+    value.toLocaleString('zh-CN',{style:'percent',maximumFractionDigits:1})+' · '+count+' / '+base
   return <Modal title="使用统计" submit="查询统计" cancel="返回" close={close} onSubmit={async f=>set(await act('skill.stats',{id:skill.id,version:f.version}))}>
     <Fact label="项目">{project!.name}</Fact>
     <Choice name="version" label="统计版本" items={unique([skill.version,...versions,...(skill.history?.map(h=>h.version) || [])])} onChange={()=>set(undefined)}/>
-    {values && <><Fact label="登记使用">{values.uses} 次 · 已验证 {values.verified} 次</Fact>
-      <Fact label="首次通过">{values.firstPass} 次</Fact><Fact label="返工">{values.reworked} 次</Fact>
+    {values && <><Fact label="登记使用">{values.uses} 次 · 已验证 {values.verified} 轮</Fact>
+      <Fact label="首次通过率">{rate(values.firstPassRate,values.firstPass,values.firstPassBase)}</Fact>
+      <Fact label="返工率">{rate(values.reworkRate,values.reworked,values.reworkBase)}</Fact>
+      <Fact label="未计入比率">待复核 {values.pendingReview} 轮 · 暂无结果 {values.pendingResult} 轮</Fact>
+      <small>首次通过率只看有结果的首轮，返工率统计所有有结果的使用轮次。验证失败或产品退回均计返工，同一轮只计一次。</small>
       <Fact label="已知成本">{Object.entries(values.costs).map(([u,n])=>String(n)+' '+u).join('、') || '无记录'} · {values.unknownCost} 次未知</Fact>
       <Fact label="覆盖任务"><div className="row wrap">{values.tasks.length?values.tasks.map((task:string)=><Link arrow key={task} onClick={()=>navigate('detail',task)}>{task}</Link>):'尚无'}</div></Fact></>}
   </Modal>
@@ -36,7 +45,7 @@ export function Stats({skill,close}:Dismiss & {skill:Skill}) {
 
 type Improvement = Dismiss & {skill:Skill;suggestion:any;mode:'suggest'|'replay'|'decision';revision:number;current:number;onReload:()=>void}
 export function Improve({skill:s,suggestion:a,mode,...base}:Improvement) {
-  const {act,data,notify}=useDevflow()
+  const {data,notify}=useDevflow()
   const decision=mode==='decision'
   const suggest=mode==='suggest'
   const approve=decision && a.state==='待审批' && a.base===s.version
@@ -47,14 +56,14 @@ export function Improve({skill:s,suggestion:a,mode,...base}:Improvement) {
   const repeated=suggest?data.bugs.filter(b=>used.has(b.task)&&b.rounds?.filter((r:{pass?:boolean})=>r.pass===false).length>=2).slice(0,5):[]
   const selected=new Set(repeated.map(b=>b.id))
   return <Modal title={title} submit={submit} {...base} danger={decision && !approve} extra={approve && <Btn variant="danger" type="submit" value="reject">退回建议</Btn>}
-    onSubmit={async (f,intent,form)=>{
+    onSubmit={(f,intent,form)=>{
       const action=decision?(approve && !intent?'approve':'reject'):mode
       const payload=suggest?{bugs:form.getAll('bugs'),reason:f.reason,version:f.version,desc:f.desc,permissions:terms(f.permissions)}:decision?{suggestion:a.id,reason:f.reason}:
         {suggestion:a.id,cases:a.bugs.map((bug:string,i:number)=>{
           if (!f['before'+i] || !f['after'+i]) throw new Error('请填写 '+bug+' 两个版本的实际结论')
           return {bug,before:f['before'+i]==='通过',after:f['after'+i]==='通过',evidence:f['evidence'+i]}
         })}
-      await act('skill.'+action,{...ref(s),...payload});notify('已记录'+title);base.close()
+      return command('skill.'+action,{...ref(s),...payload},()=>{notify('已记录'+title);base.close()})
     }}>
     <Reference id={s.version} title={s.name}/>
     {suggest?<><Input label="候选版本号" name="version" required/><Textarea label="候选说明" name="desc" defaultValue={s.desc} required/>

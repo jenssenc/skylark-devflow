@@ -59,7 +59,11 @@ export function gate(ctx: Context, version: Row, scope = planned(ctx, version)) 
   const current = new Set(ids)
   const intact = !version.release || (previous?.build === version.build && previous?.requirements?.length > 0 &&
     previous.requirements.length === archived.size && previous.requirements.every((id: string) => current.has(id) && archived.has(id)))
-  const pending = scope.filter(r => !accepted(r, previous, archived.get(r.id)) || waiting.has(r.id)).map(r => r.id)
+  const unresolved = scope.filter(r => !accepted(r, previous, archived.get(r.id)) || waiting.has(r.id))
+  // Keep the complete blocking set, in scope order, for release and older clients.
+  // A completed stage alone is not proof of a valid acceptance for this build.
+  const pending = unresolved.map(r => r.id)
+  const recheckIds = unresolved.filter(r => r.stage === '已验收' || r.stage === '已上线').map(r => r.id)
   const missing = scope.flatMap(r => r.tasks?.length
     ? r.tasks.filter((t: Row) => !verified(r, t)).map((t: Row) => t.id) : [r.id])
   const related = relevantBugs(ctx, scope)
@@ -72,7 +76,7 @@ export function gate(ctx: Context, version: Row, scope = planned(ctx, version)) 
   }
   const checks = [
     check('scope', '发布范围', open && intact && ids.length > 0, !open ? '版本已关闭或尚未开放' : !intact ? '上次发布的归档或需求范围不完整' : ids.length ? '共 ' + ids.length + ' 条需求' : '没有已排期的需求', ids),
-    check('acceptance', '产品验收', !!ids.length && !pending.length, pending.length ? '待验收或签收已失效 ' + pending.join('、') : ids.length ? '范围内需求均已验收' : '还没有需求', pending),
+    { ...check('acceptance', '产品验收', !!ids.length && !pending.length, pending.length ? '待验收或需复核签收 ' + pending.join('、') : ids.length ? '范围内需求均已验收' : '还没有需求', pending), recheckIds },
     check('evidence', '交付与独立验证', !!tasks.length && !missing.length, missing.length ? '缺少有效验证 ' + missing.join('、') : tasks.length ? '已核对 ' + tasks.length + ' 项交付' : '还没有交付记录', missing),
     check('bugs', '阻塞缺陷', !blocked.length, blocked.length ? '尚未解除 ' + blocked.join('、') : '没有未解除的阻塞', blocked),
     check('notes', '发布须知', hasNotes, hasNotes ? '当前修订 ' + version.noteRevision : '请填写发布须知'),

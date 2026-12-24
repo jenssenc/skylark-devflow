@@ -25,7 +25,8 @@ function useWorkspace() {
   const actor:Person={...user!,role:project?.role??user!.role}
   const allowedPage=(name:string)=>name!=='agents'||(['pm','admin'].includes(actor.role)&&client.can('delegate'))
   const snapshot:Snapshot=useMemo(()=>({...data,requirements:normalize(data.requirements,user!)}),[data,user])
-  const deadlines=[...snapshot.runs.filter(r=>r.state==='运行中').map(r=>r.expiresAt),
+  const deadlines=[...snapshot.runs.filter(r=>r.state==='运行中'||r.state==='已暂停'&&!r.endedAt).map(r=>r.expiresAt),
+    ...snapshot.agents.filter(a=>!a.revokedAt).map(a=>a.expiresAt),
     ...snapshot.decisions.filter(d=>d.state==='待决策'&&!d.supplement&&d.revisitAt).map(d=>d.revisitAt)]
   const now=useExpiry(deadlines)
   const expired=deadlines.filter(value=>Date.parse(value)<=now).length
@@ -39,13 +40,15 @@ function useWorkspace() {
   const [mineTab,setMineTab]=useState(0)
   const [drafts,setDrafts]=useState<Record<string,string>>({})
   const [returnView,setReturnView]=useState('board')
+  // Only keep navigation state within this account, project and role.
+  const mineReturn=useRef<{filters:Filters;row:string;top:number;left:number}|null>(null)
   const scroll=useRef({left:0,top:0,id:'',view:''})
   const selected = (page==='detail'||page==='pool') && id ? selectItem(snapshot.requirements,id) : undefined
   const version=selectVersion(snapshot.versions,selected?.req?.version || versionName)
   const versionRows=snapshot.requirements.filter(r=>scheduled(r)&&r.version===version?.name)
   const members=snapshot.members.filter(m=>!m.example&&!m.disabled&&(m.kind==='human'||snapshot.agents.some(a=>a.id===m.id&&!a.revokedAt&&Date.parse(a.expiresAt)>Date.now())))
-  const assignees=members.filter(m=>m.kind==='agent'||permits(m,'plan')).map(m=>m.name)
-  const helpers=members.filter(m=>m.name!==actor.name&&(m.kind==='agent'||permits(m,'discuss'))).map(m=>m.name)
+  const waitOwners=members.filter(m=>m.kind==='human'&&permits(m,'plan')).map(m=>m.name)
+  const helpers=members.filter(m=>m.name!==actor.name&&m.kind==='human'&&permits(m,'discuss')).map(m=>m.name)
   const coordinators=members.filter(m=>m.kind==='agent'?snapshot.agents.some(a=>a.id===m.id&&a.capabilities?.includes('plan')):canCoordinate(m)).map(m=>m.name)
   const hasDraft=Object.values(drafts).some(v=>v.trim())
   useEffect(()=>{
@@ -63,13 +66,17 @@ function useWorkspace() {
   function go(next:string,key?:string) {
     setDialog(null)
     if(next!=='detail'||key!==id)setTab(0)
-    if(next==='mine' && page!=='mine')setMineTab(0)
+    if(next==='mine' && page!=='mine'){
+      setMineTab(0)
+      mineReturn.current=null
+    }
+    if(next==='detail'&&page!=='detail'&&!key)setReturnView('board')
     client.navigate(next,key)
   }
   function show(r: Requirement, section=0) {
     if(!scheduled(r)) {go('pool',r.id);setTab(section);if(page==='pool'&&id===r.id)setDialog({kind:'evaluate',req:r});return}
+    if(page!=='detail')setReturnView(page==='mine'&&mineReturn.current?'mine':page==='list'?'list':'board')
     if(page==='board'||page==='list') {
-      setReturnView(page)
       const rail = document.querySelector<HTMLElement>('.rental-kanban [class*="kanban-board_scroller"],.board>.panel:not(.summary)')
       const inner=rail?.querySelector('.tableScroll')
       scroll.current={left:inner?.scrollLeft||rail?.scrollLeft||0,top:rail?.scrollTop||0,id:r.id,view:page}
@@ -77,6 +84,12 @@ function useWorkspace() {
     chooseVersion(r.version)
     go('detail',r.id)
     setTab(section)
+  }
+  function goBack(){
+    if(returnView==='mine'&&mineReturn.current){
+      setTab(0)
+      client.navigate('mine')
+    }else go(returnView==='list'?'list':'board')
   }
   function locate(r: Requirement) {
     setBoardFilters({}); setPoolFilters({})
@@ -99,7 +112,7 @@ function useWorkspace() {
   },[page,id,selected?.req?.id,selected?.task?.id])
   return { ...client,user:actor,allowedPage,data:snapshot,items,execution,version,versionRows,chooseVersion,boardFilters,setBoardFilters,
     poolFilters,setPoolFilters,dialog,open:setDialog,close,go,show,locate,tab,setTab,mineTab,setMineTab,
-    drafts,setDrafts,members,assignees,helpers,coordinators,confirmLeave,returnView,scroll,selected }
+    drafts,setDrafts,members,waitOwners,helpers,coordinators,confirmLeave,returnView,mineReturn,backFromDetail:goBack,scroll,selected }
 }
 export function Workspace({children}:{children:ReactNode}) {
   const value=useWorkspace()

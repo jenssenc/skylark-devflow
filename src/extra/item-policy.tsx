@@ -2,7 +2,7 @@ import {useState} from 'react'
 import {useDevflow} from '../client'
 import {useExpiry} from '../work/expiry'
 import {Alert, Input} from '../ui'
-import {Btn, Choice, Empty, Fact, Link, Missing, Modal, Reference, Status, Table, Tick, type Dismiss} from './common'
+import {Btn, Choice, command, Empty, Fact, Link, Missing, Modal, Reference, Status, Table, Tick, type Dismiss} from './common'
 import {activeGrants, agentState, can, capabilities, capabilityNames, dateTime, defaultPolicy, matches, modes} from './model'
 import {itemPayload,limited,restrictions,sameTarget,workItems,workLabels,type Kind,type Limits,type QueueRow,type Target,type Work} from './automation-model'
 
@@ -51,7 +51,7 @@ function LimitsSummary({value:p}:{value:Limits}) {
   </div>
 }
 function Editor({item,current,close}:Dismiss & {item:Work;current:Limits}) {
-  const {data,project,notify,act,navigate}=useDevflow()
+  const {data,project,notify,navigate}=useDevflow()
   const [policy,set]=useState(current)
   const [reset,confirm]=useState(false)
   const [agents,selectAgents]=useState(!!policy.agentIds)
@@ -67,12 +67,13 @@ function Editor({item,current,close}:Dismiss & {item:Work;current:Limits}) {
   function reload(){set(current);confirm(false);selectAgents(!!current.agentIds);selectActions(!!current.capabilities)}
   return <Modal key={policy.revision} title={reset?'恢复继承':'单项限制'} close={reset?()=>confirm(false):close} revision={policy.revision} current={current.revision} onReload={reload}
     submit={manager?(reset?'确认恢复继承':'保存单项限制'):''} extra={manager && !inherited && !reset && <Btn onClick={()=>confirm(true)}>恢复继承</Btn>}
-    onSubmit={async(f,_,form)=>{
+    onSubmit={(f,_,form)=>{
       if (!manager) return
       const payload=itemPayload(policy,f,form,reset)
       if (!reset && !limited(payload) && !inherited) throw new Error('如需取消全部单项限制，请选择恢复继承')
-      const result=await act('automation.itemPolicy',payload)
-      notify(item.id+' · '+(limited(result)?'单项限制已保存':'已恢复继承'));close()
+      return command('automation.itemPolicy',payload,result=>{
+        notify(item.id+' · '+(limited(result)?'单项限制已保存':'已恢复继承'));close()
+      })
     }}>
     <Reference id={workLabels[item.kind]+' · '+item.id} title={item.title}><Status state={item.state}/></Reference>
     <Link arrow onClick={()=>navigate(item.kind==='bug'?'bugs':item.kind==='maintenance'?'agents':item.kind==='requirement' && !item.version?'pool':'detail',item.id)}>查看工作项</Link>

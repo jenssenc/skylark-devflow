@@ -56,7 +56,7 @@ function Convert({initial,c,kind,close}:{initial:Requirement,c:Comment,kind:stri
       close();notify('已关联 '+result.id+' · '+kind)
     }catch(e:any){if(e.code==='OUTCOME_UNKNOWN')hold(unknown??payload);throw e}
   }
-  return <Sheet title={'引用讨论 · '+kind} close={close} label={unknown?'核对原提交':'确认'+kind} submit={submit} disabled={!unknown&&(kind==='协助'&&!helper||kind==='排期'&&!version||kind==='答复'&&!value||kind==='缺陷'&&!expect.trim())}>
+  return <Sheet title={'引用讨论 · '+kind} close={close} label={unknown?'核对原提交':'确认'+kind} submit={submit} disabled={!unknown&&(kind==='协助'&&!helpers.includes(helper)||kind==='排期'&&!version||kind==='答复'&&!value||kind==='缺陷'&&!expect.trim())}>
     <small>{r.id} · {c.by}</small><p className="noteText">{c.body}</p>
     {unknown?<small>上次提交结果待核对，将沿用原内容和操作号查询。</small>:<>
     {!!rows.length&&<Select label={kind==='答复'?'待决策问题':'关联任务'} options={[...optional?[{value:'-',label:'仅关联需求'}]:[],...rows.map(t=>({value:t.id,label:t.id+' · '+t.title}))]} value={id||'-'} onValueChange={s=>{setId(s==='-'?'':s);setExpected(undefined);setAnswer(undefined)}}/>}

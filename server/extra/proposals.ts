@@ -59,9 +59,15 @@ function importFile(ctx: Context, p: Row) {
   }
   const fingerprint = sourceFingerprint(issue,items,content)
   const { data } = ctx
-  const existing = (sourceId && data.files.find(f => f.sourceId === sourceId)) || data.files.find(f => f.fingerprint === fingerprint)
+  const bound = sourceId && data.files.find(f => f.sourceId === sourceId || f.sourceAliases?.includes(sourceId))
+  const existing = bound || data.files.find(f => f.fingerprint === fingerprint)
   if (existing) {
     if (existing.fingerprint !== fingerprint) conflict('该文件来源编号已对应不同内容')
+    // Two source records can refer to one original. Reserve both identifiers
+    // in the locked project snapshot without duplicating the original rows.
+    if (sourceId && !bound) change(ctx, 'proposal.importAlias', existing, {
+      sourceAliases: [...(existing.sourceAliases ?? []), sourceId],
+    })
     return { file: existing, proposals: existing.ids.map((id: string) => entity(data.proposals, id, '提案')), duplicate: true }
   }
   const id = uid()

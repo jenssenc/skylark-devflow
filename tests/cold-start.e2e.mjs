@@ -1,3 +1,4 @@
+import {runtimeFiles} from '../scripts/runtime-files.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
@@ -25,7 +26,7 @@ test('独立启动 · 空库初始化，创建需求，重启数据库和服务�
     if(existsSync(cwd+'/.devflow/db17/postmaster.pid'))execFileSync(process.execPath,['scripts/database.mjs','stop'],{cwd,env})
   }
   t.after(async()=>{await stop();await rm(cwd,{recursive:true})})
-  for(const path of ['server','src/types.ts','package.json','scripts/database.mjs'])await cp(path,cwd+'/'+path,{recursive:true})
+  for(const path of runtimeFiles)await cp(path,cwd+'/'+path,{recursive:true})
   await mkdir(cwd+'/dist')
   for(const path of ['node_modules','dist/client'])await symlink(resolve(path),cwd+'/'+path,'dir')
   const browser=await chromium.launch({channel:process.env.DEVFLOW_BROWSER_CHANNEL||(existsSync('/Applications/Google Chrome.app')?'chrome':undefined)})

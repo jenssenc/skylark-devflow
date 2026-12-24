@@ -1,7 +1,8 @@
-import {useRef, useState, type ComponentProps, type ReactNode} from 'react'
+import {useId, useRef, useState, type ComponentProps, type ReactNode} from 'react'
 import {CirclePlay, CircleCheck, CircleX, Clock3, CircleDot, CircleDashed, UserRound, Inbox, Search, Plus, Zap, MessageCircle, RotateCcw, type LucideIcon} from 'lucide-react'
 import {Alert, Avatar, Button, Checkbox, DataTableStatus, Dialog, DialogContent, Input, SearchField, Select, Tabs, TabsList, TabsTrigger, Textarea} from '../ui'
-import {useDevflow} from '../client'
+import {useDevflow,type PendingCommand} from '../client'
+import {OperationNumber} from '../ReceiptStatus'
 import {ends, previewURL, stages, tags, unique, type Filters, type Requirement} from './model'
 
 export const options = (arr:string[]) => unique(arr).map(value=>({value,label:value}))
@@ -34,8 +35,14 @@ export function Status({s}:{s:string}) {
   const tone = /已关闭|已验收|已上线|已完成|已结案|已解决/.test(s)?'success':/否决|驳回|受阻|失败|待返工/.test(s)?'error':/待复测|待评估|协助|待.*确认|待完善|等待|讨论|待联调|待协作|待决策|已暂停/.test(s)?'warning':/进行中|修复中|联调中|运行中/.test(s)?'active':/待领取|待审核|测试/.test(s)?'info':'neutral'
   return <DataTableStatus tone={tone} variant="soft" icon={statusIcons[tone]}>{s}</DataTableStatus>
 }
-export function Strip({labels,counts=[],active,onChange}:{labels:string[],counts?:(number|undefined)[],active:number,onChange:(tab:number)=>void}) {
-  return <Tabs className="strip" value={String(active)} onValueChange={v=>onChange(+v)}><TabsList aria-label="切换分组">{labels.map((name,i)=><TabsTrigger key={name} value={String(i)}><span className="tabname">{name}{counts[i]!=null && <Count n={counts[i]}/>}</span></TabsTrigger>)}</TabsList></Tabs>
+// These views reuse a single content region outside the ZELO tab strip.
+export function useTabPanel(active:number){
+  const id=useId()
+  return {id,role:'tabpanel','aria-labelledby':id+'-tab-'+active,tabIndex:0}
+}
+export function Strip({labels,counts=[],active,onChange,panelId}:{labels:string[],counts?:(number|undefined)[],active:number,onChange:(tab:number)=>void,panelId?:string}) {
+  return <Tabs className="strip" value={String(active)} onValueChange={v=>onChange(+v)}><TabsList aria-label="切换分组">{labels.map((name,i)=><TabsTrigger key={name} value={String(i)}
+    {...(panelId?{id:panelId+'-tab-'+i,'aria-controls':panelId}:{})}><span className="tabname">{name}{counts[i]!=null && <Count n={counts[i]}/>}</span></TabsTrigger>)}</TabsList></Tabs>
 }
 export function Empty({title='没有符合条件的记录',detail='调整关键词或筛选条件后再试。',action='清除筛选',onClick,icon:Icon=Search}:{title?:string,detail?:string,action?:string,onClick?:()=>void,icon?:LucideIcon}) {
   return <div className="empty"><div className="tile blue"><Icon size={24}/></div><b>{title}</b><span>{detail}</span>{onClick && <Btn onClick={onClick}>{action}</Btn>}</div>
@@ -44,7 +51,7 @@ export function Table({cols,rows,cls='',empty}:{cols:string[],rows:ReactNode[],c
   return <div className="tableScroll"><table className={'data '+cls}><thead><tr>{cols.map(c=><th scope="col" key={c}>{c}</th>)}</tr></thead><tbody>{rows}</tbody></table>{!rows.length && empty}</div>
 }
 export function SearchBox({value='',onChange,label='搜索编号、需求或任务'}:{value?:string,onChange:(s:string)=>void,label?:string}) {
-  return <div className="search compact"><SearchField label={label} placeholder={label} value={value} onValueChange={onChange}/>{!value && <kbd>/</kbd>}</div>
+  return <div className="search compact"><SearchField aria-keyshortcuts="/" label={label} placeholder={label} value={value} onValueChange={onChange}/>{!value && <kbd>/</kbd>}</div>
 }
 export function Pick({label,value,values,onChange,width=116,all=true}:{label:string,value?:string,values:string[],onChange:(s:string)=>void,width?:number,all?:boolean}) {
   const items=all ? [{label,value:'*'},...unique(values).map(s=>({value:'='+s,label:s}))] : options(values)
@@ -90,27 +97,52 @@ export function Checks({label,items,value,onChange}:{label:string,items:{id:stri
   if(!items.length)return null
   return <div className="work-checks" role="group" aria-label={label}><b>{label}</b>{items.map(i=><Checkbox key={i.id} label={i.label} checked={value.includes(i.id)} onCheckedChange={checked=>onChange(checked?[...value,i.id]:value.filter(s=>s!==i.id))}/>)}</div>
 }
-export function Sheet({title,children,close,submit,label,other,danger,wide,disabled=false}:{title:string,children:ReactNode,close:()=>void,submit?:()=>Promise<unknown>|void,label?:string,other?:ReactNode,danger?:boolean,wide?:boolean,disabled?:boolean}) {
-  const {refresh}=useDevflow()
+export function Sheet({title,children,close,submit,prepare,label,other,danger,wide,disabled=false}:{title:string,children:ReactNode,close:()=>void,submit?:()=>Promise<unknown>|void,prepare?:()=>PendingCommand,label?:string,other?:ReactNode,danger?:boolean,wide?:boolean,disabled?:boolean}) {
+  const {refresh,act,receipt}=useDevflow()
+  const [pending,hold]=useState<PendingCommand>()
+  const [missing,setMissing]=useState(false)
+  const form=useRef<HTMLFormElement>(null)
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
   const lock=useRef(false)
   const [trigger]=useState(()=>document.activeElement)
-  async function run() {
-    if(!submit || lock.current || disabled)return
+  async function run(retry=false) {
+    if(lock.current||(!submit&&!prepare)||((!pending||retry)&&disabled)||(retry&&!missing))return
+    let action=pending
+    const lookup=!!action&&!retry
     lock.current=true
-    setBusy(true); setError('')
-    try { await submit() } catch(e:any) {
-      setError(e.message||'未能完成操作，请重试')
-      if(e.status===409) await refresh().catch(()=>{})
+    setBusy(true); setError(''); setMissing(false)
+    try {
+      if(!prepare)return await submit?.()
+      // An SSE update may already reflect our write. Read the original receipt
+      // even when this open editor is now based on an outdated revision.
+      action??=prepare()
+      const {type,payload,operationId,done}=action
+      const result=lookup?(await receipt(operationId)).result:await act(type,payload,operationId)
+      if(lookup)await refresh()
+      if(!form.current)return
+      hold(undefined);done(result)
+    } catch(e:any) {
+      if(lookup){
+        const absent=e.status===404&&e.code==='NOT_FOUND'
+        setMissing(absent)
+        setError(absent?'未查到回执，可再次核对或按原内容重试。':e instanceof TypeError?'暂时无法核对回执，请检查网络。':e.message)
+      }else{
+        hold(e.code==='OUTCOME_UNKNOWN'?action:undefined)
+        setError(e.message||'未能完成操作，请重试')
+      }
+      if(e.status===409||e.status===403)await refresh().catch(()=>{})
       requestAnimationFrame(()=>document.querySelector('.work-error')?.scrollIntoView({block:'nearest'}))
     } finally {setBusy(false); lock.current=false}
   }
   return <Dialog open onOpenChange={v=>{if(!v&&!lock.current)close()}}><DialogContent title={title} className={'modal work-modal'+(wide?' work-wide':'')} aria-describedby={undefined}
     onCloseAutoFocus={e=>{if(trigger instanceof HTMLElement && trigger.isConnected){e.preventDefault();trigger.focus({preventScroll:true})}}}>
-    <form onSubmit={e=>{e.preventDefault();e.stopPropagation();void run()}}><fieldset disabled={busy} className="fields work-fields">{children}{error&&<div className="work-error" role="alert"><Alert tone="danger" title={error}/></div>}</fieldset>
-      {(label||other)&&<div className="footer row wrap">{!busy&&other}<span className="grow"/>
-        <Btn disabled={busy} onClick={close}>{label?'取消':'关闭'}</Btn>{label&&<Btn type="submit" variant={danger?'danger':'primary'} loading={busy} disabled={disabled}>{label}</Btn>}
+    <form ref={form} onSubmit={e=>{e.preventDefault();e.stopPropagation();void run()}}><fieldset disabled={busy||!!pending} className="fields work-fields">{children}{error&&<div className="work-error" role="alert"><Alert tone="danger" title={error}/></div>}</fieldset>
+      {pending&&<OperationNumber id={pending.operationId}/>}
+      {(label||other)&&<div className="footer row wrap">{!busy&&!pending&&other}<span className="grow"/>
+        <Btn disabled={busy} onClick={close}>{label&&!pending?'取消':'关闭'}</Btn>
+        {pending&&missing&&<Btn disabled={disabled||busy} onClick={()=>void run(true)}>按原内容重试</Btn>}
+        {label&&<Btn type="submit" variant={danger?'danger':'primary'} loading={busy} disabled={busy||(disabled&&!pending)}>{pending?'核对原操作回执':label}</Btn>}
       </div>}
     </form></DialogContent></Dialog>
 }

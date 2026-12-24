@@ -1,0 +1,45 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {session,web} from '../src/work/workspace.fixture.mjs'
+
+test('外观 · 390px 深色输入透明色与快速键盘切换后，显示、存储和重载一致',async t=>{
+  const f=await session(t),open=await web(t),page=await open(f,'appearance')
+  const role=(kind,name)=>page.getByRole(kind,{name,exact:typeof name==='string'})
+  const btn=name=>role('button',name)
+  await page.setViewportSize({width:390,height:844})
+  await role('radio','深色').click()
+  await page.locator('html[data-theme=dark]').waitFor()
+  await btn(/^主题色 #/).click()
+  const picker=page.getByRole('dialog'),input=picker.getByRole('textbox')
+  await input.waitFor()
+  assert.equal(await picker.getByRole('slider',{name:'透明度',includeHidden:true}).count(),0)
+  for(const raw of ['#2563EB00','rgb(119 71 255 / 10%)']){
+    await input.fill(raw)
+    await input.press('Enter')
+    assert.equal(await input.inputValue(),raw.startsWith('#')?'#2563EB':'#7747FF')
+    assert.equal(await picker.locator('[data-grade=fail]').count(),0)
+  }
+  assert.ok(await picker.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+  await btn('完成选色').click()
+  await btn('保存主题色').click()
+  await page.getByText('主题色已保存',{exact:true}).first().waitFor()
+  const {user,appearance}=(await f.call('/session',undefined,f.pm)).json
+  assert.equal(appearance.themeColor,'#7747FF')
+  const {rows:[row]}=await f.db.query('SELECT theme_color FROM df_principal WHERE id=$1',[user.id])
+  assert.equal(row.theme_color,appearance.themeColor)
+  await btn('主题色 #7747FF').waitFor()
+  await role('tab',/^界面动效/).click()
+  await btn('完整动效').click()
+  await page.locator('html[data-reduced-motion=false]').waitFor()
+  await role('tab',/^主题与配色/).click()
+  const system=role('radio','跟随系统')
+  await role('radio','深色').press('ArrowLeft')
+  await page.keyboard.press('ArrowLeft')
+  await page.locator('html[data-theme-reveal]').waitFor({state:'detached'})
+  assert.ok(await system.evaluate(el=>document.activeElement===el))
+  assert.equal(await system.getAttribute('aria-checked'),'true')
+  assert.equal(await page.evaluate(()=>localStorage.getItem('devflow.theme')),'system')
+  await page.reload()
+  await btn('主题色 #7747FF').waitFor()
+  assert.equal(await system.getAttribute('aria-checked'),'true')
+})

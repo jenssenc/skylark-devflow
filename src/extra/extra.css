@@ -1,4 +1,7 @@
 .ex-fieldset { margin:0; padding:0; min-width:0; border:0 }
+.ex-page:focus-visible, .ex-modal :is(h2,.ex-error):focus-visible { outline:2px solid var(--focus-ring); outline-offset:3px }
+.ex-modal .ex-error { margin-top:12px; overflow-wrap:anywhere }
+.ex-modal .ex-error small { display:block }
 /* Keep the ZELO header and actions outside the form's scroll area. */
 .ex-modal.modal[role=dialog] { display:flex; flex-direction:column; overflow:hidden; --ex-pad:var(--space-6) }
 .ex-modal.modal[role=dialog]>div:first-child { flex:none }

@@ -1,6 +1,6 @@
 /** Browser-local preference; never changes tenant/account configuration. */
 export type MotionPreference = "system" | "full" | "reduced";
-export const MOTION_PREFERENCE_KEY = "rental_admin_motion";
+export const MOTION_PREFERENCE_KEY = "devflow.motion";
 let preference: MotionPreference | undefined;
 let media: MediaQueryList | undefined;
 const listeners = new Set<() => void>();

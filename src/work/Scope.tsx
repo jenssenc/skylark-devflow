@@ -1,7 +1,7 @@
 import {Alert} from '../ui'
 import {useWork} from './context'
 import {Btn,Fact,Link,Reference,Sheet,useFields} from './controls'
-import {canPlan,closed,lines,overlaps,selectItem,stamp,type Requirement,type Task} from './model'
+import {canDevelop,canPlan,closed,lines,overlaps,selectItem,stamp,type Requirement,type Task} from './model'
 import {expired,localDeadline,scopeConflicts,scopeLabels} from './scopes'
 import {executionHeld} from './relations'
 import {useExpiry} from './expiry'
@@ -36,7 +36,7 @@ export function ProposedScope({values:v,task}:{values:Fields['values'],task?:Tas
 }
 export type ScopeAction={kind:'update'|'release'}|{kind:'negotiate',peer:Task}
 function manages(r:Requirement,t:Task,user:ReturnType<typeof useWork>['user']){
-  return !closed(r)&&t.state!=='已完成'&&(canPlan(user,r)||t.owner===user.name)
+  return !closed(r)&&t.state!=='已完成'&&(canPlan(user,r)||canDevelop(user)&&t.owner===user.name)
 }
 export function ScopeSummary({req,task:t,edit}:{req:Requirement,task:Task,edit?:(action:ScopeAction)=>void}) {
   const {user,data,open}=useWork()

@@ -1,11 +1,11 @@
-import {useState} from 'react'
+import {useLayoutEffect,useRef,useState} from 'react'
 import {Alert,Checkbox} from '../ui'
 import {Checks,Fact,Link,Reference,Sheet,Status,useFields} from './controls'
 import {useWork} from './context'
 import {decisionImpact} from './relations'
 import {DecisionReceipts} from './DecisionReceipts'
 import {useExpiry} from './expiry'
-import {canDecide,canDiscussRequirement,closed,decisionAssignedTo,isPM,lines,needsTransfer,permits,stamp,type Entity,type Requirement,type Task} from './model'
+import {canDecide,canDiscussRequirement,closed,decisionAssignedTo,decisionContext,isPM,lines,needsTransfer,permits,stamp,type Entity,type Requirement,type Task} from './model'
 import {iso,useRevision} from './revision'
 
 export function Decision({r,task,previous}:{r:Requirement,task?:Task,previous?:Entity}) {
@@ -37,12 +37,21 @@ export function Decision({r,task,previous}:{r:Requirement,task?:Task,previous?:E
   </Sheet>
 }
 export function Resolve({r,decision}:{r:Requirement,decision:Entity}) {
-  const {user,data,act,close,notify,open,show,can}=useWork()
+  const {user,data,act,close,notify,open,show,can,execution}=useWork()
   const members=data.members.filter(m=>!m.example&&!m.disabled)
   const live=data.requirements.find(x=>x.id===r.id)??r
   const rev=useRevision(decision,data.decisions.find(d=>d.id===decision.id))
   const [selected,setSelected]=useState<string[]>([])
   const [action,setAction]=useState('')
+  const actionBar=useRef<HTMLDivElement>(null)
+  const actionForm=useRef<HTMLElement>(null)
+  const previousAction=useRef('')
+  // The action and its form replace each other inside the same dialog.
+  useLayoutEffect(()=>{
+    if(action)actionForm.current?.querySelector<HTMLElement>('[role="combobox"],input:not([type="hidden"]),textarea')?.focus()
+    else if(previousAction.current)actionBar.current?.querySelector<HTMLButtonElement>('button[value="'+previousAction.current+'"]')?.focus()
+    previousAction.current=action
+  },[action])
   const now=useExpiry([decision.revisitAt,rev.base.revisitAt])
   const allowed=(row:Entity)=>decisionAssignedTo(row,user)
   const paused=(row:Entity)=>!!row.supplement||Date.parse(row.revisitAt)>now
@@ -53,7 +62,7 @@ export function Resolve({r,decision}:{r:Requirement,decision:Entity}) {
   const {field,values:v,choice}=useFields()
   const group=related.filter(o=>selected.includes(o.id))
   const stale=group.some(o=>data.decisions.find(item=>item.id===o.id)?.revision!==o.revision)
-  const affected=decisionImpact(data.requirements,data.bugs,[d,...group])
+  const affected=decisionImpact(data.requirements,data.bugs,[d,...group],decisionContext(data,now,execution.latest))
   const blocked=affected.filter(t=>t.reasons.length).length
   async function submit(){
     if(action){
@@ -77,8 +86,10 @@ export function Resolve({r,decision}:{r:Requirement,decision:Entity}) {
   const resolve=manage&&!paused(d)
   const supply=can('discuss')&&d.supplement?.actorId===user.id&&!closed(live)
   const replace=!manage&&canDecide(user)&&!closed(live)&&needsTransfer(d,members)
+  const actions=[...(replace||manage?['转交']:[]),...(supply?['提交补证']:[]),
+    ...(manage?[...(paused(d)?['恢复裁决']:['请补证','推迟']),d.pinned?'取消置顶':'置顶']:[])]
   const recipients=members.filter(m=>m.kind==='human'&&(action==='请补证'?permits(m,'discuss'):canDecide(m)&&m.id!==d.assignedId))
-  const actionValid=(action==='提交补证'?supply:manage||action==='转交'&&replace)&&
+  const actionValid=actions.includes(action)&&!!v['reason'+action]?.trim()&&
     (!['转交','请补证'].includes(action)||recipients.some(m=>m.name===v['person'+action]))
   return <Sheet title={resolve?'等待我决策':'产品决策'} close={close} submit={resolve||action?submit:close} label={action?'确认'+action:resolve?(selected.length?'一并答复 '+(selected.length+1)+' 条':'确认答复'):'完成'} disabled={action?rev.changed||!actionValid:resolve&&(rev.changed||stale||group.length>=50)}
     other={isPM(user)&&can('discuss')&&solved&&!d.supersededBy&&!closed(live)&&<Link onClick={()=>open({kind:'decision',req:live,decision:d})}>重新提请决策</Link>}>
@@ -106,12 +117,10 @@ export function Resolve({r,decision}:{r:Requirement,decision:Entity}) {
       {!!affected.length&&<small>预计可继续 {affected.length-blocked} 项，仍受阻 {blocked} 项。</small>}
       {affected.map(({req,task:t,reasons})=><Fact label={t.id} key={t.id}>{req.id!==d.req&&req.id+' · '}{t.title}<small>{reasons.length?'仍需处理 '+reasons.join('、'):'答复后预计可继续'}</small></Fact>)}
       {replace&&<Alert title="原裁决人已无法处理" tone="warning">请先明确转交给有裁决权限的产品负责人。</Alert>}
-      {!action&&<div className="row wrap">
-        {replace&&<Link onClick={()=>setAction('转交')}>转交</Link>}
-        {supply&&<Link onClick={()=>setAction('提交补证')}>提交补证</Link>}
-        {manage&&['转交',...(paused(d)?['恢复裁决']:['请补证','推迟']),d.pinned?'取消置顶':'置顶'].map(key=><Link key={key} onClick={()=>setAction(key)}>{key}</Link>)}
+      {!action&&<div className="row wrap" ref={actionBar}>
+        {actions.map(key=><button type="button" className="link" key={key} value={key} onClick={()=>setAction(key)}>{key}</button>)}
       </div>}
-      {action&&<section className="fields ref"><div className="row"><b>{action}</b><span className="grow"/><Link onClick={()=>setAction('')}>返回决定</Link></div>
+      {action&&<section className="fields ref" ref={actionForm}><div className="row"><b>{action}</b><span className="grow"/><Link onClick={()=>setAction('')}>返回决定</Link></div>
         {['转交','请补证'].includes(action)&&choice('person'+action,action==='转交'?'转交给':'补证责任人',recipients.map(m=>m.name))}
         {['请补证','推迟'].includes(action)&&field('when'+action,'复看时间（北京时间）','','datetime-local',true)}
         {field('reason'+action,action==='请补证'?'待核实的问题':action==='提交补证'?'补充证据':'处理理由','','area',true)}

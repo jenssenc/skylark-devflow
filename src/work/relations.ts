@@ -67,22 +67,45 @@ export function evidenceGap(t: Task, scopeRevision = 1, req?:Requirement) {
   return ''
 }
 
+function executionWait(run:Entity|undefined, task:Task, named:boolean, answeringParent:boolean, now:number) {
+  if (!run) return ''
+  if (run.state==='已撤销'||run.state==='状态未知') return '执行权'+run.state+'，待核对'
+  if (run.state!=='运行中'&&run.state!=='已暂停') return ''
+  // publicData also shows a live run as paused during a requirement-wide
+  // question. Only that hold can clear without revising the task itself.
+  const temporary=answeringParent&&!run.endedAt&&['需求已暂停','等待产品决定'].includes(run.reason)
+  if (run.state==='已暂停'&&!temporary) return '执行权已暂停，待核对'
+  if (!(Date.parse(run.expiresAt)>now)) return '执行权已到期，待核对成果'
+  if (named||run.workRevision!==task.revision) return '任务修订变化，待核对执行权'
+  return ''
+}
+
 // Calculate the union *after* all selected requests are answered. Multiple
 // requests on one dependency must neither double count nor block each other.
-export function decisionImpact(reqs: Requirement[], bugs: Entity[], decisions: Entity[]) {
+export function decisionImpact(reqs: Requirement[], bugs: Entity[], decisions: Entity[],
+  {latest,now=Date.now(),developers}: {latest?:ReadonlyMap<string,Entity>,now?:number,developers?:ReadonlySet<string>}={}) {
   const answering = new Set(decisions.map(d => d.id))
+  const named = new Set(decisions.flatMap(d=>d.tasks??[]))
   const rows = new Map<string, {req: Requirement, task: Task, reasons: string[]}>()
   const byId = new Map(reqs.map(req => [req.id, req]))
   for (const d of decisions) {
     if (d.informational) continue
     const req = byId.get(d.req)
     if (!req) continue
+    const answeringParent = !!req.pendingDecisions?.some((id:string)=>answering.has(id))
     const tasks = d.tasks?.length ? req.tasks.filter(t => d.tasks.includes(t.id)) : req.tasks.filter(t => t.state !== '已完成')
     for (const task of tasks) {
       if (rows.has(task.id)) continue
       const reasons = new Set<string>()
       if (req.hold) reasons.add(req.hold.reason || req.hold.stage)
       if (task.helper) reasons.add('等待 ' + task.helper)
+      if (task.pendingImpact) reasons.add('待人工复核交付依据')
+      const state=task.state==='待协助' ? task.resumeState??(task.owner?'进行中':'待领取') : task.state
+      if (developers&&task.owner&&['待领取','进行中','待返工'].includes(state)&&!developers.has(task.owner)) {
+        reasons.add('原负责人无法继续开发，待核对交接')
+      }
+      const wait=executionWait(latest?.get('task/'+task.id),task,named.has(task.id),answeringParent,now)
+      if (wait) reasons.add(wait)
       for (const pending of [...(req.pendingDecisions ?? []), ...(task.pendingDecisions ?? [])]) {
         if (!answering.has(pending)) reasons.add(pending)
       }

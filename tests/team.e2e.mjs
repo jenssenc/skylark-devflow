@@ -1,3 +1,4 @@
+import {runtimeFiles} from '../scripts/runtime-files.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {spawn,execFileSync} from 'node:child_process'
@@ -23,7 +24,7 @@ test('团队冷启动 · 空项目、7 个独立账号与只读原始密码文�
     if(existsSync(cwd+'/.devflow/db17/postmaster.pid'))execFileSync(process.execPath,['scripts/database.mjs','stop'],{cwd,env})
     await rm(cwd,{recursive:true})
   })
-  for(const path of ['server','src/types.ts','package.json','scripts/database.mjs'])await cp(path,cwd+'/'+path,{recursive:true})
+  for(const path of runtimeFiles)await cp(path,cwd+'/'+path,{recursive:true})
   await mkdir(cwd+'/dist')
   for(const path of ['node_modules','dist/client'])await symlink(resolve(path),cwd+'/'+path,'dir')
   async function boot(){

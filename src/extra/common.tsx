@@ -1,7 +1,9 @@
-import { useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from 'react'
 import { ArrowUpRight, CircleCheck, CircleDashed, CircleDot, CirclePlay, CircleX, Clock3, RefreshCw, Search, UserRound, type LucideIcon } from 'lucide-react'
 import { Alert, Button, Checkbox, DataTableStatus, Dialog, DialogContent, SearchField, Segmented, Select, Tabs, TabsList, TabsTrigger } from '../ui'
-import { useDevflow } from '../client'
+import { command, useDevflow, type PendingCommand } from '../client'
+import { OperationNumber } from '../ReceiptStatus'
+export {command}
 
 export function Btn({icon:Icon, children, variant='secondary', type='button', ...rest}: ComponentProps<typeof Button> & {icon?:LucideIcon}) {
   return <Button type={type} variant={variant} data-rental-arc-button="" data-button-kind={variant} {...rest}>{Icon && <Icon size={16} strokeWidth={1.75} aria-hidden/>}{children}</Button>
@@ -78,54 +80,123 @@ export function Tick({name,label,initial=false,value='yes',required=false,onChan
 }
 export const errorText = (reason:unknown) => reason instanceof Error?reason.message:'请求失败，请稍后重试'
 export const values = (form:FormData) => Object.fromEntries(Array.from(form,([k,v])=>[k,String(v).trim()])) as Record<string,string>
-export type Submit = (fields:Record<string,string>, intent:string, data:FormData)=>unknown
+export type Submit = (fields:Record<string,string>, intent:string, data:FormData)=>void | PendingCommand | Promise<void>
 export type Dismiss = {close:()=>void}
 
 type ModalProps = Dismiss & {
   title:string; children:ReactNode; submit?:string; onSubmit?:Submit; extra?:ReactNode; danger?:boolean
   disabled?:boolean; cancel?:string; revision?:number; current?:number; onReload?:()=>void
 }
-// Keep the editor mounted on failures. An incoming SSE refresh may not upgrade a draft's revision.
+// Detail and confirmation steps can replace the portal. Keep their trigger scoped to this page.
+const openers = new WeakMap<HTMLElement,HTMLElement>()
+function focusContent(dialog:HTMLElement) {
+  const heading=dialog.querySelector<HTMLElement>('h2')
+  if(heading) heading.tabIndex=-1
+  const input=dialog.querySelector<HTMLElement>('input:not([type=hidden],[type=checkbox],[type=radio],[type=file],:disabled), textarea:enabled')
+  const scroll=dialog.querySelector('.ex-scroll')
+  if(scroll) scroll.scrollTop=0
+  const visible=input && scroll && input.getClientRects().length && input.getBoundingClientRect().bottom<=scroll.getBoundingClientRect().bottom
+  const target=visible ? input : heading ?? dialog
+  target.focus({preventScroll:true})
+}
 export function Modal({title,children,submit,onSubmit,extra,danger,disabled,close,cancel,revision,current,onReload}:ModalProps) {
-  const {refresh} = useDevflow()
+  const {act,receipt,refresh} = useDevflow()
   const [error,setError] = useState('')
   const [busy,setBusy] = useState(false)
+  const [pending,hold] = useState<PendingCommand>()
+  const [missing,setMissing] = useState(false)
   const lock = useRef(false)
-  const parent = useRef<HTMLElement | null>(null)
+  const page = useRef<HTMLElement | null>(null)
+  const form = useRef<HTMLFormElement>(null)
   const feedback = useRef<HTMLDivElement>(null)
   const stale = revision !== undefined && revision !== current
-  async function send(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault()
-    if (lock.current || stale || !onSubmit) return
-    const button = (e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null
-    if (disabled && !button?.value) return
-    const form = new FormData(e.currentTarget)
+  useLayoutEffect(()=>{
+    const dialog=form.current?.closest<HTMLElement>('[role=dialog]')
+    if(dialog)focusContent(dialog)
+    setError('')
+  },[title])
+  useLayoutEffect(()=>{
+    if(!busy && error) feedback.current?.focus()
+  },[busy,error])
+
+  async function submitAction(event?:FormEvent<HTMLFormElement>,retry=false) {
+    event?.preventDefault()
+    if (lock.current || (event && (pending || stale || !onSubmit)) || (retry && (!missing || stale || disabled))) return
+    const button = (event?.nativeEvent as SubmitEvent | undefined)?.submitter as HTMLButtonElement | null
+    if (event && disabled && !button?.value) return
+    let action=pending
+    const checking=!!action && !retry
     lock.current=true
     setBusy(true)
+    setMissing(false)
     setError('')
-    try { await onSubmit(values(form), button?.value || '', form) }
-    catch (err) {
-      setError(errorText(err))
-      const status=(err as {status?:number})?.status
+    try {
+      if (event && onSubmit) {
+        const data=new FormData(event.currentTarget)
+        const result=await onSubmit(values(data),button?.value || '',data)
+        if (!result) return
+        action=result
+      }
+      if (!action) return
+      const {type,payload,operationId,done}=action
+      // A changed revision can be our own SSE event. It must not block a read.
+      const result=checking ? (await receipt(operationId)).result : await act(type,payload,operationId)
+      if(checking)await refresh()
+      if(!form.current)return
+      hold(undefined)
+      done(result)
+    } catch (err) {
+      const {status,code}=err as {status?:number;code?:string}
+      if(checking){
+        const absent=status===404 && code==='NOT_FOUND'
+        setMissing(absent)
+        setError(absent?'尚未查到回执。可再次核对，或用原操作号和原内容重试。':
+          err instanceof TypeError?'网络中断，暂时无法核对原操作回执。':errorText(err))
+      }else if(action && code==='OUTCOME_UNKNOWN'){
+        hold(action)
+        setError('提交结果暂时未知，请先核对原操作回执。关闭弹窗后可在本页个人中心核对。')
+      }else{
+        hold(undefined)
+        setError(errorText(err))
+      }
       if (status===409 || status===403) await refresh().catch(()=>{})
-      requestAnimationFrame(()=>feedback.current?.scrollIntoView({block:'nearest'}))
     } finally { setBusy(false); lock.current=false }
   }
   return <Dialog open onOpenChange={open=>{if(!open && !lock.current) close()}}>
     <DialogContent aria-describedby={undefined} title={title} className="modal ex-modal"
-      onOpenAutoFocus={()=>{parent.current=document.activeElement as HTMLElement}}
-      onCloseAutoFocus={e=>{if(parent.current?.isConnected && !document.querySelector('[role=dialog]')) {e.preventDefault();parent.current.focus({preventScroll:true})}}}>
-      <form onSubmit={send} aria-busy={busy}>
-        <div className="ex-scroll"><fieldset className="ex-fieldset" disabled={busy}>
+      onOpenAutoFocus={e=>{
+        const root=page.current=document.querySelector<HTMLElement>('.ex-page')
+        const trigger=document.activeElement
+        if(root && trigger instanceof HTMLElement && root.contains(trigger))openers.set(root,trigger)
+        if(e.target instanceof HTMLElement){e.preventDefault();focusContent(e.target)}
+      }}
+      onCloseAutoFocus={e=>{
+        e.preventDefault()
+        const root=page.current
+        if(!root?.isConnected || document.querySelector('[role=dialog]'))return
+        const trigger=openers.get(root)
+        openers.delete(root)
+        if(trigger?.isConnected && trigger.getClientRects().length && !trigger.matches(':disabled'))trigger.focus({preventScroll:true})
+        else {root.tabIndex=-1;root.focus({preventScroll:true})}
+      }}>
+      <form ref={form} onSubmit={submitAction} aria-busy={busy}>
+        <div className="ex-scroll"><fieldset className="ex-fieldset" disabled={busy || !!pending}>
           <div className="fields">{children}
-            {stale && <Alert title="记录已更新，草稿仍在" tone="warning">当前表单基于修订 {revision}，最新修订 {current ?? '不可用'}。请先核对最新内容。{onReload && <Link onClick={onReload}>放弃输入并重新载入</Link>}</Alert>}
-            {error && <div ref={feedback} className="red" role="alert">{error}</div>}
+            {stale && !pending && <Alert title="记录已更新，草稿仍在" tone="warning">当前表单基于修订 {revision}，最新修订 {current ?? '不可用'}。请先核对最新内容。{onReload && <Link onClick={onReload}>放弃输入并重新载入</Link>}</Alert>}
           </div>
-        </fieldset></div>
+        </fieldset>
+        {error && <div ref={feedback} className="red ex-error" role="alert" tabIndex={-1}>{error}</div>}
+        {pending && <OperationNumber id={pending.operationId}/>}
+        </div>
         <fieldset className="ex-fieldset" disabled={busy}>
-          <div className="footer row wrap"><span className="grow"/><Btn onClick={close}>{cancel || (submit?'取消':'关闭')}</Btn>
-            {submit && <Btn type="submit" loading={busy} disabled={disabled || stale} variant={danger?'danger':'primary'}>{submit}</Btn>}
-            {extra && <div className="row wrap ex-extra">{extra}</div>}
+          <div className="footer row wrap"><span className="grow"/><Btn onClick={close}>{pending?'关闭':cancel || (submit?'取消':'关闭')}</Btn>
+            {pending ? <>
+              {missing && !stale && !disabled && <Btn onClick={()=>submitAction(undefined,true)}>按原内容重试</Btn>}
+              <Btn variant="primary" loading={busy} onClick={()=>submitAction()}>核对原操作回执</Btn>
+            </> : <>
+              {submit && <Btn type="submit" loading={busy} disabled={disabled || stale} variant={danger?'danger':'primary'}>{submit}</Btn>}
+              {extra && <div className="row wrap ex-extra">{extra}</div>}
+            </>}
           </div>
         </fieldset>
       </form>

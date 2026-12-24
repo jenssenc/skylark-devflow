@@ -237,6 +237,27 @@ test('PG · 授权分项目与主体，技能升级立即失效，真实 Agent �
   assert.equal(await act('automation.next', {}, fix.headers), null)
 })
 
+test('PG · 发布检查分列未验收与签收待复核，仍拦截全部问题，反查按完整编号定位', local, async t => {
+  const { act, command, view, pm } = await fixture(t, { sample: true })
+  const before = await view()
+  const version = before.data.versions.find(v => v.name === '1.7.0')
+  const result = await act('version.check', ref(version))
+  const acceptance = result.checks.find(c => c.key === 'acceptance')
+  assert.deepEqual(acceptance.ids, result.requirements)
+  assert.deepEqual(acceptance.recheckIds, ['PM-61', 'PM-59', 'PM-56'])
+  assert.equal(acceptance.ids.filter(id => !acceptance.recheckIds.includes(id)).length, 19)
+  assert.equal(acceptance.ok, false)
+  assert.equal(result.ready, false)
+  assert.deepEqual(result.checks.find(c => c.key === 'bugs').ids, ['BUG-03'])
+  const rejected = await command('version.release', { ...ref(version), build: 'blocked-example',
+    scopeRevision: result.scopeRevision, noteRevision: result.noteRevision, published: true, rollbackChecked: true }, pm, 409)
+  assert.equal(rejected.code, 'RELEASE_BLOCKED')
+  assert.deepEqual((await act('version.lookup', {code:'e84a'})).matches, [])
+  const { matches } = await act('version.lookup', {code:'e84a93c'})
+  assert.deepEqual(matches.map(m => [m.bug, m.task, m.req]), [['BUG-03', 'PM-118', 'PM-84']])
+  assert.equal((await view()).revision, before.revision)
+})
+
 test('PG · 设计场景与页面模型实际对接，文件原文、复测、安装、改进回放及历史成本', local, async t => {
   const { act, command, view, pm } = await scenario(t, { sample: true })
   const { data, user, revision } = await view()

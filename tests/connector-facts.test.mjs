@@ -94,6 +94,32 @@ test('R14 · MCP 与 CLI 共用只读上下文和开发回报，旧快照、他�
   await assert.rejects(()=>qa.call('get_execution_context',{id:review.run.id,lease:review.lease,workId:task.id}),status(401))
 })
 
+test('R14 · 未设费用上限时实际累计费用不改变开发依据快照',{timeout:30000},async t=>{
+  const f=await setup(t), dev=await f.open()
+  const task=await f.create('计量列过滤')
+  const job=await dev.write('claim_task',{...ref(task),kind:'task'})
+  const initial=job.context
+  assert.equal(initial.scope.maxCost,null)
+  const meter=async(count,progress)=>dev.write('report_progress',{...ticket(job),progress,cost:count,costUnit:'次'})
+  job.run=await meter(1,'首组检查通过')
+  const first=await dev.call('get_execution_context',{id:job.run.id,lease:job.lease,workId:task.id,snapshotId:initial.snapshotId})
+  assert.equal(first.stale,true)
+  assert.equal(first.context.contentId,initial.contentId)
+  assert.equal(initial.scope.costUnit,null)
+  assert.equal(first.context.scope.costUnit,null)
+  assert.equal(first.context.run.revision,job.run.revision)
+  job.run=await meter(2,'第二组检查通过')
+  const second=await dev.call('get_execution_context',{id:job.run.id,lease:job.lease,workId:task.id,snapshotId:first.context.snapshotId})
+  assert.equal(second.stale,true)
+  assert.equal(second.context.contentId,initial.contentId)
+  const delivered=await dev.write('report_delivery',{...ticket(job),workId:task.id,workRevision:job.item.revision,
+    snapshotId:second.context.snapshotId,code:'meter-2',build:'build-2',evidence:'两组验证通过',
+    tests:{status:'passed',summary:'两组实测'}})
+  assert.equal(delivered.run.state,'已完成')
+  assert.equal(delivered.run.cost,2)
+  assert.equal((await f.state()).requirements[0].tasks[0].rounds[0].automatic.tests.summary,'两组实测')
+})
+
 test('R14 · 受控适配器提交真实文件与自测结果，失败或缺失事实不生成交付，适配器不能覆盖运行引用',{timeout:60000},async t=>{
   const f=await setup(t), dev=await f.open()
   const task=await f.create('可见字段')

@@ -3,7 +3,7 @@ import { Blocks, ChartNoAxesColumn, ClipboardCheck, Code2, Files, Package, Packa
 import { useDevflow } from '../client'
 import { useExpiry } from '../work/expiry'
 import { Alert, Input, Textarea } from '../ui'
-import { Btn, Choice, Empty, Fact, Filter, Link, Missing, Modal, Pill, Reference, Refresh, SearchBox, Status, Tick, Who, type Dismiss } from './common'
+import { Btn, Choice, command, Empty, Fact, Filter, Link, Missing, Modal, Pill, Reference, Refresh, SearchBox, Status, Tick, Who, type Dismiss } from './common'
 import { activeGrants, can, dateTime, installed, installState, installRequest, iso, matches, mine, ref, terms, unique, type Install, type Skill } from './model'
 import { Improve, Stats, Usage } from './skill-activity'
 
@@ -58,19 +58,20 @@ export default function Skills() {
   </main>
 }
 function Types({close,editor}:Dismiss & {editor:boolean}) {
-  const {data,act,notify}=useDevflow()
-  return <Modal title="类型管理" submit={editor?'添加类型':''} close={close} onSubmit={async f=>{await act('skill.type',f);notify('已添加类型');close()}}>
+  const {data,notify}=useDevflow()
+  return <Modal title="类型管理" submit={editor?'添加类型':''} close={close} onSubmit={f=>command('skill.type',f,()=>{notify('已添加类型');close()})}>
     {unique([...data.skillTypes,...data.skills.map(s=>s.type)]).map(type=><Fact key={type} label={type}>{data.skills.filter(s=>s.type===type).length} 个 Skill</Fact>)}
     {editor && <Input label="新类型名称" name="name" required maxLength={60} placeholder="例如 文档"/>}
   </Modal>
 }
 function Edit({close,done,skill,current}:Dismiss & {done:()=>void;skill?:Skill;current?:Skill}) {
-  const {data,act,notify,project,user}=useDevflow()
+  const {data,notify,project,user}=useDevflow()
   const [scope,setScope]=useState(skill?.scope??'项目')
-  return <Modal title={skill?'更新 Skill':'创建 Skill'} submit={skill?'发布新版本':'创建 Skill'} close={close} revision={skill?.revision} current={current?.revision} onReload={close} onSubmit={async f=>{
+  return <Modal title={skill?'更新 Skill':'创建 Skill'} submit={skill?'发布新版本':'创建 Skill'} close={close} revision={skill?.revision} current={current?.revision} onReload={close} onSubmit={f=>{
     const payload={...f,permissions:terms(f.permissions)}
-    const result=await act(skill?'skill.update':'skill.create',skill?{...ref(skill),...payload}:payload)
-    notify(result.name+' · '+result.version+' 已发布');done()
+    return command(skill?'skill.update':'skill.create',skill?{...ref(skill),...payload}:payload,result=>{
+      notify(result.name+' · '+result.version+' 已发布');done()
+    })
   }}>
     <Input name="name" label="名称" required maxLength={120} defaultValue={skill?.name} placeholder="团队中的显示名称"/>
     {skill?<Fact label="来源标识">{skill.slug}</Fact>:<Input name="slug" required label="来源标识" maxLength={100} placeholder="例如 release-notes"/>}
@@ -107,8 +108,8 @@ function Details({current,initial,close,now}:Dismiss & {current:CatalogSkill;ini
   const card=<Reference id={s.slug} title={s.name}><Pill hue={color(s)}>{s.type}</Pill><Pill hue="blue">{s.version}</Pill></Reference>
   function go(target:Detail){setDirect(false);set(current);report('');show(target)}
   function back(){go('detail')}
-  async function commit(type:string,payload:object,message:string) {
-    await act('skill.'+type,payload);notify(message);back()
+  function commit(type:string,payload:Record<string,unknown>,message:string) {
+    return command('skill.'+type,payload,()=>{notify(message);back()})
   }
   const base={close:back,revision:s.revision,current:current.revision,onReload:back}
   if (view==='edit') return <Edit skill={s} current={current} close={back} done={back}/>
@@ -119,12 +120,13 @@ function Details({current,initial,close,now}:Dismiss & {current:CatalogSkill;ini
   if (view==='install' || view==='grant') {
     const grant=view==='grant'
     const selected=agents.find(a=>a.id===agentId)
-    return <Modal {...base} close={direct?close:back} title={grant?'授权给 Agent':'安装确认'} submit={grant?'确认授权':'确认安装'} disabled={!active || grant && !selected} onSubmit={f=>{
+    return <Modal {...base} close={direct?close:back} title={grant?'授权给 Agent':'安装确认'} submit={grant?'确认授权':'确认安装'} disabled={!active || (grant?!selected:!!personal)} onSubmit={f=>{
       if (!f.allow || (grant && (!selected || selected.id!==f.agentId))) throw new Error('请确认授权主体、项目和申请能力')
       return commit(view,{...installRequest(s,grant?f.agentId:undefined),expiresAt:f.expiresAt?iso(f.expiresAt):undefined,
         maxUses:f.maxUses?Number(f.maxUses):undefined},grant?'已授权指定执行端':'已为本人安装 '+s.name)
     }}>
       {card}<Fact label="授权项目">{project!.name} · {s.scope==='全局'?'全局':'项目'} Skill</Fact>
+      {!grant && personal && <Alert title="当前版本已安装" tone="warning">本人已有有效授权。<Link onClick={back}>查看授权记录</Link></Alert>}
       {grant?<><Choice label="受托执行端" name="agentId" value={selected?.id??''} onChange={selectAgent} items={agents.map(a=>({value:a.id,label:a.name+' · '+dateTime(a.expiresAt)+' 到期'}))}/>
         {!selected && <Alert tone="warning" title="执行端授权状态已变化">{agents.length?'请重新选择受托执行端。':'暂无可以新增授权的执行端，请返回详情核对授权记录。'}</Alert>}</>:<Fact label="授权主体">{user!.name}</Fact>}
       <Fact label="来源">{s.author} · {s.source || s.slug}</Fact><Fact label="申请能力">{permissionsText}</Fact>
@@ -134,7 +136,7 @@ function Details({current,initial,close,now}:Dismiss & {current:CatalogSkill;ini
         <small>按任务和交付轮次计数。用完后需重新授权。平台无法限制外部离线调用。</small>
       </div></details>
       <Alert title="安装范围">{grant?'仅向所选执行端开放本版本说明，不扩大其受托动作。':'仅为本人登记本项目当前版本的授权。外部 Agent 需单独授权。'}可在详情撤销，不生成凭据或执行代码。</Alert>
-      <Tick key={selected?.id} label="我已核对项目、版本和申请的权限" name="allow" required/>
+      <Tick key={grant?selected?.id:personal?.id} label="我已核对项目、版本和申请的权限" name="allow" required/>
     </Modal>
   }
   if (view==='revoke' && record) return <Modal title="撤销 Skill 授权" close={back} danger submit="确认撤销" revision={record.revision} current={grants.find(i=>i.id===record.id)?.revision} onReload={back}

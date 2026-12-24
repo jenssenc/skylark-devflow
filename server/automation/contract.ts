@@ -7,6 +7,9 @@ export const kinds = ['requirement', 'task', 'bug', 'maintenance'] as const
 export type Action = typeof actions[number]
 export type Kind = typeof kinds[number]
 export const id = z.string().trim().min(1).max(128)
+// A standalone dot segment cannot be retrieved through /operations/{id}.
+// Keep this constraint visible in the generated schema as well as at call time.
+export const operationId = z.string().regex(/^(?!\.{1,2}$)[A-Za-z0-9:_.-]{1,128}$/)
 export const note = z.string().trim().min(1).max(4000)
 export const revision = z.int().positive()
 const labels = z.array(id).max(64)

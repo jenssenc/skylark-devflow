@@ -2,7 +2,7 @@ import { Fragment, useState } from 'react'
 import { CircleCheck, CircleDot, CircleMinus, FileText, FileUp, Inbox, Layers, Plus, Rocket, Search, Sparkles, Star } from 'lucide-react'
 import { useDevflow } from '../client'
 import { Alert, Checkbox, Input, Textarea } from '../ui'
-import { Btn, Choice, Empty, Fact, Filter, Link, Missing, Modal, Pill, Reference, ReqLink, SearchBox, Seg, Status, Table, Who, errorText, type Dismiss } from './common'
+import { Btn, Choice, command, Empty, Fact, Filter, Link, Missing, Modal, Pill, Reference, ReqLink, SearchBox, Seg, Status, Table, Who, errorText, type Dismiss } from './common'
 import { blankFilters, costs, dateTime, ideaList, ideaStates, importSummary, levels, ratingsLabel, parseProposals, periodCounts, periodLabel, periodLabels, periodMembers, priorities, proposalBuilds, ref, reviewable, sources, terms, unique, type Proposal, type Revision } from './model'
 import { ObservationFields, RecordedReview, ReleaseLink } from './review'
 
@@ -112,11 +112,10 @@ function Ratings({idea:i}:{idea?:Proposal}) {
     <Choice name="priority" label="优先级" items={priorities} initial={i?.priority || '待评估'}/></>
 }
 function Create({close,done}: Dismiss & {done:()=>void}) {
-  const {act,notify} = useDevflow()
-  return <Modal title="新建提案" submit="提交提案" close={close} onSubmit={async f=>{
-    const created = await act('proposal.create',f)
+  const {notify} = useDevflow()
+  return <Modal title="新建提案" submit="提交提案" close={close} onSubmit={f=>command('proposal.create',f,created=>{
     notify('已提交 '+created.id);done()
-  }}>
+  })}>
     <Input name="title" label="提案标题" maxLength={200} required placeholder="希望解决的具体问题"/>
     <Textarea name="desc" rows={3} label="提案说明" required placeholder="描述使用场景和希望达成的结果"/>
     <div className="pair"><Choice name="source" label="来源" items={sources} initial="团队建议"/><Input label="期次" name="period" maxLength={80}/></div>
@@ -127,15 +126,16 @@ function Create({close,done}: Dismiss & {done:()=>void}) {
   </Modal>
 }
 function Import({close,done}: Dismiss & {done:(file:FileEntry)=>void}) {
-  const {act,notify,data}=useDevflow()
+  const {notify,data}=useDevflow()
   const [file,setFile] = useState<{name:string;content:string;items:Record<string,string>[]}>()
   const [period,setPeriod] = useState('')
   const [error,setError]=useState('')
   const info=importSummary(file?.items ?? [],data.proposals)
-  return <Modal title="导入提案文件" submit="确认导入" close={close} disabled={!file} onSubmit={async()=>{
+  return <Modal title="导入提案文件" submit="确认导入" close={close} disabled={!file} onSubmit={()=>{
     if (!file) return
-    const result = await act('proposal.import',{...file,period:period.trim()})
-    notify(result.duplicate?'文件已导入，已定位原记录':'已关联 '+result.file.count+' 条提案');done(result.file)
+    return command('proposal.import',{...file,period:period.trim()},result=>{
+      notify(result.duplicate?'文件已导入，已定位原记录':'已关联 '+result.file.count+' 条提案');done(result.file)
+    })
   }}>
     <Input type="file" label="JSON 文件" accept=".json,application/json" required onChange={async e=>{
       const input=e.currentTarget
@@ -161,7 +161,7 @@ function Import({close,done}: Dismiss & {done:(file:FileEntry)=>void}) {
 }
 type BatchResult = {id:string;ok:boolean;result?:Proposal;error?:string}
 function Batch({items,close,done,direct}:Dismiss & {items:Revision[];done:()=>void;direct:boolean}) {
-  const {data,act,can} = useDevflow()
+  const {data,can} = useDevflow()
   const [targets] = useState(items)
   const [research] = useState(()=>items.every(t=>data.proposals.some(i=>i.id===t.id && i.state==='待审核')))
   const [action,setAction] = useState(research?'research':'')
@@ -170,10 +170,8 @@ function Batch({items,close,done,direct}:Dismiss & {items:Revision[];done:()=>vo
     <b>已处理 {results.filter(r=>r.ok).length} / {results.length} 条</b>
     {results.map(r=><Fact key={r.id} label={r.id}>{r.ok?<>{r.result?.state} {r.result?.req && <ReqLink id={r.result.req}/>}</>:<span className="red">{r.error}</span>}</Fact>)}
   </Modal>
-  return <Modal title={direct?'转待调研':'批量处理'} submit={direct?'确认转待调研 '+targets.length+' 条':'确认处理 '+targets.length+' 条'} danger={action==='reject'} disabled={!action} close={close} onSubmit={async f=>{
-    const result = await act('proposal.batch',{action,items:targets,reason:f.reason})
-    setResults(result.results)
-  }}>
+  return <Modal title={direct?'转待调研':'批量处理'} submit={direct?'确认转待调研 '+targets.length+' 条':'确认处理 '+targets.length+' 条'} danger={action==='reject'} disabled={!action} close={close}
+    onSubmit={f=>command('proposal.batch',{action,items:targets,reason:f.reason},result=>setResults(result.results))}>
     {direct?<b>将选中的 {targets.length} 条提案转为待调研</b>:<Choice name="action" label="处理方式" empty={research?undefined:'请选择处理方式'} items={[...(research?[{label:'转为待调研',value:'research'}]:[]),{label:'未采纳',value:'reject'},...(can('request')?[{label:'按原文采纳入池',value:'adopt'}]:[])]} value={action} onChange={setAction}/>}
     <Textarea label="评审说明" name="reason" rows={2} required={action==='reject'} placeholder={action==='reject'?'请填写未采纳的原因':'记录判断依据与后续建议'}/>
     <small>仅处理下列选中项。修订冲突会逐条标明。{action==='adopt' && '每条将按原始标题和说明创建一条未排期需求。'}</small>
@@ -182,7 +180,7 @@ function Batch({items,close,done,direct}:Dismiss & {items:Revision[];done:()=>vo
 }
 
 function Review({current,close}:Dismiss & {current:Proposal}) {
-  const {user,project,data,act,notify,navigate,can} = useDevflow()
+  const {user,project,data,notify,navigate,can} = useDevflow()
   const [idea,setIdea] = useState(current)
   const [adopt,setAdopt] = useState(false)
   const [reason,setReason] = useState('')
@@ -196,10 +194,10 @@ function Review({current,close}:Dismiss & {current:Proposal}) {
   const req = data.requirements.find(r=>r.id===idea.req)
   const files = data.files.filter(f=>f.ids?.includes(idea.id))
   const base = {revision:idea.revision,current:current.revision,onReload:()=>{setIdea(current);setAdopt(false);setReason('');select('')}}
-  if (adopt) return <Modal key="adopt" {...base} title="采纳入池" close={()=>setAdopt(false)} submit="确认入池" onSubmit={async f=>{
-    const result = await act('proposal.adopt',{...ref(idea),...f,reason,ends:terms(f.ends || '')})
-    notify(result.req+' 已加入需求池');navigate('pool',result.req)
-  }}>
+  if (adopt) return <Modal key="adopt" {...base} title="采纳入池" close={()=>setAdopt(false)} submit="确认入池" onSubmit={f=>
+    command('proposal.adopt',{...ref(idea),...f,reason,ends:terms(f.ends || '')},result=>{
+      notify(result.req+' 已加入需求池');navigate('pool',result.req)
+    })}>
     <Fact label="原提案">{idea.id} · {periodLabel(idea.period)} · {idea.author}</Fact>
     <Input name="title" label="需求标题" maxLength={200} defaultValue={idea.title} required/>
     <Textarea name="desc" label="需求说明" defaultValue={idea.desc} rows={4} required/>
@@ -208,15 +206,13 @@ function Review({current,close}:Dismiss & {current:Proposal}) {
     <Alert title="将创建一条未排期需求">保留原提案和提出人，之后可以从需求池安排版本。</Alert>
   </Modal>
   const label = review&&can('request')?'采纳入池':retro?'提交复盘':req?'查看关联需求':''
-  return <Modal key={idea.revision} {...base} title={idea.state==='待复盘'?'提案复盘':'提案审核'} close={close} submit={label} onSubmit={async (f,intent)=>{
+  return <Modal key={idea.revision} {...base} title={idea.state==='待复盘'?'提案复盘':'提案审核'} close={close} submit={label} onSubmit={(f,intent)=>{
     if (review && !intent) return can('request')?setAdopt(true):undefined
     if (review && intent) {
       if (intent==='reject' && !reason.trim()) throw new Error('请先填写未采纳的原因')
-      const res = await act('proposal.'+intent,{...ref(idea),reason})
-      notify(idea.id+' · '+res.state);close()
+      return command('proposal.'+intent,{...ref(idea),reason},res=>{notify(idea.id+' · '+res.state);close()})
     } else if (retro) {
-      const res = await act('proposal.review',{...ref(idea),...f,releaseId:release.id})
-      notify('已记录复盘 · '+res.state);close()
+      return command('proposal.review',{...ref(idea),...f,releaseId:release.id},res=>{notify('已记录复盘 · '+res.state);close()})
     } else if (req) navigate(req.version?'detail':'pool',req.id)
   }} extra={review && <><Btn type="submit" disabled={current.revision!==idea.revision} variant="danger" value="reject">未采纳</Btn>{idea.state==='待审核' && <Btn type="submit" disabled={current.revision!==idea.revision} value="research">转待调研</Btn>}</>}>
     <Reference id={idea.id} title={idea.title}><Status state={idea.state}/></Reference><Tags idea={idea}/>

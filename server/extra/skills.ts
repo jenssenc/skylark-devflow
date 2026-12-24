@@ -167,22 +167,37 @@ function stats(ctx: Context, skill: Row, p: Row) {
   const uses: Row[] = ctx.data.installs.filter(i => i.projectId === ctx.projectId && i.skill === skill.id && i.version === version)
     .flatMap(i => i.uses ?? []).filter(u => tasks.has(u.task))
   const costs = new Map<string, number>()
+  const rounds = new Set<string>()
   let verified = 0, firstPass = 0, reworked = 0, unknownCost = 0
+  let firstPassBase = 0, reworkBase = 0, pendingReview = 0, pendingResult = 0
   for (const u of uses) {
-    if (u.cost === null) unknownCost++
+    if (u.cost == null) unknownCost++
     else costs.set(u.costUnit, (costs.get(u.costUnit) ?? 0) + u.cost)
-    const task = tasks.get(u.task)
-    const d = task?.rounds?.[u.round - 1]
-    if (!d) continue
-    // A PM can return the preview before it has an independent verdict.
-    // Revalidation leaves the old verdict in the same delivery for audit.
+    // A handoff may produce two usage charges for one delivery outcome.
+    const key = u.task + '/' + u.round
+    if (rounds.has(key)) continue
+    rounds.add(key)
+    const task = tasks.get(u.task)!
+    const d = task.rounds?.[u.round - 1]
+    if (!d) { pendingResult++; continue }
+    if (task.rounds.at(-1) === d && (task.needsReview?.length || task.pendingImpact)) {
+      pendingReview++
+      continue
+    }
+    // A PM return is conclusive even before independent verification.
     const returned = d.pass === false || !!d.feedback?.length
+    if (typeof d.pass === 'boolean') verified++
+    else if (!returned) { pendingResult++; continue }
+    reworkBase++
     if (returned) reworked++
-    if (typeof d.pass !== 'boolean' || (task?.rounds.at(-1) === d && (task?.needsReview?.length || task?.pendingImpact))) continue
-    verified++
-    if (!returned && d.pass && u.round === 1) firstPass++
+    if (u.round === 1) {
+      firstPassBase++
+      if (!returned && d.pass) firstPass++
+    }
   }
   return { projectId: ctx.projectId, skill: skill.id, version, uses: uses.length, verified, firstPass, reworked,
+    firstPassBase, firstPassRate: firstPassBase ? firstPass / firstPassBase : null,
+    reworkBase, reworkRate: reworkBase ? reworked / reworkBase : null, pendingReview, pendingResult,
     tasks: [...new Set(uses.map(u => u.task))], costs: Object.fromEntries(costs), unknownCost }
 }
 function improvement(ctx: Context, type: string, skill: Row, p: Row) {

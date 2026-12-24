@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {emptyData} from '../types.ts'
 import {normalize, queue, overlaps} from './model.ts'
+import {latestRuns} from './execution.ts'
 import {relations, reviewCriteria, evidenceGap, decisionImpact, executionHeld} from './relations.ts'
 
 const user={id:'qa',name:'质检',role:'qa',kind:'human'}
@@ -43,6 +44,28 @@ test('合并答复预演按唯一任务取并集，显示剩余等待、直接�
   assert.deepEqual(decisionImpact([r],bugs,questions).map(x=>[x.task.id,x.reasons]),[['A',[]],['B',['等待 产品','D3','A','BUG']]])
   assert.deepEqual(decisionImpact([r],[],[{id:'D4',req:'R',tasks:[]}]).map(x=>x.task.id),['A','B'])
   assert.equal(decisionImpact([],bugs,questions).length,0)
+})
+
+test('裁决预报只按任务最新运行判断，人工复核、冻结、过期和点名换修订都不能直接继续',()=>{
+  const now=Date.parse('2030-01-01T00:00:00Z')
+  const run=(workId,state,patch={})=>({workId,kind:'task',workRevision:3,state,expiresAt:new Date(now+1000).toISOString(),...patch})
+  const latest=latestRuns([
+    run('A','运行中'),run('B','已暂停'),run('C','状态未知'),run('D','已撤销'),
+    run('E','运行中',{expiresAt:new Date(now).toISOString()}),run('F','已暂停'),run('F','已交回'),
+    run('F','已暂停',{kind:'bug'}),run('G','已完成'),run('H','运行中',{workRevision:2}),
+    run('I','已暂停',{reason:'需求已暂停'}),run('J','已暂停',{reason:'需求已暂停',endedAt:'2030-01-01T00:00:00Z'})
+  ])
+  const r=scope(Array.from('ABCDEFGHIJK',id=>task(id,[],{revision:3})))
+  r.tasks.at(-1).pendingImpact={reason:'接口范围不明'}
+  r.pendingDecisions=['whole']
+  const whole={id:'whole',req:r.id,tasks:[]},local={id:'local',req:r.id,tasks:['A','F']}
+  const preview=(questions,time=now)=>decisionImpact([r],[],questions,{latest,now:time})
+  const ready=rows=>rows.filter(row=>!row.reasons.length).map(row=>row.task.id)
+  assert.deepEqual(ready(preview([whole])),['A','F','G','I'])
+  assert.deepEqual(ready(preview([whole,local])),['F','G','I'])
+  assert.deepEqual(ready(preview([local,whole])),['F','G','I'])
+  assert.deepEqual(ready(preview([whole],now+1000)),['F','G'])
+  assert.match(preview([whole]).at(-1).reasons.join(' '),/人工.*复核/)
 })
 
 test('校验验收证据时拒绝演示状态、旧构建、自验和条款未复验',()=>{

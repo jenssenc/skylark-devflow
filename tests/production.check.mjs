@@ -1,3 +1,4 @@
+import {runtimeFiles} from '../scripts/runtime-files.mjs'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
@@ -41,7 +42,7 @@ test('生产配置 · 运行依赖、独立 PG、HTTPS 反向代理、跨窗口�
       await rm(cwd,{recursive:true,force:true})
     }
   })
-  for(const file of ['package.json','package-lock.json','scripts/database.mjs','server','src/types.ts','dist/client']){
+  for(const file of [...runtimeFiles,'dist/client']){
     await cp(file,cwd+'/'+file,{recursive:true})
   }
   run('npm','ci','--omit=dev','--offline','--no-audit','--no-fund')
@@ -113,7 +114,7 @@ test('生产配置 · 运行依赖、独立 PG、HTTPS 反向代理、跨窗口�
   await next.getByText(title,{exact:true}).waitFor()
   assert.equal(query("select count(*) from df_event where command='requirement.create'"),'1')
   assert.equal(query('select count(*) from df_principal where local_demo'),'0')
-  assert.equal(query('select count(*) from df_migration'),'5')
+  assert.equal(query('select count(*) from df_migration'),'6')
   assert.deepEqual([...origins].filter(s=>s!=='null'),[origin])
-  t.diagnostic('非超级用户 PG 角色完成五项迁移，HTTPS 两个浏览器上下文实时同步。撤下引导密码重启后读回，创建事件 1，免密用户 0')
+  t.diagnostic('非超级用户 PG 角色完成六项迁移，HTTPS 两个浏览器上下文实时同步。撤下引导密码重启后读回，创建事件 1，免密用户 0')
 })

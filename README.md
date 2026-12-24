@@ -4,6 +4,14 @@ DevFlow 是给产品、研发和测试共用的项目工作区。PM 把目标、
 
 [专项导航](docs/文档导航.md) · [技术架构](docs/DF-研发协作平台/DF-研发协作平台-开发任务.md#architecture) · [验收与边界](docs/DF-研发协作平台/DF-研发协作平台-开发记录.md#local) · [接入外部执行端](connector/README.md) · [设计总览](docs/UXD-前端设计与工作体验/设计稿/DevFlow-设计总览.html)
 
+## 本机团队工作区
+
+[进入团队工作区](http://127.0.0.1:5200/) 使用专用 PostgreSQL 库 `devflow_team`。首次初始化生成的账号清单在本机 `.devflow/团队账号.md`，仅文件所有者可读写。密码变更后以本人设置为准。不要把清单放进仓库、截图或交付包。
+
+用 `admin` 登录，从个人中心进入「平台管理」。在「用户管理」创建或停用账号、配置项目成员身份，在「角色与权限」选择基础职责并调整许可，在「管理记录」核对变更。项目管理权限与平台管理权限分别授予。可分别以 `manager`、`product`、`developer`、`tester`、`release`、`member` 登录核对当前项目可见的操作。
+
+本机已有私有集群时，构建后用 `node server/main.ts --web --team` 启动。5196 开发入口与 5198 样例核对入口独立于团队库。团队入口不开放免密切换身份。
+
 ## 开专项与接续
 
 所有开发助手共用 [AGENTS.md](AGENTS.md#product-governance)。先查[现有专项及原任务](docs/文档导航.md#project-codes)，按[立项规则](AGENTS.md#new-project)决定补充原项或开新专项。已有专项直接读需求、开发任务和协作接续，按编号查证据。
@@ -43,7 +51,7 @@ DevFlow 是给产品、研发和测试共用的项目工作区。PM 把目标、
 
 1. 开发环境默认将集群放在 `.devflow/db17`，用项目目录内的 Unix 套接字连接，编号 55497。未启用 PostgreSQL TCP 监听。操作系统用户需能运行 initdb、pg_ctl、psql 和 createdb。自动化测试使用独立临时 schema，冷启动另建临时集群。不要把正式连接交给测试进程。
 2. 正式模式需 NODE_ENV=production、DEVFLOW_DATABASE_URL 和 HTTPS 的 DEVFLOW_ORIGIN。专用库名用 devflow 或 devflow_、devflow- 开头的名称，连接地址不带查询参数。首次空库以 DEVFLOW_ADMIN_USER、DEVFLOW_ADMIN_PASSWORD 初始化，显示名可设 DEVFLOW_ADMIN_NAME。密码长度 10～128。完成首次初始化后移除引导密码。禁止对外暴露免密开发服务。
-3. 运行时保留 server/、scripts/database.mjs、src/types.ts、package.json、生产依赖与 dist/client/。由同机反向代理终止 TLS，保留外部 Host，允许 /api/projects/ 下的事件流持续传输。健康检查 GET /api/health 同时访问数据库。构建和 CI 本机验收见 [记录](docs/DF-研发协作平台/DF-研发协作平台-开发记录.md#local)。
+3. 部署时按[服务端运行清单](scripts/runtime-files.mjs)保留 server/、scripts/database.mjs、src/types.ts、src/work/scenario-data.ts、package.json 和 package-lock.json，安装锁定的生产依赖并带上 dist/client/。由同机反向代理终止 TLS，保留外部 Host，允许 /api/projects/ 下的事件流持续传输。健康检查 GET /api/health 同时访问数据库。构建和 CI 本机验收见 [记录](docs/DF-研发协作平台/DF-研发协作平台-开发记录.md#local)。
 4. 数据库升级前备份专用库，在隔离库演练恢复与迁移。服务启动会依次执行 [迁移](server/migrations/)，已执行文件有摘要校验。新增改动用新序号。恢复时同时核对账号、项目、事件和操作回执，禁止把演示库直接切成团队共用库。
 
 ## 代码与设计

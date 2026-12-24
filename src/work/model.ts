@@ -1,4 +1,4 @@
-import {executionIndex,activityText,type Activity} from './execution.ts'
+import {executionIndex,activityText,latestRuns,type Activity} from './execution.ts'
 import type {Scenario} from './scenario-data'
 import type {Guide} from './guide'
 import type {Agreement, Scope} from './scopes'
@@ -159,14 +159,28 @@ const dateRank=(value:unknown)=>{
   const time=typeof value==='string'?Date.parse(value):NaN
   return Number.isFinite(time)?time:Infinity
 }
-export function pendingDecisions(data:Snapshot,user:Person,now=Date.now()){
+// Reuse one snapshot of current assignments for the dialog and queue counts.
+export function decisionContext(data:Snapshot, now=Date.now(), latest=latestRuns(data.runs)){
+  const grants=new Map(data.agents.map(a=>[a.id,a]))
+  const managers=new Set(data.members.filter(m=>isPM(m)&&!m.example&&permits(m,'delegate')).map(m=>m.id))
+  const developers=new Set(data.members.filter(m=>{
+    if(m.disabled||m.example)return false
+    if(m.kind==='human')return canDevelop(m)
+    const a=grants.get(m.id)
+    return a&&m.role==='agent'&&a.name===m.name&&!a.revokedAt&&!a.disabled&&!a.example&&
+      Date.parse(a.expiresAt)>now&&a.capabilities?.includes('develop')&&(!a.issuedBy||managers.has(a.issuedBy))
+  }).map(m=>m.name))
+  return {latest,now,developers}
+}
+export function pendingDecisions(data:Snapshot,user:Person,now=Date.now(),latest=latestRuns(data.runs)){
   if(!canDecide(user))return []
   const parents=new Map(data.requirements.map(r=>[r.id,r]))
+  const context=decisionContext(data,now,latest)
   return data.decisions.flatMap(d=>{
     const req=parents.get(d.req)
     if(!req||closed(req)||d.state!=='待决策'||d.supplement||Date.parse(d.revisitAt)>now||
       !decisionAssignedTo(d,user))return []
-    const ready=decisionImpact([req],data.bugs,[d]).filter(x=>!x.reasons.length).length
+    const ready=decisionImpact([req],data.bugs,[d],context).filter(x=>!x.reasons.length).length
     return [{decision:d,req,ready,pin:Number(!!d.pinned),due:dateRank(d.dueAt),since:dateRank(d.time)}]
   }).sort((a,b)=>b.pin-a.pin||a.due-b.due||b.ready-a.ready||a.since-b.since)
 }
@@ -221,7 +235,7 @@ export function queue(data: Snapshot, user: Person, index=executionIndex(data)):
       const req = data.requirements.find(r => r.id === p.req)
       items.push({type: '提案复盘', tab: 9, id: p.id, title: p.title, state: p.state, owner: p.author, route: 'ideas', req, updated: p.updated, sub: [p.id, p.req].join('　')})
     }
-    for (const {decision,req,ready,due} of pendingDecisions(data,user)) {
+    for (const {decision,req,ready,due} of pendingDecisions(data,user,Date.now(),index.latest)) {
       items.push({type:'产品决策',tab:11,id:decision.id,title:decision.title,state:decision.state,owner:decision.assignedName||decision.by,req,decision,
         updated:decision.time,sub:[decision.pinned&&'置顶',req.id,...decision.tasks||[],Number.isFinite(due)&&'截止 '+stamp(decision.dueAt),decision.informational?'开发可继续':'可解锁 '+ready+' 项'].filter(Boolean).join('　')})
     }
