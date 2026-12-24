@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { fail, type Context } from '../core.ts'
+import { delegatableCapabilities, isAutomationManager } from '../permissions.ts'
 import { CAPABILITIES, defaults, type Action, type Kind, type Policy } from './contract.ts'
 import { costLimit, permits, policyForWork, versionOpen, type EffectivePolicy } from './limits.ts'
 
@@ -13,10 +14,7 @@ export const now = (ctx: Context) => Date.parse(ctx.now)
 export const iso = (time: number) => new Date(time).toISOString()
 export const digest = (text: string) => createHash('sha256').update(text).digest('hex')
 export const policy = (ctx: Context): Policy => ({ ...defaults, ...ctx.data.policies[0] })
-function delegated(m:Row){
-  return !m.disabled && !m.example && m.kind==='human' && ['pm','admin'].includes(m.role) && (!m.profileId || !!m.permissions?.includes('delegate'))
-}
-export const manager = (ctx: Context) => delegated(ctx.actor)
+export const manager = (ctx: Context) => isAutomationManager(ctx.actor)
 export function deny(message = '当前身份无此权限'): never { return fail(403, message, 'FORBIDDEN') }
 export function conflict(message: string): never { return fail(409, message, 'AUTOMATION_CONFLICT') }
 export function invalid(message: string): never { return fail(400, message, 'INVALID_ARGUMENT') }
@@ -31,7 +29,12 @@ export function activeAgent(ctx: Context, id: string): Row | undefined {
   if (!agent || agent.example || agent.disabled || agent.revokedAt || !(Date.parse(agent.expiresAt) > now(ctx))) return
   const member = ctx.data.members.find((m: Row) => m.id === id && m.kind === 'agent' && m.role === 'agent')
   if (!member || member.example || member.disabled || member.name !== agent.name) return
-  if (agent.issuedBy && !ctx.data.members.some((m: Row) => m.id === agent.issuedBy && delegated(m))) return
+  if (agent.issuedBy) {
+    const issuer = ctx.data.members.find((m: Row) => m.id === agent.issuedBy)
+    if (!issuer) return
+    const ceiling = delegatableCapabilities(issuer)
+    if (!ceiling.length || !agent.capabilities?.length || !agent.capabilities.every((c: string) => ceiling.includes(c as any))) return
+  }
   return agent
 }
 export function rights(ctx: Context) {
@@ -202,9 +205,21 @@ function actionFor(w: Work): Action | undefined {
     if (['待领取','复测驳回','修复中'].includes(stage)) return 'fix'
   } else if (item.state !== '已完成') return 'maintain'
 }
-function assignment(item:Row, action:Action, name:string) {
-  if (action==='verify') return item.owner===name || item.rounds?.at(-1)?.by===name ? '需要独立验证人' : ''
-  return item.owner && item.owner!==name ? '已有其他负责人' : ''
+// A human developer cannot bypass independent verification by using a verify
+// agent they personally issued. Distinct agents issued by one PM may verify each other.
+export function samePersonOrIssuer(ctx: Context, item: Row, actorId: string | undefined, name: string): boolean {
+  const last = item.rounds?.at(-1)
+  if (item.owner === name || last?.by === name || (actorId && last?.byId === actorId)) return true
+  if (!actorId) return false
+  const grant = ctx.data.agents.find((a: Row) => a.id === actorId)
+  if (!grant?.issuedBy) return false
+  if (last?.byId && last.byId === grant.issuedBy) return true
+  const issuer = ctx.data.members.find((m: Row) => m.id === grant.issuedBy && m.kind === 'human')
+  return !!issuer && (item.owner === issuer.name || last?.by === issuer.name)
+}
+function assignment(ctx: Context, item: Row, action: Action, name: string, actorId?: string) {
+  if (action === 'verify') return samePersonOrIssuer(ctx, item, actorId, name) ? '需要独立验证人' : ''
+  return item.owner && item.owner !== name ? '已有其他负责人' : ''
 }
 export function blockedByBug(ctx:Context,w:Work) {
   return w.kind === 'task' && ctx.data.bugs.some((b:Row) => b.block && !['已关闭','已撤销'].includes(b.state) &&
@@ -227,7 +242,7 @@ function blocked(ctx: Context, w: Work, action: Action, last: Row | undefined, r
   if (blockedByBug(ctx,w)) return '等待关联阻塞缺陷解除'
   if (action==='verify' && (!item.build || !item.rounds?.length)) return '缺少候选构建或交付轮次'
   if (ctx.actor.kind==='agent') {
-    const reason=assignment(item,action,ctx.actor.name)
+    const reason=assignment(ctx,item,action,ctx.actor.name,ctx.actor.id)
     if (reason) return reason
   }
   if (count >= rules.maxConcurrent) return '项目执行槽位已满'
@@ -287,7 +302,7 @@ export function candidates(ctx: Context, pending:Work[]=[]): Candidate[] {
     let eligibleCount:number|undefined, availability:string|undefined
     if (!access) {
       const allowed=inScope(w,rules) ? grants.filter(a=>a.capabilities?.includes(action) && permits(rules,a.id,action)) : []
-      const eligible=allowed.filter(a=>!assignment(item,action,a.name))
+      const eligible=allowed.filter(a=>!assignment(ctx,item,action,a.name,a.id))
       eligibleCount=eligible.length
       if (!reason && !eligibleCount) {
         const assigned=action!=='verify' && item.owner && ctx.data.agents.find(a=>a.name===item.owner)

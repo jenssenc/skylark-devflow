@@ -4,7 +4,7 @@ import {emptyData} from '../types.ts'
 import {normalize, matched, totals, due, queue, filterQueue, inTab, selectItem, selectVersion, blockers, overlaps, previewURL, stamp, scheduled, ref} from './model.ts'
 
 const me = {id:'human-1',name:'小林',role:'admin',kind:'human'}
-const req = {id:'W-1',version:'1.0',state:'已排期',stage:'进行中',author:'小林',owner:'小叶',title:'列表导出',tag:'权限',urgent:true,revision:7,
+const req = {id:'W-1',version:'1.0',state:'已排期',stage:'进行中',author:'小林',authorId:me.id,owner:'小叶',title:'列表导出',tag:'权限',urgent:true,revision:7,
   comments:[{by:'小叶'}, {by:'小林'}, {by:'小叶'}],reads:{'human-1':1},tasks:[{id:'W-2',owner:'',state:'待领取',title:'导出列',end:'前端',revision:2}]}
 const rows = normalize([req],me)
 const data = patch => ({...emptyData(),requirements:rows,...patch})

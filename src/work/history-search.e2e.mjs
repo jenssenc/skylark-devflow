@@ -16,10 +16,13 @@ test('R18 · 问项目有答案或无答案时都保留原文、关联记录与�
   await f.act('requirement.comment',{...ref(other),body:note})
   const page=await open(f,'board')
   const dialog=page.getByRole('dialog')
+  const account=page.locator('main[data-account-page]')
   const input=dialog.getByRole('searchbox')
   const memory=async()=>{
     await button(page,'个人中心').click()
-    await button(dialog,'查询决策与交付记录').click()
+    await account.waitFor()
+    await account.locator('.df-ac-rail').getByRole('button',{name:/项目、成员与通知/}).click()
+    await button(account,'查询决策与交付记录').click()
     await input.waitFor()
   }
   await memory()

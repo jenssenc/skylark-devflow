@@ -17,6 +17,15 @@ async function consumeDecisions(session:Session, rows:Json[] | undefined, signal
   }
 }
 
+const PRIVATE_KEY = /^(?:lease|_leaseHash|token|DEVFLOW_TOKEN|authorization)$/i
+function hasPrivateKey(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false
+  if (Array.isArray(value)) return value.some(hasPrivateKey)
+  for (const [k, v] of Object.entries(value)) {
+    if (PRIVATE_KEY.test(k) || hasPrivateKey(v)) return true
+  }
+  return false
+}
 const tools = new Map([
   ['plan','plan_requirement'], ['task.deliver','submit_delivery'], ['task.assist','request_assistance'],
   ['task.integrate','transition_work'], ['task.verify','submit_verification'], ['bug.create','report_bug'],
@@ -45,6 +54,7 @@ async function job(session:Session, ticket:Json, local:Local, workspace:string, 
   const timeout = AbortSignal.timeout(local.timeoutMs)
   const stop = AbortSignal.any([controller.signal,signal,timeout])
   let serial = Promise.resolve()
+  let serialError: unknown
   let watchdog: ReturnType<typeof setTimeout> | undefined
   let renewal: ReturnType<typeof setTimeout> | undefined
   let lost = false
@@ -60,11 +70,11 @@ async function job(session:Session, ticket:Json, local:Local, workspace:string, 
     if (!(left > 0)) { lost = true; controller.abort(); return }
     watchdog = setTimeout(()=>{lost = true; controller.abort()},left)
     // Never overlap a heartbeat and a milestone. The server increments run.revision
-    // for each write. If a renewal is indeterminate, kill the local process.
+    // for each write. Scale renewal interval proportionally to the lease window.
     renewal = setTimeout(()=>{
       if (stop.aborted) return
-      void enqueue('renew_execution',{}).then(schedule,()=>{ lost = true; controller.abort() })
-    },Math.max(250, Math.min(5000,Math.floor(left/3))))
+      void enqueue('renew_execution',{}).then(schedule,err=>{ serialError ??= err; lost = true; controller.abort() })
+    },Math.max(250, Math.min(60000,Math.floor(left/3))))
   }
   async function write(name:string,p:Json) {
     // A renewal might already be queued behind the last progress report.
@@ -88,8 +98,9 @@ async function job(session:Session, ticket:Json, local:Local, workspace:string, 
     }
   }
   function enqueue(name:string,p:Json) {
-    serial = serial.then(()=>write(name,p))
-    return serial
+    const next = serial.then(()=>write(name,p))
+    serial = next.catch(err=>{ serialError ??= err })
+    return next
   }
   async function send(event:Json) {
     const {type,...payload} = event
@@ -129,12 +140,13 @@ async function job(session:Session, ticket:Json, local:Local, workspace:string, 
         deadline:run.deadline, resources:run.resources, conflicts:run.conflicts,
         maxCost:run.maxCost ?? null,costUnit:run.costUnit ?? '',cost:run.cost ?? null }
       const serialized=JSON.stringify(input)
-      if (serialized.includes(ticket.lease) || /"(?:lease|_leaseHash|token|DEVFLOW_TOKEN|authorization)":|dfa_[a-z0-9_-]{43}/i.test(serialized)) {
+      if (hasPrivateKey(input) || serialized.includes(ticket.lease) || /dfa_[a-z0-9_-]{43}|-----BEGIN [A-Z ]*PRIVATE KEY-----/i.test(serialized)) {
         throw new ApiError(400,'PRIVATE_INPUT','执行输入包含私有字段，已停止传入适配器')
       }
       terminal = await runAdapter(local,workspace,input,stop,send,()=>{started=true})
     } catch(error) {
       if (paused) return
+      if (lost && serialError) throw serialError
       if (lost || signal.aborted || (error instanceof ApiError && error.code !== 'ADAPTER_PROTOCOL')) throw error
       terminal = {type:'fail',retryable:false,reason:timeout.aborted ? '适配器执行超时，进程已停止，请核对工作区' :
         '适配器执行失败或未交付有效结果，进程已停止，请核对工作区'}
@@ -159,7 +171,7 @@ async function job(session:Session, ticket:Json, local:Local, workspace:string, 
     // until timeout. This failure report is guarded by the exact same lease
     // and run revision. Unconfirmed writes, expiry and takeover stay untouched.
     if (lost || signal.aborted || !(error instanceof ApiError) || ![400,403,409,413,422].includes(error.status)
-        || ['IDEMPOTENCY_CONFLICT','LEASE_ENDED','OUTCOME_UNKNOWN'].includes(error.code)) throw error
+        || ['IDEMPOTENCY_CONFLICT','LEASE_ENDED','OUTCOME_UNKNOWN','STALE_CONTEXT'].includes(error.code)) throw error
     await write('report_failure',{retryable:false,reason:error.code==='CONTEXT_CHANGED' ? error.message :
       '工作项请求被拒绝（HTTP '+error.status+'），请核对当前修订、权限和本轮产物'})
   }

@@ -181,7 +181,7 @@ test('MCP 取消到达时，读授权途中不再领取，已提交时只查原�
 
 test('同一 MCP 会话按当前策略发现工具，CLI 目录、授权收回与拒绝结果一致',local,async t=>{
   const f=await setup(t)
-  const capabilities=['plan','develop','verify','fix','report','maintain']
+  const capabilities=['plan','develop','verify','fix','report','maintain','read']
   const {agent,token}=(await f.call(f.base+'/agents',{name:'集成复核',capabilities,memory:true,
     expiresAt:new Date(Date.now()+600000).toISOString()},f.pm)).json
   const config={url:f.url,project:f.project,token}
@@ -193,7 +193,9 @@ test('同一 MCP 会话按当前策略发现工具，CLI 目录、授权收回�
     plan:['plan_requirement','request_decision'],
     develop:['sync_activity','report_delivery','submit_delivery','request_assistance','request_decision'],
     fix:['get_bug','submit_fix'],verify:['get_bug','transition_work','submit_verification','submit_retest'],
-    maintain:['complete_maintenance'],report:[],
+    maintain:['complete_maintenance'],
+    report:['get_bug','report_bug'],
+    read:['get_requirement','get_dependencies','search_decisions','search_project_history','get_bug'],
   }
   const names=async()=>(await session.tools()).map(x=>x.name).sort()
   assert.ok(!(await names()).includes('claim_next'))
@@ -202,8 +204,8 @@ test('同一 MCP 会话按当前策略发现工具，CLI 目录、授权收回�
     const policy=await f.act('automation.policy',{id:'default',mode:'auto',revision,capabilities:[capability]})
     revision=policy.revision
     const expected=[...basic,...grants[capability]]
-    if (capability!=='report') expected.push(...live,'claim_next')
-    if (capability!=='report' && capability!=='maintain') expected.push(...work)
+    if (capability!=='report' && capability!=='read') expected.push(...live,'claim_next')
+    if (capability!=='report' && capability!=='maintain' && capability!=='read') expected.push(...work)
     assert.deepEqual(await names(),expected.sort(),capability)
     const hidden=capability==='develop'?'report_bug':'submit_delivery'
     assert.equal((await session.call(hidden,{},403)).code,'FORBIDDEN')
@@ -536,3 +538,79 @@ test('worker 停止时'+stage+'回包与回执均不可用，退出诊断保留�
   assert.equal((await f.view()).data.requirements[0].tasks[0].rounds.length,1)
 })
 }
+
+test('普通成员签发的只读与报障 Agent 通过真实 MCP 查阅项目、独立提 Bug 并查询回执',local,async t=>{
+  const f=await setup(t)
+  const member=await f.newUser('mcp.member','普通成员','member')
+  const v=await f.act('version.create',{name:'1.5',date:'2031-07-01'})
+  const req=await f.act('requirement.create',{title:'只读与报障核查',version:v.name,ends:['后端']})
+  const task=await f.act('task.create',{req:req.id,revision:req.revision,title:'导出筛选条件',end:'后端'})
+  const existingBug=await f.act('bug.create',{req:req.id,task:task.id,title:'已有缺陷',desc:'筛选缺失',expect:'保留筛选'},member)
+  const exp=new Date(Date.now()+600000).toISOString()
+  const readGrant=(await f.call(f.base+'/agents',{name:'成员只读端',capabilities:['read'],memory:true,expiresAt:exp},member,200)).json
+  const reportGrant=(await f.call(f.base+'/agents',{name:'成员报障端',capabilities:['report'],expiresAt:exp},member,200)).json
+
+  const readSession=await f.open({url:f.url,project:f.project,token:readGrant.token})
+  const readTools=(await readSession.tools()).map(x=>x.name).sort()
+  assert.deepEqual(readTools,['client_heartbeat','get_bug','get_dependencies','get_operation_result','get_project_context','get_requirement','get_work','list_tasks','search_decisions','search_project_history'])
+  const listed=await readSession.call('list_tasks',{})
+  assert.ok(listed.items.some(i=>i.kind==='requirement' && i.id===req.id))
+  assert.ok(listed.items.some(i=>i.kind==='task' && i.id===task.id))
+  assert.ok(listed.items.some(i=>i.kind==='bug' && i.id===existingBug.id))
+  assert.equal((await readSession.call('get_requirement',{id:req.id})).item.id,req.id)
+  assert.equal((await readSession.call('get_bug',{id:existingBug.id})).item.id,existingBug.id)
+  assert.ok((await readSession.call('search_project_history',{query:'只读与报障核查'})).total>=1)
+  assert.equal((await readSession.call('claim_task',{},403)).code,'FORBIDDEN')
+  assert.equal((await readSession.call('report_bug',{},403)).code,'FORBIDDEN')
+
+  const reportSession=await f.open({url:f.url,project:f.project,token:reportGrant.token})
+  const reportTools=(await reportSession.tools()).map(x=>x.name).sort()
+  assert.deepEqual(reportTools,['client_heartbeat','get_bug','get_operation_result','get_project_context','get_work','list_tasks','report_bug'])
+  const bugOp=randomUUID()
+  const created=await reportSession.call('report_bug',{operationId:bugOp,payload:{req:req.id,task:task.id,title:'独立报障发现异常',desc:'空筛选时返回错误列',expect:'仅返回可见列',key:'standalone-bug'}})
+  assert.equal(created.result.req,req.id)
+  assert.equal(created.result.task,task.id)
+  const bugReceipt=await reportSession.call('get_operation_result',{operationId:bugOp})
+  assert.equal(bugReceipt.result.id,created.result.id)
+  assert.equal((await reportSession.call('get_bug',{id:created.result.id})).item.title,'独立报障发现异常')
+  assert.equal((await reportSession.call('submit_delivery',{},403)).code,'FORBIDDEN')
+})
+
+test('适配器受控可信模式透传仓路径与白名单环境并剥离令牌，描述含 token 文本不误报 PRIVATE_INPUT',local,async t=>{
+  const root=await scratch(t)
+  const repo=await scratch(t)
+  const probe=resolve(root,'probe.mjs')
+  await writeFile(probe,[
+    "let raw=''",
+    'for await (const part of process.stdin) raw+=part',
+    'const ok=!process.permission && process.env.DEVFLOW_TOKEN===undefined && process.env.DEVFLOW_REPO===JSON.parse(raw).repo && process.env.ALLOW_VAR==="yes"',
+    'console.log(JSON.stringify({type:"release",reason:ok?"trusted-ok":"unexpected-env"}))',
+  ].join('\n'))
+  const oldToken=process.env.DEVFLOW_TOKEN
+  process.env.DEVFLOW_TOKEN='dfa_should_never_leak'
+  try {
+    const res=await runAdapter({root,adapter:probe,timeoutMs:5000,mode:'trusted',repo,env:{ALLOW_VAR:'yes'}},
+      'job-'+randomUUID(),{repo},AbortSignal.timeout(5000),async()=>{})
+    assert.deepEqual(res,{type:'release',reason:'trusted-ok'})
+  } finally {
+    if (oldToken===undefined) delete process.env.DEVFLOW_TOKEN
+    else process.env.DEVFLOW_TOKEN=oldToken
+  }
+  const rejected=await program('worker',['--once'],{
+    DEVFLOW_URL:'http://127.0.0.1:5197',DEVFLOW_PROJECT:'p',DEVFLOW_TOKEN:'dfa_secret_test_token_value',
+    DEVFLOW_WORK_ROOT:root,DEVFLOW_ADAPTER:probe,DEVFLOW_ADAPTER_MODE:'trusted',DEVFLOW_ADAPTER_ENV:'DEVFLOW_TOKEN',
+  },null,1)
+  assert.equal(rejected.code,'LOCAL_CONFIG')
+
+  // Requirement description mentioning JSON `"token":` text must not trigger PRIVATE_INPUT.
+  const f=await setup(t)
+  await f.act('automation.policy',{id:'default',mode:'auto',revision:0})
+  const v=await f.act('version.create',{name:'1.6',date:'2031-08-01'})
+  const req=await f.act('requirement.create',{title:'接口鉴权文档说明',desc:'文档示例包含 {"token": "demo-placeholder"} 字样',version:v.name,ends:['后端']})
+  await f.act('task.create',{req:req.id,revision:req.revision,title:'补齐示例',end:'后端'})
+  const {config}=await f.grant('文档开发端',['develop'])
+  const worker=workerProcess(t,config,root,()=>{})
+  const [code]=await worker.closed
+  assert.equal(code,0,worker.err)
+  assert.equal((await f.view()).data.requirements[0].tasks[0].rounds.length,1)
+})

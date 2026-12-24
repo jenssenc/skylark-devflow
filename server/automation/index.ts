@@ -6,14 +6,15 @@ import { executionContext } from './context.ts'
 import { agentCommands, commands, management, type Command } from './contract.ts'
 import { dispatch } from './guard.ts'
 import { change, completeMaintenance, event, handoff, manage, transfer } from './lifecycle.ts'
-import { baseline, blockedByBug, candidates, checkRevision, conflict, deny, digest, findWork, invalid, iso, liveReason,
+import { baseline, blockedByBug, candidates, checkRevision, conflict, deny, digest, findWork, inScope, invalid, iso, liveReason,
   now, policy, rights, running, verificationKey, type Row, type Work } from './queue.ts'
 import { itemView, overlaps, pick, runView } from './view.ts'
-import { costLimit, policyForWork } from './limits.ts'
+import { costLimit, permits, policyForWork } from './limits.ts'
 import { materialize, schedule } from './maintenance.ts'
 export { CAPABILITIES } from './contract.ts'
 export { guard } from './guard.ts'
-export { revokeRuns } from './lifecycle.ts'
+export { pauseAgentRuns, reconcile, revokeRuns } from './lifecycle.ts'
+export { activeAgent } from './queue.ts'
 export { publicData } from './view.ts'
 
 function parse(schema: ZodType, input: unknown): Row {
@@ -119,6 +120,9 @@ function plan(ctx: Context, req: Row, p: Row) {
     order.push(t)
   }
   list.forEach(t => visit(t.key))
+  if (p.expectedTestDate !== undefined) {
+    dispatch(ctx,'requirement.testDate',{id:req.id,revision:req.revision,expectedTestDate:p.expectedTestDate})
+  }
   const resolved = new Map<string,string>()
   return order.map(t => {
     const dependsOn = (t.dependsOn ?? []).map((k:string) => resolved.get(k))
@@ -247,6 +251,36 @@ export function handle(ctx: Context, type: string, raw: any): any {
     const { agent } = rights(ctx)
     Object.assign(agent,{clientMode:p.mode,lastSeen:ctx.now})
     return null
+  }
+  if (type === 'automation.reportBug') {
+    const { rules: project, capabilities } = rights(ctx)
+    if (!capabilities.includes('report')) deny('当前执行端未获得报告 Bug 授权')
+    if (project.paused) conflict('项目自动化已暂停')
+    const targetTask = p.task ? ctx.data.requirements.flatMap((r: Row) => r.tasks ?? []).find((t: Row) => t.id === p.task) : undefined
+    if (p.task && !targetTask) invalid('关联任务不存在')
+    const targetReq = p.req
+      ? ctx.data.requirements.find((r: Row) => r.id === p.req)
+      : targetTask
+        ? ctx.data.requirements.find((r: Row) => r.tasks?.some((t: Row) => t.id === targetTask.id))
+        : undefined
+    if (!targetReq || targetReq.state !== '已排期' || !targetReq.version || ['已验收', '已上线'].includes(targetReq.stage)) {
+      deny('仅可为授权范围内已排期的需求或任务报告 Bug')
+    }
+    if (targetTask && !targetReq.tasks?.some((t: Row) => t.id === targetTask.id)) invalid('关联任务不属于该需求')
+    const work: Work = targetTask
+      ? { kind: 'task', item: targetTask, req: targetReq, task: targetTask }
+      : { kind: 'requirement', item: targetReq, req: targetReq }
+    const rules = policyForWork(ctx, project)(work)
+    if (rules.paused) conflict('单项策略已暂停自动化')
+    if (!inScope(work, rules) || !permits(rules, ctx.actor.id, 'report')) deny('目标超出报告 Bug 授权范围')
+    const result = dispatch(ctx, 'bug.create', {
+      ...p,
+      req: targetReq.id,
+      task: targetTask?.id ?? '',
+      source: 'devflow/' + (targetTask?.id ?? targetReq.id),
+      key: p.key ?? digest(JSON.stringify([p.build ?? '', p.title, p.expect])),
+    })
+    return pick(result, 'id req task title state revision')
   }
   if (type === 'automation.claim' || type === 'automation.next') return claim(ctx,p,type === 'automation.next')
   return update(ctx,type,p)

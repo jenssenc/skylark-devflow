@@ -1,0 +1,141 @@
+/* WH-R14 · 需求看板内的只读甘特表。左栏与时间轴共用行高和滚动容器。 */
+.gantt-board .toolbar .gx-filter-toggle{display:none}
+.gantt-board .summary>div.release{display:flex;align-items:center}
+.board>.panel.gx{--gx-left:clamp(456px,36%,640px);--gx-plan:var(--blue);--gx-done:var(--jade);--gx-late:var(--red);--gx-after:var(--orange);display:flex;flex:1;flex-direction:column;min-height:280px;overflow:hidden}
+.gx-tools{padding:10px 16px;gap:14px;border-bottom:1px solid var(--border-subtle);font-size:13px}
+.gx-tools .gx-move{gap:6px}
+.gx-move b{font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
+.gx-tools button[data-rental-arc-button]:not(.iconbtn){height:32px;min-height:32px;font-size:13px;padding:0 11px}
+.gx-tools button.chosen{background:var(--ux-blue-soft);color:var(--blue);border-color:transparent}
+.gx-key{gap:16px;margin-left:8px;color:var(--text-secondary);font-size:12px}
+.gx-key span,.gx-bottom>span{display:inline-flex;align-items:center;gap:6px}
+.gx-key i{height:9px;width:9px;border-radius:3px;background:var(--gx-plan)}
+.gx-key span:nth-child(2) i{background:var(--gx-done)}
+.gx-key span:nth-child(3) i{background:var(--gx-late)}
+.gx-key span:nth-child(4) i{background:var(--gx-after)}
+.gx-scroll{overflow:auto;min-height:0;overscroll-behavior:contain;flex:1;scroll-padding-block:64px 8px}
+.gx-row{display:grid;grid-template-columns:var(--gx-left) minmax(0,1fr);align-items:stretch;min-height:56px;border-bottom:1px solid var(--border-subtle);font-size:13px}
+.gx-info{display:grid;align-items:center;grid-template-columns:minmax(0,1fr) 104px 68px;gap:12px;min-width:0;padding:7px 16px;border-right:1px solid var(--border)}
+.gx-name{min-width:0;text-align:left;display:grid;gap:2px}
+.gx-name b,.gx-name>span,.gx-who{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.gx-name b{font-size:13.5px;font-weight:550;line-height:20px}
+.gx-name>span{display:flex;align-items:center;gap:9px;line-height:17px;font-size:12px;color:var(--text-muted)}
+.gx-name:hover b,.gx-current{color:var(--blue)}
+.gx-info .gx-mini{display:none}
+.gx-who,.gx-target{color:var(--text-secondary)}
+.gx-who .who{font-size:13px}
+.gx-target{text-align:right}
+.gx-head{position:sticky;z-index:3;top:0;min-height:52px;background:var(--ux-head);border-bottom:1px solid var(--border);color:var(--text-secondary);font-size:12px;font-weight:500}
+.gx-head .gx-info>span:first-child{display:flex;gap:6px;align-items:center}
+.gx-days,.gx-grid{display:grid;grid-template-columns:repeat(var(--gx-cols),minmax(0,1fr))}
+.gx-days>div{display:flex;flex-direction:column;gap:1px;align-items:center;justify-content:center;position:relative}
+.gx-days b{font-size:14px;line-height:20px;color:var(--foreground)}
+.gx-grid{position:absolute;inset:0 0 0 var(--gx-left);pointer-events:none}
+.gx-grid>div,.gx-days>div{border-inline-end:1px solid var(--border-subtle);position:relative}
+.gx-grid>div:last-child,.gx-days>div:last-child{border-right:none}
+.gx-weekend{background:color-mix(in srgb,var(--text-secondary) 5%,transparent)}
+.gx-days .gx-weekend,.gx-days .gx-weekend b{color:var(--text-muted)}
+.gx-days .gx-today{color:var(--blue);background:var(--ux-blue-soft)}
+.gx-days .gx-today b{background:var(--accent-solid);color:var(--accent-solid-foreground);border-radius:6px;min-width:25px;text-align:center}
+.gx-days .gx-release,.gx-days .gx-release b{color:var(--violet)}
+.gx-grid .gx-today{background:color-mix(in srgb,var(--blue) 4%,transparent)}
+.gx-grid .gx-today:after,.gx-grid .gx-release:after{content:"";position:absolute;left:50%;top:0;bottom:0;border-left:1px solid color-mix(in srgb,var(--blue) 64%,transparent)}
+.gx-grid .gx-release:after{border-left:1px dashed var(--violet)}
+.gx-body{position:relative}
+.gx-body .gx-row:hover{background:var(--surface-muted)}
+.gx-track{position:relative;min-width:0;display:flex;align-items:center}
+.gx-plan{--ink:var(--gx-plan)}.gx-done{--ink:var(--gx-done)}.gx-late{--ink:var(--gx-late)}.gx-after{--ink:var(--gx-after)}
+.gx-late :is(.gx-target,.gx-tag),.gx-after :is(.gx-target,.gx-tag),.gx-done .gx-tag,.gx-plan .gx-tag{color:var(--ink)}
+.gx-plan .gx-current{color:var(--blue);font-weight:600}
+.gx-bar{display:flex;align-items:center;position:absolute;height:32px;color:var(--ink);font-size:12px;line-height:18px;font-weight:550;border-radius:7px}
+.gx-range{position:absolute;inset:3px 4px;border-radius:6px;display:flex;align-items:center;padding-left:12px;background:color-mix(in srgb,var(--ink) 16%,var(--surface));white-space:nowrap}
+.gx-bar:hover .gx-range{background:color-mix(in srgb,var(--ink) 24%,var(--surface))}
+.gx-bar.gx-cut-start .gx-range{left:0;border-radius:0 6px 6px 0}
+.gx-bar.gx-cut-end .gx-range{right:0;border-radius:6px 0 0 6px}
+.gx-mark{position:absolute;right:0;display:grid;place-items:center}
+.gx-mark i,.gx-baseline,.gx-bottom i{width:9px;height:9px;display:inline-block;transform:rotate(45deg);background:currentColor;border-radius:2px}
+.gx-baseline{position:absolute;top:50%;margin:-5px 0 0 -5px;color:var(--blue);background:var(--surface);border:2px solid currentColor;pointer-events:none}
+.gx-flag{position:absolute;top:2px;transform:translateX(-50%);color:var(--violet);line-height:12px}
+.gx-missing{padding:0 14px;color:var(--text-muted);font-size:12px}
+.gx-jump{display:flex;align-items:center;gap:4px;height:32px;padding:0 10px;color:var(--ink);font-size:12px;font-weight:500}
+.gx-next{margin-left:auto}
+.gx-jump:hover{text-decoration:underline}
+.gx-bottom{padding:10px 16px;gap:18px;min-height:42px;border-top:1px solid var(--border);font-size:12px;color:var(--text-secondary)}
+.gx-bottom i{color:var(--blue)}
+.gx-bottom .link{font-size:12px}
+.gx>.empty{flex:1;padding:18px}
+@media (max-width:1320px){
+ .board .toolbar .tools-end .segments button{padding-inline:9px}
+ .board .toolbar .search{flex:1 1 170px;max-width:260px;min-width:110px}
+ .gantt-board .toolbar .pick{flex-shrink:1}
+}
+@media (max-width:1120px){
+ .board:not(.gantt-board) .toolbar{flex-wrap:wrap}
+ .board>.panel.gx{--gx-left:386px}
+ .gx-info{padding:7px 12px;gap:8px;grid-template-columns:minmax(0,1fr) 84px 65px}
+ .gx-range{padding-left:7px;font-size:11.5px}
+ .gx-tools{gap:10px}
+ .gx-key{gap:10px;margin:0}
+}
+@media(max-width:940px){
+ .gantt-board .toolbar{flex-wrap:wrap}
+ .gx-key{display:none}
+ .gx-range{inset-inline:2px;padding:0}
+ .board>.panel.gx{--gx-left:44%}
+ .gx-info{grid-template-columns:minmax(0,1fr) 62px}
+ .gx-info .gx-who{display:none}
+ .gx-info .gx-mini{display:inline}
+ .gx-mini>span{display:none}
+ .gx-name>span{gap:5px;flex-wrap:wrap;white-space:normal}
+ .gx-name b{white-space:normal;overflow-wrap:anywhere}
+ .gx-mini{overflow-wrap:anywhere}
+ .gx-bottom{gap:10px}
+}
+@media(max-width:760px){
+ .board .toolbar .search{max-width:none;flex-basis:100%}
+ .gantt-board .toolbar>.pick{flex:1 1 96px;min-width:0}
+ .gantt-board .toolbar>.pick:nth-child(2){order:-3;flex:0 1 116px}
+ .gantt-board .toolbar .gx-filter-toggle{display:flex;order:-2}
+ .gantt-board .toolbar:not(.gx-show)>:not(.pick:nth-child(2),.gx-filter-toggle,.tools-end){display:none}
+ .gantt-board .toolbar .tools-end{order:-1}
+ .gantt-board .toolbar .gx-filter-toggle svg{display:none}
+ .gantt-board .toolbar.gx-show .pick:not(:nth-child(2)){flex-basis:calc(33.33% - 6px)}
+ .gantt-board .toolbar .pick button[role=combobox]{padding-inline:6px}
+ .gantt-board .toolbar .tools-end{margin-left:auto}
+ .board>.panel.gx{min-height:410px;--gx-left:42%}
+ .gx-info{grid-template-columns:minmax(0,1fr);gap:0;padding:7px 8px}
+ .gx-head .gx-target,.gx-info>.gx-target{display:none}
+ .gx-name b{font-size:12px;line-height:17px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+ .gx-name>span{font-size:11px;line-height:15px;gap:0 5px}
+ .gx-mini{flex-basis:100%}
+ .gx-mini>span{display:inline}
+ .gx-tools{padding:6px 8px;gap:5px}
+ .gx-move b{font-size:12px}
+ .gx-tools .gx-move{gap:3px}
+ .gx-tools button[data-rental-arc-button]:not(.iconbtn){min-height:30px;height:30px;font-size:12px;padding:0 7px}
+ .gx-tools button[data-rental-arc-button]:not(.iconbtn) svg{display:none}
+ .gx-tools .iconbtn{min-width:25px;width:25px}
+ .gx-days>div{font-size:11px}
+ .gx-days .gx-today b{min-width:20px}
+ .gx-days b{font-size:12px}
+ .gx-days .gx-today span,.gx-days .gx-release span{letter-spacing:-.3px;white-space:nowrap}
+ .gx-bottom{padding:8px;gap:5px 10px;font-size:11px}
+ .gx-bottom>span:first-child{display:none}
+ .gx-bottom>span.grow{display:none}
+ .gx-bottom .link{margin-left:auto}
+ .gantt-board .gx-move b{font-size:12px}
+}
+@media(max-width:370px){
+ #app:has(.gantt-board) .topbar .brand{font-size:0;gap:0}
+ .gantt-board .toolbar>.pick:nth-child(2){flex-basis:81px}
+ .gantt-board .toolbar .tools-end .segments button{padding-inline:6px}
+ .gantt-board .toolbar .gx-filter-toggle[data-rental-arc-button]{font-size:0;padding-inline:7px;gap:0}
+ .gantt-board .toolbar .gx-filter-toggle svg{display:block}
+ .gx-tools{gap:2px;padding-inline:4px}
+ .gx-tools .gx-move b{font-size:11px}
+ .gx-tools .gx-move{gap:1px}
+ .gx-tools .iconbtn{min-width:21px;width:21px}
+ .gx-tools button[data-rental-arc-button]:not(.iconbtn){padding:0 5px}
+ .gx-days .gx-today span,.gx-days .gx-release span{font-size:10px}
+ .gx-bottom{gap:4px}
+}

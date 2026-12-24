@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import type { Root } from 'mdast'
-import { CheckCheck, ClipboardCheck, GitCommitHorizontal, GitBranch, Pencil, Plus, Search, TriangleAlert } from 'lucide-react'
+import { CheckCheck, ClipboardCheck, Clock3, GitCommitHorizontal, GitBranch, Pencil, Plus, Search, TriangleAlert } from 'lucide-react'
 import { Alert, Input, Textarea } from '../ui'
 import { useDevflow } from '../client'
+import { canWh } from '../wh/api'
 import { Btn, Choice, Empty, Fact, Filter, Link, Missing, Modal, Pill, Refresh, ReqLink, Status, Tick, errorText, type Dismiss } from './common'
 import { can, dateTime, eligibleMember, iso, ref, versionSelection } from './model'
 
@@ -48,7 +49,7 @@ export default function Versions() {
   const selectedReleases = record?[record]:releases
   return <main className="workspace ex-page">
     <div className="toolbar">{v && <Filter label="版本" items={list.map(x=>({label:x.name+' · '+x.state,value:x.id}))} value={v.id} onChange={select} all={false} width={160}/>}
-      <span className="grow"/><Btn icon={Search} onClick={()=>open('lookup')}>代码反查</Btn>
+      <span className="grow"/>{v && canWh(user,'wh_summary') && <Btn icon={Clock3} onClick={()=>navigate('wh-versions',v.name)}>版本投入</Btn>}<Btn icon={Search} onClick={()=>open('lookup')}>代码反查</Btn>
       {manage && <Btn icon={Plus} variant="primary" onClick={()=>open('create')}>新建版本</Btn>}<Refresh/>
     </div>
     {v?<section className="notice panel"><div className="row wrap"><TriangleAlert size={22} className="orange"/><h1>发布须知</h1>

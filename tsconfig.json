@@ -18,6 +18,9 @@
       "@/lib/motion-tokens": [
         "./vendor/zelo/packages/ui-arc/vendor/registry/motion-tokens.ts"
       ],
+      "@/registry/components/*": [
+        "./vendor/zelo/packages/ui-arc/vendor/registry/components/*"
+      ],
       "@admin/*": [
         "./vendor/zelo/packages/platform-admin/src/*"
       ],

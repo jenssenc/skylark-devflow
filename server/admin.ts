@@ -3,7 +3,7 @@ import {z} from 'zod'
 import {fail,uid,type Context} from './core.ts'
 import {session,username,password,display,hashPassword,type Access} from './identity.ts'
 import {transaction,type Database,type Connection} from './db.ts'
-import {available,bases,groups} from './permissions.ts'
+import {available,bases,delegatableCapabilities,groups} from './permissions.ts'
 import {projectContext,modifyMember,revokeIssued,ensureAdmin,retireReceipts} from './projects.ts'
 
 const base=z.enum(['member','pm','dev','qa','release'])
@@ -90,7 +90,8 @@ async function setProfile(conn:Connection,a:Access,v:Extract<Action,{action:'pro
           (!allowed.includes('discuss')&&d.supplement?.actorId===m.id))))fail(409,ctx.prefix+' 的 '+m.name+' 仍有裁决或补证，请先转交或恢复裁决','DECISION_REQUIRED')
         m.profileName=v.name
         m.permissions=allowed
-        if(!allowed.includes('delegate'))await revokeIssued(conn,ctx,m.id)
+        const ceiling=delegatableCapabilities(m)
+        await revokeIssued(conn,ctx,m.id,a=>!a.capabilities?.length||!a.capabilities.every((c:any)=>ceiling.includes(c)))
       }
       await commitProject(conn,ctx,id)
     }

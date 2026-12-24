@@ -47,6 +47,8 @@ export type Signoff = Stamp & { revision: number, scopeRevision: number, version
   tasks: { id: string, code: string, build: string, round: number, tester: string }[] }
 export type Requirement = {
   id: string, title: string, desc: string, author: string, owner: string, version: string, stage: Stage,
+  expectedTestDate?: string, testSubmittedAt?: string,
+  testDateNotice?: Stamp & { revision: number, from: string, to: string, pending: string[] },
   authorId?: string, rejections?: (Stamp & { revision: number, recipientId?: string, reason: string, readAt?: string, restoredAt?: string })[],
   guide?: { why: string, points: string[], heading: string, change: string, cases: string[][], acceptance: string },
   state: '待评估' | '已否决' | '已排期', urgent: boolean, tag: string, ends: string[], source: string,
@@ -55,7 +57,7 @@ export type Requirement = {
   claimedAt?: string, scopeRevision?: number, hold?: Stamp & { stage: Stage, from: Stage, owner: string, reason: string },
   pendingDecisions?: string[], acceptance?: Signoff, acceptances?: Signoff[],
   scenarios?: Scenario[], sourceScenario?: string,
-  baseline?: string, design?: string, attachments?: { name: string, url: string }[],
+  baseline?: string, design?: string, attachments?: { name: string, url: string, id?: string, size?: number, mime?: string }[],
   history?: (Stamp & Pick<Requirement, 'revision' | 'scopeRevision' | 'version' | 'owner' | 'title' | 'desc' | 'criteria' |
     'ends' | 'tag' | 'urgent' | 'baseline' | 'design' | 'attachments' | 'guide'>)[]
 }
@@ -224,6 +226,13 @@ export function refreshStage(r: Requirement) {
   else if (r.tasks.some(t => t.state === '待联调')) r.stage = '联调中'
   else if (r.tasks.length) r.stage = '待测试'
   else r.stage = r.claimedAt ? '进行中' : '待领取'
+}
+// WH-10: only a real integration command may stamp the whole requirement.
+// A partial handoff, ordinary status refresh or a later verification is not a submission.
+export function noteTestSubmission(ctx: Context, r: Requirement) {
+  if (!r.tasks.length || !r.tasks.every(t => t.state === '待测试' || t.state === '已完成')) return
+  r.testSubmittedAt = ctx.now
+  r.logs.push({ ...stamp(ctx), action: '整条需求已提测' + (r.expectedTestDate ? ' · 预计 ' + r.expectedTestDate : '') })
 }
 export function touchTask(ctx: Context, t: Task) {
   t.revision++

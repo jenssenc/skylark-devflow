@@ -1,12 +1,22 @@
-import { useState } from 'react'
-import { Bug as BugIcon, ChartNoAxesColumn, Plus, ShieldAlert } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { Bug as BugIcon, ChartNoAxesColumn, Clock3, Paperclip, Plus, ShieldAlert } from 'lucide-react'
+import { InlineHoursField, useInlineHours } from '../wh/InlineHours'
+import { canWh } from '../wh/api'
 import { Alert, Input, Textarea } from '../ui'
 import { useDevflow } from '../client'
 import {regressions,similar} from '../work/reuse'
 import {scenarioText,type Scenario} from '../work/scenario-data'
 import { useExpiry } from '../work/expiry'
+import { useWork } from '../work/context'
 import { Btn, Choice, command, Empty, Fact, Filter, Link, Missing, Modal, Pill, Reference, ReqLink, SearchBox, Status, Strip, Table, Tick, Who, type Dismiss } from './common'
+import { BugMediaField, BugMediaGallery } from './BugMedia'
 import { bugHandoff, mayReturnBug, bugRights, bugStates, can, closed, dateTime, levels, matches, ref, repairCandidates, unique, type Bug } from './model'
+
+function totalMediaCount(b: Bug) {
+  return (b.media?.length ?? 0) +
+    (b.observations?.reduce((n, o) => n + (o.media?.length ?? 0), 0) ?? 0) +
+    (b.rounds?.reduce((n, r) => n + (r.media?.length ?? 0) + (r.retestMedia?.length ?? 0), 0) ?? 0)
+}
 
 const defaultFilters = {tab:'全部',priority:'',owner:'',q:'',block:false}
 export default function Bugs() {
@@ -39,10 +49,10 @@ export default function Bugs() {
       <span className="grow"/>{create&&<Btn icon={Plus} variant="primary" onClick={create}>提交 Bug</Btn>}
     </div>
     <Table className="bugTable" cols={['编号','问题','关联需求或任务','优先级','状态','修复人员','提报人','更新']} empty={all.length?<Empty onClick={()=>set(defaultFilters)}/>:<Empty icon={BugIcon} title="尚无 Bug" detail={create?'记录复现步骤、实际表现与预期结果。':'当前角色无权提交 Bug。其他成员提交后可在这里查看。'} action="提交 Bug" onClick={create}/>}>
-      {group(f.tab).map(b=><tr key={b.id}><td>{b.id}</td><td className="subject"><button className="textbtn" onClick={()=>navigate('bugs',b.id)}>{b.title}</button>
-        <small>{b.block && <Pill hue={closed(b.state)?'gray':'red'} icon={ShieldAlert}>{closed(b.state)?'阻塞已解除':'阻塞'}</Pill>} {reqs.get(b.req || '')?.version}</small></td>
+      {group(f.tab).map(b=>{const mediaCount=totalMediaCount(b);return <tr key={b.id}><td>{b.id}</td><td className="subject"><button className="textbtn" onClick={()=>navigate('bugs',b.id)}>{b.title}</button>
+        <small>{b.block && <Pill hue={closed(b.state)?'gray':'red'} icon={ShieldAlert}>{closed(b.state)?'阻塞已解除':'阻塞'}</Pill>} {reqs.get(b.req || '')?.version}{mediaCount>0 && <span className="bug-media-count" title={`共 ${mediaCount} 个图片/视频附件`}><Paperclip size={11} aria-hidden />{mediaCount}</span>}</small></td>
         <td><ReqLink id={b.req}/>{b.task && <small><ReqLink id={b.req} task={b.task}/></small>}</td><td><span className="row"><ChartNoAxesColumn size={16} className={b.priority==='高'?'red':'orange'}/>{b.priority}</span></td>
-        <td><Status state={b.state}/></td><td><Who name={b.owner}/>{b.state==='待领取' && b.owner && <small>已预指派</small>}</td><td><Who name={b.author}/></td><td>{dateTime(b.updated)}</td></tr>)}
+        <td><Status state={b.state}/></td><td><Who name={b.owner}/>{b.state==='待领取' && b.owner && <small>已预指派</small>}</td><td><Who name={b.author}/></td><td>{dateTime(b.updated)}</td></tr>})}
     </Table>
   </section>
   {id && (report && !create?<Modal title="无权提交 Bug" close={close} cancel="返回列表"><p>请联系项目管理员核对缺陷提交权限。</p></Modal>:
@@ -66,6 +76,8 @@ function Report({close,reset,req,task,scenario}:Dismiss & {reset:()=>void;req:st
   const [reportTitle,setReportTitle]=useState(scenario?'复现 · '+scenario.criterion.slice(0,234):'')
   const [scene,linkScenario]=useState(scenario)
   const [observed,markObserved]=useState('')
+  const [mediaIds,setMediaIds]=useState<string[]>([])
+  const [uploadingMedia,setUploadingMedia]=useState(false)
   const requirement=data.requirements.find(r=>r.id===parent)
   const tasks = requirement?.tasks || []
   const target=tasks.find((t:{id:string})=>t.id===selected)
@@ -85,32 +97,34 @@ function Report({close,reset,req,task,scenario}:Dismiss & {reset:()=>void;req:st
   const twins=similar(reportTitle||description.split('\n')[0],candidates)
   const prior=scene?candidates.filter(b=>b.scenario===scene.id||b.observations?.some(x=>x.scenario===scene.id)):[]
   const related=[...new Map([...prior,...twins].map(b=>[b.id,b])).values()].slice(0,3)
-  return <Modal title={scene?'沿用场景报告缺陷':'提交 Bug'} submit="提交 Bug" close={close} disabled={unavailable||!!observed} onSubmit={({assignee,...f},intent)=>{
+  return <Modal title={scene?'沿用场景报告缺陷':'提交 Bug'} submit="提交 Bug" close={close} disabled={unavailable||!!observed||uploadingMedia} onSubmit={({assignee,...f},intent)=>{
     if(observed)return
+    if(uploadingMedia)throw new Error('附件仍在上传中，请稍候完成后再提交')
     if(intent){
       const b=related.find(item=>item.id===intent)
       if(!b || !description.trim())throw new Error('请核对原缺陷和复现内容')
       const same=scene&&scene.req===b.req&&scene.task===b.task&&scene.build===build
-      return command('bug.observe',{...ref(b),build:build??target?.build,detail:description,...(same&&{scenario:scene.id})},result=>{
+      return command('bug.observe',{...ref(b),build:build??target?.build,detail:description,...(same&&{scenario:scene.id}),...(mediaIds.length&&{mediaIds})},result=>{
         markObserved(result.id);notify('已补充复现 · '+result.id)
       })
     }
     if (assignee && !owner) throw new Error('请重新选择预指派修复人')
-    return command('bug.create',{...f,title:f.title||description.trim().split('\n')[0].slice(0,240),block:!!f.block,...(scene&&scene.build===f.build&&{scenario:scene.id}),...(owner && {owner:owner.name})},bug=>{
+    return command('bug.create',{...f,title:f.title||description.trim().split('\n')[0].slice(0,240),block:!!f.block,...(scene&&scene.build===f.build&&{scenario:scene.id}),...(owner && {owner:owner.name}),...(mediaIds.length&&{mediaIds})},bug=>{
       notify('已提交 '+bug.id);reset();close()
     })
   }}>
     {/* Enter in the title must never select the first suggested issue or skip validation. */}
-    {!!related.length && <button hidden type="submit" disabled={unavailable||!!observed}/>}
+    {!!related.length && <button hidden type="submit" disabled={unavailable||!!observed||uploadingMedia}/>}
     <Textarea label="复现步骤与实际结果" name="desc" placeholder="描述异常，首行自动作为标题" rows={3} required value={description} onChange={e=>setDescription(e.target.value)}/>
     <Input name="title" label="问题标题" maxLength={240} value={reportTitle} onChange={e=>setReportTitle(e.target.value)} placeholder={description.trim().split('\n')[0].slice(0,240)||'自动使用首行，可另填'}/>
     <Choice label="关联需求" name="req" items={data.requirements.map(r=>({value:r.id,label:r.id+' · '+r.title}))} value={parent} onChange={id=>{setParent(id);selectTask('')}} empty="项目级问题"/>
     {!!tasks.length && <Choice key={parent} label="关联子任务" name="task" empty="仅关联需求" value={selected} onChange={selectTask} items={tasks.map((t:{id:string;title:string})=>({value:t.id,label:t.id+' · '+t.title}))}/>}
     <Textarea label="预期结果" name="expect" required rows={2} placeholder="正确时应该看到什么" value={expected??terms?.join('\n')??''} onChange={e=>setExpected(e.target.value)}/>
+    <BugMediaField label="截图或录屏" mediaIds={mediaIds} onMediaIdsChange={setMediaIds} onUploadingChange={setUploadingMedia}/>
     {scene&&<small>沿用操作场景 · {scene.build} · {scene.task}</small>}
     {!!related.length&&<details open className="ex-options"><summary>可能是同一问题</summary>{related.map(b=><div className="row wrap" key={b.id}>
       <Link onClick={()=>navigate('bugs',b.id)}>{b.id} · {b.title} · {b.state}</Link>
-      <Btn size="sm" type="submit" value={b.id} formNoValidate disabled={!!observed||!description.trim()}>补充复现</Btn>
+      <Btn size="sm" type="submit" value={b.id} formNoValidate disabled={!!observed||!description.trim()||uploadingMedia}>补充复现</Btn>
     </div>)}</details>}
     {observed&&<Alert title={'已保留到原缺陷 '+observed}><Link onClick={()=>navigate('bugs',observed)}>查看缺陷和复现</Link></Alert>}
     <div className="pair"><Choice label="优先级" name="priority" items={levels} initial="中"/><Tick name="block" label="阻塞上线"/></div>
@@ -128,11 +142,21 @@ function Report({close,reset,req,task,scenario}:Dismiss & {reset:()=>void;req:st
 }
 
 type View = 'handoff'|'detail'|'retest'|'suspend'|'resume'|'cancel'|'reopen'
-function BugDetails({current,close}:Dismiss & {current:Bug}) {
-  const {notify,user,project,data,navigate,can:permit} = useDevflow()
+export function BugDetails({current,close}:Dismiss & {current:Bug}) {
+  const {notify,user,project,data,can:permit} = useDevflow()
+  const {go:navigate}=useWork()
   const [view,setView] = useState<View>('detail')
   const [b,setRow] = useState(current)
   const [draft,update]=useState<Record<string,string>>({})
+  const [hoursInput,setHoursInput]=useState('')
+  const [hoursError,setHoursError]=useState('')
+  const [fixDone,setFixDone]=useState(false)
+  const [fixMediaIds,setFixMediaIds]=useState<string[]>([])
+  const [uploadingFixMedia,setUploadingFixMedia]=useState(false)
+  const [retestMediaIds,setRetestMediaIds]=useState<string[]>([])
+  const [uploadingRetestMedia,setUploadingRetestMedia]=useState(false)
+  const fixed=useRef(false)
+  const inlineHours=useInlineHours(hoursInput,setHoursInput)
   const input=(name:string)=>({name,value:draft[name] ?? '',onChange:(e:{target:{value:string}})=>update(d=>({...d,[name]:e.target.value}))})
   const last = b.rounds?.at(-1)
   const scene=b.scenario?data.requirements.flatMap(r=>r.scenarios??[]).find(s=>s.id===b.scenario):undefined
@@ -148,7 +172,7 @@ function BugDetails({current,close}:Dismiss & {current:Bug}) {
   const reserved=b.state==='待领取' && !!b.owner
   const validOwner=reserved && repairCandidates(data.members,data.agents,now).some(m=>m.name===b.owner && (!b.assignedToId || m.id===b.assignedToId))
   const transfers=data.handoffs.filter(h=>h.kind==='bug' && h.workId===b.id).toReversed()
-  const base = {revision:b.revision,current:current.revision,onReload:()=>{setRow(current);setView('detail');update({})},close:view==='detail'?close:()=>setView('detail')}
+  const base = {revision:b.revision,current:current.revision,onReload:()=>{setRow(current);setView('detail');update({});setFixMediaIds([]);setRetestMediaIds([])},close:view==='detail'?close:()=>{setRetestMediaIds([]);setView('detail')}}
   const reference = <Reference id={b.id} title={b.title}><Status state={b.state}/><span>提报人 · {b.author}</span></Reference>
   function commit(action:string, fields:object={}) {
     return command('bug.'+action,{...ref(b),...fields},result=>{
@@ -174,10 +198,15 @@ function BugDetails({current,close}:Dismiss & {current:Bug}) {
     <small>只填写可在项目内共享的信息，请勿粘贴凭据或对话原文。</small>
     <Tick name="checked" required label="已核对现场、已有变更和未提交成果"/>
   </Modal>
-  if (view==='retest') return <Modal key={view} {...base} title="复测结论" submit="通过并关闭" disabled={!rights.retest} extra={<Btn type="submit" disabled={!rights.retest || b.revision!==current.revision} variant="danger" value="return">退回修复</Btn>} onSubmit={(f,action)=>commit('retest',{pass:action!=='return',verdict:f.verdict,round:last?.round,code:last?.code,build:last?.build})}>
+  if (view==='retest') return <Modal key={view} {...base} title="复测结论" submit="通过并关闭" disabled={!rights.retest || uploadingRetestMedia} extra={<Btn type="submit" disabled={!rights.retest || uploadingRetestMedia || b.revision!==current.revision} variant="danger" value="return">退回修复</Btn>} onSubmit={(f,action)=>{
+    if (uploadingRetestMedia) throw new Error('附件仍在上传中，请稍候完成后再提交')
+    return commit('retest',{pass:action!=='return',verdict:f.verdict,round:last?.round,code:last?.code,build:last?.build,...(retestMediaIds.length&&{mediaIds:retestMediaIds})})
+  }}>
     {reference}{!rights.retest && <Alert title="执行权已变更" tone="warning">请返回缺陷详情核对最新运行和接管状态。</Alert>}<Fact label="预期结果">{b.expect}</Fact><Fact label="当前修复">第 {last?.round} 轮 · {last?.build || last?.code || '未标注构建'}</Fact>
     {reproduction}<Fact label="修复依据">{last?.evidence || last?.fix}</Fact>
+    {!!last?.media?.length && <Fact label="修复附件"><BugMediaGallery items={last.media} compact /></Fact>}
     <Textarea name="verdict" label="复测结果与依据" placeholder="测试版本、设备、结果和证据位置" rows={4} required/>
+    <BugMediaField label="复测截图或录屏" compact mediaIds={retestMediaIds} onMediaIdsChange={setRetestMediaIds} onUploadingChange={setUploadingRetestMedia}/>
   </Modal>
   if (view!=='detail') {
     const label = {suspend:'挂起',resume:'恢复',cancel:'撤销',reopen:'重新打开'}[view]
@@ -186,12 +215,38 @@ function BugDetails({current,close}:Dismiss & {current:Bug}) {
       {b.block && <Alert tone="warning" title="上线阻塞">{view==='cancel'?'撤销后将解除本条阻塞。':'该问题会继续阻塞上线，直到关闭或撤销。'}</Alert>}
     </Modal>
   }
-  const primary = locked?'':rights.claim?'领取修复':rights.fix?(b.state==='复测驳回'?'重新提交复测':'提交复测'):rights.retest?'开始复测':''
-  return <Modal key={b.revision} {...base} title="缺陷详情" submit={primary} disabled={rights.retest && !last?.evidence} onSubmit={f=>{
+  const primary = fixDone ? '重试登记工时' : locked?'':rights.claim?'领取修复':rights.fix?(b.state==='复测驳回'?'重新提交复测':'提交复测'):rights.retest?'开始复测':''
+  return <Modal key={fixDone?'hours-retry':b.revision} {...base} title="缺陷详情" submit={primary} disabled={(!fixDone && rights.retest && !last?.evidence) || (!fixDone && rights.fix && uploadingFixMedia)} onSubmit={f=>{
+    if (fixDone) {
+      const preErr=inlineHours.validateBeforeParent()
+      if(preErr){setHoursError(preErr);return}
+      return (async()=>{
+        try{
+          const h=await inlineHours.submitHours({targetKind:'bug',targetId:b.id,workKind:'缺陷修复',note:String(draft.fix||b.title),sourceRef:String(draft.code||'')||undefined})
+          notify(b.id+(h.skipped?' · 已提交复测':' · 已登记 '+h.hours+' h'));close()
+        }catch(e:any){setHoursError(e.message)}
+      })()
+    }
     if (rights.retest) return setView('retest')
     if (rights.claim) return commit('claim')
-    if (rights.fix) return commit('fix',{...f,evidence:f.evidence || f.fix})
-  }} extra={!locked && <>
+    if (rights.fix) {
+      if (uploadingFixMedia) throw Error('附件仍在上传中，请稍候完成后再提交')
+      const preErr=inlineHours.validateBeforeParent()
+      if(preErr)throw Error(preErr)
+      return command('bug.fix',{...ref(b),...f,evidence:f.evidence || f.fix,...(fixMediaIds.length&&{mediaIds:fixMediaIds})},async result=>{
+        fixed.current=true
+        try{
+          const h=await inlineHours.submitHours({targetKind:'bug',targetId:b.id,workKind:'缺陷修复',note:String(f.fix||b.title),sourceRef:String(f.code||'')||undefined})
+          notify(b.id+' · '+result.state+(h.skipped?'':'（已登记 '+h.hours+' h）'));close()
+        }catch(e:any){
+          setFixDone(true)
+          setHoursError(e.message)
+          notify(b.id+' · '+result.state+'（工时未保存，可在此直接重试）')
+        }
+      })
+    }
+  }} extra={!locked && !fixDone && <>
+    {canWh(user,'wh_log') && <Btn icon={Clock3} onClick={()=>{close();navigate('wh-entry','bug:'+b.id)}}>登记工时</Btn>}
     {handoff && <Btn onClick={()=>setView('handoff')} disabled={b.revision!==current.revision}>交回队列</Btn>}
     {rights.manage?<><Btn onClick={()=>setView(b.state==='已挂起'?'resume':'suspend')}>{b.state==='已挂起'?'恢复':'挂起'}</Btn><Btn onClick={()=>setView('cancel')}>撤销</Btn></>:closed(b.state) && permit('bug') && can(project!.role,'pm','qa')?<Btn onClick={()=>setView('reopen')}>重新打开</Btn>:null}
   </>}>
@@ -203,8 +258,9 @@ function BugDetails({current,close}:Dismiss & {current:Bug}) {
     {!reserved && b.assignedTo && <Fact label="原始指派">{b.assignedTo}</Fact>}
     <Fact label="优先级">{b.priority}{b.block && (closed(b.state)?' · 阻塞已解除':' · 阻塞上线')}</Fact>
     <Fact label="实际表现">{b.desc}</Fact><Fact label="预期结果">{b.expect}</Fact>
+    {!!b.media?.length && <Fact label="截图与录屏"><BugMediaGallery items={b.media} /></Fact>}
     {reproduction}
-    {!!b.observations?.length&&<details className="ex-options"><summary>补充复现 · {b.observations.length}</summary>{b.observations.toReversed().map((o,i)=><Fact key={i} label={o.build||'构建未标注'}><p>{o.detail}</p><small>{o.by} · {dateTime(o.time)}</small></Fact>)}</details>}
+    {!!b.observations?.length&&<details className="ex-options"><summary>补充复现 · {b.observations.length}</summary>{b.observations.toReversed().map((o,i)=><Fact key={i} label={o.build||'构建未标注'}><p>{o.detail}</p>{!!o.media?.length && <BugMediaGallery items={o.media} compact />}<small>{o.by} · {dateTime(o.time)}</small></Fact>)}</details>}
     {!!known.length&&<details className="ex-options"><summary>可复用回归证据 · {known.length}</summary>{known.toReversed().map(row=><Fact key={row.round} label={'第 '+row.round+' 轮 · '+(row.build||row.code||'构建未标注')}>
       <div>{row.verdict}</div><small>{row.tester} · {dateTime(row.testedAt)}</small>
     </Fact>)}</details>}
@@ -221,13 +277,18 @@ function BugDetails({current,close}:Dismiss & {current:Bug}) {
     </section>)}
     {b.rounds?.map(r=><section key={r.round} className="ref"><div className="row wrap"><b>修复记录 · 第 {r.round} 轮</b>{r.by} · {dateTime(r.time)}<Status state={r.pass==null?'待复测':r.pass?'已通过':'复测驳回'}/></div>
       <p>{r.fix}</p>{(r.code || r.build) && <small>提交 {r.code || '—'} · 构建 {r.build || '—'}</small>}
-      {r.evidence && r.evidence!==r.fix && <Fact label="自测依据">{r.evidence}</Fact>}{r.verdict && <><small>{r.tester} · {dateTime(r.testedAt)}</small><p>{r.verdict}</p></>}
+      {r.evidence && r.evidence!==r.fix && <Fact label="自测依据">{r.evidence}</Fact>}
+      {!!r.media?.length && <BugMediaGallery items={r.media} compact />}
+      {r.verdict && <><small>{r.tester} · {dateTime(r.testedAt)}</small><p>{r.verdict}</p></>}
+      {!!r.retestMedia?.length && <BugMediaGallery items={r.retestMedia} compact />}
     </section>)}
     {!last && b.fix && <Fact label="修复记录">{b.fix}</Fact>}{!last && b.verdict && <Fact label="复测记录">{b.verdict}</Fact>}
     {b.state==='待复测' && !locked && !rights.delegated && !rights.retest && <small>由修复人之外的测试成员、报告人或有权验证的执行端复测。</small>}
     {rights.retest && !last?.evidence && <small>当前轮次缺少修复证据，暂不能复测。</small>}
     {b.logs?.filter(x=>x.reason && x.action!=='bug.handoff').map((x,i)=><Fact key={i} label={x.to}>{x.reason}<small>{x.by} · {dateTime(x.time)}</small></Fact>)}
-    {rights.fix && <><Textarea {...input('fix')} label="修复说明" rows={4} required placeholder="填写变更和自测步骤及结果"/>
-      <div className="pair"><Input label="修复提交" {...input('code')} maxLength={240}/><Input label="构建标识" {...input('build')} maxLength={240}/></div><Input {...input('evidence')} label="验证依据" placeholder="留空使用修复说明"/></>}
+    {(rights.fix || fixDone) && <>{!fixDone && <><Textarea {...input('fix')} label="修复说明" rows={4} required placeholder="填写变更和自测步骤及结果"/>
+      <div className="pair"><Input label="修复提交" {...input('code')} maxLength={240}/><Input label="构建标识" {...input('build')} maxLength={240}/></div><Input {...input('evidence')} label="验证依据" placeholder="留空使用修复说明"/>
+      <BugMediaField label="修复截图或录屏" compact mediaIds={fixMediaIds} onMediaIdsChange={setFixMediaIds} onUploadingChange={setUploadingFixMedia}/></>}
+      <InlineHoursField state={inlineHours} hoursError={hoursError}/></>}
   </Modal>
 }

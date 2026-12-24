@@ -1,6 +1,7 @@
 import { Fragment, useState } from 'react'
 import { CircleCheck, CircleDot, CircleMinus, FileText, FileUp, Inbox, Layers, Plus, Rocket, Search, Sparkles, Star } from 'lucide-react'
 import { useDevflow } from '../client'
+import { useWork } from '../work/context'
 import { Alert, Checkbox, Input, Textarea } from '../ui'
 import { Btn, Choice, command, Empty, Fact, Filter, Link, Missing, Modal, Pill, Reference, ReqLink, SearchBox, Seg, Status, Table, Who, errorText, type Dismiss } from './common'
 import { blankFilters, costs, dateTime, ideaList, ideaStates, importSummary, levels, ratingsLabel, parseProposals, periodCounts, periodLabel, periodLabels, periodMembers, priorities, proposalBuilds, ref, reviewable, sources, terms, unique, type Proposal, type Revision } from './model'
@@ -179,8 +180,9 @@ function Batch({items,close,done,direct}:Dismiss & {items:Revision[];done:()=>vo
   </Modal>
 }
 
-function Review({current,close}:Dismiss & {current:Proposal}) {
-  const {user,project,data,notify,navigate,can} = useDevflow()
+export function Review({current,close}:Dismiss & {current:Proposal}) {
+  const {user,project,data,notify,can} = useDevflow()
+  const {go:navigate}=useWork()
   const [idea,setIdea] = useState(current)
   const [adopt,setAdopt] = useState(false)
   const [reason,setReason] = useState('')

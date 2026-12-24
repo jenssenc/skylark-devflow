@@ -140,16 +140,19 @@ function Retry({label,retry}:{label:string;retry:()=>Promise<unknown>}){
   const {notify}=useDevflow()
   return <div role="alert" className="df-pref-error">无法读取{label}<Btn size="sm" onClick={()=>void retry().catch(e=>notify(e.message))}>重试</Btn></div>
 }
-export function AppearancePage(){
+export function AppearanceSettings({layout='auto'}:{layout?:'auto'|'compact'}){
   const {project,user,appearance,data,reloadTheme,refresh,error,loading}=useDevflow()
   const canManage=project?.role==='admin'&&user?.kind==='human'
+  return <SettingsWorkspace layout={layout} sections={[
+    {key:'theme',label:'主题与配色',description:'账号与浏览器',content:<><ThemeModeChoices/>{appearance?<AccountThemeColorCard saved={appearance}/>:<Retry label="主题色" retry={reloadTheme}/>}</>},
+    ...(canManage?[{key:'radius',label:'组件圆角',description:'项目共用',content:loading?<p role="status">正在读取圆角设置…</p>:error?<Retry label="圆角设置" retry={refresh}/>:<RadiiCard saved={data.radii??initialRadii}/>}]:[]),
+    {key:'motion',label:'界面动效',description:'当前浏览器',content:<MotionSettingCard/>},
+    {key:'sound',label:'界面音效',description:'当前浏览器',content:<SoundSettingCard/>},
+  ]}/>
+}
+export function AppearancePage(){
   return <main className="workspace df-appearance">
     <div className="heading"><h1>外观与音效</h1></div>
-    <SettingsWorkspace sections={[
-      {key:'theme',label:'主题与配色',description:'账号与浏览器',content:<><ThemeModeChoices/>{appearance?<AccountThemeColorCard saved={appearance}/>:<Retry label="主题色" retry={reloadTheme}/>}</>},
-      ...(canManage?[{key:'radius',label:'组件圆角',description:'项目共用',content:loading?<p role="status">正在读取圆角设置…</p>:error?<Retry label="圆角设置" retry={refresh}/>:<RadiiCard saved={data.radii??initialRadii}/>}]:[]),
-      {key:'motion',label:'界面动效',description:'当前浏览器',content:<MotionSettingCard/>},
-      {key:'sound',label:'界面音效',description:'当前浏览器',content:<SoundSettingCard/>},
-    ]}/>
+    <AppearanceSettings/>
   </main>
 }

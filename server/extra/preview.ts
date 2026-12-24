@@ -27,8 +27,10 @@ function buildLabel(row?: ReturnType<typeof manifest>) {
 }
 function retest(ctx: Context, scope: Row[], result: ReturnType<typeof gate>) {
   const missing = result.checks.find(c => c.key === 'evidence')!.ids
+  const acceptance = result.checks.find(c => c.key === 'acceptance')!.ids
   const bugs = relevantBugs(ctx, scope).filter(b => !['已关闭','已撤销'].includes(b.state))
-  return [...missing, ...bugs.map(b => b.id)]
+  // Product acceptance can require review while every task still has valid evidence.
+  return [...new Set([...missing, ...acceptance, ...bugs.map(b => b.id)])]
 }
 
 export function preview(ctx: Context, version: Row, p: Row) {
@@ -90,7 +92,7 @@ export function preview(ctx: Context, version: Row, p: Row) {
     compare(key, label, left || '未知', right || '未知', !right ? '没有可用依据' : source + (left === right ? '，与当前登记一致' : left ? '，与当前登记不同' : '，原值未知'))
   }
   const prior = retest(ctx, scope, before), pending = retest(ctx, proposed, after)
-  const retestReason = ['含尚未验证的交付及未结缺陷']
+  const retestReason = ['含尚未验证的交付、待验收或需复核的需求及未结缺陷']
   if (runtimeChanged) retestReason.push('开关或迁移条件不同，需核对受影响条款')
   if (rollback) retestReason.push('回退后需核对目标构建和当前环境')
   const affected = runtimeChanged || rollback ? rollback?.requirements ?? after.requirements : []

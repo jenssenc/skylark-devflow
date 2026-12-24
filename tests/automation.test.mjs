@@ -201,6 +201,19 @@ function planned(f) {
   return f.act(admin,'requirement.create',{title:'列表导出',version:'1.0',ends:['后端','前端'],criteria:['仅导出可见字段']})
 }
 const tasks=[{key:'ui',title:'列顺序',end:'前端',dependsOn:['api']},{key:'api',title:'字段过滤',end:'后端'}]
+test('WH-10 · 协调 Agent 随拆分回写预计提测日，拒绝裸写和无效日期',()=>{
+  const f=fixture()
+  planned(f)
+  const t=f.next(a),revision=t.item.revision
+  const expectedTestDate='2031-01-04'
+  assert.throws(()=>f.act(a,'requirement.testDate',{...ref(t.item),expectedTestDate}),code(403))
+  assert.throws(()=>f.exec(a,t,'plan',{revision,tasks,expectedTestDate:'2031-02-29'}),code(400))
+  assert.equal(f.data.requirements[0].tasks.length,0)
+  f.exec(a,t,'plan',{revision,tasks,expectedTestDate})
+  assert.equal(f.data.requirements[0].expectedTestDate,expectedTestDate)
+  assert.equal(f.view(a).requirements[0].expectedTestDate,expectedTestDate)
+  assert.equal(f.data.requirements[0].tasks.length,2)
+})
 function split(f) {
   planned(f)
   const plan=f.next(a)
@@ -940,4 +953,29 @@ test('运行中上限只收紧。清除、放宽、改单位与触发已累计�
   assert.match(paused.reason,/单位/)
   assert.equal(paused.costUnit,'元')
   assert.equal(paused.maxCost,2)
+})
+
+test('已到期进入状态未知的运行不能被暂停改写，本人签发的验证端不能绕过独立验证',()=>{
+  const f=fixture({leaseSeconds:5})
+  f.add()
+  const t=f.next()
+  f.tick(5000)
+  assert.equal(f.view(admin).runs[0].state,'状态未知')
+  assert.throws(()=>f.act(admin,'automation.pause',{...ref(t.run),reason:'不应改写到期状态'}),code(409))
+  assert.equal(f.view(admin).runs[0].state,'状态未知')
+
+  // Human admin delivers a task; a verify agent issued by that same human cannot verify it.
+  const v=f.data.versions.push({id:'v1',name:'1.0',state:'进行中',revision:1})
+  assert.ok(v)
+  const req=f.act(admin,'requirement.create',{title:'独立验证隔离',version:'1.0',ends:['后端']})
+  const task=f.act(admin,'task.create',{req:req.id,revision:req.revision,title:'导出实现',end:'后端'})
+  f.act(admin,'task.claim',ref(task))
+  const delivered=f.act(admin,'task.deliver',{...ref(f.data.requirements[0].tasks[0]),code:'c1',build:'b1',evidence:'自测通过'})
+  const adminVerify=agent('管理者验证端','verify')
+  f.data.members.push(adminVerify); f.data.agents.push(adminVerify)
+  assert.throws(()=>f.act(adminVerify,'automation.claim',{kind:'task',...ref(delivered)}),code(409))
+  const qaVerify={...agent('测试员验证端','verify'),issuedBy:qa.id}
+  f.data.members.push(qaVerify); f.data.agents.push(qaVerify)
+  const claimed=f.act(qaVerify,'automation.claim',{kind:'task',...ref(delivered)})
+  assert.equal(claimed.run.agentId,qaVerify.id)
 })

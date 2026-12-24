@@ -53,6 +53,44 @@
 .ex-modal .ex-compare .ex-record { border-top:1px solid var(--border); padding-top:10px; font-size:13px; white-space:pre-wrap }
 .ex-page .ex-record .fact>div { white-space:pre-wrap; overflow-wrap:anywhere }
 .ex-page .link,.ex-modal .link { overflow-wrap:anywhere }
+.ex-guide { padding:18px 20px 22px; display:grid; gap:16px }
+.ex-guide-head { gap:12px; align-items:center }
+.ex-guide-head strong { display:block; font-size:15px }
+.ex-guide-head small { display:block; margin-top:3px; color:var(--text-muted); overflow-wrap:anywhere }
+.ex-guide-steps { list-style:none; margin:0; padding:0; display:grid; gap:14px }
+.ex-guide-steps li { display:grid; gap:6px; padding:12px 14px; border:1px solid var(--border); border-radius:var(--control); background:var(--surface) }
+.ex-guide-steps li b { font-size:13.5px; color:var(--foreground) }
+.ex-guide-steps li>span { font-size:13px; color:var(--text-secondary); line-height:1.55; overflow-wrap:anywhere }
+.ex-guide-code { display:grid; gap:8px; justify-items:start }
+.ex-guide-code pre { width:100%; margin:0; max-height:none }
+.ex-guide-rules { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 16px; padding:12px 14px; border-radius:var(--control); background:var(--surface-muted); font-size:12.5px; color:var(--text-secondary); line-height:1.55 }
+.ex-guide-rules b { color:var(--foreground) }
+/* Bug 截图与录屏（复用 ZELO UIArc FileDropzone） */
+.bug-media-field { display:grid; gap:6px; min-width:0; --focus-ring:transparent }
+.bug-media-head { display:flex; align-items:baseline; justify-content:space-between; gap:8px }
+.bug-media-label { font-size:13px; font-weight:500; color:var(--foreground) }
+.bug-media-head small { color:var(--text-muted); font-size:12px }
+.bug-media-count { display:inline-flex; align-items:center; gap:3px; margin-left:6px; padding:1px 6px; border-radius:5px; background:var(--surface-muted); color:var(--text-secondary); font-size:11px; vertical-align:middle }
+.ex-modal .fact:has(.bug-media-grid) { align-items:flex-start }
+.ex-modal .fact:has(.bug-media-grid)>div { flex:1 1 auto; min-width:0; white-space:normal }
+.bug-media-grid { display:grid; width:100%; grid-template-columns:repeat(auto-fill,minmax(116px,1fr)); gap:8px; margin-top:4px }
+.bug-media-grid.is-compact { grid-template-columns:repeat(auto-fill,minmax(96px,1fr)); gap:6px; margin-top:6px }
+.bug-media-card { display:grid; grid-template-rows:auto auto; overflow:hidden; padding:0; border:1px solid var(--border); border-radius:10px; background:var(--surface); text-align:left; color:inherit; transition:border-color .15s,box-shadow .15s }
+.bug-media-card:hover { border-color:var(--border-strong); box-shadow:var(--shadow-raised) }
+.bug-media-card:focus-visible { outline:2px solid var(--blue); outline-offset:2px }
+.bug-media-thumb { position:relative; display:block; aspect-ratio:4/3; overflow:hidden; background:var(--surface-muted) }
+.bug-media-thumb img, .bug-media-thumb video { display:block; width:100%; height:100%; object-fit:cover }
+.bug-media-play { position:absolute; inset:0; margin:auto; display:grid; place-items:center; width:30px; height:30px; border-radius:999px; background:rgb(15 23 42 / .64); color:#fff; backdrop-filter:blur(2px) }
+.bug-media-tag { position:absolute; top:6px; left:6px; display:inline-flex; align-items:center; gap:3px; padding:1px 6px; border-radius:5px; background:rgb(15 23 42 / .64); color:#fff; font-size:10.5px; line-height:16px }
+.bug-media-caption { display:grid; gap:1px; padding:6px 8px; min-width:0; border-top:1px solid var(--border-subtle) }
+.bug-media-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; font-weight:500; color:var(--foreground) }
+.bug-media-caption small { font-size:11px; color:var(--text-muted) }
+.bug-lightbox.modal[role=dialog] { width:min(860px,calc(100vw - 32px)) }
+.bug-lightbox-meta { margin-bottom:12px; gap:10px }
+.bug-lightbox-action { font-size:12.5px }
+.bug-lightbox-stage { display:grid; place-items:center; min-height:220px; max-height:70dvh; padding:10px; border-radius:10px; background:var(--surface-muted); border:1px solid var(--border-subtle); overflow:hidden }
+.bug-lightbox-media { display:block; max-width:100%; max-height:66dvh; border-radius:8px; object-fit:contain; background:#00000010 }
+.bug-lightbox-nav { justify-content:space-between; margin-top:12px }
 @media (max-width:760px) {
   .ex-modal.modal[role=dialog] { --ex-pad:16px }
   .ex-page .ex-matrix { grid-template-columns:76px repeat(3,minmax(0,1fr)) }
@@ -61,4 +99,6 @@
   .ex-page .intro .tile { flex-shrink:0 }
   .ex-page .batch button { white-space:nowrap }
   .ex-modal .ex-extra { flex-basis:100% }
+  .ex-guide { padding:14px 12px 18px }
+  .ex-guide-rules { grid-template-columns:1fr }
 }

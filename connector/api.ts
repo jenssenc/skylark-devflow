@@ -27,12 +27,16 @@ export function safeError(error: unknown) {
 export function api(options: Config = config(), signal?:AbortSignal) {
   const {url, project, token, timeout=10000} = options
   const base = URL.parse(url)
-  if (!base || !['127.0.0.1','[::1]','localhost'].includes(base.hostname) || !['http:','https:'].includes(base.protocol) ||
-      base.username || base.password || base.pathname !== '/' || base.search || base.hash || base.port === '5432' ||
+  const loopback = !!base && ['127.0.0.1','[::1]','localhost'].includes(base.hostname)
+  const validProtocol = !!base && (loopback ? ['http:','https:'].includes(base.protocol) : base.protocol === 'https:')
+  const cleanPath = base ? base.pathname.replace(/\/+$/,'') : ''
+  const rawPath = url.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^/?#]*/,'')
+  const validPath = !/\/\.{1,2}(?:\/|$)/.test(rawPath) && (!cleanPath || (/^\/(?:[a-zA-Z0-9._-]+\/)*[a-zA-Z0-9._-]+$/.test(cleanPath) && !cleanPath.split('/').some(s=>s==='.'||s==='..')))
+  if (!base || !validProtocol || !validPath || base.username || base.password || base.search || base.hash || base.port === '5432' ||
       !/^[a-zA-Z0-9_-]{1,128}$/.test(project) || !/^[a-zA-Z0-9_-]+$/.test(token)) {
-    throw new ApiError(400,'CONFIG','需要本机 DEVFLOW_URL、DEVFLOW_PROJECT 和独立 DEVFLOW_TOKEN')
+    throw new ApiError(400,'CONFIG','需要本机或 HTTPS 的 DEVFLOW_URL、DEVFLOW_PROJECT 和独立 DEVFLOW_TOKEN')
   }
-  const path = base.origin + '/api/projects/' + project
+  const path = base.origin + cleanPath + '/api/projects/' + project
   async function request(endpoint: string, body?: string): Promise<Json> {
     let result: Json
     let response: Response
@@ -46,6 +50,9 @@ export function api(options: Config = config(), signal?:AbortSignal) {
       throw new ApiError(0,'TRANSPORT','本地接口未返回可确认的结果，请核对同一操作标识')
     }
     if (!response.ok) throw new ApiError(response.status,result?.code ?? 'HTTP_ERROR',result?.error ?? '本地接口请求失败')
+    if (!result || typeof result!=='object' || Array.isArray(result)) {
+      throw new ApiError(0,'TRANSPORT','本地接口未返回有效对象')
+    }
     return result
   }
   async function snapshot() {
@@ -57,7 +64,9 @@ export function api(options: Config = config(), signal?:AbortSignal) {
   }
   async function receipt(path:string,body?:string) {
     const response=await request(path,body)
-    if (!response || !Object.hasOwn(response,'result')) throw new ApiError(0,'TRANSPORT','本地接口未返回有效回执')
+    if (!Number.isSafeInteger(response.revision) || response.revision<1 || !Object.hasOwn(response,'result')) {
+      throw new ApiError(0,'TRANSPORT','本地接口未返回有效回执')
+    }
     return response
   }
   const operation = (operationId: string) => receipt('/operations/' + encodeURIComponent(operationId))

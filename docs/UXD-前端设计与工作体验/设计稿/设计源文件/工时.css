@@ -1,0 +1,84 @@
+.wh{--wh-gap:16px;max-width:1920px;width:100%;margin-inline:auto}
+.wh .heading{gap:12px}
+.wh .heading small{margin-top:5px}
+.wh .panel,.wh .whStack,.wh .whPair>*,.wh .whSplit>*,.wh .whExport>*{min-width:0}
+.whHead,.whFoot,.whPad{padding:var(--wh-gap)}
+.whHead,.whFoot{min-height:50px;padding-block:12px}
+.whHead{border-bottom:1px solid var(--border-subtle)}
+.whFoot{border-top:1px solid var(--border-subtle);font-size:13px}
+.wh .data th,.wh .data td{padding-inline:14px}
+.wh .data th{font-size:13px}
+.wh .data td{height:52px;color:var(--foreground)}
+.wh .data .whTotal td{background:var(--ux-head);font-weight:600}
+.wh .whNumbers :is(td,th):not(:first-child){text-align:right}
+.wh .whNumbers tr>td:first-child,.wh .whCalendar tr>td:first-child,.wh .whCalendar tr>th:first-child,.wh .whGrid tr>:first-child{position:sticky;left:0;z-index:1;background:var(--surface)}
+.wh .whGrid tr>th:first-child,.wh .whCalendar tr>th:first-child{background:var(--ux-head)}
+.wh .whGrid tr>:not(:first-child),.wh .whCalendar tr>:not(:first-child){text-align:center;border-left:1px solid var(--border-subtle)}
+.wh .whGrid{table-layout:fixed;min-width:940px}
+.wh .whGrid tr>:first-child{width:clamp(248px,24vw,380px)}
+.wh .whGrid td{height:63px;padding:6px 10px}
+.wh .whGrid th{padding:9px 5px}
+.wh .whGrid :is(th,td):first-child{padding-inline:18px}
+.wh .whGrid .whToday,.wh .whCalendar .whToday{background:color-mix(in srgb,var(--ux-blue-soft) 55%,var(--surface));color:var(--blue)}
+.wh .data .whRest{background:var(--surface-muted);color:var(--text-muted)}
+.wh .whCalendar :is(th,td){padding:5px 2px;min-width:40px;text-align:center;font-size:12px}
+.wh .whCalendar :is(th,td):is(:first-child,:last-child){padding-inline:14px}
+.wh .whCalendar .whHigh{color:var(--orange);font-weight:600}
+.wh .whGrid input,.wh .whBox{width:100%;font:inherit;font-variant-numeric:tabular-nums;text-align:center;padding:7px 3px;border:1px solid transparent;border-radius:var(--control);background:transparent}
+.wh .whGrid input:enabled:hover,.wh .whBox{background:var(--surface);border-color:var(--border-strong)}
+.wh .whGrid input:focus,.wh .whBox:focus{outline:none;border-color:var(--blue);background:var(--surface)}
+.wh .whGrid input:disabled{cursor:default}
+.wh .whBox{width:105px}
+.whSubject{max-width:100%;display:block;text-align:left;overflow:hidden;text-overflow:ellipsis}
+.whSubject b{font-size:14px;font-weight:500}
+.whSubject:hover,.whNum:hover{color:var(--blue);text-decoration:underline}
+.whNum{min-width:26px;padding:5px 2px;font-variant-numeric:tabular-nums;color:inherit}
+.whStack{display:flex;flex-direction:column;gap:16px}
+.whPair,.whSplit,.whExport,.whEvents,.whDraft,.whBar,.whMetrics{display:grid;align-items:start;gap:var(--wh-gap)}
+.whPair{grid-template-columns:repeat(2,minmax(0,1fr))}
+.whSplit{grid-template-columns:minmax(0,1.65fr) minmax(320px,1fr)}
+.whExport{grid-template-columns:268px minmax(0,1fr)}
+.whLine{padding-block:12px;border-bottom:1px solid var(--border-subtle);font-size:13px}
+.whLine:last-child{border:0}
+.whLine b{text-align:right}
+.whEvents{grid-template-columns:repeat(3,minmax(0,1fr))}
+.whEvents b{display:block;font-size:13px;font-weight:500;margin-top:5px}
+.whDraft{grid-template-columns:104px minmax(0,1fr) 124px 175px;align-items:center;padding:16px 0;border-top:1px solid var(--border-subtle)}
+.whDraft small{margin-top:4px}
+.whBar{grid-template-columns:72px 1fr 64px 48px;align-items:center;font-size:13px;gap:10px}
+.whBar>div{background:var(--surface-muted);height:9px;border-radius:3px}
+.whBar i{height:100%;display:block;border-radius:inherit}
+.whBar small,.whBar b{text-align:right}
+.whMetrics{grid-template-columns:repeat(4,minmax(0,1fr));padding:18px 0;border-top:1px solid var(--border-subtle);gap:0}
+.whMetrics>div{padding-inline:20px}
+.whMetrics>div+div{border-left:1px solid var(--border)}
+.whMetrics strong{display:block;margin:4px 0;font-size:21px}
+.whMemo{white-space:normal;min-width:220px}
+.whDialog[role=dialog]{width:min(1040px,calc(100% - 24px));max-width:none;max-height:90dvh;overflow:auto}
+.whDialog .tableScroll,.whSample .tableScroll{max-height:50vh}
+.whSample .data th,.whDialog .data th{position:sticky;top:0;z-index:2}
+.whSample .whFoot{display:none}
+@media(max-width:970px){
+ .whSplit,.whExport{grid-template-columns:100%}
+ .wh .whMetrics strong{font-size:17px}
+ .wh .whDraft{grid-template-columns:90px 1fr}
+}
+@media(max-width:760px){
+ .wh{--wh-gap:12px}
+ .whPair,.whEvents{grid-template-columns:100%}
+ .wh .heading{height:auto}
+ .wh .heading h1{font-size:19px}
+ .wh .whMetrics{grid-template-columns:1fr 1fr;row-gap:14px}
+ .wh .whMetrics>div{padding-inline:12px}
+ .wh .whMetrics>div:nth-child(3){border:0}
+ .wh .whGrid{min-width:780px}
+ .wh .whGrid tr>:first-child{width:148px;white-space:normal}
+ .wh .whGrid :is(th,td):first-child{padding-inline:10px}
+ .wh .whGrid small{font-size:11px}
+ .wh .whGrid input,.wh .whBox{font-size:16px}
+ .wh .whGrid td{padding-inline:4px}
+ .wh .toolbar .pick{flex:1 1 125px}
+ .wh .whHead h3,.wh .whLine span{overflow-wrap:anywhere}
+ .wh .whBar{gap:6px;grid-template-columns:60px 1fr 48px 46px}
+ .wh .whStack .row{flex-wrap:wrap}
+}

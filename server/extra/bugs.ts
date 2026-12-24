@@ -1,7 +1,8 @@
 import {lookupScenario} from '../work/scenarios.ts'
 import {scenarioText} from '../../src/work/scenario-data.ts'
 import { nextId, uid, type Context } from '../core.ts'
-import { activeAgent, frozen, lastRuns, reviewStatus, running, takenOver, workKey } from '../automation/queue.ts'
+import { readResolvedMedia } from '../media.ts'
+import { activeAgent, frozen, lastRuns, reviewStatus, running, samePersonOrIssuer, takenOver, workKey } from '../automation/queue.ts'
 import { bool, change, choice, conflict, denied, eligibleHuman, entity, event, expected, human, invalid, isSelf, optional, required, stamp, state, unsupported, type Row } from './shared.ts'
 
 const capabilities = new Map([
@@ -9,8 +10,7 @@ const capabilities = new Map([
 ])
 
 function canRetest(ctx: Context, bug: Row) {
-  const last = bug.rounds?.at(-1)
-  if (bug.owner === ctx.actor.name || (last && (last.by === ctx.actor.name || last.byId === ctx.actor.id))) return false
+  if (samePersonOrIssuer(ctx, bug, ctx.actor.id, ctx.actor.name)) return false
   return ctx.actor.kind === 'agent' || (eligibleHuman(ctx.actor,'bug.retest') &&
     (['qa', 'admin'].includes(ctx.actor.role) || isSelf(ctx, bug.authorId, bug.author)))
 }
@@ -129,9 +129,10 @@ function create(ctx: Context, p: Row) {
   }
   const scenario=p.scenario===undefined?undefined:lookupScenario(ctx,p.scenario)
   if(scenario&&(scenario.req!==req||scenario.task!==task||scenario.build!==fields.reportedBuild))invalid('场景必须与原需求、任务和构建一致')
+  const media = readResolvedMedia(ctx, p.mediaIds)
   const assigned = reservation(ctx, p.owner)
   const bug = {
-    ...fields, ...assigned, ...(scenario&&{scenario:scenario.id}), id: nextId(data, 'BUG'), author: actor.name, authorId: actor.id, state: '待领取',
+    ...fields, ...assigned, ...(scenario&&{scenario:scenario.id}), ...(media.length && { media }), id: nextId(data, 'BUG'), author: actor.name, authorId: actor.id, state: '待领取',
     revision: 1, created: now, updated: now, fix: '', verdict: '', round: 0, rounds: [],
     logs: [{ ...stamp(ctx), action: 'bug.create', from: '', to: '待领取', reason: '' }],
   }
@@ -158,12 +159,14 @@ export function bugCommand(ctx: Context, type: string, p: Row) {
     const build=optional(p.build,'复现构建',256)
     if(scenario&&(scenario.req!==bug.req||scenario.task!==bug.task||scenario.build!==build))invalid('场景必须与原需求、任务和构建一致')
     const detail=required(p.detail??(scenario?scenarioText(scenario):undefined),'复现依据')
+    const media = readResolvedMedia(ctx, p.mediaIds)
+    const mediaKey = media.map(m => m.id).join(',')
     const observations:Row[]=bug.observations??[]
-    if(observations.some(x=>x.byId===actor.id&&x.build===build&&x.detail===detail&&x.scenario===scenario?.id))return bug
+    if(observations.some(x=>x.byId===actor.id&&x.build===build&&x.detail===detail&&x.scenario===scenario?.id&&((x.media??[]).map((m:Row)=>m.id).join(',')===mediaKey)))return bug
     if(observations.length>=100)conflict('此缺陷已有 100 条复现记录')
     // Advancing the issue revision protects an open retest draft. The build,
     // independent verdict and original issue state are left unchanged.
-    return change(ctx,type,bug,{observations:[...observations,{...stamp(ctx),build,detail,...(scenario&&{scenario:scenario.id})}]})
+    return change(ctx,type,bug,{observations:[...observations,{...stamp(ctx),build,detail,...(scenario&&{scenario:scenario.id}),...(media.length&&{media})}]})
   }
   if (['bug.suspend', 'bug.resume', 'bug.cancel', 'bug.reopen'].includes(type)) {
     human(ctx, 'pm', 'qa')
@@ -210,8 +213,9 @@ export function bugCommand(ctx: Context, type: string, p: Row) {
       const code = optional(p.code, '修复提交', 240)
       const build = optional(p.build, '修复构建', 240) || code
       const evidence = p.evidence === undefined ? fix : required(p.evidence, '修复依据')
+      const media = readResolvedMedia(ctx, p.mediaIds)
       const round = rounds.length + 1
-      const submission = { round, fix, code, build, evidence, ...stamp(ctx) }
+      const submission = { round, fix, code, build, evidence, ...(media.length && { media }), ...stamp(ctx) }
       return transition('待复测', { fix, code, build, evidence, round, verdict: '', tester: '', rounds: [...rounds, submission] })
     }
     case 'bug.retest': {
@@ -225,7 +229,8 @@ export function bugCommand(ctx: Context, type: string, p: Row) {
       }
       const pass = bool(p.pass, '复测结论')
       const verdict = required(p.verdict, '复测结果与依据')
-      const tested = { ...last, pass, verdict, tester: by, testerId: actor.id, testedAt: now, testerIssuedBy: stamp(ctx).issuedBy }
+      const retestMedia = readResolvedMedia(ctx, p.mediaIds)
+      const tested = { ...last, pass, verdict, ...(retestMedia.length && { retestMedia }), tester: by, testerId: actor.id, testedAt: now, testerIssuedBy: stamp(ctx).issuedBy }
       return transition(pass ? '已关闭' : '复测驳回', { verdict, tester: by, rounds: [...rounds.slice(0, -1), tested] })
     }
     case 'bug.suspend':

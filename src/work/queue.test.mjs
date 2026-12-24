@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {emptyData} from '../types.ts'
-import {canHandoff,decisionAssignedTo,filterQueue,moveStages,needsTransfer,normalize,pendingDecisions,queue} from './model.ts'
+import {canHandoff,decisionAssignedTo,filterQueue,moveStages,needsTransfer,normalize,ownsRequirement,pendingDecisions,queue,requirementAuthorId} from './model.ts'
 import {activity,executionIndex,visibleActivity} from './execution.ts'
 
 const pm={id:'ops',role:'pm',kind:'human',name:'产品'}
@@ -12,6 +12,23 @@ const decision=(id,fields={})=>({id,title:id,state:'待决策',req:'R',tasks:[],
 const task=(id,patch={})=>({id,owner:dev.name,state:'进行中',title:id,end:'前端',...patch})
 const now=Date.parse('2029-12-31T19:50:00Z')
 const custom=(base,...permissions)=>({...base,profileId:'limited',permissions})
+
+test('提出人按稳定账号进入本人分类，改名保留归属，同名替换和未知历史不冒领',()=>{
+  const actor={...dev,name:'原提出人'}
+  const requirement=scope([],{state:'待评估',version:'',owner:'',author:actor.name,authorId:actor.id,logs:[]})
+  const authored=user=>queue({...emptyData(),requirements:[requirement]},user).filter(item=>item.tab===10)
+  assert.equal(requirementAuthorId(requirement),actor.id)
+  assert.equal(ownsRequirement({...actor,name:'已改名'},requirement),true)
+  assert.equal(authored({...actor,name:'已改名'}).length,1)
+  assert.equal(authored({...actor,id:'替换账号'}).length,0)
+  delete requirement.authorId
+  requirement.logs=[{action:'创建需求 · 原标题',by:actor.name,byId:actor.id}]
+  assert.equal(ownsRequirement({...actor,name:'已改名'},requirement),true)
+  assert.equal(authored({...actor,id:'替换账号'}).length,0)
+  delete requirement.logs[0].byId
+  assert.equal(ownsRequirement(actor,requirement),false)
+  assert.equal(authored(actor).length,0)
+})
 
 test('整项暂停不计开发和返工，保留等待责任、本人发起和真正的协助，单任务等待不冻结其他任务',()=>{
   const work=[task('A'),task('B',{state:'待返工'}),task('C',{state:'待领取',owner:''})]

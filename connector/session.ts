@@ -54,7 +54,9 @@ export async function connect(options: Config = config(), shutdown?:AbortSignal)
     const response = await request(client=>client.callTool({name,arguments:args},undefined,{signal}),read,settle)
     const first = Array.isArray(response.content) ? response.content[0] : null
     if (!first || first.type !== 'text') throw new ApiError(0,'MCP_PROTOCOL','MCP 响应格式错误')
-    const data = JSON.parse(first.text) as Json
+    let data: Json
+    try { data = JSON.parse(first.text) as Json }
+    catch { throw new ApiError(0,'MCP_PROTOCOL','MCP 响应不是有效的 JSON') }
     if (response.isError) throw new ApiError(data.status ?? 0,data.code,data.error,data.operationId)
     return data
   }

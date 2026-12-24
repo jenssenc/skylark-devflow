@@ -15,14 +15,14 @@ export function scenarioView(req:Row|undefined,item:Row,kind:string){
     .map((s:Row)=>({...pick(s,'id task code build round scopeRevision criterion path device'),steps:s.steps.map((step:Row)=>pick(step,'action label'))}))
 }
 export function reproductionView(bug:Row){
-  const observations=bug.observations?.slice(-5).map((o:Row)=>pick(o,'time build detail scenario'))
+  const observations=bug.observations?.slice(-5).map((o:Row)=>pick(o,'time build detail scenario media'))
   return observations?.length?{observations}:{}
 }
 const common = 'id title desc owner state revision updated'
-const workFields = common + ' end criteria needsReview resources code build evidence preview environment risk repo round fix expect block priority req task verdict dueAt source key reportedBuild reportEvidence ruleId occurrence version'
+const workFields = common + ' end criteria needsReview resources code build evidence preview environment risk repo round fix expect block priority req task verdict dueAt source key reportedBuild reportEvidence ruleId occurrence version media'
 const basisView = (entries?:Row[]) => entries?.map(entry=>pick(entry,'criterion code build api schema environment'))
 export function itemView(w: Work, visible?: Set<string>): Row {
-  if (w.kind === 'requirement') return pick(w.item, common + ' version stage urgent tag ends criteria')
+  if (w.kind === 'requirement') return pick(w.item, common + ' version stage urgent tag ends criteria expectedTestDate testSubmittedAt')
   const result = pick(w.item, workFields)
   const scenes=scenarioView(w.req,w.item,w.kind)
   if(scenes.length)result.scenarios=scenes
@@ -38,7 +38,7 @@ export function itemView(w: Work, visible?: Set<string>): Row {
     result.hiddenDependencies = deps.length - result.dependsOn.length
   }
   if (w.item.rounds) result.rounds = w.item.rounds.map((r: Row) => ({
-    ...pick(r, 'round code build fix evidence by time pass verdict tester testedAt environment preview expiresAt criteria repo risk path device reqRevision scopeRevision'),
+    ...pick(r, 'round code build fix evidence by time pass verdict tester testedAt environment preview expiresAt criteria repo risk path device reqRevision scopeRevision media retestMedia'),
     ...pick(r, 'api schema'),
     basis:basisView(r.basis),
     changes:r.changes?.map((c:Row)=>pick(c,'by time kind from to reason criteria state')),
@@ -84,7 +84,7 @@ export function visibleDependencies(ctx:Context, w:Work, access:ReturnType<typeo
     if (!w.item.dependsOn.includes(t.id)) return false
     const work:Work={kind:'task',task:t,item:t,req:w.req}
     const limits=resolve(work)
-    return inScope(work,access.rules) && (['develop','verify'] as const).some(action=>
+    return inScope(work,limits) && (['read','develop','verify'] as const).some(action=>
       access.capabilities.includes(action) && permits(limits,ctx.actor.id,action))
   })
 }
@@ -117,14 +117,16 @@ export function publicData(ctx: Context): void {
     }
     return [r]
   })
-  const agents = d.agents.map((a: Row) => pick(a, 'id name kind role capabilities issuedBy issuedByName expiresAt revokedAt createdAt clientMode lastSeen'))
+  const agents = d.agents.map((a: Row) => pick(a, 'id name kind role capabilities issuedBy issuedByName expiresAt revokedAt createdAt rotatedAt clientMode lastSeen memory'))
   if (!agent || !access) {
     if (!manager(ctx)) {
-      // Keep the project board's execution status and assignment checks, but
-      // a personal maintenance todo must not expose delegation settings.
+      // Keep the project board's execution status and assignment checks, plus full
+      // management details for agents personally issued by the current user,
+      // without exposing project-level automation rules or other people's maintenance.
       d.maintenance=d.maintenance.filter((m:Row)=>ownsMaintenance(ctx,m))
       const mine=new Set(d.maintenance.map((m:Row)=>m.id))
-      const visible=(r:Row)=>r.kind!=='maintenance' || mine.has(r.workId)
+      const ownAgents=new Set(d.agents.filter((a:Row)=>a.issuedBy===ctx.actor.id).map((a:Row)=>a.id))
+      const visible=(r:Row)=>r.kind!=='maintenance' || mine.has(r.workId) || ownAgents.has(r.agentId)
       d.policies=[]
       d.itemPolicies=[]
       d.maintenanceRules=[]
@@ -135,7 +137,9 @@ export function publicData(ctx: Context): void {
         return activity
       })
       d.handoffs=d.handoffs.filter(visible)
-      d.agents=agents.map((a:Row)=>pick(a,'id name kind role capabilities expiresAt revokedAt'))
+      d.agents=agents.map((a:Row)=>a.issuedBy===ctx.actor.id
+        ? a
+        : pick(a,'id name kind role capabilities issuedBy issuedByName expiresAt revokedAt'))
       return
     }
     const pending=new Map(queue.filter(c=>c.rule).map(c=>[c.item.id,queueView(c)]))
@@ -149,18 +153,53 @@ export function publicData(ctx: Context): void {
   }
   const { rules, capabilities } = access
   const me = { ...agents.find((a: Row) => a.id === ctx.actor.id), capabilities }
-  const tasks = queue.filter(c => c.kind === 'task')
-  function taskView(c: Candidate) {
-    const deps = visibleDependencies(ctx,c,access!,resolve)
-    const result = itemView(c, new Set(deps.map(t=>t.id)))
-    result.dependencies = deps.map(t => pick(t,'id title owner state revision build evidence code'))
+  const readCaps = (['read', 'report'] as const).filter(c => capabilities.includes(c))
+  const hasAction = (['plan', 'develop', 'fix', 'verify', 'maintain'] as const).some(c => capabilities.includes(c))
+  const canReadWork = (w: Work) => {
+    if (!readCaps.length) return false
+    const effective = resolve(w)
+    if (!inScope(w, effective)) return false
+    return readCaps.some(cap => permits(effective, ctx.actor.id, cap))
+  }
+  const readableTaskIds = new Set<string>(queue.filter(c => c.kind === 'task').map(c => c.item.id))
+  const readableReqIds = new Set<string>(reqIds)
+  const readableBugIds = new Set<string>(queue.filter(c => c.kind === 'bug').map(c => c.item.id))
+  if (readCaps.length) {
+    for (const r of d.requirements) {
+      if (r.state !== '已排期' || !r.version || ['已验收', '已上线'].includes(r.stage)) continue
+      const reqWork: Work = { kind: 'requirement', item: r, req: r }
+      if (canReadWork(reqWork)) readableReqIds.add(r.id)
+      for (const t of r.tasks ?? []) {
+        if (hasAction && t.state === '已完成') continue
+        const taskWork: Work = { kind: 'task', item: t, req: r, task: t }
+        if (canReadWork(taskWork)) {
+          readableTaskIds.add(t.id)
+          readableReqIds.add(r.id)
+        }
+      }
+    }
+    for (const b of d.bugs) {
+      if (hasAction && ['已关闭', '已撤销'].includes(b.state)) continue
+      const req = d.requirements.find((r: Row) => r.id === b.req)
+      const task = req?.tasks?.find((t: Row) => t.id === b.task)
+      if (canReadWork({ kind: 'bug', item: b, req, task })) {
+        readableBugIds.add(b.id)
+        if (req) readableReqIds.add(req.id)
+      }
+    }
+  }
+  const visibleIds = new Set<string>([...ids, ...readableReqIds, ...readableTaskIds, ...readableBugIds])
+  function taskView(w: Work) {
+    const deps = visibleDependencies(ctx, w, access!, resolve)
+    const result = itemView(w, new Set(deps.map(t => t.id)))
+    result.dependencies = deps.map(t => pick(t, 'id title owner state revision build evidence code'))
     return result
   }
-  const requirements = d.requirements.filter((r: Row) => reqIds.has(r.id)).map((r: Row) => ({
-    ...itemView({ item:r, kind:'requirement' }),
-    tasks: tasks.filter(c => c.req?.id === r.id).map(taskView),
+  const requirements = d.requirements.filter((r: Row) => readableReqIds.has(r.id)).map((r: Row) => ({
+    ...itemView({ item: r, kind: 'requirement' }),
+    tasks: (r.tasks ?? []).filter((t: Row) => readableTaskIds.has(t.id)).map((t: Row) => taskView({ kind: 'task', item: t, req: r, task: t })),
   }))
-  const decisions = d.decisions.filter((q: Row) => reqIds.has(q.req)).flatMap((q: Row) => decisionView(q,ids))
+  const decisions = d.decisions.filter((q: Row) => readableReqIds.has(q.req)).flatMap((q: Row) => decisionView(q, visibleIds))
   const decisionIds = new Set(decisions.map((row: Row) => row.id))
   const originals = new Map<string, Row>(d.decisions.map((row: Row) => [row.id, row]))
   for(const decision of decisions){
@@ -184,7 +223,11 @@ export function publicData(ctx: Context): void {
     requirements, decisions, runs, handoffs, skills, queue: queue.map(queueView),
     members: [pick(me,'id name kind role')], agents: [me], policies: [{...rules, capabilities}],
     maintenance: queue.filter(c => c.kind === 'maintenance').map(c => itemView(c)),
-    bugs: queue.filter(c => c.kind === 'bug').map(c => itemView(c)),
+    bugs: d.bugs.filter((b: Row) => readableBugIds.has(b.id)).map((b: Row) => {
+      const req = d.requirements.find((r: Row) => r.id === b.req)
+      const task = req?.tasks?.find((t: Row) => t.id === b.task)
+      return itemView({ kind: 'bug', item: b, req, task })
+    }),
     versions: d.versions.filter((v: Row) => versionNames.has(v.name)).map((v: Row) => pick(v,'name state date revision')),
     installs: installs.map((i: Row) => pick(i,'skill version permissions state')),
     files: [], events: [], releases: [], proposals: [], skillTypes: [],

@@ -1,5 +1,5 @@
 import type { Actor, Context } from '../core.ts'
-import { activeAgent, candidates, frozen, lastRuns, liveReason, policy, running, takenOver, workKey } from '../automation/queue.ts'
+import { activeAgent, candidates, frozen, lastRuns, liveReason, policy, running, samePersonOrIssuer, takenOver, workKey } from '../automation/queue.ts'
 import { blockers, dependencies, type Requirement, type Task } from '../work/model.ts'
 import { eligibleHuman, invalid, type Row } from './shared.ts'
 
@@ -61,9 +61,8 @@ function options(ctx: Context, person: Actor, slots: Slot[], busy: Set<string>) 
   const reasons = new Set<string>()
   const eligible = slots.filter(({ task, action }) => {
     const verify = action === '验证'
-    const delivery = task.rounds?.at(-1)
     let reason = ''
-    if (verify && (task.owner === person.name || delivery?.by === person.name || delivery?.byId === person.id)) reason = '不能验证本人的交付'
+    if (verify && samePersonOrIssuer(ctx, task, person.id, person.name)) reason = '不能验证本人的交付'
     else if (!verify && task.owner && task.owner !== person.name) reason = '已有指定负责人'
     else if (queue) {
       const offer = queue.get(task.id)

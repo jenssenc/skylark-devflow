@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { agentState, blankFilters, bugRights, closed, costFields, dateTime, defaultPolicy, ideaList, installed, installRequest, iso, parseProposals, periodCounts, periodMembers, proposalRelease, ref, reviewable, runRights, terms, versionSelection } from './model.ts'
+import { activeGrants, agentState, blankFilters, bugRights, closed, costFields, dateTime, defaultPolicy, delegatableCapabilities, filterRuns, ideaList, installed, installRequest, iso, parseProposals, periodCounts, periodMembers, proposalRelease, ref, reviewable, runRights, terms, versionSelection } from './model.ts'
 
 test('提案文件支持数组和对象，禁止把状态、作者、权限作为提案字段提交',()=>{
   const item={title:'  导出  ',desc:'列顺序',author:'伪造',revision:99,state:'已采纳',externalId:'A1',cost:null}
@@ -159,6 +159,47 @@ test('已交付或已完成的工作不能再次交回，本人不能接管自�
   assert.deepEqual(runRights(failed,[failed],'admin','丙',{state:'待返工',owner:'甲'}),{take:false,pause:false,requeue:true})
 })
 
+test('运行记录支持运行编号搜索，同一工作项的多轮执行可分别定位',()=>{
+  const runs=[
+    {id:'RUN-314',workId:'BUG-27',agent:'客户端甲',title:'修复导出',state:'已暂停',round:1},
+    {id:'RUN-315',workId:'BUG-27',agent:'客户端乙',title:'接续导出',state:'运行中',round:2}
+  ]
+  for (const query of ['RUN-314','run-314','  RUN-314 \n']) {
+    assert.deepEqual(filterRuns(runs,query).map(r=>r.id),['RUN-314'])
+  }
+  assert.deepEqual(filterRuns(runs,'BUG-27').map(r=>r.id),['RUN-315','RUN-314'])
+  assert.deepEqual(filterRuns(runs,'RUN-316'),[])
+})
+
+test('运行记录保留原搜索字段，编号搜索也受执行端和状态筛选约束',()=>{
+  const runs=[
+    {id:'RUN-314',workId:'BUG-27',agent:'客户端甲',title:'修复导出',state:'已暂停',progress:'已核对分页',reason:'等待构建',takenBy:'研发同事'},
+    {id:'RUN-315',workId:'TASK-8',agent:'客户端乙',title:'补充测试',state:'运行中',progress:'准备测试',reason:'',takenBy:''}
+  ]
+  for (const query of ['客户端甲','修复导出','BUG-27','已核对分页','等待构建','研发同事']) {
+    assert.deepEqual(filterRuns(runs,query).map(r=>r.id),['RUN-314'])
+  }
+  assert.deepEqual(filterRuns(runs,'RUN-314','客户端甲','已暂停').map(r=>r.id),['RUN-314'])
+  assert.deepEqual(filterRuns(runs,'RUN-314','客户端乙'),[])
+  assert.deepEqual(filterRuns(runs,'RUN-314','','运行中'),[])
+  assert.deepEqual(filterRuns(runs,'','客户端乙','运行中').map(r=>r.id),['RUN-315'])
+})
+
+test('运行记录筛选仅使用传入快照，空态和长文本检索不改变原顺序或记录',()=>{
+  const long='已有进展'.repeat(200)+'需要接续'
+  const runs=Object.freeze([
+    Object.freeze({id:'RUN-314',workId:'BUG-27',agent:'客户端甲',state:'已暂停',progress:long}),
+    Object.freeze({id:'RUN-315',workId:'TASK-8',agent:'客户端乙',state:'运行中'})
+  ])
+  assert.deepEqual(filterRuns([],''),[])
+  assert.deepEqual(filterRuns(runs,'').map(r=>r.id),['RUN-315','RUN-314'])
+  assert.deepEqual(filterRuns(runs,'需要接续').map(r=>r.id),['RUN-314'])
+  assert.deepEqual(filterRuns(runs.slice(1),'RUN-314'),[])
+  assert.deepEqual(runs.map(r=>r.id),['RUN-314','RUN-315'])
+  assert.equal(runs[0].progress,long)
+  assert.equal(filterRuns(runs,'')[1],runs[0])
+})
+
 test('可导入的示例提案文件保留外部编号与缺失的评估项', async()=>{
   const { readFile }=await import('node:fs/promises')
   const source=await readFile(new URL('./proposal-example.json',import.meta.url),'utf8')
@@ -168,4 +209,27 @@ test('可导入的示例提案文件保留外部编号与缺失的评估项', as
   assert.equal(new Set(file.items.map(p=>p.externalId)).size,2)
   assert.equal(file.items[0].impact,'高')
   assert.equal(file.items[1].impact,undefined)
+})
+
+test('各角色和自定义角色的可授能力严格以本人权限为上限，权限收窄后自动剔除超范围 Agent',()=>{
+  const human=(role,permissions,profileId)=>({id:'u-'+role,name:role,kind:'human',role,...(profileId?{profileId,permissions}:{})})
+  assert.deepEqual(delegatableCapabilities(human('admin')),['read','plan','develop','fix','verify','maintain','report'])
+  assert.deepEqual(delegatableCapabilities(human('pm')),['read','plan','develop','fix','verify','maintain','report'])
+  assert.deepEqual(delegatableCapabilities(human('pm',['plan'],'p1')),['read','plan'])
+  assert.deepEqual(delegatableCapabilities(human('dev')),['read','plan','develop','fix','maintain','report'])
+  assert.deepEqual(delegatableCapabilities(human('dev',['develop'],'p2')),['read','develop','fix','maintain'])
+  assert.deepEqual(delegatableCapabilities(human('qa')),['read','verify','report'])
+  assert.deepEqual(delegatableCapabilities(human('release')),['read','report'])
+  assert.deepEqual(delegatableCapabilities(human('member')),['read','report'])
+  assert.deepEqual(delegatableCapabilities(human('member',['discuss'],'p3')),['read'])
+  assert.deepEqual(delegatableCapabilities({...human('dev'),disabled:true}),[])
+  const now=Date.parse('2030-01-01T00:00:00Z'),exp='2030-02-01T00:00:00Z'
+  const issuer=human('dev',['discuss'],'p-dev')
+  const readBot={id:'a1',name:'只读端',kind:'agent',role:'agent',issuedBy:issuer.id,capabilities:['read'],expiresAt:exp}
+  const devBot={id:'a2',name:'开发端',kind:'agent',role:'agent',issuedBy:issuer.id,capabilities:['develop'],expiresAt:exp}
+  assert.deepEqual(activeGrants([issuer,readBot,devBot],[readBot,devBot],now).map(a=>a.id),['a1'])
+  const run={id:'r1',kind:'task',workId:'T1',action:'develop',state:'运行中'}
+  assert.equal(runRights(run,[run],'dev','甲',undefined,k=>k==='develop').pause,true)
+  assert.equal(runRights(run,[run],'dev','甲',undefined,k=>k==='discuss').pause,false)
+  assert.equal(runRights(run,[run],'member','甲',undefined,k=>k==='discuss','u1','u1').pause,true)
 })

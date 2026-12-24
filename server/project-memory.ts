@@ -13,13 +13,14 @@ const search=z.strictObject({query:z.string().trim().max(256),req:z.string().tri
 export function projectMemory(ctx:Context,input:unknown){
   const {agent,rules,capabilities}=rights(ctx)
   if(!agent.memory)fail(403,'委托未开放项目记忆','FORBIDDEN')
+  if(rules.paused)fail(403,'项目自动化已暂停，已暂停读取项目记忆','FORBIDDEN')
   const {query,req:target,cursor=0,limit=20}=search.parse(input)
   const resolve=policyForWork(ctx,rules)
   function visible(w:Work){
     const policy=resolve(w)
-    if(!inScope(w,policy))return false
+    if(policy.paused || !inScope(w,policy))return false
     return capabilities.some(cap=>{
-      if(cap!=='plan'&&cap!=='develop'&&cap!=='verify'&&cap!=='fix')return false
+      if(cap!=='read'&&cap!=='plan'&&cap!=='develop'&&cap!=='verify'&&cap!=='fix')return false
       return permits(policy,agent.id,cap)
     })
   }
@@ -31,11 +32,15 @@ export function projectMemory(ctx:Context,input:unknown){
   for(const req of ctx.data.requirements){
     if(target&&target!==req.id)continue
     const work={kind:'requirement',item:req,req} as const
-    if(!req.version||req.state!=='已排期'||!visible(work))continue
+    if(!req.version||req.state!=='已排期')continue
+    const reqVisible=visible(work)
     const tasks:Row[]=req.tasks.filter((item:Row)=>visible({kind:'task',req,item,task:item}))
+    // Allow multi-end requirements to surface their in-scope tasks even when the
+    // project policy narrows `ends` to a subset of the requirement's ends.
+    if(!reqVisible && !tasks.length)continue
     const ids=new Set(tasks.map(t=>t.id))
     add('需求',req.id,{...itemView(work),...pick(req,'scopeRevision design baseline'),
-      ...(req.guide&&tasks.length===req.tasks.length?{guide:pick(req.guide,'why heading change points cases acceptance')}:{})})
+      ...(reqVisible&&req.guide&&tasks.length===req.tasks.length?{guide:pick(req.guide,'why heading change points cases acceptance')}:{})})
     for(const item of tasks)add('交付与验证',req.id,itemView({kind:'task',item,task:item,req},ids))
     const decisions=ctx.data.decisions.filter(d=>d.req===req.id).flatMap(d=>decisionView(d,ids))
     const visibleIds=new Set(decisions.map(d=>d.id))
@@ -46,7 +51,7 @@ export function projectMemory(ctx:Context,input:unknown){
       add('决策',req.id,d)
     }
     // Proposal, design outcomes and reviews cover the entire requirement.
-    if(tasks.length!==req.tasks.length)continue
+    if(!reqVisible || tasks.length!==req.tasks.length)continue
     const source=ctx.data.proposals.find(p=>p.req===req.id&&p.id===req.source)
     if(source)add('提案',req.id,pick(source,'id revision title state desc observation suggestion reason evidence target baseline window guardrail'))
     for(const release of ctx.data.releases){

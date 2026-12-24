@@ -15,8 +15,11 @@ import './work/appearance/appearance.css'
 import './work/work.css'
 
 const Extra=lazy(()=>import('./extra/index'))
+const QueueDialog=lazy(()=>import('./extra/index').then(m=>({default:m.QueueDialog})))
 const Admin=lazy(()=>import('./Admin'))
 const AppearancePage=lazy(()=>import('./work/appearance/AppearancePage').then(m=>({default:m.AppearancePage})))
+const AccountPage=lazy(()=>import('./work/AccountPage').then(m=>({default:m.AccountPage})))
+const WorkHours=lazy(()=>import('./wh/index'))
 
 // A failed chunk load should leave navigation and project switching available.
 class PageBoundary extends Component<{children:ReactNode}>{
@@ -30,7 +33,8 @@ class PageBoundary extends Component<{children:ReactNode}>{
 function Overlay(){
   const {dialog:p}=useWork()
   if(!p)return null
-  if(!('req' in p))return p.kind==='create'?<Editor scenario={p.scenario}/>:<Account key={p.kind} kind={p.kind}/>
+  if(p.kind==='queue')return <PageBoundary><Suspense fallback={<Loading/>}><QueueDialog key={p.route+p.id}/></Suspense></PageBoundary>
+  if(!('req' in p))return p.kind==='create'?<Editor scenario={p.scenario}/>:<Account key={p.kind+(p.kind==='access'?(p.memberId??'')+(p.remove?'-rm':''):'')} kind={p.kind} memberId={p.kind==='access'?p.memberId:undefined} removeMode={p.kind==='access'?p.remove:undefined}/>
   switch(p.kind){
     case 'task':return <TaskDialog key={p.task.id} r={p.req} task={p.task}/>
     case 'split':return <Split r={p.req}/>
@@ -45,12 +49,14 @@ function Loading(){return <div className="skeleton" role="status" aria-busy="tru
 function Main(){
   const {page,id,go,project,open,error,refresh,notify,loading,user,allowedPage,items}=useWork()
   const restricted=page==='agents'&&!allowedPage(page)
+  const nonManager=!(['pm','admin'].includes(user.role)&&(!user.profileId||user.permissions?.includes('delegate')===true))
   // Older maintenance links pointed at the delegation console. Resolve only
   // the current member's own open item and replace the obsolete history entry.
-  const personalLink=restricted&&!loading&&!error&&!!project&&!!id&&items.some(x=>x.route==='mine'&&x.id===id)
+  const personalLink=page==='agents'&&nonManager&&!loading&&!error&&!!project&&!!id&&items.some(x=>x.route==='mine'&&x.id===id)
   useEffect(()=>{if(personalLink)window.location.replace('#mine/'+encodeURIComponent(id))},[personalLink,id])
   if(page==='admin')return user.platformAdmin===true?<Admin/>:<Empty title="无平台管理权限" action="返回工作台" onClick={()=>go('board')} icon={LockKeyhole}/>
   if(page==='appearance')return <AppearancePage/>
+  if(page==='account')return <AccountPage/>
   if(loading||personalLink)return <Board state={<Loading/>}/>
   if(error){
     const denied=/无权|不可用|无权限|拒绝|无.*访问|已失效/.test(error)&&!error.includes('暂时')
@@ -64,6 +70,7 @@ function Main(){
     case 'detail':return <Iteration/>
     case 'mine':return <Mine/>
     case 'agents':case 'ideas':case 'bugs':case 'versions':case 'skills':return <Extra key={page} page={page}/>
+    case 'wh-week':case 'wh-entry':case 'wh-draft':case 'wh-people':case 'wh-calendar':case 'wh-requests':case 'wh-detail':case 'wh-versions':case 'wh-analysis':case 'wh-estimate':case 'wh-export':case 'wh-settings':return <WorkHours page={page}/>
     default:return <Unknown onClick={()=>go('board')}/>
   }
 }
@@ -79,7 +86,7 @@ function Shell(){
     window.addEventListener('keydown',focusSearch)
     return ()=>window.removeEventListener('keydown',focusSearch)
   },[])
-  return <><Header/><div className="canvas" key={page==='list'?'board':page}>
+  return <><Header/><div className="canvas" key={page==='list'?'board':page.startsWith('wh-')?'wh':page}>
     <PageBoundary><Suspense fallback={<div className="skeleton" role="status">正在载入页面…</div>}><Main/></Suspense></PageBoundary>
   </div>{(!error||dialog?.kind==='project'||dialog?.kind==='account'||dialog?.kind==='newProject')&&<Overlay/>}</>
 }

@@ -13,15 +13,20 @@
 | 常驻客户端 | `node connector/worker.ts` | 独立 MCP stdio 子进程主动取活。每个 worker 串行处理，多进程受项目并发上限约束 |
 | 定时或单轮执行 | `node connector/worker.ts --once` | 最多领取一项。无活时退出 0 且无标准输出。调度由执行端所在环境负责 |
 
-在「个人中心 → Agent 授权与运行」为每位主体分别授权。到期、撤权、暂停、接管、权限变更都会重新校验。只把项目 ID 和令牌交给该主体的连接器进程，令牌通过安全的进程环境注入。避免放进命令行、仓库、日志和工作项。CLI 的领取回包带临时执行权，调用方应私下保存。
+在顶栏「Agent 授权」（位于「Skill 管理」前）为每位主体分别授权。到期、撤权、暂停、接管、权限变更都会重新校验。只把项目 ID 和令牌交给该主体的连接器进程，令牌通过安全的进程环境注入。避免放进命令行、仓库、日志和工作项。CLI 的领取回包带临时执行权，调用方应私下保存。
 
 | 环境变量 | 含义 |
 |---|---|
 | DEVFLOW_PROJECT | 项目 ID |
 | DEVFLOW_TOKEN | 本项目单个 Agent 的独立令牌 |
-| DEVFLOW_URL | 默认 http://127.0.0.1:5197 。只接受主机为 127.0.0.1、localhost 或 [::1] 的 HTTP(S) 源，不带用户信息、子路径、查询或片段。禁止 5432 端口和重定向 |
+| DEVFLOW_URL | 默认 http://127.0.0.1:5197 。本机回环地址（127.0.0.1、localhost 或 [::1]）支持 HTTP(S)，远端团队服务必须使用 HTTPS。支持可选路径前缀，不带用户信息、查询或片段，禁止 5432 端口和重定向 |
 | DEVFLOW_ADAPTER | 仅 worker 需要。事先审查的本机独立 .mjs 适配器绝对路径 |
 | DEVFLOW_WORK_ROOT | 仅 worker 需要。已存在的独立工作目录绝对路径。每轮新建随机 job 目录，保留产物以供接续 |
+| DEVFLOW_ADAPTER_MODE | 可选，`sandbox`（默认，启用 Node 权限沙箱）或 `trusted`（受控本地可信模式，允许已审查适配器调用 git/npm/测试与本地 CLI，仍剥离 DEVFLOW_TOKEN） |
+| DEVFLOW_ADAPTER_REPO | 可选，仅 `trusted` 模式生效。已存在的本地代码仓绝对路径，通过 `DEVFLOW_REPO` 传入适配器 |
+| DEVFLOW_ADAPTER_ENV | 可选，仅 `trusted` 模式生效。逗号分隔的透传环境变量白名单，禁止任何 `DEVFLOW_` 前缀变量 |
+| DEVFLOW_ADAPTER_MEMORY_MB | 可选，适配器堆内存上限（256～8192 MiB，沙箱默认 256，可信模式默认 2048） |
+| DEVFLOW_ADAPTER_STDERR | 可选，`ignore`（默认）或 `inherit`（本地排错时透传适配器 stderr，不回传平台） |
 | DEVFLOW_ACTIONS | 可选，英文逗号分隔的 plan、develop、fix、verify、maintain 子集。只收紧原权限 |
 | DEVFLOW_POLL_MS | 空闲退避起点，默认 1000，范围 100 到 30000 毫秒。最长等待 30 秒 |
 | DEVFLOW_TIMEOUT_MS | 单项本地时限，默认 3600000，范围 100 到 86400000 毫秒。仍受服务端期限和续租约束 |
@@ -49,6 +54,8 @@ printf '%s\n' '{"kind":"maintenance","claimable":true,"limit":5}' | node connect
 
 MCP 成功调用的结果位于 `content[0].text`，客户端解析其中的 JSON。CLI 输出同一个 JSON。只读工具直接返回数据，`get_operation_result` 返回原写入的 `{revision,result}`。所有写工具也返回 `{revision,result}`，外层 revision 是项目修订。续租、进度、交接、交回与失败登记的 result 是运行。带业务动作的 result 通常为 `{run,result}`，内层 result 是业务对象或摘要。
 
+写工具和 `get_operation_result` 的已确认回包必须为包含 revision 与 result 字段的对象。revision 须为正的安全整数，result 可以为 null。缺少有效修订或结果字段时，连接器按未确认结果处理。写入会先查原操作回执，持续无法确认时返回 OUTCOME_UNKNOWN 并保留原 operationId。
+
 每次写入使用唯一 `operationId`，与工具参数同层。取活返回 `result.run`、`result.item`、`result.lease`、`result.context`。同一操作号只配同一工具和原参数。允许 1～128 个 ASCII 字母、数字或 `:_.-`，不能是单独的 `.` 或 `..`。运行引用为 `{id,revision,lease}`，id、revision 取最新已确认的 run。业务引用为 `{id,revision}`，放在 payload 时用相应业务对象的修订。以每次成功回包中的 run 为准，进度和续租也会推进运行修订。
 
 下面按实际工具列出发现条件、常用输入和结果。带问号的字段可省略。字段约束和完整可选字段以当前 `tools/list` 的 `inputSchema` 为准，多余字段会被拒绝。出现在工具表只表示身份有相应能力，工作项和当次操作仍须通过策略、范围、状态与租约检查。
@@ -58,10 +65,11 @@ MCP 成功调用的结果位于 `content[0].text`，客户端解析其中的 JSO
 | `get_project_context` | 有效项目授权 | `{includeRuns?,decisionActions?}` → 项目、本人授权、策略、版本、Skill 摘要。includeRuns=false 省略历史运行。decisionActions 数组只筛选本人负责、全自动且未暂停的 plan 或 develop 项上的待确认决定 |
 | `list_tasks` | 有效项目授权 | 可组合 kind、action、state、version、claimable。cursor 为偏移，limit 默认 30、上限 100。返回 items、total、nextCursor、counts |
 | `get_work` | 有效项目授权 | `{kind,id}` → item、queue、brief、decisions、handoffs 等。只作为子任务关联上下文可见的父需求可能没有 queue。工作范围外返回 404 |
-| `get_requirement`、`get_dependencies` | plan、develop、fix、verify 任一 | `{id}` → 前者用需求编号读需求上下文，后者用任务编号读 dependencies、hidden 和 reason。受限依赖只显示数量 |
-| `get_bug` | fix 或 verify | `{id}` → 缺陷、修复和复测上下文 |
-| `search_decisions`、`ack_decision` | plan、develop、fix、verify 任一 | 搜索 `{query,limit?}` → total、items。确认 `{id,revision}` → result 为 null |
-| `search_project_history` | 上述任一能力与项目记忆授权 | `{query,req?,limit?,cursor?}` → items、total、nextCursor。只返回可读历史 |
+| `get_requirement`、`get_dependencies` | read、plan、develop、fix、verify 任一 | `{id}` → 前者用需求编号读需求上下文，后者用任务编号读 dependencies、hidden 和 reason。受限依赖只显示数量 |
+| `get_bug` | read、fix、verify 或 report | `{id}` → 缺陷、修复和复测上下文 |
+| `search_decisions` | read、plan、develop、fix、verify 任一 | 搜索 `{query,limit?}` → total、items。obsolete 为 true 的结论已被取代 |
+| `ack_decision` | plan、develop、fix、verify 任一 | 确认 `{id,revision}` → result 为 null |
+| `search_project_history` | read、plan、develop、fix、verify 任一且开启项目记忆 | `{query,req?,limit?,cursor?}` → items、total、nextCursor。只返回可读历史 |
 | `get_skill` | 有效 Skill 授权 | `{id,version}` → 获准版本与说明 |
 | `get_operation_result` | 有效项目授权 | `{operationId}` → 原写入回执，受当前身份、项目和范围限制 |
 | `client_heartbeat` | 有效项目授权 | `{mode}` 取 interactive、scheduled 或 daemon。result 为 null，只记客户端在线信息 |
@@ -78,7 +86,7 @@ MCP 成功调用的结果位于 `content[0].text`，客户端解析其中的 JSO
 
 | 工具 | 可发现条件 | 必填业务字段及影响 |
 |---|---|---|
-| `plan_requirement` | plan | 需求 revision、tasks。任务至少含 key、title、end。依赖引用本次拆分的 key。result.run 是运行，result.result 是任务数组 |
+| `plan_requirement` | plan | 需求 revision、tasks，可附整条需求的预计提测日 expectedTestDate（YYYY-MM-DD，省略则保留原值）。任务至少含 key、title、end。依赖引用本次拆分的 key。result.run 是运行，result.result 是任务数组 |
 | `request_decision` | plan 或 develop | req、需求 revision、title。任务发起时还需本项 task。进入等待，释放本轮执行槽 |
 | `comment_requirement` | plan、develop、fix、verify 任一 | 关联需求引用、body。保留本轮执行权 |
 | `request_assistance` | develop | 任务引用、helper、reason。helper 填有协作权限的真人成员姓名。进入等待，释放本轮执行槽 |
@@ -86,7 +94,7 @@ MCP 成功调用的结果位于 `content[0].text`，客户端解析其中的 JSO
 | `report_delivery` | develop | 顶层 workId、workRevision、snapshotId 与实际交付事实。缺少 code、build 或 evidence 时只记录本轮异常 |
 | `sync_activity` | develop | 顶层 workRevision、event。保留租约，返回 `{run,result:{id,added}}` |
 | `record_skill_use` | develop 且有有效 Skill | skill、version。按授权填 permission，有实际计量时传 cost 和 costUnit。保留本轮执行权 |
-| `report_bug` | report 与 plan、develop、fix、verify 之一 | title、desc、expect。服务端绑定当前可关联的需求及任务。保留本轮执行权 |
+| `report_bug` | report | title、desc、expect。持有运行租约时传运行引用与 payload；未持有租约时可省略运行引用，直接传含 req 或 task 的 payload |
 | `submit_fix` | fix | 缺陷引用、fix、code、build、evidence。进入待复测 |
 | `transition_work` | verify | 任务引用。待联调转待测试，保留本轮执行权 |
 | `submit_verification` | verify | 任务引用、build、round、pass、evidence。需要独立身份，部分通过仍属同一验证轮次 |
@@ -200,9 +208,19 @@ CLI 成功退出 0，工具或配置错误退出 1。错误只在 stderr 输出�
 | `CLAIM_NOT_STARTED` | 领取已确认，停机前适配器未启动。按上节核对原领取回执和当前运行，切勿重新领取 |
 | worker 无输出 | `--once` 无活时正常退出。核对项目模式、队列原因、期限、并发与动作过滤。仅等待而无领取不会写运行 |
 
-worker 的退出码表示进程是否成功运行。`--once` 有作业时读 stdout 的一行 JSON，含 id、workId、round、workspace 和 state。有计量或上限时附 cost、costUnit、maxCost。`已失败` 或 `已暂停` 也可能随 0 退出。未处理的入口、授权或传输错误退出 1。常驻进程遇 401 退出，遇 403 先复查委托。可继续轮询时在 stdout 输出 code、status 和可用的 operationId，随后退避。status 为 0 表示本地诊断或没有可确认的 HTTP 结果。
+worker 的退出码表示进程是否成功运行。`--once` 有作业时读 stdout 的一行 JSON，含 id、workId、round、workspace 和 state。这里的 id、state 属于执行运行，workId 是业务工作编号。运行显示 `已完成` 表示本轮执行结束，任务可能仍处于待联调或待验证。独立复验、产品签收和上线须从原工作项与版本记录核对。有计量或上限时附 cost、costUnit、maxCost。`已失败` 或 `已暂停` 也可能随 0 退出。未处理的入口、授权或传输错误退出 1。常驻进程遇 401 退出，遇 403 先复查委托。可继续轮询时在 stdout 输出 code、status 和可用的 operationId，随后退避。status 为 0 表示本地诊断或没有可确认的 HTTP 结果。
 
 ## 离线验收
+
+### 无数据库检查
+
+以下命令仅选择适配器输出和入口错误两个用例，检查 UTF-8、输出限制、终态、单行 JSON、退出码和无效启动参数。它们使用临时工作目录及本机子进程，不调用数据库 fixture，也不启动数据库或产品服务。此结果覆盖本机协议边界，业务权限、事务与回执恢复由下方隔离 PG 联测验证。
+
+~~~sh
+node --test --test-concurrency=1 --test-name-pattern='^适配器按 UTF-8|^CLI、MCP 和 worker 的错误' tests/connector-contract.test.mjs
+~~~
+
+### 隔离 PG 业务联测
 
 在现有项目私有 PostgreSQL 17 上运行，保持 `DEVFLOW_DATABASE_URL` 为空。测试用独立 schema、回环临时端口和专用工作目录，结束后回收资源。无需商业模型或服务。
 

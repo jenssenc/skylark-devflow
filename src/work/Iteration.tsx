@@ -1,9 +1,12 @@
 import {useEffect, useLayoutEffect, useRef, useState} from 'react'
-import {ArrowDownToLine,ArrowUpDown,Bot,Bug,CalendarClock,Eye,Files,Inbox,Layers,Maximize2,Minimize2,Paperclip,Pencil,Plus,X,Zap} from 'lucide-react'
-import {Btn,Count,Create,Empty,External,Link,Status,Strip,Table,Tool,Tools,Unknown,Urgent,Who,useTabPanel} from './controls'
+import {ArrowDownToLine,ArrowUpDown,Bot,Bug,CalendarClock,Clock3,Eye,Files,Inbox,Layers,Maximize2,Minimize2,Pencil,Plus,X,Zap} from 'lucide-react'
+import {AttachmentLink,Btn,Count,Create,Empty,Link,Status,Strip,Table,Tool,Tools,Unknown,Urgent,Who,useTabPanel} from './controls'
 import {useWork} from './context'
+import {TestDateField} from '../wh/TestDateField'
+import {canWh} from '../wh/api'
 import {checklist} from './guide'
 import {ScenarioGuide} from './ScenarioGuide'
+import {RequirementMarkdown} from './RequirementMarkdown'
 import {Differences,ScenarioList} from './Scenarios'
 import {Changes} from './Throughput'
 import {DependencyView} from './DependencyView'
@@ -22,7 +25,7 @@ function download(r:Requirement){
   setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 }
 function DocumentView({r}:{r:Requirement}){
-  const {data,user,open,go,execution,can,allowedPage}=useWork()
+  const {data,user,project,open,go,execution,can,allowedPage}=useWork()
   const discuss=canDiscussRequirement(user,r),pm=isPM(user),active=!closed(r)
   const bugs=data.bugs.filter(b=>b.req===r.id||r.tasks.some(t=>t.id===b.task))
   const decisions=data.decisions.filter(d=>d.req===r.id)
@@ -34,21 +37,24 @@ function DocumentView({r}:{r:Requirement}){
   const hasPreview=r.design||r.baseline||r.tasks.some(t=>t.rounds?.length)
   const claim=canCoordinate(user)&&!onHold(r)&&!executionHeld(runs.findLast(v=>v.workId===r.id),user.name)&&r.stage==='待领取'&&(!r.owner||r.owner===user.name)
   return <article className="prose">
-    <div className="progressnote">{r.tasks.length?r.tasks.length+' 个任务已完成 '+completed(r)+' 个，'+r.tasks.filter(t=>t.state==='待领取').length+' 个待领取。':'需求尚未拆分。'} {r.owner?'负责人为 '+r.owner+'。':'暂无负责人。'}</div>
+    <div className="progressnote">{r.tasks.length?r.tasks.length+' 个任务已完成 '+completed(r)+' 个，'+r.tasks.filter(t=>t.state==='待领取').length+' 个待领取。':'需求尚未拆分。'} {r.owner?'负责人为 '+r.owner+'。':'暂无负责人。'}
+      <div className="row wrap">预计提测 <TestDateField key={r.id} req={r}/>
+        {claim&&<Btn size="sm" variant="primary" onClick={()=>open({kind:'claim',req:r})}>领取需求</Btn>}
+        {r.testSubmittedAt&&<span>实际提测 {stamp(r.testSubmittedAt,true)}</span>}</div></div>
     <Changes key={r.id} req={r}/>
     <blockquote>来源　<Source r={r} attribution/></blockquote>
-    <p className="noteText">{r.desc||'暂无说明'}</p><p><b>涉及范围</b>　{r.ends.join('、')||'等待确认'}{!r.guide&&r.tag&&'　'+r.tag}</p>
-    <div className="row tags"><Btn icon={ArrowDownToLine} className="filebtn" onClick={()=>download(r)}>验收清单.md</Btn>
-      {r.attachments?.map((a:any,i:number)=><External key={i} url={a.url}><Paperclip size={14}/>{a.name}</External>)}
+    {r.desc?<RequirementMarkdown text={r.desc} projectId={project?.id ?? ''}/>:<p className="noteText">暂无说明</p>}<p><b>涉及范围</b>　{r.ends.join('、')||'等待确认'}{!r.guide&&r.tag&&'　'+r.tag}</p>
+    <div className="row tags wrap"><Btn icon={ArrowDownToLine} className="filebtn" title="根据当前需求、验收条款与子任务导出 Markdown 验收清单" onClick={()=>download(r)}>导出验收清单</Btn>
+      {r.attachments?.map((a,i)=><AttachmentLink key={a.id??a.url+'-'+i} attachment={a}/>)}
       {bugs.map(b=><Link key={b.id} icon={Bug} onClick={()=>go('bugs',b.id)}>查看关联 {b.id}<span className="work-bug-state"> · {b.state}{b.block&&!['已关闭','已撤销'].includes(b.state)?' · 阻塞':''}</span></Link>)}
     </div>
     {r.guide&&<ScenarioGuide g={r.guide}/>}
     {r.hold&&<p className="orange">{r.hold.owner} · {r.hold.stage}　{r.hold.reason}</p>}
     <div className="row wrap work-actions">
-      {claim&&<Btn size="sm" variant="primary" onClick={()=>open({kind:'claim',req:r})}>领取需求</Btn>}
       {moveStages(user,r).length>0&&<Btn size="sm" onClick={()=>open({kind:'move',req:r})}>{r.hold?'解除等待':active?'调整阶段':'撤回验收'}</Btn>}
       {active&&can('discuss')&&(discuss||own.length>0)&&<Btn size="sm" onClick={()=>open({kind:'decision',req:r,task:!discuss?own[0]:undefined})}>请求决策</Btn>}
       {hasPreview&&<Btn size="sm" icon={Eye} onClick={()=>open({kind:'preview',req:r})}>预览交付</Btn>}
+      {canWh(user,'wh_log')&&<Btn size="sm" icon={Clock3} onClick={()=>go('wh-entry','requirement:'+r.id)}>登记工时</Btn>}
       {active&&pm&&can('accept')&&r.tasks.length>0&&<Btn size="sm" variant={completed(r)===r.tasks.length?'primary':'secondary'} onClick={()=>open({kind:'accept',req:r})}>产品验收</Btn>}
     </div>
     {decisions.length>0&&<><h2>产品决策</h2>{decisions.toReversed().map(d=><div className="comment" key={d.id}>
@@ -70,7 +76,7 @@ function DocumentView({r}:{r:Requirement}){
       {data.handoffs.filter(h=>h.runId===run.id).map(h=><p key={h.id}>{h.by} · {h.summary}　{h.next}　{h.risk}</p>)}</div>})}</>}
   </article>
 }
-function Detail({r,focus,setFocus}:{r:Requirement,focus:boolean,setFocus:(v:boolean)=>void}){
+export function Detail({r,focus,setFocus}:{r:Requirement,focus:boolean,setFocus:(v:boolean)=>void}){
   const {user,data,open,tab,show,go,returnView,backFromDetail,can}=useWork()
   const reading=useRef<HTMLDivElement>(null)
   const panel=useTabPanel(tab)
@@ -84,7 +90,9 @@ function Detail({r,focus,setFocus}:{r:Requirement,focus:boolean,setFocus:(v:bool
   return <section className="detail panel"><div className="row detailTools"><b>{r.id}</b><Status s={r.stage}/>{r.urgent&&<Urgent/>}<span className="grow"/>
     {isPM(user)&&r.stage!=='已上线'&&<>{can('request')&&<Tool label="编辑需求" icon={Pencil} onClick={()=>open({kind:'edit',req:r})}/>}{can('plan')&&<Btn size="sm" icon={CalendarClock} onClick={()=>open({kind:'schedule',req:r})}>排期与加急</Btn>}</>}
     {can('bug')&&<Tool label="提交关联 Bug" icon={Bug} onClick={()=>go('bugs','new-'+r.id)}/>}<Tool label={focus?'退出专注':'专注阅读'} icon={focus?Minimize2:Maximize2} onClick={()=>setFocus(!focus)}/><Tool label={returnView==='mine'?'返回我的任务':returnView==='list'?'返回需求列表':'返回看板'} icon={X} onClick={backFromDetail}/></div>
-    <div className="row detailTitle"><h2>{r.title}</h2><span className="grow"/><Who name={r.author}/><Strip panelId={panel.id} labels={['详情','讨论','记录']} active={tab} counts={[undefined,r.comments.length]} onChange={i=>show(r,i)}/></div>
+    <div className="row detailTitle"><h2 tabIndex={-1}>{r.title}</h2><span className="grow"/><Who name={r.author}/>
+      {canWh(user,'wh_summary')?<Link icon={Clock3} onClick={()=>go('wh-detail',r.id)}>投入</Link>:canWh(user,'wh_log')?<Link icon={Clock3} onClick={()=>go('wh-entry','requirement:'+r.id)}>登记工时</Link>:null}
+      <Strip panelId={panel.id} labels={['详情','讨论','记录']} active={tab} counts={[undefined,r.comments.length]} onChange={i=>show(r,i)}/></div>
     <div className="reading" ref={reading}><section key={tab} className="bodyScroll" {...panel}>{tab===1?<Discussion r={r}/>:tab===2?<HistoryView r={r}/>:<DocumentView r={r}/>}</section>
       <aside className="tasksAside"><div className="row"><h3>子任务</h3><Count n={r.tasks.length}/><span className="grow"/>{split&&<Tool label="拆分子任务" icon={Plus} onClick={splitTask}/>}</div>
         {r.tasks.map(t=><button key={t.id} className="subtask" onClick={()=>open({kind:'task',req:r,task:t})}>

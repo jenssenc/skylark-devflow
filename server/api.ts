@@ -7,6 +7,9 @@ import {transaction,type Database} from './db.ts'
 import {fail} from './core.ts'
 import {digest,session,secret,username,password,createProject,projectBody,projectList,matches,hashPassword,sessionDigest} from './identity.ts'
 import {execute,operationResult,snapshot,scope,membership,accessChange} from './projects.ts'
+import {uploadMedia,readMedia,deleteMedia,MAX_VIDEO_BYTES} from './media.ts'
+import {uploadAttachment,readAttachment,deleteAttachment,MAX_ATTACHMENT_BYTES} from './attachments.ts'
+import {getWhWeek,getWhEntries,getWhOperation,mutateWhEntry,getWhReport,getWhSettings,saveWhRule,mutateWhMonth,saveWhEstimate,exportWhExcel} from './wh/index.ts'
 
 export function createApi(db:Database,{localDemo=false,secure=false,allowedOrigins=[],client,team=false}:{localDemo?:boolean;secure?:boolean;allowedOrigins?:string[];client?:string;team?:boolean}={}){
   const api=Fastify({bodyLimit:2*1024*1024,logger:false,forceCloseConnections:true})
@@ -22,14 +25,23 @@ export function createApi(db:Database,{localDemo=false,secure=false,allowedOrigi
     if(!['127.0.0.1','localhost','[::1]'].includes(req.hostname) && !allowedOrigins.some(s=>new URL(s).host===req.host))fail(403,'请求来源不受信任','ORIGIN')
     const origin=req.headers.origin
     if(origin&&!allowedOrigins.includes(origin)&&origin!==req.protocol+'://'+req.host)fail(403,'请求来源不受信任','ORIGIN')
-    if(req.method==='POST'&&!req.headers['content-type']?.startsWith('application/json'))fail(415,'需要 JSON 数据','CONTENT_TYPE')
+    const isBinaryUpload=req.method==='POST'&&(req.routeOptions.url==='/api/projects/:id/media'||req.routeOptions.url==='/api/projects/:id/attachments')
+    if(req.method==='POST'&&!isBinaryUpload&&!req.headers['content-type']?.startsWith('application/json'))fail(415,'需要 JSON 数据','CONTENT_TYPE')
   })
+  for(const contentType of ['application/octet-stream',/^image\//,/^video\//] as const){
+    api.addContentTypeParser(contentType,{parseAs:'buffer'},(_req,body,done)=>{done(null,body)})
+  }
   api.setErrorHandler((e:any,req,reply)=>{
     if(e instanceof z.ZodError)return reply.code(400).send({code:'INVALID_INPUT',error:'请检查输入内容和格式 '+e.issues[0].path.join('.')})
     if(e.code==='23505')return reply.code(409).send({code:'DUPLICATE',error:'用户名或项目记录已存在'})
     if(e.code==='22P05'||e.code==='22021'||e.code==='22P02')return reply.code(400).send({code:'INVALID_INPUT',error:'输入格式不正确'})
     const status=e.statusCode??e.status
-    if(status>=400&&status<500)return reply.code(status).send({code:e.code??'INVALID_REQUEST',error:e.code?.startsWith('FST_')?'请求数据不符合要求':e.message})
+    if(status>=400&&status<500){
+      const msg=e.code==='FST_ERR_CTP_BODY_TOO_LARGE'?'上传文件超过大小上限'
+        :e.code==='FST_ERR_CTP_INVALID_MEDIA_TYPE'?'仅支持常见图片或视频文件'
+        :e.code?.startsWith('FST_')?'请求数据不符合要求':e.message
+      return reply.code(status).send({code:e.code??'INVALID_REQUEST',error:msg})
+    }
     console.error('DevFlow request error',req.id,req.routeOptions?.url,e.code??e.name,e.stack?.split('\n').slice(1,3))
     return reply.code(500).send({code:'INTERNAL',error:'服务暂时不可用，请稍后再试',requestId:req.id})
   })
@@ -116,10 +128,27 @@ export function createApi(db:Database,{localDemo=false,secure=false,allowedOrigi
   api.get('/api/projects/:id',req=>snapshot(db,req))
   api.post('/api/projects/:id/commands',req=>execute(db,req))
   api.get('/api/projects/:id/operations/:operationId',req=>operationResult(db,req))
+  api.post('/api/projects/:id/media',{bodyLimit:MAX_VIDEO_BYTES+1024},req=>uploadMedia(db,req))
+  api.get('/api/projects/:id/media/:mediaId',(req,reply)=>readMedia(db,req,reply))
+  api.delete('/api/projects/:id/media/:mediaId',req=>deleteMedia(db,req))
+  api.post('/api/projects/:id/attachments',{bodyLimit:MAX_ATTACHMENT_BYTES+1024},req=>uploadAttachment(db,req))
+  api.get('/api/projects/:id/attachments/:attachmentId',(req,reply)=>readAttachment(db,req,reply))
+  api.delete('/api/projects/:id/attachments/:attachmentId',req=>deleteAttachment(db,req))
   api.post('/api/projects/:id/members',req=>membership(db,req,'member'))
   api.post('/api/projects/:id/access',req=>accessChange(db,req))
   api.post('/api/projects/:id/agents',req=>membership(db,req,'grant'))
+  api.post('/api/projects/:id/agents/:agentId/rotate',req=>membership(db,req,'rotate'))
   api.delete('/api/projects/:id/agents/:agentId',req=>membership(db,req,'revoke'))
+  api.get('/api/wh/week',req=>getWhWeek(db,req))
+  api.get('/api/wh/entries',req=>getWhEntries(db,req))
+  api.get('/api/wh/operations/:projectId/:operationId',req=>getWhOperation(db,req))
+  api.post('/api/wh/entries',req=>mutateWhEntry(db,req))
+  api.get('/api/wh/report',req=>getWhReport(db,req))
+  api.get('/api/wh/settings',req=>getWhSettings(db,req))
+  api.post('/api/wh/rules',req=>saveWhRule(db,req))
+  api.post('/api/wh/months',req=>mutateWhMonth(db,req))
+  api.post('/api/wh/estimates',req=>saveWhEstimate(db,req))
+  api.post('/api/wh/export',(req,reply)=>exportWhExcel(db,req,reply))
   api.get('/api/projects/:id/events',async(req,reply)=>{
     const {revision,project,user}=await transaction(db,conn=>scope(conn,req))
     const send=(n:number,catalogRevision?:number)=>reply.raw.write('data: '+JSON.stringify({revision:n,catalogRevision})+'\n\n')
@@ -131,7 +160,7 @@ export function createApi(db:Database,{localDemo=false,secure=false,allowedOrigi
       if(checking)return
       checking=true
       try{
-        const {rows:[row]}=await db.query('SELECT p.revision, (SELECT revision FROM df_skill_registry) AS catalog FROM df_session s JOIN df_member m ON m.principal_id=s.principal_id AND m.active JOIN df_project p ON m.project_id=p.id WHERE s.digest=$1 AND m.project_id=$2 AND s.principal_id=$3 AND s.revoked_at IS NULL AND s.expires_at>now()',[sessionDigest(req),project.id,user.id])
+        const {rows:[row]}=await db.query('SELECT p.revision, (SELECT revision FROM df_skill_registry) AS catalog FROM df_session s JOIN df_principal pr ON pr.id=s.principal_id JOIN df_member m ON m.principal_id=s.principal_id AND m.active JOIN df_project p ON m.project_id=p.id WHERE s.digest=$1 AND m.project_id=$2 AND s.principal_id=$3 AND pr.disabled_at IS NULL AND s.revoked_at IS NULL AND s.expires_at>now()',[sessionDigest(req),project.id,user.id])
         if(!row){reply.raw.end();return}
         const n=Number(row.revision)
         const next=user.kind==='human'?Number(row.catalog):undefined

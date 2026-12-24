@@ -2,7 +2,7 @@ import {useState} from 'react'
 import {Select,Textarea} from '../ui'
 import {Link,Sheet,options} from './controls'
 import {useWork} from './context'
-import {canDiscussRequirement,canPlan,closed,decisionAssignedTo,ends,isPM,onHold,ref,scheduled,schedulingVersions,type Requirement} from './model'
+import {canDiscussRequirement,canPlan,closed,decisionAssignedTo,ends,isPM,onHold,ownsRequirement,ref,scheduled,schedulingVersions,type Requirement} from './model'
 
 type Comment=Requirement['comments'][number]
 export function DiscussionActions({r,c}:{r:Requirement,c:Comment}){
@@ -12,7 +12,7 @@ export function DiscussionActions({r,c}:{r:Requirement,c:Comment}){
   const items=[active&&!onHold(r)&&canPlan(user,r)&&'任务',active&&(owner||r.tasks.some(t=>t.owner===user.name&&t.state!=='已完成'))&&'决策',
     can('bug')&&'缺陷',active&&r.tasks.some(t=>t.owner===user.name&&!t.helper&&['进行中','待返工'].includes(t.state))&&'协助',
     active&&can('decide')&&data.decisions.some(d=>d.req===r.id&&d.state==='待决策'&&decisionAssignedTo(d,user))&&'答复',
-    can('request')&&r.stage!=='已上线'&&(isPM(user)||(!r.version&&r.author===user.name&&r.state==='待评估'))&&'验收条件',
+    can('request')&&r.stage!=='已上线'&&(isPM(user)||(!r.version&&ownsRequirement(user,r)&&r.state==='待评估'))&&'验收条件',
     isPM(user)&&can('plan')&&r.state!=='已否决'&&r.stage!=='已上线'&&'排期',
     r.tasks.some(t=>t.build&&t.rounds?.length&&(t.owner===user.name||isPM(user)))&&'交付依据']
     .filter((k):k is string=>!!k&&(k!=='任务'&&k!=='验收条件'&&k!=='排期'||!c.links?.some(l=>l.kind===k)))

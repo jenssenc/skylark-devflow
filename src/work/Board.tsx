@@ -6,6 +6,8 @@ import {Btn, Count, Create, Empty, Sheet, Status, Table, Tool, Tools, Unread, Wh
 import {AgentFilter,CardActivity} from './RunStatus'
 import {visibleActivity} from './execution'
 import {useWork} from './context'
+import {TestDateField,TestDateHint} from '../wh/TestDateField'
+import {compareTestDates} from '../wh/testDate'
 import {canCoordinate, due, ends, isPM, matched, moveStages, onHold, ref, stages, stamp, totals, unique, waiting, type Requirement} from './model'
 
 const icons = [CircleDot,SquarePen,CirclePlay,Handshake,UserRoundCheck,HandHelping,MessagesSquare,Blocks,Clock3,CircleCheck,Rocket]
@@ -39,6 +41,7 @@ function Card({r}:{r:Requirement}) {
     {(labels.length>0||r.urgent)&&<div className="row tags">{labels.map(end=><span key={end} className="pill gray"><EndIcon end={end}/>{end}</span>)}{r.urgent&&<span className="pill orange">加急</span>}</div>}
     {r.hold&&<small className="work-clamp">{r.hold.owner} · {r.hold.reason}</small>}
     <CardActivity req={r}/>
+    <TestDateHint req={r}/>
     <div className="row cardfooter">{r.owner?<Who name={r.owner}/>:'暂无负责人'}<span className="grow"/><span>{due(r)}</span></div></div>
 }
 function rail() {return document.querySelector<HTMLElement>('.rental-kanban [class*="kanban-board_scroller"]')}
@@ -107,6 +110,10 @@ export function Board({state}:{state?:React.ReactNode}) {
   const activity=versionRows.flatMap(r=>execution.byRequirement.get(r.id)??[])
   const takeovers=visibleActivity(activity,f.agent,true).length
   const rows=matched(versionRows,f).filter(r=>!f.agent&&!f.takeover||visibleActivity(execution.byRequirement.get(r.id)??[],f.agent,f.takeover).length)
+  const order=f.testDateSort
+  if(list&&order)rows.sort((a,b)=>compareTestDates(a,b,order))
+  const dateHeader=<button type="button" className="wh-plan-link" onClick={()=>change({...f,testDateSort:order===1?-1:order===-1?undefined:1})}
+    aria-label={'预计提测，'+(order===1?'升序':order===-1?'降序':'未排序')}>预计提测 {order===1?'↑':order===-1?'↓':'↕'}</button>
   const create=()=>open({kind:'create'})
   // Only position on entry, version or filter changes. Live updates must not
   // move the board while someone is reading, and explicit returns take priority.
@@ -160,7 +167,7 @@ export function Board({state}:{state?:React.ReactNode}) {
         <Tool label="向右移动" icon={ChevronRight} onClick={()=>rail()?.scrollBy({left:300,behavior:isMotionReduced()?'instant':'smooth'})}/></div>}
         <Segmented label="显示方式" className="segments" options={options(['看板','列表'])} value={list?'列表':'看板'} onValueChange={v=>go(v==='列表'?'list':'board')}/></div></div>}
     {state||!rows.length?<div className="panel blank">{state || (versionRows.length?<Empty onClick={()=>change({})}/>:data.requirements.length?<Empty title="当前版本暂无需求" detail="可以从需求池安排版本，或选择其他版本查看。" action="查看需求池" icon={Inbox} onClick={()=>go('pool')}/>:<Empty title="这个项目还没有需求" detail="创建第一条需求，安排到版本或留在需求池。" action="新建需求" icon={Inbox} onClick={can('request')?create:undefined}/>)}</div>:
-      list?<div className="panel"><Table cols={['编号','需求','状态','负责人','端','子任务','更新']} rows={rows.map(r=><tr key={r.id} onClick={()=>show(r)}><td>{r.id} <Unread n={r.unread}/></td><td><button className="link" data-work-id={r.id}>{r.title}</button><CardActivity req={r}/></td><td><Status s={r.stage}/></td><td><Who name={r.owner}/></td><td>{r.ends.join('、')||'待拆分'}</td><td>{due(r)}</td><td>{stamp(r.updated)}</td></tr>)}/></div>:<BoardCards rows={rows}/>}
+      list?<div className="panel"><Table cls="wh-plan-list" cols={['编号','需求','状态','负责人',dateHeader,'方向','子任务','更新']} rows={rows.map(r=><tr key={r.id} onClick={()=>show(r)}><td>{r.id} <Unread n={r.unread}/></td><td><button className="link" data-work-id={r.id}>{r.title}</button><CardActivity req={r}/></td><td><Status s={r.stage}/></td><td><Who name={r.owner}/></td><td><TestDateField req={r}/></td><td>{r.ends.join('、')||'待拆分'}</td><td>{due(r)}</td><td>{stamp(r.updated)}</td></tr>)}/></div>:<BoardCards rows={rows}/>}
     {locating&&<Sheet title="定位列" close={()=>setLocating(false)}><div className="locateGrid">{stages.map((name,i)=><button key={name} type="button" className="row" onClick={()=>{setLocating(false);requestAnimationFrame(()=>moveTo(i))}}><StageIcon i={i}/>{name}<span className="grow"/><Count n={rows.filter(r=>r.stage===name).length}/></button>)}</div></Sheet>}
   </main>
 }

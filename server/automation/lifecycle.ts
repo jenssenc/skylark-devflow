@@ -27,6 +27,11 @@ export function revokeRuns(ctx: Context, agentId: string) {
     if (r.agentId === agentId && r.state === running) change(ctx, 'automation.revoked', r, { state:'已撤销', reason:'授权已撤销，外部停止状态待核对' })
   }
 }
+export function pauseAgentRuns(ctx: Context, agentId: string, reason: string) {
+  for (const r of ctx.data.runs) {
+    if (r.agentId === agentId && r.state === running) change(ctx, 'automation.pause', r, { state:'已暂停', reason })
+  }
+}
 export function handoff(ctx: Context, r: Row, p: Row) {
   const row = { id:uid(), runId:r.id, kind:r.kind, action:r.action, workId:r.workId, by:ctx.actor.name,
     round:r.round, workRevision:r.workRevision, time:ctx.now, summary:p.summary || r.progress || p.reason,
@@ -111,7 +116,7 @@ function configureItem(ctx: Context,p:Row) {
   ctx.emit('automation.itemPolicy',{id:p.id,kind:p.kind,revision:record.revision})
   return record
 }
-function reconcile(ctx:Context, affected?:(work:Work)=>boolean) {
+export function reconcile(ctx:Context, affected?:(work:Work)=>boolean) {
   // Lowering budgets never extends an existing grant or deadline.
   const resolve=policyForWork(ctx,policy(ctx))
   const entries=new Map([...objects(ctx)].map(w=>[workKey(w.kind,w.item.id),w]))
@@ -164,11 +169,19 @@ export function manage(ctx: Context, type: string, p: Row) {
     return rule
   }
   const r = ctx.data.runs.find((r: Row) => r.id === p.id)
-  if (!r || (!manager(ctx) && ctx.actor.role !== (r.action === 'verify' ? 'qa' : 'dev'))) deny()
+  if (!r) deny()
+  const issuerPause = type === 'automation.pause' && ctx.data.agents.some((a: Row) => a.id === r.agentId && a.issuedBy === ctx.actor.id)
+  const roleAllowed = r.action === 'verify'
+    ? ctx.actor.role === 'qa' && (!ctx.actor.profileId || ctx.actor.permissions?.includes('verify') === true)
+    : r.action === 'plan'
+      ? ctx.actor.role === 'dev' && (!ctx.actor.profileId || ctx.actor.permissions?.includes('plan') === true)
+      : ctx.actor.role === 'dev' && (!ctx.actor.profileId || ctx.actor.permissions?.includes('develop') === true)
+  if (!manager(ctx) && !roleAllowed && !issuerPause) deny()
   checkRevision(r,p.revision)
   if (lastRuns(ctx).get(workKey(r.kind,r.workId)) !== r) conflict('已有后续运行')
   if (type === 'automation.pause') {
     if (r.state !== running) conflict('只有运行中的工作可暂停')
+    if (!(Date.parse(r.expiresAt) > now(ctx))) conflict('执行权已过期，请核对后接管或交回队列')
     return change(ctx,type,r,{state:'已暂停', reason:p.reason})
   }
   const take = type === 'automation.takeover'

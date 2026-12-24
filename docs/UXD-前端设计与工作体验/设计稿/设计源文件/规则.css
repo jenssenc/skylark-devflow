@@ -21,7 +21,7 @@
 .rgDiffHeader,.rgDiffRow{grid-template-columns:110px minmax(0,1fr) minmax(0,1fr);gap:20px}
 .rgDiffRow{min-height:84px;align-items:start}.rgDiffHeader{font-size:12px;background:var(--ux-head);color:var(--text-secondary);padding-block:10px;border:0}.rgDiffRow>div:nth-child(2){color:var(--text-secondary)}
 .rgMatrixRow:hover,.rgDiffRow:hover,.rgBudget:hover{background:var(--soft)}
-:is(.rgMatrixRow,.rgDiffRow,.rgBudget)[aria-pressed=true]{box-shadow:inset 3px 0 var(--blue);background:color-mix(in srgb,var(--ux-blue-soft) 72%,var(--surface))}
+:is(.rgMatrixRow,.rgDiffRow,.rgBudget)[aria-pressed=true]{background:color-mix(in srgb,var(--ux-blue-soft) 72%,var(--surface))}
 :is(.rgMatrixRow,.rgDiffRow,.rgBudget):focus-visible{outline-offset:-3px!important}
 .rgMobile{display:none}.rgBudget{grid-template-columns:minmax(215px,36%) minmax(0,1fr) minmax(104px,auto);gap:18px;min-height:86px}.rgBudget>span:last-child{justify-self:end}
 .rgBudgetLegend{flex-wrap:wrap;gap:9px 16px;padding:13px var(--inner);font-size:12px;color:var(--text-secondary)}.rgBudgetLegend span{gap:6px}.rgBudgetLegend i{height:10px;width:14px;border-radius:3px;background-color:var(--border-strong)}

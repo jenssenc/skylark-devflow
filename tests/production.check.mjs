@@ -6,7 +6,7 @@ import {once} from 'node:events'
 import {execFileSync,spawn} from 'node:child_process'
 import {createInterface} from 'node:readline'
 import {existsSync} from 'node:fs'
-import {cp,mkdtemp,readFile,realpath,rm,writeFile} from 'node:fs/promises'
+import {cp,mkdtemp,readdir,readFile,realpath,rm,writeFile} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import {request} from 'node:http'
 import {createServer} from 'node:https'
@@ -112,9 +112,10 @@ test('生产配置 · 运行依赖、独立 PG、HTTPS 反向代理、跨窗口�
   const next=await login()
   await next.getByRole('button',{name:'需求池',exact:true}).click()
   await next.getByText(title,{exact:true}).waitFor()
+  const expectedMigrations=(await readdir(cwd+'/server/migrations')).filter(f=>f.endsWith('.sql')).length
   assert.equal(query("select count(*) from df_event where command='requirement.create'"),'1')
   assert.equal(query('select count(*) from df_principal where local_demo'),'0')
-  assert.equal(query('select count(*) from df_migration'),'6')
+  assert.equal(query('select count(*) from df_migration'),String(expectedMigrations))
   assert.deepEqual([...origins].filter(s=>s!=='null'),[origin])
-  t.diagnostic('非超级用户 PG 角色完成六项迁移，HTTPS 两个浏览器上下文实时同步。撤下引导密码重启后读回，创建事件 1，免密用户 0')
+  t.diagnostic(`非超级用户 PG 角色完成 ${expectedMigrations} 项迁移，HTTPS 两个浏览器上下文实时同步。撤下引导密码重启后读回，创建事件 1，免密用户 0`)
 })

@@ -149,3 +149,180 @@ test('PG · 停用签发人、改职责、移除委托权限均冻结已领取�
     assert.equal(result.run.state,'已完成')
   }
 })
+
+test('PG · 所有角色与自定义角色均可在本人权限范围内授权和管理自有 Agent，收窄仅撤超范围授权',async t=>{
+  const f=await setup(t)
+  const exp=()=>new Date(Date.now()+3600000).toISOString()
+  const dev=await f.newUser('scope.dev','研发授权人','dev')
+  const qa=await f.newUser('scope.qa','测试授权人','qa')
+  const rel=await f.newUser('scope.rel','发布授权人','release')
+  const mem=await f.newUser('scope.mem','普通成员授权人','member')
+  const createWithProfile=async(username,name,base,permissions)=>{
+    const pw=randomUUID()
+    const prof=await f.admin({action:'profile',name:'配置 '+username,base,permissions})
+    const u=await f.admin({action:'create',username,password:pw,name})
+    await f.admin({action:'access',projectId:f.project,id:u.id,previous:null,next:{role:base,profileId:prof.id,profileRevision:1}})
+    return {headers:await f.login(username,pw),id:u.id,profileId:prof.id}
+  }
+  const roMem=await createWithProfile('scope.ro','只读成员','member',['discuss'])
+  const customPm=await createWithProfile('scope.pm','无委托产品','pm',['plan'])
+  const customDev=await createWithProfile('scope.cdev','自定义研发','dev',['plan','develop','bug','skill'])
+
+  // Within-ceiling grants succeed; out-of-ceiling grants fail with 403.
+  const devGrant=(await f.call(f.base+'/agents',{name:'研发自建端',capabilities:['read','plan','develop','fix','maintain','report'],expiresAt:exp()},dev,200)).json
+  await f.call(f.base+'/agents',{name:'研发越权验证',capabilities:['verify'],expiresAt:exp()},dev,403)
+  const qaGrant=(await f.call(f.base+'/agents',{name:'测试自建端',capabilities:['read','verify','report'],expiresAt:exp()},qa,200)).json
+  await f.call(f.base+'/agents',{name:'测试越权开发',capabilities:['develop'],expiresAt:exp()},qa,403)
+  await f.call(f.base+'/agents',{name:'发布自建端',capabilities:['read','report'],expiresAt:exp()},rel,200)
+  await f.call(f.base+'/agents',{name:'发布越权拆分',capabilities:['plan'],expiresAt:exp()},rel,403)
+  await f.call(f.base+'/agents',{name:'成员自建端',capabilities:['read','report'],expiresAt:exp()},mem,200)
+  await f.call(f.base+'/agents',{name:'成员越权开发',capabilities:['develop'],expiresAt:exp()},mem,403)
+  await f.call(f.base+'/agents',{name:'只读成员端',capabilities:['read'],memory:true,expiresAt:exp()},roMem.headers,200)
+  await f.call(f.base+'/agents',{name:'只读成员越权报障',capabilities:['report'],expiresAt:exp()},roMem.headers,403)
+  await f.call(f.base+'/agents',{name:'受限产品端',capabilities:['read','plan'],expiresAt:exp()},customPm.headers,200)
+  await f.call(f.base+'/agents',{name:'受限产品越权开发',capabilities:['develop'],expiresAt:exp()},customPm.headers,403)
+
+  // Non-managers cannot manage project policy or other people's agents, but can manage their own agent & its skills.
+  await f.command('automation.policy',{id:'default',mode:'manual',revision:1},dev,403)
+  await f.call(f.base+'/agents/'+qaGrant.agent.id,undefined,dev,403,'DELETE')
+  await f.call(f.base+'/agents/'+qaGrant.agent.id+'/rotate',{expiresAt:exp()},dev,403)
+  const skill=await f.act('skill.create',{name:'研发自用技能',slug:'dev-skill',type:'开发',scope:'项目',desc:'用于自建端',permissions:['读取']})
+  const ownInstall=await f.act('skill.grant',{...ref(skill),version:skill.version,permissions:skill.permissions,agentId:devGrant.agent.id},dev)
+  await f.command('skill.grant',{...ref(skill),version:skill.version,permissions:skill.permissions,agentId:qaGrant.agent.id},dev,403)
+  await f.act('skill.revoke',ref(ownInstall),dev)
+  await f.call(f.base+'/agents/'+devGrant.agent.id,undefined,dev,200,'DELETE')
+
+  // Narrowing a custom profile revokes only over-scoped agents and keeps in-ceiling agents alive.
+  const keepRead=(await f.call(f.base+'/agents',{name:'保留只读端',capabilities:['read'],expiresAt:exp()},customDev.headers,200)).json
+  const dropDev=(await f.call(f.base+'/agents',{name:'超范围开发端',capabilities:['develop'],expiresAt:exp()},customDev.headers,200)).json
+  await f.admin({action:'profile',id:customDev.profileId,revision:1,name:'配置 scope.cdev',base:'dev',permissions:['discuss']})
+  await f.call(f.base,undefined,{authorization:'Bearer '+dropDev.token},401)
+  await f.call(f.base,undefined,{authorization:'Bearer '+keepRead.token},200)
+  // Changing base role revokes prior agents issued under the old role.
+  await f.admin({action:'access',projectId:f.project,id:customDev.id,previous:{role:'dev',profileId:customDev.profileId,profileRevision:2},next:{role:'member',profileId:null}})
+  await f.call(f.base,undefined,{authorization:'Bearer '+keepRead.token},401)
+})
+
+test('PG · 令牌轮换支持有效和已过期授权，保留编号、名称、归属与单项限制，吊销旧令牌并暂停在途运行',async t=>{
+  const f=await setup(t)
+  const exp=(ms=3600000)=>new Date(Date.now()+ms).toISOString()
+  const dev=await f.newUser('rotate.dev','轮换研发','dev')
+  const other=await f.newUser('rotate.other','无关成员','member')
+  const issued=(await f.call(f.base+'/agents',{name:'可轮换端',capabilities:['maintain'],expiresAt:exp()},dev,200)).json
+  const oldAuth={authorization:'Bearer '+issued.token}
+  const item=await f.add('轮换保归属')
+  await f.act('automation.itemPolicy',{kind:'maintenance',id:item.id,revision:0,agentIds:[issued.agent.id]})
+  const op=randomUUID()
+  const claimed=await f.act('automation.next',{},oldAuth,200,op)
+  assert.equal(claimed.run.agentId,issued.agent.id)
+
+  // Unauthorized user cannot rotate; dev cannot escalate capabilities during rotate.
+  await f.call(f.base+'/agents/'+issued.agent.id+'/rotate',{expiresAt:exp()},other,403)
+  await f.call(f.base+'/agents/'+issued.agent.id+'/rotate',{expiresAt:exp(),capabilities:['verify']},dev,403)
+
+  const rotated=(await f.call(f.base+'/agents/'+issued.agent.id+'/rotate',{expiresAt:exp(),capabilities:['maintain','read']},dev,200)).json
+  assert.equal(rotated.agent.id,issued.agent.id)
+  assert.equal(rotated.agent.name,'可轮换端')
+  assert.ok(rotated.agent.rotatedAt)
+  assert.notEqual(rotated.token,issued.token)
+  await f.call(f.base,undefined,oldAuth,401)
+  const newAuth={authorization:'Bearer '+rotated.token}
+  await f.call(f.base+'/operations/'+op,undefined,newAuth,403)
+  const after=(await f.view()).data
+  assert.equal(after.runs[0].state,'已暂停')
+  assert.deepEqual(after.itemPolicies[0].agentIds,[issued.agent.id])
+  assert.equal(after.maintenance[0].owner,'可轮换端')
+
+  // Expired (non-revoked) agent can also be rotated in place; revoked agent cannot (409).
+  const shortLived=(await f.call(f.base+'/agents',{name:'短期端',capabilities:['read'],expiresAt:exp(1200)},dev,200)).json
+  await new Promise(r=>setTimeout(r,1400))
+  await f.call(f.base,undefined,{authorization:'Bearer '+shortLived.token},401)
+  const renewed=(await f.call(f.base+'/agents/'+shortLived.agent.id+'/rotate',{expiresAt:exp()},dev,200)).json
+  await f.call(f.base,undefined,{authorization:'Bearer '+renewed.token},200)
+  await f.call(f.base+'/agents/'+shortLived.agent.id,undefined,dev,200,'DELETE')
+  const revokedErr=await f.call(f.base+'/agents/'+shortLived.agent.id+'/rotate',{expiresAt:exp()},dev,409)
+  assert.equal(revokedErr.json.code,'AGENT_REVOKED')
+})
+
+test('PG · 自定义研发测试可执行生命周期管理、无委托 PM 不能删他人 Skill 授权、心跳解耦不推高修订',async t=>{
+  const f=await setup(t)
+  const makeCustom=async(username,name,base,permissions)=>{
+    const pw=randomUUID()
+    const prof=await f.admin({action:'profile',name:'定制 '+username,base,permissions})
+    const u=await f.admin({action:'create',username,password:pw,name})
+    await f.admin({action:'access',projectId:f.project,id:u.id,previous:null,next:{role:base,profileId:prof.id,profileRevision:1}})
+    return await f.login(username,pw)
+  }
+  const cDev=await makeCustom('custom.dev','定制研发','dev',['develop'])
+  const cQa=await makeCustom('custom.qa','定制测试','qa',['verify'])
+  const strippedPm=await makeCustom('custom.stripped','无委托产品','pm',['discuss'])
+
+  // Custom dev can create maintenance, pause, takeover, requeue without delegate.
+  const mt=await f.act('automation.maintenance',{source:'定制',key:'cdev',title:'定制研发维护'},cDev)
+  const maintainer=await f.issue('维护执行端')
+  const claim=await f.act('automation.next',{},maintainer)
+  assert.equal(claim.item.id,mt.id)
+  const paused=await f.act('automation.pause',{...ref(claim.run),reason:'定制研发暂停'},cDev)
+  const taken=await f.act('automation.takeover',{...ref(paused),...handover},cDev)
+  await f.act('automation.requeue',{...ref(taken),...handover},cDev)
+
+  // Custom qa can pause and takeover a verify run without delegate.
+  const v=await f.act('version.create',{name:'2.0',date:'2031-05-01'})
+  const req=await f.act('requirement.create',{title:'定制测试验证',version:v.name,ends:['后端']})
+  const task=await f.act('task.create',{req:req.id,revision:req.revision,title:'后端实现',end:'后端'})
+  await f.act('task.claim',ref(task),cDev)
+  const delivered=await f.act('task.deliver',{...ref((await f.view()).data.requirements[0].tasks[0]),code:'c1',build:'b1',evidence:'自测通过'},cDev)
+  const verifier=await f.grant('验证执行端',['verify'])
+  const vClaim=await f.act('automation.claim',{kind:'task',...ref(delivered)},verifier.headers)
+  const vPaused=await f.act('automation.pause',{...ref(vClaim.run),reason:'定制测试暂停'},cQa)
+  await f.act('automation.takeover',{...ref(vPaused),...handover},cQa)
+
+  // Stripped custom PM cannot revoke another agent's skill; active PM with delegate can.
+  const skill=await f.act('skill.create',{name:'核对技能',slug:'audit-skill',type:'测试',scope:'项目',desc:'用于测试撤销权',permissions:['只读']})
+  const install=await f.act('skill.grant',{...ref(skill),version:skill.version,permissions:skill.permissions,agentId:verifier.agent.id},f.pm)
+  await f.command('skill.revoke',ref(install),strippedPm,403)
+  await f.act('skill.revoke',ref(install),f.boss)
+
+  // Heartbeat updates df_agent_presence without bumping df_project.revision or df_event.
+  const revBefore=(await f.view()).revision
+  const evBefore=(await f.db.query('SELECT count(*)::int AS n FROM df_event WHERE project_id=$1',[f.project])).rows[0].n
+  const hbOp=randomUUID()
+  const hb=await f.command('agent.heartbeat',{mode:'daemon'},verifier.headers,200,hbOp)
+  assert.equal(hb.revision,revBefore)
+  assert.equal(hb.result,null)
+  assert.equal((await f.view()).revision,revBefore)
+  const evAfter=(await f.db.query('SELECT count(*)::int AS n FROM df_event WHERE project_id=$1',[f.project])).rows[0].n
+  assert.equal(evAfter,evBefore)
+  const agentRow=(await f.view()).data.agents.find(a=>a.id===verifier.agent.id)
+  assert.equal(agentRow.clientMode,'daemon')
+  assert.ok(agentRow.lastSeen)
+  const receipt=(await f.call(f.base+'/operations/'+hbOp,undefined,verifier.headers,200)).json
+  assert.equal(receipt.revision,revBefore)
+  assert.equal(receipt.result,null)
+})
+
+test('PG · 本人签发的验证端不能绕过独立验证，项目记忆受暂停约束且支持多端需求部分端筛选',async t=>{
+  const f=await setup(t)
+  const v=await f.act('version.create',{name:'3.0',date:'2031-06-01'})
+  const req=await f.act('requirement.create',{title:'多端导出记忆',version:v.name,ends:['前端','后端']})
+  const back=await f.act('task.create',{req:req.id,revision:req.revision,title:'后端列过滤',end:'后端'})
+  const front=await f.act('task.create',{req:req.id,revision:(await f.view()).data.requirements[0].revision,title:'前端列排序',end:'前端'})
+  // Distinct agents issued by one PM can still verify each other.
+  const pmDev=await f.grant('PM开发端',['develop'])
+  const pmVerify=await f.grant('PM验证端',['verify'])
+  const dClaim=await f.act('automation.claim',{kind:'task',...ref(back)},pmDev.headers)
+  await f.act('automation.execute',{...ticket(dClaim),command:'task.deliver',payload:{...ref(dClaim.item),code:'bc1',build:'bb1',evidence:'后端过滤完成'}},pmDev.headers)
+  const vClaim=await f.act('automation.claim',{kind:'task',...ref((await f.view()).data.requirements[0].tasks[0])},pmVerify.headers)
+  await f.act('automation.execute',{...ticket(vClaim),command:'task.verify',payload:{...ref(vClaim.item),round:1,build:'bb1',pass:true,evidence:'独立端通过'}},pmVerify.headers)
+
+  // Multi-end requirement narrowed to ends=['后端'] exposes the in-scope backend task in projectMemory without leaking frontend task.
+  const reader=(await f.call(f.base+'/agents',{name:'记忆读取端',capabilities:['read'],memory:true,expiresAt:new Date(Date.now()+3600000).toISOString()},f.pm,200)).json
+  const readerAuth={authorization:'Bearer '+reader.token}
+  await f.act('automation.policy',{id:'default',mode:'auto',revision:1,ends:['后端']})
+  const mem=await f.act('memory.search',{query:''},readerAuth)
+  assert.ok(mem.items.some(i=>i.id===back.id && i.category==='交付与验证'))
+  assert.ok(!JSON.stringify(mem).includes(front.title))
+  // Project pause blocks memory.search.
+  await f.act('automation.policy',{id:'default',mode:'auto',revision:2,ends:['后端'],paused:true})
+  await f.command('memory.search',{query:''},readerAuth,403)
+})

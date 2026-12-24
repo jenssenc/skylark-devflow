@@ -1,9 +1,9 @@
 import {useId, useRef, useState, type ComponentProps, type ReactNode} from 'react'
-import {CirclePlay, CircleCheck, CircleX, Clock3, CircleDot, CircleDashed, UserRound, Inbox, Search, Plus, Zap, MessageCircle, RotateCcw, type LucideIcon} from 'lucide-react'
+import {CirclePlay, CircleCheck, CircleX, Clock3, CircleDot, CircleDashed, UserRound, Inbox, Search, Plus, Zap, MessageCircle, RotateCcw, FileText, Paperclip, ExternalLink, type LucideIcon} from 'lucide-react'
 import {Alert, Avatar, Button, Checkbox, DataTableStatus, Dialog, DialogContent, Input, SearchField, Select, Tabs, TabsList, TabsTrigger, Textarea} from '../ui'
 import {useDevflow,type PendingCommand} from '../client'
 import {OperationNumber} from '../ReceiptStatus'
-import {ends, previewURL, stages, tags, unique, type Filters, type Requirement} from './model'
+import {ends, formatBytes, isLocalAttachmentUrl, previewURL, stages, tags, unique, type Attachment, type Filters, type Requirement} from './model'
 
 export const options = (arr:string[]) => unique(arr).map(value=>({value,label:value}))
 export function Btn({icon:Icon,children,variant='secondary', ...props}:ComponentProps<typeof Button> & {icon?:LucideIcon}) {
@@ -21,6 +21,19 @@ export function Link({children, icon:Icon, onClick}:{children:ReactNode,icon?:Lu
 export function External({url,children}:{url:string,children:ReactNode}) {
   const href = previewURL(url)
   return href ? <a className="link" href={href} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{children}</a> : <small>链接不可用</small>
+}
+export function AttachmentLink({attachment}:{attachment:Attachment}) {
+  if (isLocalAttachmentUrl(attachment.url)) {
+    const size = formatBytes(attachment.size)
+    return <a className="work-file-chip" href={attachment.url} download={attachment.name} title={attachment.name + (size ? ' · ' + size : '')}>
+      <FileText size={14} aria-hidden/><span>{attachment.name}</span>{size && <small>{size}</small>}
+    </a>
+  }
+  const href = previewURL(attachment.url)
+  if (!href) return <small>链接不可用</small>
+  return <a className="work-file-chip" href={href} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" title={href}>
+    <Paperclip size={14} aria-hidden/><span>{attachment.name}</span><ExternalLink size={12} aria-hidden/>
+  </a>
 }
 export function Count({n}:{n:number}) {return <span className="counter">{n}</span>}
 export function Unread({n}:{n:number}) {return n>0 ? <span className="unread" aria-label={n+' 条未读'}>{n}</span>:null}
@@ -47,8 +60,8 @@ export function Strip({labels,counts=[],active,onChange,panelId}:{labels:string[
 export function Empty({title='没有符合条件的记录',detail='调整关键词或筛选条件后再试。',action='清除筛选',onClick,icon:Icon=Search}:{title?:string,detail?:string,action?:string,onClick?:()=>void,icon?:LucideIcon}) {
   return <div className="empty"><div className="tile blue"><Icon size={24}/></div><b>{title}</b><span>{detail}</span>{onClick && <Btn onClick={onClick}>{action}</Btn>}</div>
 }
-export function Table({cols,rows,cls='',empty}:{cols:string[],rows:ReactNode[],cls?:string,empty?:ReactNode}) {
-  return <div className="tableScroll"><table className={'data '+cls}><thead><tr>{cols.map(c=><th scope="col" key={c}>{c}</th>)}</tr></thead><tbody>{rows}</tbody></table>{!rows.length && empty}</div>
+export function Table({cols,rows,cls='',empty}:{cols:ReactNode[],rows:ReactNode[],cls?:string,empty?:ReactNode}) {
+  return <div className="tableScroll"><table className={'data '+cls}><thead><tr>{cols.map((c,i)=><th scope="col" key={i}>{c}</th>)}</tr></thead><tbody>{rows}</tbody></table>{!rows.length && empty}</div>
 }
 export function SearchBox({value='',onChange,label='搜索编号、需求或任务'}:{value?:string,onChange:(s:string)=>void,label?:string}) {
   return <div className="search compact"><SearchField aria-keyshortcuts="/" label={label} placeholder={label} value={value} onValueChange={onChange}/>{!value && <kbd>/</kbd>}</div>
@@ -137,7 +150,7 @@ export function Sheet({title,children,close,submit,prepare,label,other,danger,wi
   }
   return <Dialog open onOpenChange={v=>{if(!v&&!lock.current)close()}}><DialogContent title={title} className={'modal work-modal'+(wide?' work-wide':'')} aria-describedby={undefined}
     onCloseAutoFocus={e=>{if(trigger instanceof HTMLElement && trigger.isConnected){e.preventDefault();trigger.focus({preventScroll:true})}}}>
-    <form ref={form} onSubmit={e=>{e.preventDefault();e.stopPropagation();void run()}}><fieldset disabled={busy||!!pending} className="fields work-fields">{children}{error&&<div className="work-error" role="alert"><Alert tone="danger" title={error}/></div>}</fieldset>
+    <form ref={form} onSubmit={e=>{e.preventDefault();e.stopPropagation();void run()}}><div className="work-scroll"><fieldset disabled={busy||!!pending} className="fields work-fields">{children}{error&&<div className="work-error" role="alert"><Alert tone="danger" title={error}/></div>}</fieldset></div>
       {pending&&<OperationNumber id={pending.operationId}/>}
       {(label||other)&&<div className="footer row wrap">{!busy&&!pending&&other}<span className="grow"/>
         <Btn disabled={busy} onClick={close}>{label&&!pending?'取消':'关闭'}</Btn>

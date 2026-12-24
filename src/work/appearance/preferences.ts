@@ -13,7 +13,7 @@ function subscribeScheme(listener:()=>void){
   return ()=>scheme.removeEventListener('change',listener)
 }
 const mode=(value:string|null):Mode=>value==='dark'||value==='system'?value:'light'
-const gradient=(value:string|null)=>value==='1'
+const gradient=(value:string|null)=>value!=='0'
 function usePreference<T>(key:string,parse:(value:string|null)=>T){
   const [value,set]=useState(()=>{try{return parse(localStorage.getItem(key))}catch{return parse(null)}})
   useEffect(()=>{

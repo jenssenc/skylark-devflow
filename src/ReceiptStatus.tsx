@@ -1,8 +1,10 @@
 import {useState} from 'react'
+import {useQueryClient} from '@tanstack/react-query'
 import {CopyButton} from '@arc/copy-button/copy-button'
 import {Button} from './ui'
 import {useDevflow} from './client'
 import {pendingReceipts,rememberReceipt} from './pendingReceipts'
+import {whGetOperation} from './wh/api'
 
 export function OperationNumber({id}:{id:string}){
   return <div className="row wrap receipt-number">
@@ -13,16 +15,30 @@ export function OperationNumber({id}:{id:string}){
 
 function Receipt({id}:{id:string}){
   const {user,project,receipt,refresh}=useDevflow()
+  const qc=useQueryClient()
   const [checking,setChecking]=useState(false)
   const [message,setMessage]=useState('')
   const [resolved,resolve]=useState(false)
   const [dismissed,dismiss]=useState(false)
   if(dismissed||!user||!project)return null
+  const activeUser=user,activeProject=project
   async function lookup(){
     if(checking)return
     setChecking(true)
     try{
-      const {result}=await receipt(id)
+      let result:any
+      try{
+        result=(await receipt(id)).result
+      }catch(first:any){
+        // WH writes store idempotent receipts in df_work_hour_op rather than df_operation.
+        if(first?.status===404&&first?.code==='NOT_FOUND'){
+          result=(await whGetOperation(activeProject.id,id)).result
+          rememberReceipt(activeUser.id,activeProject.id,id,false)
+          await qc.invalidateQueries({queryKey:['wh']})
+        }else{
+          throw first
+        }
+      }
       resolve(true)
       const label=typeof result?.id==='string'?' · '+result.id:''
       setMessage('已提交'+label)

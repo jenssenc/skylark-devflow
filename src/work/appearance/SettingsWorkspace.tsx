@@ -11,11 +11,12 @@ export interface SettingsSection {
   description?: string;
   content: ReactNode;
 }
-export function SettingsWorkspace({ sections }: { sections: SettingsSection[] }) {
+export function SettingsWorkspace({ sections, layout = "auto" }: { sections: SettingsSection[]; layout?: "auto" | "compact" }) {
   const uid = useId();
   const root = useRef<HTMLDivElement>(null);
   const navigation = useRef<HTMLElement>(null);
   const [compact, setCompact] = useState(false);
+  const isCompact = layout === "compact" || compact;
   const reduced = usePrefersReducedMotion();
   const [internal, setInternal] = useState(sections[0]?.key);
   const active = sections.some(s => s.key === internal) ? internal : sections[0]?.key;
@@ -34,7 +35,7 @@ export function SettingsWorkspace({ sections }: { sections: SettingsSection[] })
   useLayoutEffect(() => {
     const nav = navigation.current;
     const selected = nav?.querySelector<HTMLElement>('[aria-selected="true"]');
-    if (!compact || !nav || !selected) return;
+    if (!isCompact || !nav || !selected) return;
     // Keep the current section visible after a drawer/viewport or label resize.
     // Scroll only the navigation: scrollIntoView would also move the draft form.
     const reveal = () => {
@@ -49,9 +50,9 @@ export function SettingsWorkspace({ sections }: { sections: SettingsSection[] })
     const observer = new ResizeObserver(reveal);
     observer.observe(nav); observer.observe(selected);
     return () => observer.disconnect();
-  }, [active, compact]);
-  return <div ref={root} className={styles.workspace} data-compact={compact || undefined}>
-    <nav ref={navigation} className={styles.nav} role="tablist" aria-label="设置分区" aria-orientation={compact ? "horizontal" : "vertical"}>
+  }, [active, isCompact]);
+  return <div ref={root} className={styles.workspace} data-compact={isCompact || undefined}>
+    <nav ref={navigation} className={styles.nav} role="tablist" aria-label="设置分区" aria-orientation={isCompact ? "horizontal" : "vertical"}>
       {sections.map((section, index) => <button key={section.key} type="button" role="tab" id={`${uid}-tab-${section.key}`} aria-controls={`${uid}-panel-${section.key}`} aria-selected={active === section.key} tabIndex={active === section.key ? 0 : -1}
         onClick={() => select(section.key)} onKeyDown={event => {
           const next = event.key === "Home" ? 0 : event.key === "End" ? sections.length - 1 : ["ArrowDown", "ArrowRight"].includes(event.key) ? (index + 1) % sections.length : ["ArrowUp", "ArrowLeft"].includes(event.key) ? (index - 1 + sections.length) % sections.length : undefined;

@@ -1,5 +1,5 @@
 import type { Context } from '../core.ts'
-import { liveReason, running } from '../automation/queue.ts'
+import { liveReason, running, samePersonOrIssuer } from '../automation/queue.ts'
 import { allow, blockers, check, checkExecution, decisions, ensure, flag, human, instant, link, list, pm, refreshStage, required,
   stamp, text, touchTask, unblocked, type AutomaticDelivery, type BasisChange, type Delivery, type Input, type Requirement, type Task } from './model.ts'
 import { applicable, basisFor, evidenceCurrent, overall, reviewTerms, submittedBasis, updateBasis } from './basis.ts'
@@ -66,7 +66,7 @@ export function verify(ctx: Context, r: Requirement, t: Task, p: Input) {
   unblocked(r, t)
   ensure(['待测试', '待联调'].includes(t.state), '任务尚未提测或已有验证结果')
   const d = current(t, p)
-  allow(ctx.actor.name !== t.owner && ctx.actor.name !== d.by && ctx.actor.id !== d.byId, '请由独立测试人验证')
+  allow(!samePersonOrIssuer(ctx, t, ctx.actor.id, ctx.actor.name), '请由独立测试人验证')
   const pass = flag(p.pass, '验证结果')
   const verdict = required(p.evidence, '验证证据')
   ensure(!t.pendingImpact, '影响范围尚待人工复核', 'IMPACT_PENDING')

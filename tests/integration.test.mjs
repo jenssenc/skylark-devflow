@@ -9,7 +9,7 @@ test('PG · 身份隔离、同一操作断线重试、并发抢单与失败回�
   await call('/login',{username:'demo',password:'not-a-password'},{},401)
   const [dev,peer]=await Promise.all([newUser('developer','开发者','dev'),newUser('reviewer','协作者','dev')])
   await call('/projects/'+projects[0].id,undefined,dev,404)
-  await call(base+'/agents',{name:'禁止',capabilities:['dev']},dev,403)
+  await call(base+'/agents',{name:'禁止',capabilities:['verify'],expiresAt:new Date(Date.now()+60000).toISOString()},dev,403)
   const created=await act('version.create',{name:'1.0.0',date:'2030-01-03',note:'核对提交'})
   const input={title:'按权限导出',version:created.name}
   const [a,b]=await Promise.all([command('requirement.create',input,pm,200,'create'),command('requirement.create',{...input},pm,200,'create')])

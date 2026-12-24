@@ -1,5 +1,5 @@
 import type { Context } from '../core.ts'
-import type { Action, Policy } from './contract.ts'
+import type { Capability, Policy } from './contract.ts'
 import type { Row, Work } from './queue.ts'
 
 export type EffectivePolicy = Policy & { agentIds?:string[], limits?:{kind:string,id:string,revision:number}[] }
@@ -32,7 +32,7 @@ export function policyForWork(ctx:Context, project:Policy) {
   }
 }
 
-export function permits(rules:EffectivePolicy, id:string, action:Action) {
+export function permits(rules:EffectivePolicy, id:string, action:Capability) {
   return rules.capabilities.includes(action) && (!rules.agentIds || rules.agentIds.includes(id))
 }
 

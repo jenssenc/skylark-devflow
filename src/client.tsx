@@ -112,7 +112,7 @@ function useService(){
   },[base,client,projectId,userId])
   useEffect(()=>{
     if(view.error instanceof ApiError&&[403,404].includes(view.error.status)){void client.invalidateQueries({queryKey:['session']})}
-    if(view.error instanceof ApiError&&view.error.status===401){client.setQueryData(['session'],null);client.removeQueries({queryKey:['project']})}
+    if(view.error instanceof ApiError&&view.error.status===401){client.setQueryData(['session'],null);client.removeQueries({queryKey:['project']});client.removeQueries({queryKey:['wh']})}
   },[view.error,client])
   async function login(username:string,password:string){
     await request('/login',{username,password})
@@ -122,12 +122,12 @@ function useService(){
   }
   async function logout(){
     await request('/logout',{})
-    await client.cancelQueries();client.setQueryData(['session'],null);client.removeQueries({queryKey:['project']})
+    await client.cancelQueries();client.setQueryData(['session'],null);client.removeQueries({queryKey:['project']});client.removeQueries({queryKey:['wh']})
     setChosen('');rememberProject('',true);setAddress(route())
   }
   async function switchProject(id:string){
-    await client.cancelQueries({queryKey:['project']})
-    client.removeQueries({queryKey:['project']});setChosen(id);rememberProject(id,true);setAddress(route())
+    await client.cancelQueries({queryKey:['project']});await client.cancelQueries({queryKey:['wh']})
+    client.removeQueries({queryKey:['project']});client.removeQueries({queryKey:['wh']});setChosen(id);rememberProject(id,true);setAddress(route())
   }
   async function createProject(name:string,prefix:string){
     const created=await request<Project>('/projects',{name,prefix})
@@ -153,6 +153,9 @@ function useService(){
   }
   async function issueAgent(input:{name:string;capabilities:string[];expiresAt:string;memory?:boolean}){
     const issued=await request<{token:string;agent:Actor&{capabilities:string[];expiresAt:string}}>(base+'/agents',input);await changed();return issued
+  }
+  async function rotateAgent(id:string,input:{expiresAt:string;capabilities?:string[];memory?:boolean}){
+    const rotated=await request<{token:string;agent:Actor&{capabilities:string[];expiresAt:string}}>(base+'/agents/'+encodeURIComponent(id)+'/rotate',input);await changed();return rotated
   }
   async function revokeAgent(id:string){await request(base+'/agents/'+encodeURIComponent(id),undefined,undefined,'DELETE');await changed()}
   async function receipt(operationId:string){
@@ -181,7 +184,7 @@ function useService(){
           throw e
         }
       }
-      const quiet=/[.](list|read|readRejection|ack|lookup|check|preview|stats|search|context)$/.test(type)
+      const quiet=/[.](list|read|readRejection|readTestDate|ack|lookup|check|preview|stats|search|context)$/.test(type)
       const reply=await (quiet?send():withResultSound(send,operationId))
       if(!quiet)rememberReceipt(userId,projectId,operationId,false)
       if(reply.revision>revision.current)await changed()
@@ -197,7 +200,7 @@ function useService(){
   const currentProject=view.data?.project??project
   const user=view.data?.user?{...view.data.user,localDemo:session.data?.user.localDemo,platformAdmin:session.data?.user.platformAdmin}:session.data?.user??null
   const can=(key:string)=>!user?.profileId||user.permissions?.includes(key)===true
-  return {user,can,project:currentProject,projects,data:view.data?.data??fresh,loading:session.isLoading||view.isLoading,error:unavailable?'当前项目不可用':session.error?.message??view.error?.message??'',login,logout,changeAccess,changePassword,switchProject,createProject,createMember,issueAgent,revokeAgent,act,receipt,refresh,notify,navigate,...address,...preferences,appearance,saveTheme,reloadTheme,message,closeToast}
+  return {user,can,project:currentProject,projects,data:view.data?.data??fresh,loading:session.isLoading||view.isLoading,error:unavailable?'当前项目不可用':session.error?.message??view.error?.message??'',login,logout,changeAccess,changePassword,switchProject,createProject,createMember,issueAgent,rotateAgent,revokeAgent,act,receipt,refresh,notify,navigate,...address,...preferences,appearance,saveTheme,reloadTheme,message,closeToast}
 }
 const Client=createContext<ReturnType<typeof useService>|null>(null)
 function State({children}:{children:ReactNode}){

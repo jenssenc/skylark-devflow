@@ -102,7 +102,7 @@ test('工作台通用稿与产品双宽度逐屏核对', {timeout:240000,skip:!!
     await click(p,second.title);await click(modal(p),'确认领取');await modal(p).waitFor({state:'hidden'})
     await click(p,second.title);await capture(22,'提交联调');await click(modal(p),'请求协助');await capture(23,'请求协助');await close(p)
     await click(p,'需求看板');await click(p,'协作空间');await capture(38,'项目切换');await close(p)
-    await click(p,'个人中心');await capture(39,'个人中心');await close(p)
+    await click(p,'个人中心');await p.locator('main[data-account-page]').waitFor();await capture(39);await click(p,'需求看板')
     await p.getByRole('searchbox').fill('查不到的筛选');await button(p,'清除筛选').waitFor();await capture(41);await click(p,'清除筛选')
     await click(p,'协作空间');await click(modal(p),/^新项目/);await p.getByText('这个项目还没有需求').waitFor();await capture(40)
     await p.goto(f.url+'/?project=11111111-1111-4111-a111-111111111111#board');await p.getByText('当前项目不可访问').waitFor();await capture(43)

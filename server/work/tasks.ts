@@ -1,5 +1,5 @@
 import { fail, nextId, uid, type Context } from '../core.ts'
-import { active, allow, check, checkOwnerChange, contentRevision, dependencies, ensure, human, list, member, pm, required, requirement,
+import { active, allow, check, checkOwnerChange, contentRevision, dependencies, ensure, human, list, member, noteTestSubmission, pm, required, requirement,
   revision, saveTask, stamp, taskById, text, unblocked, type Input, type Requirement, type Task } from './model.ts'
 import { changeBasis, criteria, deliver, feedback, invalidate, verify } from './evidence.ts'
 import { completeResources, declaration, negotiate, noteDeclaration, updateResources } from './resources.ts'
@@ -218,6 +218,7 @@ export function handleTask(ctx: Context, type: string, p: Input) {
       ensure(t.state === '待联调' && t.rounds?.length, '任务尚未交付或已提测')
       const evidence = text(p.evidence, '联调说明')
       t.state = '待测试'
+      noteTestSubmission(ctx, r)
       action = '完成联调并提测' + (evidence ? ' · ' + evidence : '')
       break
     }

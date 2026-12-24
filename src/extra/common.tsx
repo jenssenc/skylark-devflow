@@ -3,6 +3,7 @@ import { ArrowUpRight, CircleCheck, CircleDashed, CircleDot, CirclePlay, CircleX
 import { Alert, Button, Checkbox, DataTableStatus, Dialog, DialogContent, SearchField, Segmented, Select, Tabs, TabsList, TabsTrigger } from '../ui'
 import { command, useDevflow, type PendingCommand } from '../client'
 import { OperationNumber } from '../ReceiptStatus'
+import { useWork } from '../work/context'
 export {command}
 
 export function Btn({icon:Icon, children, variant='secondary', type='button', ...rest}: ComponentProps<typeof Button> & {icon?:LucideIcon}) {
@@ -20,7 +21,7 @@ export function Link({children,onClick,arrow=false}: {children:ReactNode;onClick
   return <button type="button" className="link" onClick={onClick}>{arrow && <ArrowUpRight size={14}/>}{children}</button>
 }
 export function ReqLink({id,task,full=false}: {id?:string;task?:string;full?:boolean}) {
-  const {data,navigate} = useDevflow()
+  const {data,go:navigate} = useWork()
   const r = data.requirements.find(row=>row.id===id)
   if (!r) return <span className="muted">{id ? '关联内容不可用' : '项目级'}</span>
   return <Link arrow onClick={()=>navigate(r.version?'detail':'pool', (r.version && task) || r.id)}>{task || r.id}{full && ' · ' + r.title}</Link>
@@ -59,8 +60,8 @@ export function Choice({label,items,name,initial,value,onChange,empty}: {label:s
 export function Seg({label,items,value,onChange}:PickProps) {
   return <Segmented label={label} options={options(items)} value={value} onValueChange={onChange} className="segments"/>
 }
-export function Strip({items,value,onChange,counts}: {items:string[];value:string;onChange:(v:string)=>void;counts:number[]}) {
-  return <Tabs value={value} className="strip" onValueChange={onChange}><TabsList aria-label="切换分组">{items.map((label,i)=><TabsTrigger key={label} value={label}><span className="tabname">{label}<span className="counter">{counts[i]}</span></span></TabsTrigger>)}</TabsList></Tabs>
+export function Strip({items,value,onChange,counts}: {items:string[];value:string;onChange:(v:string)=>void;counts:(number|undefined)[]}) {
+  return <Tabs value={value} className="strip" onValueChange={onChange}><TabsList aria-label="切换分组">{items.map((label,i)=><TabsTrigger key={label} value={label}><span className="tabname">{label}{counts[i]!=null && <span className="counter">{counts[i]}</span>}</span></TabsTrigger>)}</TabsList></Tabs>
 }
 export function Empty({title='没有符合条件的记录',detail='调整关键词或筛选条件后再试。',action='清除筛选',onClick,icon:Icon=Search}: {title?:string;detail?:string;action?:string;onClick?:()=>void;icon?:LucideIcon}) {
   return <div className="empty"><div className="tile blue"><Icon size={24}/></div><b>{title}</b><span>{detail}</span>{onClick && <Btn onClick={onClick}>{action}</Btn>}</div>
@@ -165,7 +166,7 @@ export function Modal({title,children,submit,onSubmit,extra,danger,disabled,clos
   return <Dialog open onOpenChange={open=>{if(!open && !lock.current) close()}}>
     <DialogContent aria-describedby={undefined} title={title} className="modal ex-modal"
       onOpenAutoFocus={e=>{
-        const root=page.current=document.querySelector<HTMLElement>('.ex-page')
+        const root=page.current=document.querySelector<HTMLElement>('.ex-page,.work-mine')
         const trigger=document.activeElement
         if(root && trigger instanceof HTMLElement && root.contains(trigger))openers.set(root,trigger)
         if(e.target instanceof HTMLElement){e.preventDefault();focusContent(e.target)}

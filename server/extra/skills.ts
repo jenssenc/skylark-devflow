@@ -1,5 +1,5 @@
 import { uid, type Actor, type Context } from '../core.ts'
-import { activeAgent } from '../automation/queue.ts'
+import { activeAgent, manager } from '../automation/queue.ts'
 import { authorize } from '../permissions.ts'
 import { z } from 'zod'
 import { bool, change, choice, conflict, denied, entity, event, expected, human, invalid, isSelf, optional, record, required, state, strings, unsupported, type Row } from './shared.ts'
@@ -65,12 +65,13 @@ function samePermissions(a: string[] = [], b: string[] = []) {
   return a.length === b.length && a.every(value => b.includes(value))
 }
 function grant(ctx: Context, type: string, skill: Row, p: Row) {
-  authorize(ctx.actor,type,p)
+  authorize(ctx.actor,type,p,ctx.data)
   available(skill)
   let subject: Actor = ctx.actor
   if (type === 'skill.grant') {
-    human(ctx, 'pm')
     const agent = entity(ctx.data.agents, p.agentId, '执行端')
+    const isOwnIssuer = ctx.actor.kind === 'human' && !ctx.actor.disabled && !ctx.actor.example && agent.issuedBy === ctx.actor.id
+    if (!manager(ctx) && !isOwnIssuer) denied('仅管理员、具备委托权限的产品负责人或该执行端的授权人可分配技能')
     const member = ctx.data.members.find(m => m.id === agent.id && m.kind === 'agent' && m.name === agent.name)
     if (!member || !activeAgent(ctx, agent.id)) denied('执行端委托已失效')
     subject = member
@@ -114,8 +115,8 @@ function personal(ctx: Context, p: Row) {
 }
 function revoke(ctx: Context, p: Row) {
   const install = entity(ctx.data.installs, p.id, '安装记录')
-  if (install.projectId !== ctx.projectId || (install.userId !== ctx.actor.id && ctx.actor.role !== 'admin' &&
-      !(install.kind === 'agent' && ctx.actor.role === 'pm' && install.grantedById === ctx.actor.id))) denied()
+  const ownAgent = install.kind === 'agent' && ctx.data.agents.some(a => a.id === install.userId && a.issuedBy === ctx.actor.id)
+  if (install.projectId !== ctx.projectId || (install.userId !== ctx.actor.id && !manager(ctx) && !ownAgent)) denied()
   expected(install, p, install.state === '已撤销')
   if (install.state === '已撤销') return install
   return change(ctx, 'skill.revoke', install, { state: '已撤销', revokedBy: ctx.actor.name, revokedById: ctx.actor.id, revokedAt: ctx.now }, { skill: install.skill })

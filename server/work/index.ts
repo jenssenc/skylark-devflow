@@ -8,7 +8,7 @@ import { listRequirements } from './list.ts'
 // The root authenticates the actor and calls automation.guard on every dispatch.
 // Restrict the business commands independently of any caller-supplied role.
 const technical = new Map<string, string[]>([
-  ['requirement.claim', ['plan']], ['task.create', ['plan']], ['task.claim', ['develop']],
+  ['requirement.claim', ['plan']], ['requirement.testDate', ['plan']], ['task.create', ['plan']], ['task.claim', ['develop']],
   ['task.deliver', ['develop']], ['task.assist', ['develop']], ['task.resume', ['develop']],
   ['task.integrate', ['verify']], ['task.verify', ['verify']], ['decision.create', ['plan', 'develop']],
   ['requirement.comment', ['plan', 'develop', 'verify', 'fix']],

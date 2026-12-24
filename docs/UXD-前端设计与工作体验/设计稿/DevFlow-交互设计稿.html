@@ -13,7 +13,10 @@ html,body,#app{width:100%;height:100%;margin:0}
 html{--pad:24px;--pad-top:16px;--edge:var(--rental-ui-radius-container);--control:var(--rental-ui-radius-button);--red:var(--rental-status-error-ink);--green:var(--rental-status-success-ink);--orange:var(--ux-orange);--jade:var(--ux-jade);--amber:var(--ux-amber);--blue:var(--ux-blue);--violet:var(--ux-violet);--brand:var(--ux-blue);--calm:var(--ux-sidebar);--card:var(--surface-raised);--shadow:var(--shadow-resting)}
 body{font:14px/1.48 var(--font-body);letter-spacing:0;color:var(--foreground);background:var(--calm);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
 #app{display:flex;flex-direction:column;overflow:hidden}
-button,input,textarea,select{font:inherit;letter-spacing:inherit;color:inherit}button{border:0;padding:0;background:none;cursor:pointer;transition:color .15s,background-color .15s,border-color .15s}button:disabled{cursor:default}button:focus-visible,[tabindex]:focus-visible, .rental-kanban [data-card-id]:focus-visible{outline:2px solid var(--blue)!important;outline-offset:2px}
+button,input,textarea,select{font:inherit;letter-spacing:inherit;color:inherit}button{border:0;padding:0;background:none;cursor:pointer;transition:color .15s,background-color .15s,border-color .15s}button:disabled{cursor:default}button:focus-visible,[tabindex]:not([role=option]):not([role=listbox]):not([role=dialog]):not([role=menu]):not([role=menuitem]):focus-visible, .rental-kanban [data-card-id]:focus-visible{outline:2px solid var(--blue)!important;outline-offset:2px}
+/* 与 ZELO arc-bridge 一致：文本、多行输入与搜索框仅保留 UIArc 1px 细焦点边框，不叠 3px 实色外框 */
+input:not([type=checkbox],[type=radio]),textarea,div:has(>input[type=search]){--focus-ring:transparent}
+div:has(>input[type=search]) button{--focus-ring:var(--accent)}
 svg{flex-shrink:0;vertical-align:middle}img{display:block}h1,h2,h3,h4,p,blockquote{margin:0}h1,h2,h3,b,strong{font-weight:600}h1{font-size:20px;line-height:28px;display:flex;align-items:center;gap:9px}h2{font-size:17px;line-height:24px}h3{font-size:15px}h4,small,.muted,em{font-size:12px;font-style:normal;color:var(--text-muted);font-weight:400}small{display:block;line-height:18px}em{font-size:14px}p{line-height:1.75;color:var(--ux-body)}
 .row,.who,.link,.heading,.toolbar,.tile,.navitem,.brand,.project,.account,.person,.topbar,.pill,.topnav,.tabname,.counter,.unread,.locator,.release,.stat,.sideitem,.emptycol,.fact,.skeleton{display:flex;align-items:center;gap:8px}
 .grow{flex:1 1 auto}.row>*{min-width:0}.row svg{min-width:max-content}.wrap,.tags,.toolbar{flex-wrap:wrap}.tags{gap:5px}.blue{--ink:var(--blue);--tint:var(--ux-blue-soft);color:var(--ink)}.jade{--ink:var(--jade);--tint:var(--ux-jade-soft);color:var(--ink)}.green{--ink:var(--green);--tint:var(--rental-status-success-surface);color:var(--ink)}.amber{--ink:var(--amber);--tint:var(--rental-status-warning-surface);color:var(--ink)}.orange{--ink:var(--orange);--tint:var(--ux-orange-soft);color:var(--ink)}.violet{--ink:var(--violet);--tint:var(--ux-violet-soft);color:var(--ink)}.red{--ink:var(--red);--tint:var(--rental-status-error-surface);color:var(--ink)}.gray{--ink:var(--text-secondary);--tint:var(--ux-hover);color:var(--ink)}
@@ -24,7 +27,7 @@ svg{flex-shrink:0;vertical-align:middle}img{display:block}h1,h2,h3,h4,p,blockquo
 .brand{font-size:20px;font-weight:700;letter-spacing:-.7px;gap:8px}.brand img{width:32px;height:32px;border-radius:9px;padding:4px;background:#2563eb}.project,.navitem,.person{height:34px;font-weight:500;border-radius:var(--control);font-size:14px;color:var(--text-secondary);gap:6px;flex:none}.navitem,.project{padding:0 11px}.project{background:var(--surface-muted);border:1px solid var(--border);font-size:13px;gap:9px}.topnav{flex:1;overflow:auto;min-width:0;gap:2px;padding:5px 2px;scrollbar-width:none}.account{gap:9px}.navitem .counter{font-size:11px;min-width:17px;line-height:14px;padding:2px 4px}.navitem:hover,.project:hover,.person:hover,.sideitem:hover,.reqscroll button:hover,.projectrow:hover,.locateGrid button:hover{background:var(--ux-hover);color:var(--foreground)}.navitem.active,.navitem.active:hover,button.chosen,.selected{background:var(--ux-blue-soft);color:var(--blue)}.navitem.active{font-weight:600}.navitem.active .counter{color:var(--accent-solid-foreground);background:var(--accent-solid)}.divider{display:block;height:19px;width:1px;background:var(--border)}.person{padding:0 3px;gap:7px;font-size:13px}
 /* 页面、工具和 ZELO 宿主的样式衔接 */
 .canvas{flex:1;min-height:0;overflow:auto}.workspace{padding:var(--pad-top) var(--pad) 20px;display:flex;flex-direction:column;gap:14px;min-width:0}.heading{justify-content:space-between;min-height:36px}.panel{background:var(--surface);border-radius:var(--edge);border:1px solid var(--border);box-shadow:var(--shadow);min-width:0}.inset{overflow:hidden}.inset>.toolbar{padding:14px 16px}.toolbar{gap:8px;min-width:0}.toolbar>*{flex-shrink:0}.toolbar .grow{flex:1 1 0}.toolbar button,.heading button,.notice button{font-size:13px}.toolbar .tools-end{gap:8px;margin-left:auto}.toolbar button[data-rental-arc-button]:not(.iconbtn),.notice button{padding-inline:12px}.toolbar button.chosen{border-color:color-mix(in srgb,var(--blue) 40%,var(--border))}
-button.iconbtn{width:34px;min-width:34px;padding:0;min-height:34px}.toolbar>button.iconbtn{width:36px;min-height:36px}.compact{min-width:0;font-size:13px}.compact label{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}.compact>div{gap:0}.compact input,.compact button[role=combobox]{font-size:13px}.compact button[role=combobox]{border-color:var(--border);padding-inline:11px;gap:5px}.compact button[role=combobox] svg{width:15px;color:var(--text-muted)}.compact:focus-within button[role=combobox]{border-color:var(--accent)}[role=listbox]{min-width:min(172px,85vw)!important}[role=option]{font-size:13px!important}
+button.iconbtn{width:34px;min-width:34px;padding:0;min-height:34px}.toolbar>button.iconbtn{width:36px;min-height:36px}.compact{min-width:0;font-size:13px}.compact label{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}.compact>div{gap:0}.compact input,.compact button[role=combobox]{font-size:13px}.compact button[role=combobox]{border-color:var(--border);padding-inline:11px;gap:5px}.compact button[role=combobox] svg{width:15px;color:var(--text-muted)}.compact:focus-within button[role=combobox]{border-color:var(--accent)}[role=listbox]{min-width:min(172px,85vw)!important}[role=option]{font-size:13px!important;border-radius:max(6px,calc(var(--radius-control) - 4px))!important}[role=option]:focus-visible{outline:none!important}[role=option][data-highlighted]{background:var(--ux-hover)!important}[role=option][data-state=checked]{color:var(--blue);font-weight:500}[role=option][data-state=checked] svg{color:var(--blue)}
 .search{position:relative;width:clamp(216px,18vw,292px);flex-shrink:1}.search>div>div{border-color:var(--border);gap:6px;padding-inline:10px}.search>div>div>svg{width:16px}.search kbd{position:absolute;top:50%;transform:translateY(-50%);right:10px;background:var(--surface-muted);border:1px solid var(--border);border-radius:4px;text-align:center;width:18px;font:12px/18px var(--font-body);color:var(--text-muted);pointer-events:none}.search:focus-within kbd{display:none}
 .segments{--control-height-sm:28px;flex:none}.segments button{font-size:13px;padding:0 13px}.segments [aria-pressed=true]{color:var(--blue)}.strip{min-width:0;max-width:100%;line-height:1}.strip>div:first-child{border:0;border-radius:0;background:transparent;display:flex}.strip [role=tablist]{padding:0;gap:18px}.strip button[role=tab]{padding:0 2px;min-width:0;height:46px;font-size:13px;border-radius:0;color:var(--text-muted)}.strip button[role=tab][data-state=active]{color:var(--foreground);font-weight:600}.strip button[role=tab][data-state=active]>span:first-child{background:var(--blue);top:auto;height:2px;bottom:0;border:0;box-shadow:none;border-radius:1px}.inset>.strip{padding:0 16px;border-bottom:1px solid var(--border-subtle)}
 .work-mine .mine-tabs{align-items:center;gap:14px;padding:0 16px;border-bottom:1px solid var(--border-subtle)}
@@ -38,14 +41,14 @@ button.iconbtn{width:34px;min-width:34px;padding:0;min-height:34px}.toolbar>butt
 @media(max-width:760px){.work-mine .mine-tabs{gap:8px;padding:0 12px}.mine-tab-switch{gap:6px}}.tabname{gap:6px}.tabname .counter{min-width:16px;font-size:11px;line-height:14px;padding:2px 5px}.strip [data-state=active] .counter{background:var(--ux-blue-soft);color:var(--blue)}
 /* 01 · 版本摘要与 ZELO 看板插槽 */
 .board{height:100%;min-height:540px;gap:14px;padding-bottom:14px}.summary{display:grid;grid-template-columns:minmax(264px,2.05fr) repeat(4,minmax(122px,1fr)) minmax(170px,1.42fr);overflow:hidden;flex:none;min-height:80px;align-items:center}.release{height:100%;background:color-mix(in srgb,var(--ux-blue-soft) 64%,var(--surface));gap:14px;padding:12px 20px;text-align:left;color:var(--blue)}.release b{font-size:16px}.release small{margin-top:4px;color:var(--text-secondary)}.release .tile{background:var(--surface);box-shadow:var(--shadow-resting);width:44px;height:44px;border-radius:12px}.release:hover{background:var(--ux-blue-soft)}.stat{padding:0 clamp(12px,1.55vw,36px);gap:12px}.stat+.stat{border-left:1px solid var(--border-subtle)}.stat small{font-size:12px;white-space:nowrap;line-height:18px}.stat b{display:block;font-size:21px;line-height:24px;font-weight:600;margin-top:2px;letter-spacing:-.5px}.stat em{font-size:14px;font-weight:500}.stat [role=progressbar]{flex:1;min-width:28px;max-width:138px;--foreground:var(--blue)}.locator{gap:0;background:var(--surface);border:1px solid var(--border);border-radius:var(--control)}.locator button[data-rental-arc-button]{min-height:34px;padding-inline:6px!important}.locator .iconbtn{min-width:28px;width:28px}
-.board>.panel:not(.summary){min-height:0;overflow:auto}.board>.blank{flex:1}.rental-kanban{flex:1;min-height:0}.board .rental-kanban .kanban-board_frame__TaJd9{grid-template-rows:minmax(0,1fr);height:100%;min-height:0;border:0;background:transparent;border-radius:0}.board .kanban-board_toolbar__z0lrV,.board .kanban-board_addRow__20MZa,.board .kanban-board_iconButton__21dO4{display:none}.board .kanban-board_scroller__c6FXF{padding:0 0 3px;scrollbar-width:thin}.board .kanban-board_board__UjJco{--w:max(262px,calc((100vw - 48px + 12px) / 8));--col:minmax(0,1fr);width:calc(var(--cols) * var(--w) - 12px);row-gap:0}.board .kanban-board_headRow___0tH4{background:var(--calm);padding:0}.board .kanban-board_columnHead__uMkNp,.board .kanban-board_cell__BSAhJ:not([data-target]){background:color-mix(in srgb,var(--ux-hover) 88%,var(--border))}.board .kanban-board_columnHead__uMkNp{height:44px;padding:0 14px;border-radius:12px 12px 0 0;justify-content:space-between}.board .kanban-board_columnName__EDmVZ{font-weight:600;font-size:13px}.board .kanban-board_count__DP2jL{padding:1px 6px;background:var(--surface);font-size:12px;font-weight:600;border-radius:5px;line-height:18px;align-items:center}.board .kanban-board_cell__BSAhJ{border-radius:0 0 12px 12px;gap:9px;padding:0 9px 10px}.board .kanban-board_card__YlrhD{border-radius:10px}.board .kanban-board_card__YlrhD:hover .cardbody{border-color:var(--border-strong);box-shadow:var(--shadow-raised)}.cardbody{min-width:0;display:flex;flex-direction:column;background:var(--card);padding:12px;gap:9px;border-radius:10px;border:1px solid var(--border);box-shadow:var(--shadow);color:var(--text-muted);font-size:12px;line-height:18px;transition:border-color .15s,box-shadow .15s}.cardbody strong{font-size:14px;font-weight:600;line-height:21px;color:var(--foreground);overflow-wrap:anywhere}.cardbody .pill{font-size:11.5px;line-height:16px;padding:2px 6px}.cardbody .row{gap:6px}.cardbody .who{font-size:12px}.cardfooter{padding-top:9px;border-top:1px solid var(--border-subtle);margin-top:3px}.emptycol{margin:0 1px;justify-content:center;border:1px dashed var(--border-strong);color:var(--text-muted);font-size:12px;height:54px;border-radius:9px}
+.board>.panel:not(.summary){min-height:0;overflow:auto}.board>.blank{flex:1}.rental-kanban{flex:1;min-height:0}.board .rental-kanban .kanban-board_frame__TaJd9{grid-template-rows:minmax(0,1fr);height:100%;min-height:0;border:0;background:transparent;border-radius:0}.board .kanban-board_toolbar__z0lrV,.board .kanban-board_addRow__20MZa,.board .kanban-board_iconButton__21dO4{display:none}.board .kanban-board_scroller__c6FXF{padding:0 0 3px;scrollbar-width:thin}.board .kanban-board_board__UjJco{--w:max(262px,calc((100vw - 48px + 12px) / 8));--col:minmax(0,1fr);width:calc(var(--cols) * var(--w) - 12px);row-gap:0}.board .kanban-board_headRow___0tH4{background:var(--calm);padding:0}.board .kanban-board_columnHead__uMkNp,.board .kanban-board_cell__BSAhJ:not([data-target]){background:color-mix(in srgb,var(--ux-hover) 88%,var(--border))}.board .kanban-board_columnHead__uMkNp{height:38px;padding:4px 14px 0;border-radius:10px 10px 0 0;justify-content:space-between}.board .kanban-board_columnName__EDmVZ{font-weight:600;font-size:13px}.board .kanban-board_count__DP2jL{padding:1px 6px;background:var(--surface);font-size:12px;font-weight:600;border-radius:5px;line-height:18px;align-items:center}.board .kanban-board_cell__BSAhJ{border-radius:0 0 10px 10px;gap:9px;padding:8px 9px 10px}.board .kanban-board_cell__BSAhJ[data-target]{border-radius:10px}.board .kanban-board_card__YlrhD,.board .kanban-board_placeholder__v6KD5{border-radius:10px}.board .kanban-board_card__YlrhD:hover .cardbody{border-color:var(--border-strong);box-shadow:var(--shadow-raised)}.cardbody{min-width:0;display:flex;flex-direction:column;background:var(--card);padding:12px;gap:9px;border-radius:10px;border:1px solid var(--border);box-shadow:var(--shadow);color:var(--text-muted);font-size:12px;line-height:18px;transition:border-color .15s,box-shadow .15s}.cardbody strong{font-size:14px;font-weight:600;line-height:21px;color:var(--foreground);overflow-wrap:anywhere}.cardbody .pill{font-size:11.5px;line-height:16px;padding:2px 6px}.cardbody .row{gap:6px}.cardbody .who{font-size:12px}.cardfooter{padding-top:9px;border-top:1px solid var(--border-subtle);margin-top:3px}.emptycol{margin:0 1px;justify-content:center;border:1px dashed var(--border-strong);color:var(--text-muted);font-size:12px;height:54px;border-radius:9px}
 /* 列表与表格 */
 .tableScroll{overflow:auto;max-width:100%}.data{width:100%;border-collapse:collapse;white-space:nowrap;text-align:left;font-size:13px;color:var(--text-secondary);background:var(--surface)}.data th,.data td{padding:11px 17px;vertical-align:middle;border-block-start:1px solid var(--border-subtle);height:56px}.data th{background:var(--ux-head);font-size:12px;color:var(--text-secondary);font-weight:500;height:40px;padding-block:9px}.data td small{margin-top:4px}.data td small span{vertical-align:middle}.data tr:hover td{background:var(--surface-muted)}.data .summaryCol{width:34%;max-width:clamp(300px,32vw,720px)}.data .summaryCol>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;display:block}.data .subject{width:100%;min-width:240px;white-space:normal}.poolTable,.bugTable,.taskTable{min-width:1000px}.taskTable{min-width:770px}.taskTable tr{cursor:pointer}.taskTable td,.taskTable th{padding-inline:20px}.taskTable th:first-child{min-width:145px}.taskTable th:nth-child(3),.taskTable th:nth-child(4){min-width:152px}.taskTable td:last-child{padding-left:0}.data .link{font-size:13px}.data [data-slot=badge]{font-size:12px}.bugTable td:first-child,.poolTable td:first-child{min-width:126px}.bugTable th:nth-child(3){min-width:156px}.bugTable th:nth-child(n+4){min-width:106px}.data .unread{margin-left:4px}
 /* 02 · 提案矩阵与价值列表 */
 .ideasLayout{display:grid;grid-template-columns:216px minmax(0,1fr);gap:18px}.facets{padding-right:10px;border-right:1px solid var(--border);align-self:start;max-height:calc(100dvh - 147px);overflow:auto;position:sticky;top:0}.facets h4{font-size:12px;padding:18px 8px 8px;font-weight:600}.facets h4:first-child{padding-top:3px}.sideitem,.periods button{width:100%;height:32px;padding:0 9px;font-size:13px;border-radius:7px;color:var(--text-secondary)}.sideitem.selected{color:var(--accent-solid-foreground);background:var(--accent-solid)}.sideitem.selected svg{color:inherit}.matrix{display:grid;grid-template-columns:64px 1fr 1fr;align-items:center;gap:5px}.matrix span{font-size:12px;text-align:center;color:var(--text-muted)}.matrix button,.tiles button{padding:6px 0;background:var(--surface);border-radius:8px;border:1px solid var(--border);font-size:11px;color:var(--text-muted)}.matrix b,.tiles b{display:block;font-size:15px;color:var(--ux-body)}.tiles{gap:4px}.tiles button{flex:1}.facets button.selected:not(.sideitem),.facets button:not(.sideitem):hover{background:var(--ux-blue-soft);border-color:var(--blue);color:var(--blue)}.facets button.selected b{color:inherit}.periods button{display:flex;align-items:center;justify-content:space-between;font-size:12px}.ideaMain{min-width:0;display:flex;flex-direction:column;gap:12px}.ideaRow{display:grid;align-items:center;grid-template-columns:30px 64px minmax(0,1fr) 140px 130px;gap:10px;border-top:1px solid var(--border-subtle);padding:12px 12px}.ideaRow:first-child{border:0}.ideaRow[data-checked=true],.batch{background:var(--ux-blue-soft)}.batch{padding:8px 16px;border-radius:10px;color:var(--blue)}.ideaId{color:var(--text-muted);font-size:12px}.favorite{color:#ce8503;fill:#fabc48}.ideaText{text-align:left;min-width:0}.ideaText b,.ideaText small,.skilltitle small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}.ideaText small{margin:2px 0 5px}.ideaText .pill{font-size:11px;line-height:16px;padding:1px 6px}.estimate{text-align:right;font-size:13px;margin-right:8px}.estimate small{margin-top:2px}.ideaRow [data-slot=badge]{justify-self:start}
 
 /* 04 · 迭代三栏 */
-.iter{padding:10px 14px;gap:10px;height:100%;min-height:530px}.iterGrid{display:grid;grid-template-columns:clamp(235px,15vw,276px) minmax(0,1fr);gap:9px;min-height:0;flex:1}.reqrail,.detail{display:flex;flex-direction:column;min-height:0;overflow:hidden}.reqrail h3,.detailTools{height:42px;flex:none;padding:0 12px;font-size:13px;border-bottom:1px solid var(--border-subtle)}.reqrail h3{padding-right:6px}.versionline{padding:12px 13px 6px}.railmetrics{margin:0 10px 7px;padding:5px 10px;border-radius:6px;background:var(--surface-muted);text-align:center}.reqscroll{min-height:0;overflow:auto;padding:0 8px 12px}.reqscroll button{width:100%;border-radius:7px;display:flex;align-items:center;gap:5px;height:43px;text-align:left;padding:0 7px;border-left:3px solid transparent;font-size:13px}.reqscroll button>span:first-child{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}.reqscroll button.selected{border-color:var(--blue);background:var(--ux-blue-soft);color:var(--blue)}.reqscroll [data-slot=badge]{font-size:11px;padding:3px 5px;max-width:104px;overflow:hidden}.reqscroll [data-slot=badge] svg{display:none}.reqscroll [data-slot=badge] span{overflow:hidden;text-overflow:ellipsis}.detailTools{font-size:12px;color:var(--text-muted);background:var(--ux-head);padding:0 10px 0 16px;gap:6px}.detailTools button{font-size:12px}.detailTitle{gap:14px;padding:0 16px;flex-wrap:wrap;border-bottom:1px solid var(--border-subtle)}.detailTitle h2{padding:12px 0;font-size:16px;overflow-wrap:anywhere}.detailTitle .strip{flex-shrink:0}.reading{display:grid;min-height:0;flex:1;grid-template-columns:minmax(0,1fr) clamp(248px,18vw,308px)}.bodyScroll,.tasksAside{overflow:auto;min-width:0}.tasksAside{margin-block:12px;border-left:1px solid var(--border-subtle);padding:0 14px}.tasksAside h3{font-size:14px}.subtask{padding:12px;width:100%;text-align:left;border-radius:var(--edge);margin-top:10px;border:1px solid var(--border);font-size:13px}.subtask>.row:first-child{align-items:flex-start;margin-bottom:12px;line-height:19px;overflow-wrap:anywhere}.subtask .who{font-size:12px}.subtask .tile{height:30px;width:30px;border-radius:7px}.subtask small{margin-top:4px}.subtask:hover,.skillcard:hover{border-color:var(--border-strong);box-shadow:var(--shadow-raised)}.prose{padding:14px 18px 32px;line-height:1.8;color:var(--ux-body);overflow-wrap:anywhere}.prose p,.prose ul{margin:12px 0}.prose h2,.prose h3{margin:24px 0 10px;color:var(--foreground)}.prose ul{padding-left:22px}.prose h2:first-child{margin-top:6px}.progressnote{border-radius:8px;padding:11px 14px;background:color-mix(in srgb,var(--ux-blue-soft) 55%,var(--surface));font-weight:500}.prose blockquote{padding-left:12px;margin:16px 0 12px;border-left:3px solid var(--blue);color:var(--text-secondary);font-size:13px}.rules th,.rules td{height:auto;padding:8px 12px;border:1px solid var(--border);white-space:normal;min-width:118px}.rules{font-size:12px}.prose button.filebtn{font-size:13px;color:var(--blue);background:var(--ux-blue-soft);min-height:32px}.focus .reqrail,.focus .tasksAside{display:none}.focus .iterGrid,.focus .reading{grid-template-columns:1fr}.focus .prose{max-width:1040px;margin:auto}.history,.comment{padding:16px 0;border-bottom:1px solid var(--border)}.comment p{margin-bottom:0}.reply{padding-top:22px}.reply>.row{margin-top:12px}
+.iter{padding:10px 14px;gap:10px;height:100%;min-height:530px}.iterGrid{display:grid;grid-template-columns:clamp(235px,15vw,276px) minmax(0,1fr);gap:9px;min-height:0;flex:1}.reqrail,.detail{display:flex;flex-direction:column;min-height:0;overflow:hidden}.reqrail h3,.detailTools{height:42px;flex:none;padding:0 12px;font-size:13px;border-bottom:1px solid var(--border-subtle)}.reqrail h3{padding-right:6px}.versionline{padding:12px 13px 6px}.railmetrics{margin:0 10px 7px;padding:5px 10px;border-radius:6px;background:var(--surface-muted);text-align:center}.reqscroll{min-height:0;overflow:auto;padding:0 8px 12px}.reqscroll button{width:100%;border-radius:7px;display:flex;align-items:center;gap:5px;height:43px;text-align:left;padding:0 10px;font-size:13px}.reqscroll button>span:first-child{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}.reqscroll button.selected{background:var(--ux-blue-soft);color:var(--blue)}.reqscroll button.selected>span:first-child{font-weight:600}.reqscroll [data-slot=badge]{font-size:11px;padding:3px 5px;max-width:104px;overflow:hidden}.reqscroll [data-slot=badge] svg{display:none}.reqscroll [data-slot=badge] span{overflow:hidden;text-overflow:ellipsis}.detailTools{font-size:12px;color:var(--text-muted);background:var(--ux-head);padding:0 10px 0 16px;gap:6px}.detailTools button{font-size:12px}.detailTitle{gap:14px;padding:0 16px;flex-wrap:wrap;border-bottom:1px solid var(--border-subtle)}.detailTitle h2{padding:12px 0;font-size:16px;overflow-wrap:anywhere}.detailTitle .strip{flex-shrink:0}.reading{display:grid;min-height:0;flex:1;grid-template-columns:minmax(0,1fr) clamp(248px,18vw,308px)}.bodyScroll,.tasksAside{overflow:auto;min-width:0}.tasksAside{margin-block:12px;border-left:1px solid var(--border-subtle);padding:0 14px}.tasksAside h3{font-size:14px}.subtask{padding:12px;width:100%;text-align:left;border-radius:var(--edge);margin-top:10px;border:1px solid var(--border);font-size:13px}.subtask>.row:first-child{align-items:flex-start;margin-bottom:12px;line-height:19px;overflow-wrap:anywhere}.subtask .who{font-size:12px}.subtask .tile{height:30px;width:30px;border-radius:7px}.subtask small{margin-top:4px}.subtask:hover,.skillcard:hover{border-color:var(--border-strong);box-shadow:var(--shadow-raised)}.prose{padding:14px 18px 32px;line-height:1.8;color:var(--ux-body);overflow-wrap:anywhere}.prose p,.prose ul{margin:12px 0}.prose h2,.prose h3{margin:24px 0 10px;color:var(--foreground)}.prose ul{padding-left:22px}.prose h2:first-child{margin-top:6px}.progressnote{border-radius:8px;padding:10px 14px;background:var(--surface-muted);border:1px solid var(--border-subtle);color:var(--text-secondary);font-size:13px;font-weight:500}.prose blockquote{margin:12px 0;color:var(--text-secondary);font-size:13px}.rules th,.rules td{height:auto;padding:8px 12px;border:1px solid var(--border);white-space:normal;min-width:118px}.rules{font-size:12px}.prose button.filebtn{font-size:13px;color:var(--blue);background:var(--ux-blue-soft);min-height:32px}.focus .reqrail,.focus .tasksAside{display:none}.focus .iterGrid,.focus .reading{grid-template-columns:1fr}.focus .prose{max-width:1040px;margin:auto}.history,.comment{padding:16px 0;border-bottom:1px solid var(--border)}.comment p{margin-bottom:0}.reply{padding-top:22px}.reply>.row{margin-top:12px}
 /* 07 / 08 */
 .notice{padding:20px 24px;border-color:color-mix(in srgb,var(--ux-amber) 66%,var(--border));background:color-mix(in srgb,var(--rental-status-warning-surface) 82%,var(--surface))}.notice h1{font-size:19px}.notice p{margin:13px 0}.notice section{margin-top:18px}.notice h3{font-size:14px}.notice pre{padding:14px 16px;overflow:auto;background:var(--surface-muted);border:1px solid var(--border-subtle);border-radius:8px;color:var(--ux-body);font:13px/1.8 ui-monospace,SFMono-Regular,Consolas,monospace}.notice code{font:inherit}.noteText{white-space:pre-wrap}.notice section+section{border-top:1px solid var(--border);padding-top:18px}
 .intro{padding:18px;gap:13px}.intro .tile{width:42px;height:42px}.intro small{font-size:13px;margin-top:4px}.skillgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,310px),1fr));gap:14px}.skillcard{display:flex;flex-direction:column;padding:18px 18px 12px;min-height:210px;gap:14px;transition:box-shadow .2s,border-color .2s}.skillinfo{flex:1;display:flex;flex-direction:column;text-align:left;gap:18px;min-width:0}.skillinfo .row{width:100%;gap:9px}.skillinfo p{font-size:13px;line-height:1.75;color:var(--text-secondary);overflow-wrap:anywhere}.skillcard>.row{border-top:1px solid var(--border-subtle);padding-top:10px}.skilltitle{min-width:0;font-size:15px;overflow-wrap:anywhere}.skilltitle small{margin-top:4px}.installBtn[data-rental-arc-button]{font-size:13px;color:var(--blue);background:var(--ux-blue-soft);border-color:transparent}
@@ -56,7 +59,7 @@ button.iconbtn{width:34px;min-width:34px;padding:0;min-height:34px}.toolbar>butt
 @media(max-width:1380px){.topbar{gap:10px}.topnav .navitem,.account .navitem{font-size:13px;padding:0 8px}.account{gap:5px}.board .toolbar{gap:6px}.locator{display:none}.board .toolbar>.search{width:210px}.taskTable th:nth-child(3),.taskTable th:nth-child(4){min-width:120px}.strip [role=tablist]{gap:14px}.topbar,.workspace:not(.iter){--pad:18px}}
 @media(max-width:1220px){.summary{grid-template-columns:1.7fr repeat(4,1fr) 1.2fr}.stat{padding-inline:12px;gap:8px}.stat [role=progressbar]{display:none}.release{padding:12px;gap:8px}.release small{font-size:11px}.release .tile{width:34px;height:36px}.release .tile svg{width:20px}.brand{font-size:18px}.account .person>span:not([role=img]){display:none}.topbar{gap:8px}.navitem{gap:4px}.ideasLayout{grid-template-columns:192px minmax(0,1fr)}.ideaRow{grid-template-columns:30px 54px minmax(0,1fr) 103px 106px;gap:6px}.ideaRow [data-slot=badge]{font-size:11px}.reading{grid-template-columns:minmax(0,1fr) 232px}.detailTitle .who{display:none}.detailTitle{gap:5px}.iterGrid{grid-template-columns:216px minmax(0,1fr)}.taskTable td,.taskTable th{padding-inline:13px}}
 @media(max-width:1060px){.topbar{display:grid;height:auto;padding-top:10px;grid-template-columns:auto auto 1fr;row-gap:4px}.account{justify-self:end}.topnav{grid-column:1/-1;grid-row:2;gap:8px}.summary{grid-template-columns:1.5fr repeat(5,1fr);min-height:74px}.stat{padding-inline:8px;justify-content:center}.stat .tile{display:none}.stat b{font-size:19px}.release .tile{display:none}.stat small{font-size:11px}.detailTitle h2{width:100%;padding-bottom:0}.detailTitle{gap:0}.detailTitle>.grow{display:none}.reading{display:block;overflow:auto}.tasksAside{border-left:0;border-top:1px solid var(--border)}.prose{padding:14px}.toolbar{gap:7px}.toolbar .pick{flex-shrink:1}.workspace{gap:10px}.board{min-height:650px}.iter{min-height:640px}.ideaRow{grid-template-columns:30px 48px minmax(0,1fr) 95px}.ideaRow [data-slot=badge]{display:none}.ideasLayout{gap:12px}.locator{display:flex}.board .toolbar .grow{display:none}}
-@media(max-width:760px){.workspace:not(.iter),.topbar{--pad:12px}.topbar{gap:5px;align-items:center;padding-top:7px}.topbar .brand{font-size:16px;gap:5px}.brand img{width:27px;height:27px;padding:3px;border-radius:7px}.account .navitem svg,.divider,.person>svg,.project>svg:first-child{display:none}.project{font-size:13px;padding:0 7px;height:30px;gap:3px}.account .navitem{padding:0 3px;height:30px;font-size:12px}.account{gap:2px}.topnav{gap:2px;padding:2px 0 7px}.topnav .navitem{height:32px;font-size:13px}.heading h1{font-size:17px;gap:5px}.workspace{padding-top:12px}.heading,.intro{flex-wrap:wrap}.heading button{padding-inline:10px;font-size:13px}.summary{display:flex;align-items:stretch;overflow:auto;min-height:68px;scrollbar-width:none}.release{flex:none;min-width:152px;padding:8px 10px}.stat{min-width:88px;padding:9px 12px}.board .toolbar>.search,.workspace .toolbar>.search{width:100%;flex:1 1 100%}.toolbar .tools-end{margin-left:0}.toolbar .pick{flex:1 1 104px}.toolbar .grow{flex-basis:0}.toolbar .pick button[role=combobox]{padding-inline:8px}.toolbar button{font-size:12px}.board .toolbar button[data-rental-arc-button]:not(.iconbtn){padding-inline:8px}.board .kanban-board_board__UjJco{--w:min(290px,82vw)}.board{min-height:720px;padding-bottom:8px;gap:10px}.iter{padding:8px}.iterGrid{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.focus .iterGrid{grid-template-rows:minmax(0,1fr)}.reqrail h3,.railmetrics,.versionline{display:none}.reqscroll{display:flex;padding:4px;overflow:auto}.reqscroll button{max-width:220px;flex:none;height:34px}.detailTools{padding-inline:7px;gap:3px;overflow:auto}.detailTools>*{flex-shrink:0}.detailTools button[data-rental-arc-button]{min-width:28px;width:28px;padding:0;overflow:hidden}.detailTools button[data-rental-arc-button]:not(.iconbtn){min-width:95px}.detailTitle h2{font-size:15px;padding:9px 0 0}.detailTitle .strip button[role=tab]{height:38px}.ideasLayout{display:block}.facets{position:static;max-height:200px;border:none;margin-bottom:10px;overflow:auto}.facets .sideitem{display:inline-flex;width:auto;margin:2px;padding:0 6px;gap:5px;font-size:12px}.facets h4{padding:8px 6px 5px}.matrix button{padding:2px}.matrix{grid-template-columns:76px 1fr 1fr}.ideaRow{display:grid;grid-template-columns:28px 1fr auto;gap:5px;padding:10px}.ideaText{grid-area:2/1/3/4}.ideaRow [data-slot=badge]{display:flex;grid-area:1/3}.ideaText b{white-space:normal}.estimate{grid-area:3/1/4/4;display:flex;gap:8px;align-items:center}.estimate small{margin:0}.ideaMain .toolbar .pick{flex-basis:120px}.intro{gap:8px;padding:14px}.intro>div{max-width:calc(100% - 50px)}.notice{padding:15px}.notice h1{font-size:17px}.notice .row .grow{flex:1 1 30%}.notice button{font-size:12px}.inset>.toolbar{padding:12px}.modal[role=dialog]{width:calc(100vw - 20px);max-height:calc(100dvh - 20px)}.modal[role=dialog]>div{padding:16px}.footer{gap:6px}.footer button{padding-inline:9px}.locateGrid{grid-template-columns:1fr}.pair{grid-template-columns:1fr}.intro small{font-size:12px}.skillgrid{grid-template-columns:1fr}.toast{width:max-content;white-space:normal}.board .locator{display:none}}
+@media(max-width:760px){.workspace:not(.iter),.topbar{--pad:12px}.topbar{gap:4px;align-items:center;padding-top:7px}.topbar .brand{font-size:15px;gap:4px}.brand img{width:25px;height:25px;padding:3px;border-radius:7px}.account .navitem svg,.divider,.person>svg,.project>svg:first-child{display:none}.project{font-size:12px;padding:0 6px;height:28px;gap:3px}.account .navitem{padding:0 4px;height:28px;font-size:11.5px}.account{gap:2px;min-width:0}.topbar button.iconbtn{width:28px;min-width:28px;min-height:28px}.topnav{gap:2px;padding:2px 0 7px}.topnav .navitem{height:32px;font-size:13px}.heading h1{font-size:17px;gap:5px}.workspace{padding-top:12px}.heading,.intro{flex-wrap:wrap}.heading button{padding-inline:10px;font-size:13px}.summary{display:flex;align-items:stretch;overflow:auto;min-height:68px;scrollbar-width:none}.release{flex:none;min-width:152px;padding:8px 10px}.stat{min-width:88px;padding:9px 12px}.board .toolbar>.search,.workspace .toolbar>.search{width:100%;flex:1 1 100%}.toolbar .tools-end{margin-left:0}.toolbar .pick{flex:1 1 104px}.toolbar .grow{flex-basis:0}.toolbar .pick button[role=combobox]{padding-inline:8px}.toolbar button{font-size:12px}.board .toolbar button[data-rental-arc-button]:not(.iconbtn){padding-inline:8px}.board .kanban-board_board__UjJco{--w:min(290px,82vw)}.board{min-height:720px;padding-bottom:8px;gap:10px}.iter{padding:8px}.iterGrid{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.focus .iterGrid{grid-template-rows:minmax(0,1fr)}.reqrail h3,.railmetrics,.versionline{display:none}.reqscroll{display:flex;padding:4px;overflow:auto}.reqscroll button{max-width:220px;flex:none;height:34px}.detailTools{padding-inline:7px;gap:3px;overflow:auto}.detailTools>*{flex-shrink:0}.detailTools button[data-rental-arc-button]{min-width:28px;width:28px;padding:0;overflow:hidden}.detailTools button[data-rental-arc-button]:not(.iconbtn){min-width:95px}.detailTitle h2{font-size:15px;padding:9px 0 0}.detailTitle .strip button[role=tab]{height:38px}.ideasLayout{display:block}.facets{position:static;max-height:200px;border:none;margin-bottom:10px;overflow:auto}.facets .sideitem{display:inline-flex;width:auto;margin:2px;padding:0 6px;gap:5px;font-size:12px}.facets h4{padding:8px 6px 5px}.matrix button{padding:2px}.matrix{grid-template-columns:76px 1fr 1fr}.ideaRow{display:grid;grid-template-columns:28px 1fr auto;gap:5px;padding:10px}.ideaText{grid-area:2/1/3/4}.ideaRow [data-slot=badge]{display:flex;grid-area:1/3}.ideaText b{white-space:normal}.estimate{grid-area:3/1/4/4;display:flex;gap:8px;align-items:center}.estimate small{margin:0}.ideaMain .toolbar .pick{flex-basis:120px}.intro{gap:8px;padding:14px}.intro>div{max-width:calc(100% - 50px)}.notice{padding:15px}.notice h1{font-size:17px}.notice .row .grow{flex:1 1 30%}.notice button{font-size:12px}.inset>.toolbar{padding:12px}.modal[role=dialog]{width:calc(100vw - 20px);max-height:calc(100dvh - 20px)}.modal[role=dialog]>div{padding:16px}.footer{gap:6px}.footer button{padding-inline:9px}.locateGrid{grid-template-columns:1fr}.pair{grid-template-columns:1fr}.intro small{font-size:12px}.skillgrid{grid-template-columns:1fr}.toast{width:max-content;white-space:normal}.board .locator{display:none}}
 @media(max-width:380px){.account .person{display:flex}.topbar .brand{font-size:14px}.topbar{gap:3px}.heading button{font-size:12px;padding:0 7px;gap:4px}.account .navitem{font-size:11px}.heading .row{gap:4px}}
 
 
@@ -75,6 +78,38 @@ button.iconbtn{width:34px;min-width:34px;padding:0;min-height:34px}.toolbar>butt
 @media(min-width:761px) and (max-width:1239px){.board .locator{display:flex}.board .locator .iconbtn{display:none}}
 @media(max-width:760px){.board .locator{display:flex}.board .toolbar .tools-end{width:100%;justify-content:space-between}.board{min-height:746px}.board .toolbar .pick{flex-basis:105px}}
 @media(max-width:380px){.project{gap:2px;font-size:11px;padding-inline:4px}.account{gap:0}.topbar .brand{font-size:13px}.person [role=img]{width:25px;height:25px}}
+
+/* WH-10 · 需求层的预计提测日 */
+.wh-plan-link{display:inline-flex;align-items:center;gap:5px;min-height:24px;white-space:nowrap;color:var(--text-secondary);font-weight:500}
+.wh-plan-link:hover,.wh-plan-link[aria-expanded=true]{color:var(--blue)}
+.wh-plan-options{gap:6px;font-size:13px}
+.wh-plan-options>button:not(.link),.wh-plan-options>input{min-height:32px;border:1px solid var(--border);background:var(--surface);padding:4px 10px;border-radius:var(--control);color:var(--foreground)}
+.wh-plan-options>button:not(.link):is(:hover,[aria-pressed=true]){background:var(--ux-blue-soft);color:var(--blue)}
+.wh-plan-options .df-dt-field{width:154px;max-width:100%}
+.wh-plan-options .df-dt-field>label{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+.wh-plan-options .df-dt-input[readonly]{cursor:pointer}
+.wh-plan-hint{display:inline-block;font-size:12px;font-weight:500;margin-inline-start:8px;white-space:normal}
+.cardbody .wh-plan-hint{margin:0}
+.wh-plan-list td:nth-child(2){white-space:normal;min-width:195px;overflow-wrap:anywhere}
+.wh-plan-list td:nth-child(2)>.link{text-align:left}
+.wh-plan-list td:nth-child(5){min-width:120px}
+.wh-plan-list td:nth-child(5):has(.wh-plan-options){min-width:220px;background:var(--surface-muted)}
+@media(max-width:760px){
+  .wh-plan-list,.wh-plan-list :is(thead,tbody){display:block}
+  .wh-plan-list tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.2fr);padding:10px 12px;align-items:center;gap:5px 8px;border-top:1px solid var(--border-subtle)}
+  .wh-plan-list thead tr{background:var(--ux-head);padding-block:4px}
+  .wh-plan-list th:not(:nth-child(2),:nth-child(5)){display:none}
+  .wh-plan-list :is(td,th),.wh-plan-list td:nth-child(2),.wh-plan-list td:nth-child(5){min-width:0;padding:0;height:auto;border:0;white-space:normal;overflow-wrap:anywhere}
+  .wh-plan-list :is(td,th):nth-child(2){grid-area:1/1/2/3}
+  .wh-plan-list :is(td,th):nth-child(5){grid-area:1/3;text-align:right}
+  .wh-plan-list td:nth-child(5):has(.wh-plan-options){grid-area:2/1/3/4;min-width:0;padding-block:4px}
+  .wh-plan-list td:nth-child(5) .wh-plan-options{justify-content:flex-end}
+  .wh-plan-list td:not(:nth-child(2),:nth-child(5)){font-size:12px;color:var(--text-muted)}
+  .wh-plan-list tr:has(.wh-plan-options) td:first-child{grid-column-start:1}
+  .wh-plan-list td:nth-child(4),.wh-plan-list td:nth-child(8){text-align:right}
+  .wh-plan-list .who,.wh-plan-list .wh-plan-link{white-space:normal}
+  .wh-plan-link{min-height:34px}
+}
 </style>
 <style>/* 原有 60px 顶部导航和 ZELO 控件保持不变。专题只占用正文内的一行。 */
 .pm{--inner:18px;--hair:var(--border-subtle);--soft:var(--surface-muted);--pm-ink:var(--foreground);--pm-muted:var(--text-secondary);font-size:14px}
@@ -100,12 +135,12 @@ button.iconbtn{width:34px;min-width:34px;padding:0;min-height:34px}.toolbar>butt
 @media(max-width:760px){.pm .pmPriority{display:grid;grid-template-columns:auto auto 1fr auto;gap:4px 6px;align-items:center}.pm .pmPriority>.tile{width:28px;height:28px;align-self:start}.pm .pmPriority>.grow{grid-column:2/5;min-width:0}.pm .pmPriority>.pmDue{grid-column:2}.pm .pmPriority>button:last-child{font-size:12px;min-height:30px;height:30px}.pmHome>.pmStack+.pmStack{grid-template-columns:1fr}.pmStats>div{padding-left:10px;font-size:11px}.pmLegend{font-size:11px;flex-wrap:wrap;gap:4px}.pmLegend i:last-of-type{margin-left:3px}.pmStats strong{font-size:20px}.pmPlot svg{min-height:90px}.pm .pmProjectRow>.grow{flex-basis:calc(100% - 62px);min-width:0}.pmProjectRow>.who{flex:1}.pmProjectRow>span:first-child{width:52px;font-size:13px}.pmProjectRow button{min-height:32px}.pm .pmPriority .textbtn{font-size:13px}}
 
 /* 48 / 49 · 功能树与依赖图 */
-.pmMap{display:grid;grid-template-columns:clamp(226px,20vw,360px) minmax(0,1fr);gap:14px;align-items:start}.pmTree{padding:0 10px 14px}.pmTree .toolbar{padding:14px 4px}.pmTree .search{width:100%}.pmTree .pmFolder,.pmTree .pmLeaf{display:flex;width:100%;align-items:center;gap:9px;font-size:14px;min-height:42px;border-radius:7px;padding:4px 10px}.pmTree .pmFolder{font-weight:600;margin-top:5px}.pmTree .pmLeaf{position:relative;padding-left:47px;font-size:13px}.pmTree .pmLeaf:not(.selected){color:var(--text-secondary)}.pmTree .pmLeaf:before{position:absolute;width:1px;left:17px;top:0;bottom:0;background:var(--border);content:''}.pmTree .pmLeaf:after{position:absolute;height:1px;width:15px;left:17px;background:var(--border);content:''}.pmTree .pmLeaf:last-child:before{bottom:50%}.pmTree :is(.pmFolder,.pmLeaf):hover{background:var(--soft)}.pmNet{display:grid;align-items:center;justify-content:center;grid-template-columns:minmax(120px,202px) minmax(40px,122px) minmax(130px,208px) minmax(40px,122px) minmax(120px,202px);background:radial-gradient(var(--border) .75px,transparent .85px) center/15px 15px,var(--soft);padding:51px min(6%,78px) 36px}.pmHub,.pmNodes button,.pmNodes>span{display:flex;align-items:center;justify-content:center;background:var(--surface);border:1px solid var(--border);border-radius:10px;font-size:14px;font-weight:500;min-height:48px;box-shadow:var(--shadow);gap:6px}.pmHub{flex-direction:column;border:1.5px solid var(--blue);box-shadow:0 0 0 4px var(--ux-blue-soft);min-height:138px}.pmHub strong{font-size:16px}.pmNodes{position:relative;display:grid;gap:20px}.pmNodes small{position:absolute;top:-25px;color:var(--text-secondary)}.pmNodes button{color:var(--blue)}.pmNodes button:hover{border-color:var(--blue)}.pmWires{height:120px;width:100%;color:var(--blue);opacity:.55}.pmWires.reverse{transform:scaleX(-1)}
+.pmMap{display:grid;grid-template-columns:clamp(226px,20vw,360px) minmax(0,1fr);gap:14px;align-items:start}.pmTree{padding:0 10px 14px}.pmTree .toolbar{padding:14px 4px}.pmTree .search{width:100%}.pmTree .pmFolder,.pmTree .pmLeaf{display:flex;width:100%;align-items:center;gap:9px;font-size:14px;min-height:42px;border-radius:7px;padding:4px 10px}.pmTree .pmFolder{font-weight:600;margin-top:5px}.pmTree .pmLeaf{position:relative;padding-left:47px;font-size:13px}.pmTree .pmLeaf:not(.selected){color:var(--text-secondary)}.pmTree .pmLeaf:before{position:absolute;width:1px;left:17px;top:0;bottom:0;background:var(--border);content:''}.pmTree .pmLeaf:after{position:absolute;height:1px;width:15px;left:17px;background:var(--border);content:''}.pmTree .pmLeaf:last-child:before{bottom:50%}.pmTree :is(.pmFolder,.pmLeaf):hover{background:var(--soft)}.pmNet{display:grid;align-items:center;justify-content:center;grid-template-columns:minmax(120px,202px) minmax(40px,122px) minmax(130px,208px) minmax(40px,122px) minmax(120px,202px);background:radial-gradient(var(--border) .75px,transparent .85px) center/15px 15px,var(--soft);padding:51px min(6%,78px) 36px}.pmHub,.pmNodes button,.pmNodes>span{display:flex;align-items:center;justify-content:center;background:var(--surface);border:1px solid var(--border);border-radius:10px;font-size:14px;font-weight:500;min-height:48px;box-shadow:var(--shadow);gap:6px}.pmHub{flex-direction:column;border:1px solid var(--blue);box-shadow:var(--shadow-raised);min-height:138px}.pmHub strong{font-size:16px}.pmNodes{position:relative;display:grid;gap:20px}.pmNodes small{position:absolute;top:-25px;color:var(--text-secondary)}.pmNodes button{color:var(--blue)}.pmNodes button:hover{border-color:var(--blue)}.pmWires{height:120px;width:100%;color:var(--blue);opacity:.55}.pmWires.reverse{transform:scaleX(-1)}
 @media(max-width:930px){.pmMap{grid-template-columns:1fr}.pmTree{display:flex;align-items:center;overflow:auto;gap:7px;padding:8px}.pmTree .toolbar{padding:0;min-width:179px}.pmTree>div{display:flex;align-items:center;gap:5px;flex:none}.pmTree .pmLeaf,.pmTree .pmFolder{padding:4px 9px;min-height:34px;white-space:nowrap;margin:0}.pmTree .pmLeaf:before,.pmTree .pmLeaf:after{display:none}}
 @media(max-width:600px){.pmMap{gap:10px}.pmNet{padding:36px 9px 20px;grid-template-columns:minmax(0,1fr) 16px minmax(0,1fr) 16px minmax(0,1fr)}.pmNodes button,.pmNodes>span{font-size:12px;gap:2px}.pmHub strong{font-size:14px}.pmHub small{font-size:10px}.pmHub{min-height:114px}.pmNodes button svg{display:none}}
 
 /* 50～53 · 分支预览、试用和组合。小画面由 DOM 组成。 */
-.pmVariants{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}.pmVariants .panel{display:flex;flex-direction:column}.pmVariants .pmBody{flex:1;align-content:start;font-size:13px}.pmVariants .fact>small{width:63px}.pmMini{display:grid;place-items:center;background:var(--soft);border-bottom:1px solid var(--hair);padding:24px 18px}.pmSketch{position:relative;width:100%;border:1px solid var(--border);border-radius:8px;overflow:hidden;box-shadow:var(--shadow);background:var(--surface);font-size:11px;line-height:18px;color:var(--text-secondary);max-width:540px;user-select:none}.pmSketch>div:first-child,.pmSketch em,.pmRisk,.pmTrialTabs,.pmTrialTabs button,.pmPicks button{display:flex;align-items:center;gap:8px}.pmSketch>div:first-child{padding:9px 10px}.pmSketch em{margin-left:auto;color:var(--accent-solid-foreground);background:var(--accent-solid);padding:3px 8px;gap:4px;font-size:11px;border-radius:4px}.pmMockHead,.pmMockRow{display:grid;align-items:center;grid-template-columns:42% 33% 25%;padding:5px 10px;border-top:1px solid var(--hair)}.pmMockHead{background:var(--soft)}.pmMockRow i{width:34px;height:10px;border-radius:3px;background:var(--ux-blue-soft)}.pmFloat{position:absolute;right:6%;top:29%;background:var(--surface);padding:11px 16px;font-weight:600;font-size:12px;color:var(--foreground);border:1px solid var(--border);border-radius:7px;box-shadow:0 4px 18px #151c3321;min-width:47%}.pmFloat span{display:block;color:var(--blue);font-size:11px;margin-top:4px}.pmRisk{color:var(--text-secondary)}.pmTrialTabs{padding:12px var(--inner);border-bottom:1px solid var(--hair);overflow:auto}.pmTrialTabs button{padding:8px 12px;white-space:nowrap;border-radius:7px}.pmTrialTabs button:not(.chosen):hover{background:var(--soft)}.pmDemoTable{border:1px solid var(--border);border-radius:8px;min-width:0}.pmDemoTable .data td{height:50px}.pmPicks{display:grid;grid-template-columns:repeat(3,1fr);padding:var(--inner);gap:12px}.pmPicks button{padding:15px;text-align:left;border-radius:8px;border:1px solid var(--border);font-weight:500;font-size:14px}.pmPicks button.chosen{border-color:var(--blue)}.pmPicks button small{margin-top:3px}.pmVariants section:nth-child(3) .pmFloat{top:32%;right:24%;width:55%;border-color:var(--violet)}.pmVariants section:nth-child(4) .pmFloat{border-left:3px solid var(--jade)}
+.pmVariants{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}.pmVariants .panel{display:flex;flex-direction:column}.pmVariants .pmBody{flex:1;align-content:start;font-size:13px}.pmVariants .fact>small{width:63px}.pmMini{display:grid;place-items:center;background:var(--soft);border-bottom:1px solid var(--hair);padding:24px 18px}.pmSketch{position:relative;width:100%;border:1px solid var(--border);border-radius:8px;overflow:hidden;box-shadow:var(--shadow);background:var(--surface);font-size:11px;line-height:18px;color:var(--text-secondary);max-width:540px;user-select:none}.pmSketch>div:first-child,.pmSketch em,.pmRisk,.pmTrialTabs,.pmTrialTabs button,.pmPicks button{display:flex;align-items:center;gap:8px}.pmSketch>div:first-child{padding:9px 10px}.pmSketch em{margin-left:auto;color:var(--accent-solid-foreground);background:var(--accent-solid);padding:3px 8px;gap:4px;font-size:11px;border-radius:4px}.pmMockHead,.pmMockRow{display:grid;align-items:center;grid-template-columns:42% 33% 25%;padding:5px 10px;border-top:1px solid var(--hair)}.pmMockHead{background:var(--soft)}.pmMockRow i{width:34px;height:10px;border-radius:3px;background:var(--ux-blue-soft)}.pmFloat{position:absolute;right:6%;top:29%;background:var(--surface);padding:11px 16px;font-weight:600;font-size:12px;color:var(--foreground);border:1px solid var(--border);border-radius:7px;box-shadow:0 4px 18px #151c3321;min-width:47%}.pmFloat span{display:block;color:var(--blue);font-size:11px;margin-top:4px}.pmRisk{color:var(--text-secondary)}.pmTrialTabs{padding:12px var(--inner);border-bottom:1px solid var(--hair);overflow:auto}.pmTrialTabs button{padding:8px 12px;white-space:nowrap;border-radius:7px}.pmTrialTabs button:not(.chosen):hover{background:var(--soft)}.pmDemoTable{border:1px solid var(--border);border-radius:8px;min-width:0}.pmDemoTable .data td{height:50px}.pmPicks{display:grid;grid-template-columns:repeat(3,1fr);padding:var(--inner);gap:12px}.pmPicks button{padding:15px;text-align:left;border-radius:8px;border:1px solid var(--border);font-weight:500;font-size:14px}.pmPicks button.chosen{border-color:var(--blue)}.pmPicks button small{margin-top:3px}.pmVariants section:nth-child(3) .pmFloat{top:32%;right:24%;width:55%;border-color:var(--violet)}.pmVariants section:nth-child(4) .pmFloat{border-color:color-mix(in srgb,var(--jade) 45%,var(--border))}
 @media(max-width:1220px){.pmVariants{grid-template-columns:repeat(2,minmax(0,1fr))}.pm .pmVariants .pmMini{padding:12px 20px}.pmVariants .pmSketch{max-width:330px}.pmPicks{gap:6px}.pmPicks button{font-size:13px;padding:12px 8px}}
 @media(max-width:660px){.pmVariants,.pmPicks{grid-template-columns:1fr}.pmPicks button{padding:10px}.pmPicks button small{display:inline;margin-left:14px}.pmDemoTable .data td{height:42px}.pmTrialTabs{gap:2px;padding-inline:8px}}
 
@@ -232,7 +267,7 @@ button.iconbtn{width:34px;min-width:34px;padding:0;min-height:34px}.toolbar>butt
 .rgDiffHeader,.rgDiffRow{grid-template-columns:110px minmax(0,1fr) minmax(0,1fr);gap:20px}
 .rgDiffRow{min-height:84px;align-items:start}.rgDiffHeader{font-size:12px;background:var(--ux-head);color:var(--text-secondary);padding-block:10px;border:0}.rgDiffRow>div:nth-child(2){color:var(--text-secondary)}
 .rgMatrixRow:hover,.rgDiffRow:hover,.rgBudget:hover{background:var(--soft)}
-:is(.rgMatrixRow,.rgDiffRow,.rgBudget)[aria-pressed=true]{box-shadow:inset 3px 0 var(--blue);background:color-mix(in srgb,var(--ux-blue-soft) 72%,var(--surface))}
+:is(.rgMatrixRow,.rgDiffRow,.rgBudget)[aria-pressed=true]{background:color-mix(in srgb,var(--ux-blue-soft) 72%,var(--surface))}
 :is(.rgMatrixRow,.rgDiffRow,.rgBudget):focus-visible{outline-offset:-3px!important}
 .rgMobile{display:none}.rgBudget{grid-template-columns:minmax(215px,36%) minmax(0,1fr) minmax(104px,auto);gap:18px;min-height:86px}.rgBudget>span:last-child{justify-self:end}
 .rgBudgetLegend{flex-wrap:wrap;gap:9px 16px;padding:13px var(--inner);font-size:12px;color:var(--text-secondary)}.rgBudgetLegend span{gap:6px}.rgBudgetLegend i{height:10px;width:14px;border-radius:3px;background-color:var(--border-strong)}
@@ -250,6 +285,366 @@ button.iconbtn{width:34px;min-width:34px;padding:0;min-height:34px}.toolbar>butt
   .rgDirectory .rgLineName{min-width:188px}.pm .rgDirectory td:first-child{padding-right:2px}.rgFacts>div{grid-template-columns:72px minmax(0,1fr)}
 }
 .rgExamples{border-top:1px solid var(--hair);border-bottom:1px solid var(--hair);background:var(--soft)}.rgExamples .rgSubject b{font-size:13px}
+</style>
+<style>.wh{--wh-gap:16px;max-width:1920px;width:100%;margin-inline:auto}
+.wh .heading{gap:12px}
+.wh .heading small{margin-top:5px}
+.wh .panel,.wh .whStack,.wh .whPair>*,.wh .whSplit>*,.wh .whExport>*{min-width:0}
+.whHead,.whFoot,.whPad{padding:var(--wh-gap)}
+.whHead,.whFoot{min-height:50px;padding-block:12px}
+.whHead{border-bottom:1px solid var(--border-subtle)}
+.whFoot{border-top:1px solid var(--border-subtle);font-size:13px}
+.wh .data th,.wh .data td{padding-inline:14px}
+.wh .data th{font-size:13px}
+.wh .data td{height:52px;color:var(--foreground)}
+.wh .data .whTotal td{background:var(--ux-head);font-weight:600}
+.wh .whNumbers :is(td,th):not(:first-child){text-align:right}
+.wh .whNumbers tr>td:first-child,.wh .whCalendar tr>td:first-child,.wh .whCalendar tr>th:first-child,.wh .whGrid tr>:first-child{position:sticky;left:0;z-index:1;background:var(--surface)}
+.wh .whGrid tr>th:first-child,.wh .whCalendar tr>th:first-child{background:var(--ux-head)}
+.wh .whGrid tr>:not(:first-child),.wh .whCalendar tr>:not(:first-child){text-align:center;border-left:1px solid var(--border-subtle)}
+.wh .whGrid{table-layout:fixed;min-width:940px}
+.wh .whGrid tr>:first-child{width:clamp(248px,24vw,380px)}
+.wh .whGrid td{height:63px;padding:6px 10px}
+.wh .whGrid th{padding:9px 5px}
+.wh .whGrid :is(th,td):first-child{padding-inline:18px}
+.wh .whGrid .whToday,.wh .whCalendar .whToday{background:color-mix(in srgb,var(--ux-blue-soft) 55%,var(--surface));color:var(--blue)}
+.wh .data .whRest{background:var(--surface-muted);color:var(--text-muted)}
+.wh .whCalendar :is(th,td){padding:5px 2px;min-width:40px;text-align:center;font-size:12px}
+.wh .whCalendar :is(th,td):is(:first-child,:last-child){padding-inline:14px}
+.wh .whCalendar .whHigh{color:var(--orange);font-weight:600}
+.wh .whGrid input,.wh .whBox{width:100%;font:inherit;font-variant-numeric:tabular-nums;text-align:center;padding:7px 3px;border:1px solid transparent;border-radius:var(--control);background:transparent}
+.wh .whGrid input:enabled:hover,.wh .whBox{background:var(--surface);border-color:var(--border-strong)}
+.wh .whGrid input:focus,.wh .whBox:focus{outline:none;border-color:var(--blue);background:var(--surface)}
+.wh .whGrid input:disabled{cursor:default}
+.wh .whBox{width:105px}
+.whSubject{max-width:100%;display:block;text-align:left;overflow:hidden;text-overflow:ellipsis}
+.whSubject b{font-size:14px;font-weight:500}
+.whSubject:hover,.whNum:hover{color:var(--blue);text-decoration:underline}
+.whNum{min-width:26px;padding:5px 2px;font-variant-numeric:tabular-nums;color:inherit}
+.whStack{display:flex;flex-direction:column;gap:16px}
+.whPair,.whSplit,.whExport,.whEvents,.whDraft,.whBar,.whMetrics{display:grid;align-items:start;gap:var(--wh-gap)}
+.whPair{grid-template-columns:repeat(2,minmax(0,1fr))}
+.whSplit{grid-template-columns:minmax(0,1.65fr) minmax(320px,1fr)}
+.whExport{grid-template-columns:268px minmax(0,1fr)}
+.whLine{padding-block:12px;border-bottom:1px solid var(--border-subtle);font-size:13px}
+.whLine:last-child{border:0}
+.whLine b{text-align:right}
+.whEvents{grid-template-columns:repeat(3,minmax(0,1fr))}
+.whEvents b{display:block;font-size:13px;font-weight:500;margin-top:5px}
+.whDraft{grid-template-columns:104px minmax(0,1fr) 124px 175px;align-items:center;padding:16px 0;border-top:1px solid var(--border-subtle)}
+.whDraft small{margin-top:4px}
+.whBar{grid-template-columns:72px 1fr 64px 48px;align-items:center;font-size:13px;gap:10px}
+.whBar>div{background:var(--surface-muted);height:9px;border-radius:3px}
+.whBar i{height:100%;display:block;border-radius:inherit}
+.whBar small,.whBar b{text-align:right}
+.whMetrics{grid-template-columns:repeat(4,minmax(0,1fr));padding:18px 0;border-top:1px solid var(--border-subtle);gap:0}
+.whMetrics>div{padding-inline:20px}
+.whMetrics>div+div{border-left:1px solid var(--border)}
+.whMetrics strong{display:block;margin:4px 0;font-size:21px}
+.whMemo{white-space:normal;min-width:220px}
+.whDialog[role=dialog]{width:min(1040px,calc(100% - 24px));max-width:none;max-height:90dvh;overflow:auto}
+.whDialog .tableScroll,.whSample .tableScroll{max-height:50vh}
+.whSample .data th,.whDialog .data th{position:sticky;top:0;z-index:2}
+.whSample .whFoot{display:none}
+@media(max-width:970px){
+ .whSplit,.whExport{grid-template-columns:100%}
+ .wh .whMetrics strong{font-size:17px}
+ .wh .whDraft{grid-template-columns:90px 1fr}
+}
+@media(max-width:760px){
+ .wh{--wh-gap:12px}
+ .whPair,.whEvents{grid-template-columns:100%}
+ .wh .heading{height:auto}
+ .wh .heading h1{font-size:19px}
+ .wh .whMetrics{grid-template-columns:1fr 1fr;row-gap:14px}
+ .wh .whMetrics>div{padding-inline:12px}
+ .wh .whMetrics>div:nth-child(3){border:0}
+ .wh .whGrid{min-width:780px}
+ .wh .whGrid tr>:first-child{width:148px;white-space:normal}
+ .wh .whGrid :is(th,td):first-child{padding-inline:10px}
+ .wh .whGrid small{font-size:11px}
+ .wh .whGrid input,.wh .whBox{font-size:16px}
+ .wh .whGrid td{padding-inline:4px}
+ .wh .toolbar .pick{flex:1 1 125px}
+ .wh .whHead h3,.wh .whLine span{overflow-wrap:anywhere}
+ .wh .whBar{gap:6px;grid-template-columns:60px 1fr 48px 46px}
+ .wh .whStack .row{flex-wrap:wrap}
+}
+</style>
+<style>/* WH-R14 · 需求看板内的只读甘特表。左栏与时间轴共用行高和滚动容器。 */
+.gantt-board .toolbar .gx-filter-toggle{display:none}
+.gantt-board .summary>div.release{display:flex;align-items:center}
+.board>.panel.gx{--gx-left:clamp(456px,36%,640px);--gx-plan:var(--blue);--gx-done:var(--jade);--gx-late:var(--red);--gx-after:var(--orange);display:flex;flex:1;flex-direction:column;min-height:280px;overflow:hidden}
+.gx-tools{padding:10px 16px;gap:14px;border-bottom:1px solid var(--border-subtle);font-size:13px}
+.gx-tools .gx-move{gap:6px}
+.gx-move b{font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
+.gx-tools button[data-rental-arc-button]:not(.iconbtn){height:32px;min-height:32px;font-size:13px;padding:0 11px}
+.gx-tools button.chosen{background:var(--ux-blue-soft);color:var(--blue);border-color:transparent}
+.gx-key{gap:16px;margin-left:8px;color:var(--text-secondary);font-size:12px}
+.gx-key span,.gx-bottom>span{display:inline-flex;align-items:center;gap:6px}
+.gx-key i{height:9px;width:9px;border-radius:3px;background:var(--gx-plan)}
+.gx-key span:nth-child(2) i{background:var(--gx-done)}
+.gx-key span:nth-child(3) i{background:var(--gx-late)}
+.gx-key span:nth-child(4) i{background:var(--gx-after)}
+.gx-scroll{overflow:auto;min-height:0;overscroll-behavior:contain;flex:1;scroll-padding-block:64px 8px}
+.gx-row{display:grid;grid-template-columns:var(--gx-left) minmax(0,1fr);align-items:stretch;min-height:56px;border-bottom:1px solid var(--border-subtle);font-size:13px}
+.gx-info{display:grid;align-items:center;grid-template-columns:minmax(0,1fr) 104px 68px;gap:12px;min-width:0;padding:7px 16px;border-right:1px solid var(--border)}
+.gx-name{min-width:0;text-align:left;display:grid;gap:2px}
+.gx-name b,.gx-name>span,.gx-who{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.gx-name b{font-size:13.5px;font-weight:550;line-height:20px}
+.gx-name>span{display:flex;align-items:center;gap:9px;line-height:17px;font-size:12px;color:var(--text-muted)}
+.gx-name:hover b,.gx-current{color:var(--blue)}
+.gx-info .gx-mini{display:none}
+.gx-who,.gx-target{color:var(--text-secondary)}
+.gx-who .who{font-size:13px}
+.gx-target{text-align:right}
+.gx-head{position:sticky;z-index:3;top:0;min-height:52px;background:var(--ux-head);border-bottom:1px solid var(--border);color:var(--text-secondary);font-size:12px;font-weight:500}
+.gx-head .gx-info>span:first-child{display:flex;gap:6px;align-items:center}
+.gx-days,.gx-grid{display:grid;grid-template-columns:repeat(var(--gx-cols),minmax(0,1fr))}
+.gx-days>div{display:flex;flex-direction:column;gap:1px;align-items:center;justify-content:center;position:relative}
+.gx-days b{font-size:14px;line-height:20px;color:var(--foreground)}
+.gx-grid{position:absolute;inset:0 0 0 var(--gx-left);pointer-events:none}
+.gx-grid>div,.gx-days>div{border-inline-end:1px solid var(--border-subtle);position:relative}
+.gx-grid>div:last-child,.gx-days>div:last-child{border-right:none}
+.gx-weekend{background:color-mix(in srgb,var(--text-secondary) 5%,transparent)}
+.gx-days .gx-weekend,.gx-days .gx-weekend b{color:var(--text-muted)}
+.gx-days .gx-today{color:var(--blue);background:var(--ux-blue-soft)}
+.gx-days .gx-today b{background:var(--accent-solid);color:var(--accent-solid-foreground);border-radius:6px;min-width:25px;text-align:center}
+.gx-days .gx-release,.gx-days .gx-release b{color:var(--violet)}
+.gx-grid .gx-today{background:color-mix(in srgb,var(--blue) 4%,transparent)}
+.gx-grid .gx-today:after,.gx-grid .gx-release:after{content:"";position:absolute;left:50%;top:0;bottom:0;border-left:1px solid color-mix(in srgb,var(--blue) 64%,transparent)}
+.gx-grid .gx-release:after{border-left:1px dashed var(--violet)}
+.gx-body{position:relative}
+.gx-body .gx-row:hover{background:var(--surface-muted)}
+.gx-track{position:relative;min-width:0;display:flex;align-items:center}
+.gx-plan{--ink:var(--gx-plan)}.gx-done{--ink:var(--gx-done)}.gx-late{--ink:var(--gx-late)}.gx-after{--ink:var(--gx-after)}
+.gx-late :is(.gx-target,.gx-tag),.gx-after :is(.gx-target,.gx-tag),.gx-done .gx-tag,.gx-plan .gx-tag{color:var(--ink)}
+.gx-plan .gx-current{color:var(--blue);font-weight:600}
+.gx-bar{display:flex;align-items:center;position:absolute;height:32px;color:var(--ink);font-size:12px;line-height:18px;font-weight:550;border-radius:7px}
+.gx-range{position:absolute;inset:3px 4px;border-radius:6px;display:flex;align-items:center;padding-left:12px;background:color-mix(in srgb,var(--ink) 16%,var(--surface));white-space:nowrap}
+.gx-bar:hover .gx-range{background:color-mix(in srgb,var(--ink) 24%,var(--surface))}
+.gx-bar.gx-cut-start .gx-range{left:0;border-radius:0 6px 6px 0}
+.gx-bar.gx-cut-end .gx-range{right:0;border-radius:6px 0 0 6px}
+.gx-mark{position:absolute;right:0;display:grid;place-items:center}
+.gx-mark i,.gx-baseline,.gx-bottom i{width:9px;height:9px;display:inline-block;transform:rotate(45deg);background:currentColor;border-radius:2px}
+.gx-baseline{position:absolute;top:50%;margin:-5px 0 0 -5px;color:var(--blue);background:var(--surface);border:2px solid currentColor;pointer-events:none}
+.gx-flag{position:absolute;top:2px;transform:translateX(-50%);color:var(--violet);line-height:12px}
+.gx-missing{padding:0 14px;color:var(--text-muted);font-size:12px}
+.gx-jump{display:flex;align-items:center;gap:4px;height:32px;padding:0 10px;color:var(--ink);font-size:12px;font-weight:500}
+.gx-next{margin-left:auto}
+.gx-jump:hover{text-decoration:underline}
+.gx-bottom{padding:10px 16px;gap:18px;min-height:42px;border-top:1px solid var(--border);font-size:12px;color:var(--text-secondary)}
+.gx-bottom i{color:var(--blue)}
+.gx-bottom .link{font-size:12px}
+.gx>.empty{flex:1;padding:18px}
+@media (max-width:1320px){
+ .board .toolbar .tools-end .segments button{padding-inline:9px}
+ .board .toolbar .search{flex:1 1 170px;max-width:260px;min-width:110px}
+ .gantt-board .toolbar .pick{flex-shrink:1}
+}
+@media (max-width:1120px){
+ .board:not(.gantt-board) .toolbar{flex-wrap:wrap}
+ .board>.panel.gx{--gx-left:386px}
+ .gx-info{padding:7px 12px;gap:8px;grid-template-columns:minmax(0,1fr) 84px 65px}
+ .gx-range{padding-left:7px;font-size:11.5px}
+ .gx-tools{gap:10px}
+ .gx-key{gap:10px;margin:0}
+}
+@media(max-width:940px){
+ .gantt-board .toolbar{flex-wrap:wrap}
+ .gx-key{display:none}
+ .gx-range{inset-inline:2px;padding:0}
+ .board>.panel.gx{--gx-left:44%}
+ .gx-info{grid-template-columns:minmax(0,1fr) 62px}
+ .gx-info .gx-who{display:none}
+ .gx-info .gx-mini{display:inline}
+ .gx-mini>span{display:none}
+ .gx-name>span{gap:5px;flex-wrap:wrap;white-space:normal}
+ .gx-name b{white-space:normal;overflow-wrap:anywhere}
+ .gx-mini{overflow-wrap:anywhere}
+ .gx-bottom{gap:10px}
+}
+@media(max-width:760px){
+ .board .toolbar .search{max-width:none;flex-basis:100%}
+ .gantt-board .toolbar>.pick{flex:1 1 96px;min-width:0}
+ .gantt-board .toolbar>.pick:nth-child(2){order:-3;flex:0 1 116px}
+ .gantt-board .toolbar .gx-filter-toggle{display:flex;order:-2}
+ .gantt-board .toolbar:not(.gx-show)>:not(.pick:nth-child(2),.gx-filter-toggle,.tools-end){display:none}
+ .gantt-board .toolbar .tools-end{order:-1}
+ .gantt-board .toolbar .gx-filter-toggle svg{display:none}
+ .gantt-board .toolbar.gx-show .pick:not(:nth-child(2)){flex-basis:calc(33.33% - 6px)}
+ .gantt-board .toolbar .pick button[role=combobox]{padding-inline:6px}
+ .gantt-board .toolbar .tools-end{margin-left:auto}
+ .board>.panel.gx{min-height:410px;--gx-left:42%}
+ .gx-info{grid-template-columns:minmax(0,1fr);gap:0;padding:7px 8px}
+ .gx-head .gx-target,.gx-info>.gx-target{display:none}
+ .gx-name b{font-size:12px;line-height:17px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+ .gx-name>span{font-size:11px;line-height:15px;gap:0 5px}
+ .gx-mini{flex-basis:100%}
+ .gx-mini>span{display:inline}
+ .gx-tools{padding:6px 8px;gap:5px}
+ .gx-move b{font-size:12px}
+ .gx-tools .gx-move{gap:3px}
+ .gx-tools button[data-rental-arc-button]:not(.iconbtn){min-height:30px;height:30px;font-size:12px;padding:0 7px}
+ .gx-tools button[data-rental-arc-button]:not(.iconbtn) svg{display:none}
+ .gx-tools .iconbtn{min-width:25px;width:25px}
+ .gx-days>div{font-size:11px}
+ .gx-days .gx-today b{min-width:20px}
+ .gx-days b{font-size:12px}
+ .gx-days .gx-today span,.gx-days .gx-release span{letter-spacing:-.3px;white-space:nowrap}
+ .gx-bottom{padding:8px;gap:5px 10px;font-size:11px}
+ .gx-bottom>span:first-child{display:none}
+ .gx-bottom>span.grow{display:none}
+ .gx-bottom .link{margin-left:auto}
+ .gantt-board .gx-move b{font-size:12px}
+}
+@media(max-width:370px){
+ #app:has(.gantt-board) .topbar .brand{font-size:0;gap:0}
+ .gantt-board .toolbar>.pick:nth-child(2){flex-basis:81px}
+ .gantt-board .toolbar .tools-end .segments button{padding-inline:6px}
+ .gantt-board .toolbar .gx-filter-toggle[data-rental-arc-button]{font-size:0;padding-inline:7px;gap:0}
+ .gantt-board .toolbar .gx-filter-toggle svg{display:block}
+ .gx-tools{gap:2px;padding-inline:4px}
+ .gx-tools .gx-move b{font-size:11px}
+ .gx-tools .gx-move{gap:1px}
+ .gx-tools .iconbtn{min-width:21px;width:21px}
+ .gx-tools button[data-rental-arc-button]:not(.iconbtn){padding:0 5px}
+ .gx-days .gx-today span,.gx-days .gx-release span{font-size:10px}
+ .gx-bottom{gap:4px}
+}
+</style>
+<style>/* 39 个人中心 · 88 外部 Agent 与接入说明 */
+.ac{--ac-gap:16px;max-width:1360px;width:100%;margin-inline:auto}
+.ac .heading{gap:12px}
+.ac .heading small{margin-top:4px}
+.acWide .inset>.strip{overflow-x:auto;scrollbar-width:none}
+.acWide .strip [role=tablist]{flex-wrap:nowrap;width:max-content}
+.ac .panel,.ac .acStack,.ac .acGrid>*,.ac .acTwo>*,.ac .acMain,.ac .acRail{min-width:0}
+.acStack{display:flex;flex-direction:column;gap:var(--ac-gap)}
+.acHead,.acFoot,.acPad{padding:var(--ac-gap)}
+.acHead,.acFoot{min-height:48px;padding-block:12px}
+.acHead{border-bottom:1px solid var(--border-subtle);display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.acHead h2,.acHead h3{font-size:15px}
+.acFoot{border-top:1px solid var(--border-subtle);font-size:13px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.person.active{background:var(--ux-blue-soft);color:var(--blue);font-weight:600;padding-inline:8px}
+
+/* 个人中心双栏结构 */
+.acShell{display:grid;grid-template-columns:228px minmax(0,1fr);gap:18px;align-items:start}
+.acRail{position:sticky;top:0;display:flex;flex-direction:column;gap:4px;padding:10px}
+.acRail h4{font-size:11px;padding:10px 10px 4px;font-weight:600;color:var(--text-muted);text-transform:none}
+.acRail h4:first-child{padding-top:4px}
+.acNavBtn{width:100%;height:36px;padding:0 11px;border-radius:8px;display:flex;align-items:center;gap:9px;font-size:13px;color:var(--text-secondary);text-align:left}
+.acNavBtn:hover{background:var(--ux-hover);color:var(--foreground)}
+.acNavBtn.on{background:var(--ux-blue-soft);color:var(--blue);font-weight:600}
+.acNavBtn .counter{margin-left:auto;font-size:11px}
+.acNavBtn.on .counter{background:var(--accent-solid);color:var(--accent-solid-foreground)}
+
+/* 顶部身份概览卡与统计条 */
+.acHero{padding:18px 20px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.acIdentity{min-width:0;flex:1 1 240px}
+.acIdentity h2{font-size:18px;line-height:24px}
+.acIdentity .acSub{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px;font-size:13px;color:var(--text-secondary)}
+.acStats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--border-subtle)}
+.acStat{padding:14px 18px;text-align:left;display:flex;flex-direction:column;gap:4px;border-radius:0}
+.acStat+.acStat{border-left:1px solid var(--border-subtle)}
+.acStat:hover{background:var(--surface-muted)}
+.acStat strong{font-size:20px;line-height:26px;color:var(--foreground)}
+.acStat span{font-size:12px;color:var(--text-muted)}
+
+/* 通用网格与信息行 */
+.acTwo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--ac-gap);align-items:start}
+.acGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.acCardBtn{padding:14px;border-radius:10px;border:1px solid var(--border);background:var(--surface);text-align:left;display:flex;align-items:flex-start;gap:12px;transition:border-color .15s,background-color .15s}
+.acCardBtn:hover{border-color:var(--border-strong);background:var(--surface-muted)}
+.acCardBtn b{display:block;font-size:14px;color:var(--foreground);margin-bottom:3px}
+.acCardBtn small{line-height:18px;color:var(--text-muted)}
+.acLine{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--border-subtle);font-size:13px;flex-wrap:wrap}
+.acLine:first-child{padding-top:0}
+.acLine:last-child{padding-bottom:0;border-bottom:0}
+.acLineLabel{min-width:0;flex:1 1 180px}
+.acLineLabel b{display:block;font-size:13px;font-weight:500;color:var(--foreground)}
+.acLineLabel small{margin-top:2px}
+.acLineVal{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+
+/* 外观与音效分组、自由选色与默认渐变预览 */
+.acSubnav{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px;background:var(--surface);border:1px solid var(--border);border-radius:10px}
+.acSubnav button{height:32px;padding:0 12px;border-radius:7px;font-size:13px;color:var(--text-secondary);display:inline-flex;align-items:center;gap:6px}
+.acSubnav button:hover{background:var(--ux-hover);color:var(--foreground)}
+.acSubnav button.on{background:var(--ux-blue-soft);color:var(--blue);font-weight:600}
+.acColorCtrl{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.acColorPick{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 9px 0 6px;border-radius:var(--control);border:1px solid var(--border);background:var(--surface);font-size:12.5px}
+.acColorPick input[type=color]{width:20px;height:20px;padding:0;border:0;background:none;cursor:pointer}
+.acColorHex{width:82px;height:32px;padding:0 8px;border-radius:var(--control);border:1px solid var(--border);background:var(--surface);font:12.5px/1 ui-monospace,SFMono-Regular,Consolas,monospace;text-transform:uppercase}
+.acSwatches{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.acSwatch{width:26px;height:26px;border-radius:999px;border:2px solid transparent;display:inline-flex;align-items:center;justify-content:center;color:#fff}
+.acSwatch.on{outline:2px solid var(--foreground);outline-offset:2px}
+.acModeCards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.acModeCard{padding:12px 14px;border-radius:10px;border:1px solid var(--border);background:var(--surface);text-align:left;display:flex;align-items:flex-start;gap:10px}
+.acModeCard:hover{border-color:var(--border-strong);background:var(--surface-muted)}
+.acModeCard.on{border-color:color-mix(in srgb,var(--blue) 55%,var(--border));background:color-mix(in srgb,var(--ux-blue-soft) 55%,var(--surface))}
+.acModeCard b{display:block;font-size:13px;color:var(--foreground)}
+.acModeCard small{margin-top:2px;line-height:17px}
+.acGradPreview{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:12px 14px;border-radius:10px;border:1px solid var(--border);background:var(--surface-muted)}
+.acGradPreview .acGradBtn{padding:0 14px;height:32px;border-radius:var(--control);color:#fff;font-size:13px;font-weight:500;display:inline-flex;align-items:center;justify-content:center}
+.acGradPreview[data-accent-gradient] .acGradBtn{background-image:linear-gradient(180deg,color-mix(in srgb,#fff 18%,transparent),color-mix(in srgb,#000 12%,transparent));box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 28%,transparent)}
+.acGradPreview .acGradBar{width:130px;height:8px;border-radius:999px;background:var(--border);overflow:hidden}
+.acGradPreview .acGradBar i{display:block;height:100%;width:68%;border-radius:inherit}
+.acGradPreview[data-accent-gradient] .acGradBar i{background-image:linear-gradient(90deg,color-mix(in srgb,#fff 16%,transparent),transparent)}
+.acRadiiGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.acRadiiBox{padding:12px 14px;border-radius:10px;border:1px solid var(--border);background:var(--surface-muted);display:flex;flex-direction:column;gap:8px}
+.acRadiiBox input[type=range],.acVolRow input[type=range]{width:100%;accent-color:var(--blue)}
+.acRadiiDemo{height:38px;border:1px solid var(--border-strong);background:var(--surface);display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--text-secondary)}
+.acSoundGrid{display:flex;flex-wrap:wrap;gap:8px}
+.acVolRow{display:grid;grid-template-columns:60px minmax(0,1fr) 44px;align-items:center;gap:10px;font-size:13px}
+.acMotionSample{padding:10px 14px;border-radius:8px;border:1px solid var(--border);background:var(--surface-muted);display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--foreground)}
+.acForm{display:grid;gap:12px;max-width:460px}
+.ac .data th,.ac .data td{padding:10px 14px;height:auto}
+.ac .data td{white-space:normal;vertical-align:top;line-height:1.55}
+.ac .data td.acNowrap,.ac .data th.acNowrap,.acWide .data th,.acWide .data td:not(.subject){white-space:nowrap;vertical-align:middle}
+.acWide .data td.subject{vertical-align:middle}
+.ac .data code{font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;padding:1px 5px;border-radius:4px;background:var(--surface-muted);color:var(--foreground)}
+.acOps{gap:12px}
+.acDangerLink{color:var(--red)}
+.acDangerLink:hover{color:var(--red)}
+
+/* 外部 Agent 页内嵌「接入说明」页签（与实页 .ex-guide 一致） */
+.acGuide{padding:18px 20px 20px;display:grid;gap:14px}
+.acGuideHead{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.acGuideHead strong{display:block;font-size:15px}
+.acGuideHead small{margin-top:3px}
+.acGuideSteps{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.acGuideSteps li{display:grid;gap:6px;padding:12px 14px;border:1px solid var(--border);border-radius:var(--control);background:var(--surface)}
+.acGuideSteps li b{font-size:13.5px;color:var(--foreground)}
+.acGuideSteps li>span{font-size:13px;color:var(--text-secondary);line-height:1.55;overflow-wrap:anywhere}
+.acGuideCode{display:grid;gap:8px;justify-items:start}
+.acCode{margin:0;width:100%;padding:12px 14px;border-radius:8px;background:var(--surface-muted);border:1px solid var(--border-subtle);color:var(--foreground);font:12.5px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;overflow:auto;max-width:100%;white-space:pre}
+.acGuideRules{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 16px;padding:12px 14px;border-radius:var(--control);background:var(--surface-muted);font-size:12.5px;color:var(--text-secondary);line-height:1.55}
+.acGuideRules b{color:var(--foreground)}
+.acCapGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px}
+
+@media(max-width:1020px){
+ .acShell{grid-template-columns:100%}
+ .acRail{position:static;flex-direction:row;overflow:auto;padding:8px;gap:6px;align-items:center}
+ .acRail>div{display:flex;gap:6px;flex:none;align-items:center}
+ .acRail h4{display:none}
+ .acRail .acFoot{border-top:0;padding:0 6px;margin-left:auto;flex:none}
+ .acNavBtn{width:auto;flex:none;height:34px;white-space:nowrap}
+ .acTwo{grid-template-columns:100%}
+}
+@media(max-width:760px){
+ .ac{--ac-gap:12px}
+ .acHero{padding:14px}
+ .acHead,.acFoot,.acPad{padding:12px}
+ .acStats{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .acStat{padding:12px}
+ .acStat:nth-child(3){border-left:0;border-top:1px solid var(--border-subtle)}
+ .acStat:nth-child(4){border-top:1px solid var(--border-subtle)}
+ .acGrid,.acModeCards,.acRadiiGrid,.acCapGrid{grid-template-columns:100%}
+ .acForm{max-width:none}
+ .acGuide{padding:14px 12px 16px}
+ .acGuideRules{grid-template-columns:1fr}
+ .acCode{font-size:12px;padding:10px 12px}
+}
 </style>
 </head>
 <body>
@@ -317,13 +712,13 @@ Error generating stack: `+e.message+`
     "board",
     "需求看板",
     "需求看板",
-    "按版本汇总，卡片按阶段横排。点卡片查看迭代记录。"
+    "按版本汇总，卡片按阶段横排。切换列表或甘特表查看排期。"
   ],
   [
     "list",
     "需求看板",
     "需求列表",
-    "同一批需求切到列表，比对负责人和子任务进度。"
+    "按预计提测日排序，点日期直接修改或清除，空日期排最后。"
   ],
   [
     "create",
@@ -395,7 +790,7 @@ Error generating stack: `+e.message+`
     "detail",
     "迭代记录",
     "需求详情",
-    "左选需求，中读方案，右核对子任务。"
+    "选待领取需求可顺手定提测日。记录保留改期，子任务共用同一日期。"
   ],
   [
     "discussion",
@@ -431,7 +826,7 @@ Error generating stack: `+e.message+`
     "mine",
     "我的任务",
     "全部待办",
-    "阻塞复测优先，保留责任分类和全部待办。"
+    "待办同步需求预计提测日，保留责任分类和精简开关。"
   ],
   [
     "claim",
@@ -545,7 +940,7 @@ Error generating stack: `+e.message+`
     "account",
     "公共状态",
     "个人中心",
-    "查看个人资料、外观和授权管理入口。"
+    "精简整理个人资料、高频外观快捷项、账号安全与项目入口。"
   ],
   [
     "empty",
@@ -852,7 +1247,21 @@ Error generating stack: `+e.message+`
     "mine",
     "离线工作",
     "R32"
-  ]
+  ],
+  ["wh-week","我的工时","我的工时周表","按事项填一周，核对每天与本周合计。","mine","我的工时","WH-R01"],
+  ["wh-entry","我的工时","登记工时","复用交付说明，追加本次实际投入。","mine","我的工时","WH-R02"],
+  ["wh-draft","我的工时","工作记录补录","逐项核对活动，只有本人确认的时长才计入。","mine","我的工时","WH-R03"],
+  ["wh-people","工时统计","月度人员统计","按月看成员投入，点击工时追溯原记录。","mine","工时统计","WH-R04"],
+  ["wh-calendar","工时统计","月度工时日历","分辨未填、休息、零工时和超出参考时长。","mine","工时统计","WH-R05"],
+  ["wh-requests","工时统计","需求投入表","区分当月与累计投入，核对估时偏差。","mine","工时统计","WH-R06"],
+  ["wh-detail","工时统计","需求投入明细","沿需求追溯子任务、变更与返工记录。","mine","工时统计","WH-R07"],
+  ["wh-versions","工时统计","项目与版本投入","按实际工作日期核算版本与非需求工作。","mine","工时统计","WH-R08"],
+  ["wh-analysis","工时统计","投入流向与 Agent","分解返工投入，单列运行时长、费用与人工复核。","mine","工时统计","WH-R09"],
+  ["wh-estimate","工时统计","历史估时参考","参考相似需求的投入中位数，保留人工判断。","mine","工时统计","WH-R10"],
+  ["wh-export","工时管理","导出 Excel","按筛选范围预览工作表、列与合计。","mine","工时管理","WH-R11"],
+  ["wh-settings","工时管理","工时规则与月度封存","设定填报规则，核对后封存，重开需留理由。","mine","工时管理","WH-R12"],
+  ["agents","Agent 授权","外部 Agent 与接入说明","管理 Agent 授权、运行、维护任务与执行队列，同页提供精简 MCP / CLI 接入说明。","agents","Agent 授权","UXD-R13"],
+  ["wh-gantt","需求看板","需求甘特表","按领取日和提测日查看全部版本的需求排期，筛出逾期和晚于发版的需求。","board","开发排期","WH-R14"]
 ];
 </script>
 <script>// 以下均为虚构样例。列表、详情、任务及发布检查共享对象。
@@ -1021,7 +1430,7 @@ let compactMine=false;
 let F=clean(), page='', group='', dark=params().get('mode')==='dark', previous='', origin='', rerender;
 let project='协作空间',version=versions[0],req=requirements[6],idea=ideas[0],item=pool[0],bug=bugs[0],skill=skills[0],task=tasks84[0],parentReq=req;
 let msg='',toastKey=0,form={},error='',result='',seed=300;
-const directModal={create:'board',locate:'board',review:'ideas',adopt:'ideas',poolitem:'pool',schedule:'pool',reject:'pool',edit:'detail',split:'detail',claim:'mine',deliver:'mine',assist:'mine',report:'bugs',bug:'bugs',retest:'bugs',newver:'versions',notes:'versions',lookup:'versions',gate:'versions',skill:'skills',install:'skills',newskill:'skills',types:'skills',project:'board',account:'board',conflict:'mine'};
+const directModal={create:'board',locate:'board',review:'ideas',adopt:'ideas',poolitem:'pool',schedule:'pool',reject:'pool',edit:'detail',split:'detail',claim:'mine',deliver:'mine',assist:'mine',report:'bugs',bug:'bugs',retest:'bugs',newver:'versions',notes:'versions',lookup:'versions',gate:'versions',skill:'skills',install:'skills',newskill:'skills',types:'skills',project:'board',conflict:'mine'};
 const isModal=id=>Object.hasOwn(directModal,id);
 const lookup=id=>screens.find(s=>s[0]===id);
 const navId=id=>lookup(id)?.[4]||directModal[id]||({none:'board',empty:'board',error:'board',denied:'board',loading:'board',batch:'ideas',discussion:'detail',history:'detail',focus:'detail',list:'board',files:'ideas'}[id])||id;
@@ -1030,9 +1439,12 @@ function change(next){if(group==='ideas'&&!('checks' in next)) F.checks=[];if('s
 function say(text){msg=text;toastKey++;refresh()}
 function reset(){F=clean();refresh()}
 function go(id,keep=false){
- if(project!=='协作空间'&& !['project','account','empty','create'].includes(id))project='协作空间';
+ if(project!=='协作空间'&& !['project','account','agents','empty','create'].includes(id))project='协作空间';
  const old=page, target=lookup(id), layer=isModal(id);
  if(!target)return;
+ if(ganttBack&&id==='wh-gantt'){
+   const saved=ganttBack;version=saved.version;F=saved.filter;ganttPosition=saved;ganttBack=null;keep=true;
+ }else if(ganttBack&&!layer&&navId(id)!=='detail')ganttBack=null;
  if(!old||(!keep&&!layer&&navId(old)!==navId(id))){F=clean()}
  if(layer&&!isModal(old))origin=old||directModal[id];
  if(!old&&['deliver','assist'].includes(id)){task.owner=members[0];task.state='进行中';F.tab=2;}
@@ -1105,27 +1517,31 @@ function header(){const active=navId(origin||page),num=project==='协作空间'&
  const nav=i=>html`<button key=${i} className=${'navitem '+(active===pages[i]?'active':'')} aria-current=${active===pages[i]?'page':undefined} onClick=${()=>{F=clean();go(pages[i])}}>${ic(navIcons[i],17)}${names[i]}${num[i]!=null&&counter(num[i])}</button>`;
  return html`<header className="topbar"><button className="brand" onClick=${()=>go('board')}><img src=${assets['zelo-icon-white.svg']} alt=""/>DevFlow</button>
  <button className="project" onClick=${()=>go('project')}>${ic('Folder',16,'blue')}${project}${ic('ChevronDown',14)}</button>
- <nav className="topnav" aria-label="项目导航">${pages.slice(0,7).map((_,i)=>nav(i))}</nav><div className="account">${nav(7)}<i className="divider"/>${tool(dark?'切换浅色':'切换深色',dark?'Sun':'Moon',()=>mode(!dark))}
- <button className="person" onClick=${()=>go('account')} aria-label="个人中心"><${Avatar} name="林悦" src=${assets['profile.svg']} size="sm"/><span>林悦</span>${ic('ChevronDown',14)}</button></div></header>`}
+ <nav className="topnav" aria-label="项目导航">${pages.slice(0,7).map((_,i)=>nav(i))}</nav><div className="account"><button className=${'navitem '+(active==='agents'?'active':'')} aria-current=${active==='agents'?'page':undefined} onClick=${()=>{F=clean();go('agents')}}>${ic('Bot',17)}Agent 授权</button>${nav(7)}<i className="divider"/>${tool(dark?'切换浅色':'切换深色',dark?'Sun':'Moon',()=>mode(!dark))}
+ <button className=${'person '+(active==='account'?'active':'')} aria-current=${active==='account'?'page':undefined} onClick=${()=>go('account')} aria-label="个人中心"><${Avatar} name="林悦" src=${assets['profile.svg']} size="sm"/><span>林悦</span>${ic('ChevronDown',14)}</button></div></header>`}
 
 // 01 · 看板和列表共用同一筛选结果
 function matched(data){return data.filter(r=>hit(r.id,r.title,r.author,r.owner,r.tasks.map(t=>[t.id,t.title,t.owner]).flat().join(' '))&&(!F.end||r.ends.includes(F.end))&&(!F.tag||F.tag===r.tag)&&(!F.owner||F.owner===r.owner)&&(!F.by||r.author===F.by)&&(!F.status||r.state===F.status||stages[r.stage]===F.status)&&(!F.hot||r.urgent)&&(!F.unread||r.unread))}
 const unread=n=>n?html`<span className="unread">${n}</span>`:null;
 const due=r=>r.tasks.length?'任务完成 '+completed(r)+' / '+r.tasks.length:'未拆任务';
-function toolsFor(kind){let poolView=kind==='pool',iter=kind==='detail',source=poolView?pool:rowsByVer();return html`
+function toolsFor(kind,gantt=false){let poolView=kind==='pool',iter=kind==='detail',source=poolView?pool:gantt&&F.allVersions?requirements:rowsByVer();return html`
  ${search(kind==='board'?undefined:'搜索需求、提出人或协作者')}
- ${!poolView&&vf()}
+ ${!poolView&&(gantt?pick('选择版本',['全部版本',...versions.map(v=>v.name)],F.allVersions?'全部版本':version.name,v=>{
+   if(v!=='全部版本')version=versions.find(x=>x.name===v)||version;
+   change({allVersions:v==='全部版本',week:undefined})
+ },116):vf())}
  ${!poolView&&!iter&&filter('end','全部方向',ends,108)}
  ${!poolView&&filter('tag','全部标签',tags)}
  ${iter||poolView?filter('by','提出人',initials(source.map(r=>r.author)),120):filter('owner','负责人',initials(source.map(r=>r.owner)),128)}
  ${(poolView||iter)&&filter('status','全部状态',poolView?['待评估','已否决']:stages,132)}
  ${toggle('hot','只看加急','Zap')}${toggle('unread','未读 '+source.reduce((n,r)=>n+r.unread,0),'MessageCircle')}
  ${tool('重置筛选','RotateCcw',()=>{reset();if(page==='none')go('board')},'secondary')}`}
-function summary(list){const stats=[['待领取','CircleDot','blue',[0]],['进行中','CirclePlay','violet',[1,2,3,4,5,6,7]],['待测试','Clock3','jade',[8]],['已验收','CircleCheck','green',[9]],['已上线','Rocket','blue',[10]]];return html`<div className="summary panel">
- <button className="release" onClick=${()=>go('versions')}><span className="tile blue">${ic('CalendarCheck',25)}</span><div><b>${version.name} ${ic('ArrowUpRight',14)}</b><small>${version.state==='已上线'?'已发布':'计划发布'}　${version.date}</small></div></button>
+function summary(list,all=false){const stats=[['待领取','CircleDot','blue',[0]],['进行中','CirclePlay','violet',[1,2,3,4,5,6,7]],['待测试','Clock3','jade',[8]],['已验收','CircleCheck','green',[9]],['已上线','Rocket','blue',[10]]];return html`<div className="summary panel">
+ ${all?html`<div className="release"><span className="tile blue">${ic('Layers',25)}</span><div><b>全部版本</b><small>${versions.length} 个版本　·　${list.length} 条需求</small></div></div>`:html`<button className="release" onClick=${()=>go('versions')}><span className="tile blue">${ic('CalendarCheck',25)}</span><div><b>${version.name} ${ic('ArrowUpRight',14)}</b><small>${version.state==='已上线'?'已发布':'计划发布'}　${version.date}</small></div></button>`}
  ${stats.map(([label,icon,hue,indices],index)=>{let n=count(list,r=>indices.includes(r.stage));return html`<div key=${label} className="stat"><span className=${'tile '+hue}>${ic(icon,19)}</span><div><small>${label}</small><b>${n}${index===4&&html`<em> / ${list.length}</em>`}</b></div>${index===4&&html`<${Progress} value=${n} max=${list.length||1}/>`}</div>`})}</div>`}
 function card(r){return html`<div className="cardbody"><div className="row"><span>${r.id}</span>${unread(r.unread)}${r.urgent&&ic('Zap',14,'orange')}${right}${r.version}</div><strong>${r.title}</strong>
  ${r.ends.length>0&&html`<div className="row tags">${r.ends.map(e=>pill(e,'gray',endIcons[ends.indexOf(e)]))}${r.urgent&&pill('加急','orange')}</div>`}
+ ${(r.expectedTestDate||r.claimedAt)&&r.stage<8&&html`<span className="wh-plan-hint">预计提测 ${demoDateText(r)}</span>`}
  <div className="row cardfooter">${r.owner?who(r.owner):'暂无负责人'}${right}<span>${due(r)}</span></div></div>`}
 function moveTo(i){const rail=document.querySelector('[class*="kanban-board_scroller"]'),target=document.querySelectorAll('[class*="kanban-board_columnHead"]')[i];if(rail&&target)rail.scrollBy({left:target.getBoundingClientRect().left-rail.getBoundingClientRect().left,behavior:'smooth'})}
 function shiftBoard(dir){document.querySelector('[class*="kanban-board_scroller"]')?.scrollBy({left:dir*300,behavior:'smooth'})}
@@ -1136,14 +1552,189 @@ function kanban(list){const refs=new Map(list.map(r=>[r.id,r]));const data=list.
  if(changed&&+changed.column>=9){say('验收与上线需先核对交付记录');return}
  let i=0;cards.forEach(c=>{refs.get(c.id).stage=+c.column});requirements.forEach((r,j)=>{if(refs.has(r.id))requirements[j]=refs.get(cards[i++].id)});say(changed?'已预览阶段变更':'已调整卡片顺序')}
  return html`<${KanbanBoard} bridge=${bridge} columns=${stages.map((name,i)=>({id:String(i),name}))} people=${initials(data.map(r=>r.assignee)).map(id=>({id,name:id==='none'?'未指派':id}))} cards=${data} onCardsChange=${move} title="需求看板"/>`}
+// WH-10 · 与原工时样例共用 12 月 24 日，日期只在当前画册交互中变化。
+const planDay='2026-12-24',nextDay='2026-12-25';
+function demoDateText(r){
+ const d=r.expectedTestDate;
+ const release=versions.find(v=>v.name===r.version)?.date.slice(0,10).replaceAll('/','-');
+ const active=r.stage<8,late=active&&d&&d<planDay,risk=active&&d&&release&&d>release;
+ const label=!d?(active?'待确定':'—'):d===planDay&&active?'今天':d===nextDay&&active?'明天':d.slice(5).replace('-','/');
+ return html`<span className=${late?'red':risk?'orange':d===planDay&&active?'blue':''}>${label}${late?' · 逾期 '+(Date.parse(planDay)-Date.parse(d))/86400000+' 天':''}${risk?' · 晚于发版':''}</span>`
+}
+function dateOptions(value,choose){
+ return html`<div className="row wrap wh-plan-options">${[planDay,nextDay].map((d,i)=>html`<button type="button" key=${d} aria-pressed=${value===d} onClick=${()=>choose(d)}>${i?'明天':'今天'}</button>`)}
+ <input type="date" aria-label="自选提测日期" value=${value} onChange=${e=>choose(e.target.value)}/>
+ ${value&&link('清除',()=>choose(''))}</div>`
+}
+function demoDate(r){
+ if(r.stage>=8)return demoDateText(r);
+ const save=d=>{if(r.expectedTestDate!==d){log(r,'预计提测日 · '+(r.expectedTestDate||'待确定')+' → '+(d||'待确定'));r.expectedTestDate=d}change({editDate:''})};
+ return html`<div onClick=${e=>e.stopPropagation()}>${F.editDate===r.id?dateOptions(r.expectedTestDate,save):html`<button type="button" className="wh-plan-link" aria-label=${r.id+' 预计提测'} onClick=${()=>change({editDate:r.id})}>${ic('CalendarClock',14)}${demoDateText(r)}</button>`}</div>`
+}
+function demoClaim(r){
+ const close=()=>change({claimDate:null});
+ return html`<${Dialog} open=${true} onOpenChange=${v=>{if(!v)close()}}><${DialogContent} title="领取需求" className="modal" aria-describedby=${undefined}>
+ <div className="fields">${reference(r,status('待领取'))}<div>预计提测日（选填）${dateOptions(F.claimDate,d=>change({claimDate:d}))}
+ ${F.claimDate>version.date.slice(0,10).replaceAll('/','-')&&html`<small className="orange">晚于计划发版日 ${version.date.slice(0,10)}</small>`}</div></div>
+ <div className="row footer">${right}${btn('取消','',close)}${btn('确认领取','',()=>{r.owner=members[0];r.stage=2;r.claimedAt=planDay;r.expectedTestDate=F.claimDate;log(r,'领取需求'+(F.claimDate?' · 预计提测 '+F.claimDate:''));close()},'primary')}</div><//><//>`
+}
+// WH-R14 · 原看板第三种视图，仅供画册交互。样例不写入项目或工时账。
+// The display dates are part of this offline scenario, shared with the existing list.
+const ganttSamples={
+ 'PM-83':['2026-12-17','2026-12-22'],
+ 'PM-80':['2026-12-19','2026-12-24'],
+ 'PM-84':['2026-12-21','2026-12-25'],
+ 'PM-81':['2026-12-22','2026-12-26'],
+ 'PM-71':['2026-12-20','2026-12-27'],
+ 'PM-87':['2026-12-23','2026-12-28'],
+ 'PM-74':['2026-12-21','2026-12-29'],
+ 'PM-72':['','2026-12-28'],
+ 'PM-68':['2026-12-18','2026-12-23','2026-12-23'],
+ 'PM-64':['2026-12-16','2026-12-21','2026-12-22'],
+ 'PM-61':['2026-12-15','2026-12-20','2026-12-19'],
+ 'PM-59':['2026-12-17','2026-12-21','2026-12-21'],
+ 'PM-56':['2026-12-14','2026-12-18','2026-12-18'],
+ 'PM-49':['2026-12-07','2026-12-11','2026-12-11']
+};
+for(const r of requirements){
+ const [start,due,actual]=ganttSamples[r.id]||[];
+ if(start)r.claimedAt=start;
+ r.expectedTestDate=due||'';
+ if(actual){r.testSubmittedAt=actual.replaceAll('-','/')+' 16:30';r.logs=[[r.owner,'整条需求已提测 · 预计 '+due,r.testSubmittedAt],...(r.logs||[])]}
+}
+let ganttBack=null, ganttPosition=null;
+function showGanttReq(r){
+ const scroller=document.querySelector('.gx-scroll');
+ ganttBack={filter:{...F},version,top:scroller?.scrollTop||0,id:r.id,canvas:document.querySelector('.canvas')?.scrollTop||0};
+ openReq(r)
+}
+function backToGantt(){
+ go('wh-gantt',true)
+}
+const gxDay=86400000;
+const gxKey=s=>s?s.slice(0,10).replaceAll('/','-'):'';
+const gxShift=(d,n)=>new Date(Date.parse(d)+n*gxDay).toISOString().slice(0,10);
+const gxDiff=(a,b)=>Math.round((Date.parse(a)-Date.parse(b))/gxDay);
+const gxShort=d=>d.slice(5).replace('-','/');
+function ganttFacts(r){
+ const start=gxKey(r.claimedAt),target=gxKey(r.expectedTestDate),actual=gxKey(r.testSubmittedAt);
+ const active=r.stage<8&&!actual;
+ const end=actual||(active?target:'');
+ const release=gxKey(versions.find(v=>v.name===r.version)?.date);
+ const late=active&&target&&target<planDay?gxDiff(planDay,target):0;
+ const after=!!(active&&target&&release&&target>release);
+ const tone=actual?'done':late?'late':after?'after':end?'plan':'none';
+ const risk=Boolean(late||after);
+ const note=[late?'逾期 '+late+' 天':'',after?'晚于发版':''].filter(Boolean).join(' · ');
+ const tag=actual?'已提测':note||(target===planDay?'今天提测':stages[r.stage]);
+ return {r,start,target,actual,end,release,tone,risk,tag,active};
+}
+function GanttRow({entry,first,last,n}){
+ const {r,start,target,actual,end,release,tone,tag,active}=entry;
+ const span=end&&start&&start<=end;
+ const from=span?start:end;
+ const col=d=>gxDiff(d,first);
+ const pct=i=>(100*i/n)+'%';
+ const left=Math.max(0,col(from)),right=Math.min(n-1,col(end));
+ const outside=end&&(end<first||from>last);
+ const describe=[r.id,r.title,r.owner||'未指派',start?'领取 '+start:'无领取记录',target?'预计提测 '+target:'预计提测待确定',actual&&'实际提测 '+actual,tag,release&&'版本发布 '+release].filter(Boolean).join(' · ');
+ const jump=()=>showGanttReq(r);
+ const point=d=>({left:pct(col(d)+0.5)});
+ const expected=target?gxShort(target):active?'待确定':'—';
+ const locate=()=>change({week:Math.floor((gxDiff(end,planDay)+(n===7?3:7))/7)});
+ return html`<div className=${'gx-row gx-'+tone} role="row" data-req=${r.id}>
+  <div className="gx-info" role="rowheader">
+   <button className="gx-name" type="button" title=${describe} onClick=${jump} aria-label=${describe}>
+    <b>${r.title}</b>
+    <span><span>${r.id}</span>${F.allVersions&&html`<span>${r.version}</span>`}
+     ${r.urgent&&ic('Zap',12,'orange')}<span className="gx-tag">${tag}</span><span className="gx-mini">${r.owner||'未指派'}<span> · ${expected}</span></span>
+    </span>
+   </button>
+   <div className="gx-who">${who(r.owner)}</div>
+   <span className=${'gx-target'+(active&&target===planDay?' gx-current':'')}>${active&&target===planDay?'今天':expected}</span>
+  </div>
+  <div role="cell" className="gx-track">
+   ${F.allVersions&&release>=first&&release<=last&&html`<span style=${point(release)} className="gx-flag" title=${r.version+' · '+release}>${ic('Flag',12)}</span>`}
+   ${!end?html`<span className="gx-missing">${active?'提测日待确定':'未记录提测时间'}</span>`:
+    outside?html`<button type="button" className=${'gx-jump'+(from>last?' gx-next':'')} onClick=${locate} aria-label=${'定位 '+r.id+' 至 '+end}>${end<first&&ic('ChevronLeft',13)}${gxShort(end)}${from>last&&ic('ChevronRight',13)}</button>`:
+    html`<button type="button" className=${'gx-bar'+(!span?' gx-point':'')+(from<first?' gx-cut-start':'')+(end>last?' gx-cut-end':'')} style=${{left:pct(left),width:pct(right-left+1)}} title=${describe} aria-label=${'查看 '+r.id+' · '+(span?start+' 至 ':'')+end} onClick=${jump}>
+     ${span&&html`<span className="gx-range">${n===14&&right-left>=3&&(from<first?'‹ ':'')+gxShort(from)+' – '+gxShort(end)+(end>last?' ›':'')}</span>`}
+     ${end<=last&&html`<span className="gx-mark" style=${{width:100/(right-left+1)+'%'}}>${actual?ic('CircleCheck',15):html`<i/>`}</span>`}
+    </button>`}
+   ${actual&&target&&target!==actual&&target>=first&&target<=last&&html`<span className="gx-baseline" style=${point(target)} title=${'原预计 '+target}></span>`}
+  </div>
+ </div>`
+}
+function Gantt({rows,filtered}){
+ const [small,setSmall]=React.useState(()=>window.innerWidth<=940);
+ const scroll=React.useRef(null);
+ React.useEffect(()=>{
+   const m=matchMedia('(max-width:940px)'),onSize=()=>setSmall(m.matches);
+   m.addEventListener('change',onSize);return ()=>m.removeEventListener('change',onSize)
+ },[]);
+ React.useLayoutEffect(()=>{
+   if(!ganttPosition||!scroll.current)return;
+   const pos=ganttPosition;ganttPosition=null;
+   scroll.current.scrollTop=pos.top;
+   document.querySelector('.canvas').scrollTop=pos.canvas;
+   const row=[...scroll.current.querySelectorAll('[data-req]')].find(el=>el.dataset.req===pos.id);
+   row?.querySelector('button')?.focus({preventScroll:true})
+ },[]);
+ const n=small?7:14;
+ const anchor=F.allVersions?'':gxKey(version.date);
+ const autoWeek=anchor&&(version.state==='已上线'||gxDiff(anchor,planDay)<-7)?Math.round(gxDiff(anchor,planDay)/7):0;
+ const week=F.week??autoWeek;
+ const first=gxShift(planDay,week*7-(small?3:7)),last=gxShift(first,n-1);
+ const days=Array.from({length:n},(_,i)=>gxShift(first,i));
+ const riskCount=count(filtered,r=>ganttFacts(r).risk);
+ const entries=rows.map(ganttFacts).sort((a,b)=>{
+   const priority=x=>!x.end?2:x.actual?1:0;
+   return priority(a)-priority(b)||a.end.localeCompare(b.end)
+ });
+ const release=anchor;
+ const sameMonth=first.slice(0,7)===last.slice(0,7),year=first.slice(0,4);
+ const monthLabel=(small&&year===planDay.slice(0,4)?'':year+'年')+Number(first.slice(5,7))+'月'+Number(first.slice(-2))+'日 – '+
+  (year!==last.slice(0,4)?last.slice(0,4)+'年':'')+(sameMonth?'':Number(last.slice(5,7))+'月')+Number(last.slice(-2))+'日';
+ const weekend=d=>[0,6].includes(new Date(d).getUTCDay());
+ const dayName=d=>'日一二三四五六'[new Date(d).getUTCDay()];
+ const band=d=>d===planDay?'gx-today':d===release?'gx-release':weekend(d)?'gx-weekend':'';
+ const step=delta=>change({week:week+delta});
+ return html`<section className="panel gx" aria-label="需求甘特表" style=${{'--gx-cols':n}}>
+  <div className="gx-tools row wrap">
+    <div className="row gx-move">${tool('上一周','ChevronLeft',()=>step(-1))}<b aria-live="polite">${monthLabel}</b>${tool('下一周','ChevronRight',()=>step(1))}${btn('今天','',()=>change({week:0}),'secondary','',{size:'sm'})}</div>
+    <div className="gx-key row"><span><i/>开发中</span><span><i/>已提测</span><span><i/>逾期</span><span><i/>晚于发版</span></div>
+    ${right}${toggle('risks','只看风险 '+riskCount,'TriangleAlert')}
+  </div>
+  ${!rows.length?empty('没有符合条件的风险需求','关闭风险筛选后可查看其他需求。','显示全部需求',()=>change({risks:false})):
+   html`<div className="gx-scroll" role="table" ref=${scroll} aria-label="按需求查看提测日期">
+    <div className="gx-row gx-head" role="row">
+     <div className="gx-info" role="columnheader"><span>需求 ${counter(rows.length)}</span><span className="gx-who">负责人</span><span className="gx-target">预计提测</span></div>
+     <div className="gx-days">${days.map(d=>html`<div role="columnheader" className=${band(d)} key=${d} title=${d+' 周'+dayName(d)}>
+       <span>${d===planDay?'今天':d===release?(version.state==='已上线'?'已发':'发版'):dayName(d)}</span><b>${d.slice(8)==='01'?Number(d.slice(5,7))+'/1':Number(d.slice(8))}</b></div>`)}</div>
+    </div>
+    <div className="gx-body" role="rowgroup">
+     <div className="gx-grid" aria-hidden="true">${days.map(d=>html`<div key=${d} className=${band(d)}/>`)}</div>
+     ${entries.map(x=>html`<${GanttRow} key=${x.r.id} entry=${x} first=${first} last=${last} n=${n}/>`)}
+    </div>
+   </div>`}
+  <div className="gx-bottom row wrap"><span>${ic('CalendarClock',14)} 领取至提测</span><span><i/> 预计</span><span>${ic('CircleCheck',14,'jade')} 实际</span>
+  ${F.allVersions&&html`<span>${ic('Flag',13,'violet')} 发版</span>`}
+  ${right}<span>${count(entries,e=>!e.end&&e.active)} 条待确定</span>${link('需求池','pool','Inbox')}</div>
+ </section>`
+}
 let demoRow;
-function board(view){if(['denied','error','loading'].includes(view))return html`<main className="workspace board"><div className="heading"><h1>需求看板</h1></div><div className="panel blank">${blankState(view)}</div></main>`;const rows=project==='协作空间'?rowsByVer():demoRow?[demoRow]:[],out=matched(rows),list=view==='list';if(view==='empty'&&demoRow)view='board';
+function board(view){if(['denied','error','loading'].includes(view))return html`<main className="workspace board"><div className="heading"><h1>需求看板</h1></div><div className="panel blank">${blankState(view)}</div></main>`;const gantt=view==='wh-gantt',all=gantt&&F.allVersions,rows=project==='协作空间'?(all?requirements:rowsByVer()):demoRow?[demoRow]:[],filtered=matched(rows),out=gantt&&F.risks?filtered.filter(r=>ganttFacts(r).risk):filtered,list=view==='list';if(view==='empty'&&demoRow)view='board';
+ if(list&&F.dateSort)out.sort((a,b)=>!a.expectedTestDate-!b.expectedTestDate||F.dateSort*(a.expectedTestDate||'').localeCompare(b.expectedTestDate||''));
  const blank=()=>blankState(view);
  function blankState(view){switch(view){case 'denied':return empty('当前项目不可访问','请切换到你已加入的项目。','切换项目','project','LockKeyhole');case 'error':return empty('需求暂时无法加载','筛选条件已保留，请检查网络后重试。','重新加载',()=>go('board'),'CloudOff');case 'loading':return html`<div className="skeleton" aria-busy="true">${ic('LoaderCircle',20)}正在读取需求…</div>`;case 'empty':return empty('这个项目还没有需求','创建第一条需求，安排到版本或留在需求池。','新建需求','create','Inbox');default:return empty(undefined,undefined,undefined,()=>{reset();go('board')})}};
- return html`<main className="workspace board">${titleBar('需求看板',out.length,primary('新建需求','create'))}${summary(rows)}
- <div className="toolbar">${toolsFor('board')}${right}<div className="row tools-end">${!list&&html`<div className="locator">${tool('向左移动','ChevronLeft',()=>shiftBoard(-1))}${btn('定位列','ScanLine','locate','ghost')}${tool('向右移动','ChevronRight',()=>shiftBoard(1))}</div>`}
- ${seg(['看板','列表'],list?'列表':'看板',v=>go(v==='列表'?'list':'board',true),'显示方式')}</div></div>
- ${['empty','error','loading','denied','none'].includes(view)||!out.length?html`<div className="panel blank">${blank()}</div>`:list?html`<div className="panel">${table(['编号','需求','状态','负责人','方向','子任务','更新'],out.map(r=>html`<tr key=${r.id} onClick=${()=>openReq(r)}><td>${r.id} ${unread(r.unread)}</td><td>${link(r.title,()=>openReq(r))}</td><td>${status(stages[r.stage])}</td><td>${who(r.owner)}</td><td>${r.ends.join('、')||'待拆分'}</td><td>${due(r)}</td><td>${r.updated}</td></tr>`))}</div>`:kanban(out)}
+ return html`<main className=${'workspace board'+(gantt?' gantt-board':'')} data-wh=${gantt?'wh-gantt':undefined}>${titleBar('需求看板',out.length,primary('新建需求','create'))}${summary(rows,all)}
+ <div className=${'toolbar'+(gantt&&F.showFilters?' gx-show':'')}>${toolsFor('board',gantt)}
+ ${gantt&&btn('筛选','SlidersHorizontal',()=>change({showFilters:!F.showFilters}),'secondary','gx-filter-toggle'+([F.q,F.owner,F.hot,F.unread,F.end,F.tag].some(Boolean)?' chosen':''),{'aria-expanded':!!F.showFilters})}${right}<div className="row tools-end">${!list&&!gantt&&html`<div className="locator">${tool('向左移动','ChevronLeft',()=>shiftBoard(-1))}${btn('定位列','ScanLine','locate','ghost')}${tool('向右移动','ChevronRight',()=>shiftBoard(1))}</div>`}
+ ${seg(['看板','列表','甘特表'],gantt?'甘特表':list?'列表':'看板',v=>{
+   if(v!=='甘特表'){F.allVersions=false;F.risks=false;F.week=undefined}
+   F.editDate='';go(v==='甘特表'?'wh-gantt':v==='列表'?'list':'board',true)
+ },'显示方式')}</div></div>
+ ${gantt&&filtered.length?html`<${Gantt} rows=${out} filtered=${filtered}/>`:['empty','error','loading','denied','none'].includes(view)||!out.length?html`<div className="panel blank">${blank()}</div>`:list?html`<div className="panel">${table(['编号','需求','状态','负责人',html`<button className="wh-plan-link" onClick=${()=>change({dateSort:F.dateSort===1?-1:F.dateSort===-1?0:1})}>预计提测 ${F.dateSort===1?'↑':F.dateSort===-1?'↓':'↕'}</button>`,'方向','子任务','更新'],out.map(r=>html`<tr key=${r.id} onClick=${()=>openReq(r)}><td>${r.id} ${unread(r.unread)}</td><td>${link(r.title,()=>openReq(r))}</td><td>${status(stages[r.stage])}</td><td>${who(r.owner)}</td><td>${demoDate(r)}</td><td>${r.ends.join('、')||'待拆分'}</td><td>${due(r)}</td><td>${r.updated}</td></tr>`),'wh-plan-list')}</div>`:kanban(out)}
  </main>`}
 // 02 · 提案证据与期次
 function priorityName(i){return i.priority===3?'待评估':priorities[i.priority]+'优先级'}
@@ -1182,7 +1773,9 @@ function taskLink(r,id){
 }
 function quoteInto(r,page,values){req=r;go(page);Object.assign(form,values);refresh()}
 function documentView(r){const g=r.guide,cases=g?.cases||[['正常路径','使用有效的项目数据','提示操作成功','关联记录同步更新'],['取消','关闭正在编辑的弹窗','保留原记录','无新增记录'],['异常恢复','模拟服务连接中断','可重新尝试','保留原有输入']];return html`<article className="prose">
- <div className="progressnote">${r.tasks.length?r.tasks.length+' 个任务已完成 '+completed(r)+' 个，'+count(r.tasks,t=>!t.owner)+' 个待领取。':'需求尚未拆分。'} ${r.owner?'负责人为 '+r.owner+'。':'暂无负责人。'}</div>
+ <div className="progressnote">${r.tasks.length?r.tasks.length+' 个任务已完成 '+completed(r)+' 个，'+count(r.tasks,t=>!t.owner)+' 个待领取。':'需求尚未拆分。'} ${r.owner?'负责人为 '+r.owner+'。':'暂无负责人。'}<div className="row wrap">预计提测 ${demoDate(r)}${r.testSubmittedAt&&html`<span>实际提测 ${r.testSubmittedAt}</span>`}
+ ${r.stage===0&&btn('领取需求','',()=>change({claimDate:r.expectedTestDate}),'primary','',{size:'sm'})}
+ ${r.stage===0&&F.claimDate!=null&&demoClaim(r)}</div></div>
  <blockquote>来源　${r.source.startsWith('P-')?link('AI 提案 '+r.source,()=>{idea=ideas.find(i=>i.id===r.source);go('review')},'ExternalLink'):r.source}　·　${r.source.startsWith('P-')?(ideas.find(i=>i.id===r.source)?.author||r.author)+' 提案 · '+r.author+' 创建需求':r.author+' 提出'}</blockquote>
  <p>${r.desc}</p><p><b>涉及范围</b>　${r.ends.join('、')||'等待确认'}</p>
  <div className="row tags">${btn('验收清单.md','ArrowDownToLine',()=>download(r.id+'-验收清单.md',[r.title,g?.why||r.desc,...cases.map(c=>c.join(' / '))].join(String.fromCharCode(10))),'secondary','filebtn')}${r.id==='PM-84'&&link('查看关联 BUG-03',()=>openBug(bugs.find(b=>b.id==='BUG-03')),'Bug')}</div>
@@ -1201,8 +1794,8 @@ function iteration(view){let list=matched(rowsByVer());const selected=list.inclu
  <div className="iterGrid"><aside className="panel reqrail"><h3 className="row">${ic('Files')}需求列表 ${counter(list.length)}${right}${tool('加急优先','ArrowUpDown',()=>change({urgentFirst:!F.urgentFirst}))}</h3>
  <b className="row versionline">${ic('Layers',16,'blue')}${version.name}<small>${list.length} 条需求</small></b><small className="railmetrics">已上线 ${count(list,r=>r.stage===10)}　 已验收 ${count(list,r=>r.stage===9)}</small>
  <div className="reqscroll">${(F.urgentFirst?list.toSorted((a,b)=>+b.urgent-+a.urgent):list).map(x=>html`<button key=${x.id} onClick=${()=>{req=x;go('detail',true)}} className=${x===r?'selected':''} title=${x.title}><span>${x.title}</span>${x.urgent&&ic('Zap',13,'orange')}${status(stages[x.stage])}</button>`)}</div></aside>
- ${!r?html`<section className="panel">${empty()}</section>`:html`<section key=${r.id} className="detail panel"><div className="row detailTools"><b>${r.id}</b>${status(stages[r.stage])}${r.urgent&&pill('加急','orange','Zap')}${right}${tool('编辑需求','Pencil',()=>{req=r;go('edit')})}${btn('排期与加急','CalendarClock',()=>{item=r;go('schedule')},'secondary','',{size:'sm'})}${tool('提交关联 Bug','Bug',()=>{req=r;go('report')})}${tool(focus?'退出专注':'专注阅读',focus?'Minimize2':'Maximize2',()=>{req=r;go(focus?'detail':'focus',true)})}${tool('返回看板','X','board')}</div>
- <div className="row detailTitle"><h2>${r.title}</h2>${right}${who(r.author)}${strip(['详情','讨论','记录'],[null,r.comments?.length??1],Math.max(tab,0),i=>{req=r;go(['detail','discussion','history'][i],true)})}</div>
+ ${!r?html`<section className="panel">${empty()}</section>`:html`<section key=${r.id} className="detail panel"><div className="row detailTools"><b>${r.id}</b>${status(stages[r.stage])}${r.urgent&&pill('加急','orange','Zap')}${right}${tool('编辑需求','Pencil',()=>{req=r;go('edit')})}${btn('排期与加急','CalendarClock',()=>{item=r;go('schedule')},'secondary','',{size:'sm'})}${tool('提交关联 Bug','Bug',()=>{req=r;go('report')})}${tool(focus?'退出专注':'专注阅读',focus?'Minimize2':'Maximize2',()=>{req=r;go(focus?'detail':'focus',true)})}${ganttBack?tool('返回甘特表','X',backToGantt):tool('返回看板','X','board')}</div>
+ <div className="row detailTitle"><h2>${r.title}</h2>${right}${who(r.author)}${link('投入',()=>{whFind(r,r);whGo('wh-detail',{selected:r.id,allTime:true,month:12})},'Clock3')}${strip(['详情','讨论','记录'],[null,r.comments?.length??1],Math.max(tab,0),i=>{req=r;go(['detail','discussion','history'][i],true)})}</div>
  <div className="reading"><section className="bodyScroll" key=${view}>${tab===1?discussion(r):tab===2?historyView(r):documentView(r)}</section><aside className="tasksAside"><div className="row"><h3>子任务</h3>${counter(r.tasks.length)}${right}${tool('拆分子任务','Plus',()=>{req=r;go('split')})}</div>
  ${r.tasks.map(t=>html`<button className="subtask" key=${t.id} onClick=${()=>openTask(r,t)}><div className="row"><span className=${'tile '+(t.end==='后端'?'jade':'blue')}>${ic(endIcons[ends.indexOf(t.end)]||'SquareCheck')}</span><div><b>${t.title}</b><small>${t.id}　/　${t.end}</small></div></div><div className="row">${who(t.owner)}${right}${status(t.state)}</div></button>`)}${!r.tasks.length&&btn('拆分子任务','Plus',()=>{req=r;go('split')})}</aside></div>
  </section>`}</div></main>`}
@@ -1220,14 +1813,14 @@ function myWork(){const queue=mineTasks().map(({r,task:t})=>({title:t.title,type
   ${strip(visible.map(i=>taskTabs[i]),visible.map(i=>count(filtered,x=>category(x,i))),visible.indexOf(tab),i=>change({tab:visible[i]}))}
   <button type="button" role="switch" className="mine-tab-switch" aria-label="精简显示待办分类" aria-checked=${compactMine} onClick=${()=>{compactMine=!compactMine;change({tab:!compactMine||tab===10||queue.some(x=>x.tab===tab)?tab:0})}}>精简显示<span aria-hidden="true"/></button>
  </div>
- <div className="toolbar">${search('搜索待办')}${filter('owner','负责人',['未指派',...members],120)}${filter('version','全部版本',versions.map(v=>v.name))}${filter('end','全部方向',ends,108)}${toggle('hot','只看加急','Zap')}${right}${primary('新建需求','create')}</div>
- ${table(['类型','事项','状态','负责人','更新',''],filtered.filter(x=>category(x,tab)).map(x=>html`<tr key=${x.sub} onClick=${x.open}><td><span className="row">${ic(x.tab===8?'Bug':'SquareCheck',16,'blue')}${x.type}</span></td><td className="subject"><button className="textbtn">${x.title}</button><small>${x.sub}</small></td><td>${status(x.state)}</td><td>${who(x.owner)}</td><td>${x.r.updated}</td><td>${ic('ChevronRight',15)}</td></tr>`),'taskTable',filtered.length?empty('该分组暂无事项','可以切换到其他责任分组。','查看全部待办',reset,'Inbox'):undefined)}</section></main>`}
+ <div className="toolbar">${search('搜索待办')}${filter('owner','负责人',['未指派',...members],120)}${filter('version','全部版本',versions.map(v=>v.name))}${filter('end','全部方向',ends,108)}${toggle('hot','只看加急','Zap')}${right}${btn('我的工时','Clock3','wh-week')}${primary('新建需求','create')}</div>
+ ${table(['类型','事项','状态','负责人','更新',''],filtered.filter(x=>category(x,tab)).map(x=>html`<tr key=${x.sub} onClick=${x.open}><td><span className="row">${ic(x.tab===8?'Bug':'SquareCheck',16,'blue')}${x.type}</span></td><td className="subject"><button className="textbtn">${x.title}</button><small>${x.sub}${(x.r.expectedTestDate||x.r.claimedAt)&&x.r.stage<8&&html`<span>　预计提测 ${demoDateText(x.r)}</span>`}</small></td><td>${status(x.state)}</td><td>${who(x.owner)}</td><td>${x.r.updated}</td><td>${ic('ChevronRight',15)}</td></tr>`),'taskTable',filtered.length?empty('该分组暂无事项','可以切换到其他责任分组。','查看全部待办',reset,'Inbox'):undefined)}</section></main>`}
 function issues(){const category=(b,i)=>i===0||i===1&&assignedBugs().includes(b)||b.state===bugStates[i];const rows=bugs.filter(b=>hit(b.id,b.title,b.req,b.task,b.author,b.owner,requirements.find(r=>r.id===b.req)?.version)&&(!F.priority||F.priority===b.priority)&&(!F.owner||F.owner===b.owner)&&(!F.block||b.block));
  return html`<main className="workspace"><section className="panel inset">${strip(bugStates,bugStates.map((_,i)=>count(rows,b=>category(b,i))),F.tab,tab=>change({tab}))}
  <div className="toolbar">${search('搜索 Bug、任务、版本或成员')}${filter('priority','优先级',['高','中','低'])}${filter('owner','修复人员',initials(bugs.map(b=>b.owner)),130)}${toggle('block','只看阻塞','ShieldAlert')}${right}${primary('提交 Bug','report')}</div>
  ${table(['编号','问题','关联需求或任务','优先级','状态','修复人员','提报人','更新'],rows.filter(b=>category(b,F.tab)).map(b=>{const r=requirements.find(r=>r.id===b.req);return html`<tr key=${b.id}><td>${b.id}</td><td className="subject"><button className="textbtn" onClick=${()=>openBug(b)}>${b.title}</button><small>${b.block&&pill('阻塞','red','ShieldAlert')} ${b.state==='已关闭'?'已修复 · ':''}${r?.version}</small></td><td>${link(b.req,()=>openReq(r),'ArrowUpRight')}${b.task&&html`<small>${taskLink(r,b.task)}</small>`}</td><td><span className="row">${ic('ChartNoAxesColumn',16,b.priority==='高'?'red':'orange')}${b.priority}</span></td><td>${status(b.state)}</td><td>${who(b.owner)}</td><td>${who(b.author,true)}</td><td>${b.updated}</td></tr>`}),'bugTable')}</section></main>`}
 // 07、08 · 发布文档与团队技能
-function releases(){const isCurrent=version.name==='1.7.0';return html`<main className="workspace"><div className="toolbar">${pick('版本',versions.map(v=>({label:v.name+' · '+v.state,value:v.name})),version.name,changeVersion,160)}${right}${btn('代码反查','Search','lookup')}${primary('新建版本','newver')}${tool('刷新','RefreshCw',()=>say('已更新版本视图'),'secondary')}</div>
+function releases(){const isCurrent=version.name==='1.7.0';return html`<main className="workspace"><div className="toolbar">${pick('版本',versions.map(v=>({label:v.name+' · '+v.state,value:v.name})),version.name,changeVersion,160)}${right}${btn('版本投入','Clock3',()=>{whReset();whGo('wh-versions',{version:version.name})})}${btn('代码反查','Search','lookup')}${primary('新建版本','newver')}${tool('刷新','RefreshCw',()=>say('已更新版本视图'),'secondary')}</div>
  <section className="notice panel"><div className="row wrap">${ic('TriangleAlert',22,'orange')}<h1>发布须知</h1>${pill(version.state==='已上线'?'已归档':'上线前必须完成','orange')}${right}${btn('发布检查','ClipboardCheck','gate')}${version.state!=='已上线'&&btn('编辑发布须知','Pencil','notes')}</div>
  ${version.note?html`<p className="noteText">${version.note}</p>`:isCurrent?html`<p><b>本次更新涉及列表导出、批量导入和权限校验。请按以下顺序核对，确认阻塞缺陷已关闭后再登记上线。</b></p>${releaseSteps.map(([name,desc,code],i)=>html`<section key=${i}><h3>第 ${i+1} 步　${name}</h3><p>${desc}</p>${code&&html`<pre><code>${code}</code></pre>`}</section>`)}`:html`<p>${version.state==='已上线'?'任务详情已更新。已核对常见文件类型、空附件和只读状态。':'该版本还没有发布须知，请记录部署顺序、验收方法和回退步骤。'}</p>`}</section></main>`}
 const skillIcon=x=>html`<span className=${'tile '+x.hue}>${ic(x.icon,21)}</span>`;
@@ -1279,16 +1872,16 @@ function modalContent(){const x=idea,r=req,b=bug,s=skill;const openVersions=vers
  case 'locate':return [html`<div className="locateGrid">${stages.map((name,i)=>html`<button key=${i} className="row" type="button" onClick=${()=>{close();requestAnimationFrame(()=>moveTo(i))}}>${ic(stageIcons[i],17,hues[i])}${name}${right}${counter(count(matched(rowsByVer()),r=>r.stage===i))}</button>`)}</div>`];
  case 'review':return [html`${reference(x,status(ideaStates[x.state]))}<div className="row tags">${ideaTags(x)}</div>${info('提出人',x.author+' · '+x.time)}${info('评估',ratings(x))}${info('优先级',priorities[x.priority])}<p>${x.desc}</p>${x.reason&&info('处理原因',x.reason)}${x.state<2&&reason()}`,x.req?'查看关联需求':x.state<2?'采纳入池':'返回提案池',x.req?readIdea:()=>go(x.state<2?'adopt':'ideas'),x.state<2?html`${btn('未采纳','',()=>{if(!form.reason?.trim())return fail('请先填写未采纳的原因');x.reason=form.reason;x.state=5;finish('ideas','已记录未采纳原因')},'danger')}${x.state===0&&btn('转待调研','',()=>{x.reason=form.reason?.trim()||'';x.state=1;finish('ideas','已转为待调研')})}`:null];
  case 'adopt':return [html`${info('原提案',x.id+' · 第 '+x.period+' 期')}${field('title','需求标题','','text',true)}${field('desc','需求说明','','area')}${rule('保留原提案和提出人，之后可以从需求池安排版本。','将创建一条未排期需求')}`,'确认入池',()=>{if(x.req)return readIdea();if(!form.title?.trim())return fail('请填写标题');const row=makeReq(x.id);row.author=x.author;pool.unshift(row);x.state=2;x.req=row.id;finish('pool',row.id+' 已加入需求池')}];
- case 'poolitem':return [html`${reference(item,status(item.state))}${info('提出人',who(item.author))}${info('来源',item.source.startsWith('P-')?link(item.source,()=>{idea=ideas.find(i=>i.id===item.source);go('review')}):item.source)}<p>${item.desc}</p>${item.state==='已否决'&&rule(item.reason||'保留按需展开，避免过长的历史评论影响首屏阅读。','否决原因','warning')}`,item.state==='已否决'?'恢复评估':'排期与加急',()=>{if(item.state==='已否决'){item.state='待评估';finish('pool','已恢复评估')}else go('schedule')},item.state!=='已否决'&&btn('否决','', 'reject','danger')];
+ case 'poolitem':return [html`${reference(item,status(item.state))}${info('提出人',who(item.author))}${info('来源',item.source.startsWith('P-')?link(item.source,()=>{idea=ideas.find(i=>i.id===item.source);go('review')}):item.source)}<p>${item.desc}</p>${link('历史估时参考','wh-estimate','History')}${item.state==='已否决'&&rule(item.reason||'保留按需展开，避免过长的历史评论影响首屏阅读。','否决原因','warning')}`,item.state==='已否决'?'恢复评估':'排期与加急',()=>{if(item.state==='已否决'){item.state='待评估';finish('pool','已恢复评估')}else go('schedule')},item.state!=='已否决'&&btn('否决','', 'reject','danger')];
  case 'schedule':return [html`${reference(item)}${choice('version','目标版本',openVersions)}${choice('owner','负责人',available)}${check('urgent','在看板优先标记为加急')}${info('计划发布',versions.find(v=>v.name===form.version)?.date)}`,'确认排期',()=>{if(!form.version)return fail('请选择可用版本');if(pool.includes(item)){pool.splice(pool.indexOf(item),1);requirements.unshift(item)}Object.assign(item,form,{state:'已排期'});log(item,'调整排期至 '+form.version);changeVersion(form.version);finish('board',item.id+' 已安排到 '+form.version)}];
  case 'reject':return [html`${reference(item)}${reason()}${rule('原需求仍可查阅，后续可以恢复评估。','将通知提出人','warning')}`,'确认否决',()=>{if(!form.reason?.trim())return fail('请填写原因');item.state='已否决';item.reason=form.reason;finish('pool','已保留否决原因')}];
  case 'edit':return [html`${info('需求编号',r.id)}${field('title','需求标题','','text',true)}${field('desc','需求说明','','area')}`,'保存修改',()=>{if(!form.title?.trim())return fail('标题不能为空');Object.assign(r,form);log(r,'修改了需求说明');finish('detail','已更新需求')}];
- case 'split':return [html`${reference(r)}${field('title','子任务名称','每行一项，可用前端、后端、测试等开头','area',true)}${r.criteria?.length>0&&info('沿用需求验收',r.criteria.join('、'))}<details><summary>默认方向、指派与验收说明 · ${form.end} · ${form.owner}</summary><div className="fields"><div className="pair">${choice('end','默认方向',['通用',...ends,'测试'])}${choice('owner','指派给',['待领取',...available])}</div>${field('desc','验收说明','仅补充本次拆分共用的交付要求','area')}</div></details>`,'添加子任务',()=>{if(!form.title?.trim())return fail('请填写名称');let o=form.owner==='待领取'?'':form.owner;for(const title of form.title.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)){const end=title.match(/^(前端|后端|数据层|移动端|设计|测试|数据(?=[:：\s]))/)?.[1].replace('数据层','数据')||form.end;r.tasks.push({...makeTask(seed++,title,end,o,o?'进行中':'待领取'),desc:form.desc});r.ends=initials([...r.ends,end])}log(r,'拆分子任务 · '+form.title);finish('detail','已添加子任务')}];
+ case 'split':return [html`${reference(r)}<${Textarea} key="title" label="子任务名称" required rows=${3} style=${{minHeight:'84px'}} value=${form.title||''} onChange=${e=>update('title',e.target.value)} placeholder="每行一项，可用前端、后端、测试等开头自动识别方向"/><div className="pair">${choice('end','默认方向',['通用',...ends,'测试'])}${choice('owner','指派给',['待领取',...available])}</div><${Textarea} key="desc" label="补充说明（可选）" rows=${2} style=${{minHeight:'64px'}} value=${form.desc||''} onChange=${e=>update('desc',e.target.value)} placeholder="可不填，默认沿用需求说明与验收条件"/>${r.criteria?.length>0&&html`<small className="muted">默认沿用需求验收 · ${r.criteria.join('、')}</small>`}`,'添加子任务',()=>{if(!form.title?.trim())return fail('请填写名称');let o=form.owner==='待领取'?'':form.owner;for(const title of form.title.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)){const end=title.match(/^(前端|后端|数据层|移动端|设计|测试|数据(?=[:：\s]))/)?.[1].replace('数据层','数据')||form.end;r.tasks.push({...makeTask(seed++,title,end,o,o?'进行中':'待领取'),desc:form.desc});r.ends=initials([...r.ends,end])}log(r,'拆分子任务 · '+form.title);finish('detail','已添加子任务')}];
  case 'claim':return [html`${reference(task,status(task.state))}${info('所属需求',link(parentReq.id+' · '+parentReq.title,()=>openReq(parentReq)))}${info('版本与方向',parentReq.version+' · '+task.end)}${info('负责人',who(task.owner))}${rule(task.desc||'完成主流程与异常场景验证，提交关联变更和自测结果。','交付要求')}`,task.owner?'查看需求':'确认领取',()=>{if(task.owner)return openReq(parentReq);task.owner=members[0];task.state='进行中';log(parentReq,'领取了 '+task.id);if(parentReq.stage===0)parentReq.stage=2;finish('mine','已领取 '+task.id);change({tab:2})}];
- case 'deliver':return [html`${reference(task,status(task.state))}<details><summary>交接摘要与开发记录</summary>${info('所属需求',link(parentReq.id+' · '+parentReq.title,()=>openReq(parentReq)))}${info('当前状态',task.state)}${task.code&&info('提交标识',task.code)}${task.evidence&&info('最近验证',task.evidence)}${info('下一步','核对提交和自测结果后提交联调')}</details>${field('code','提交标识','例如 e84a93c','text',true)}${field('desc','自测说明','说明测试环境、过程与结果','area',true)}`,'提交联调',()=>{Object.assign(task,{state:'待联调',code:form.code,evidence:form.desc});log(parentReq,'提交联调 · '+task.id);finish('mine','已转为待联调')},btn('请求协助','HandHelping','assist')];
+ case 'deliver':return [html`${reference(task,status(task.state))}<details><summary>交接摘要与开发记录</summary>${info('所属需求',link(parentReq.id+' · '+parentReq.title,()=>openReq(parentReq)))}${info('当前状态',task.state)}${task.code&&info('提交标识',task.code)}${task.evidence&&info('最近验证',task.evidence)}${info('下一步','核对提交和自测结果后提交联调')}</details>${field('code','提交标识','例如 e84a93c','text',true)}${field('desc','自测说明','说明测试环境、过程与结果','area',true)}${whInline()}`,'提交联调',()=>{if(!whSubmit(task,parentReq,0,form.desc))return;Object.assign(task,{state:'待联调',code:form.code,evidence:form.desc});log(parentReq,'提交联调 · '+task.id);finish('mine','已转为待联调')},btn('请求协助','HandHelping','assist')];
  case 'assist':return [html`${reference(task)}${choice('owner','协作人',available.filter(n=>n!==members[0]))}${field('desc','需要对方做什么','描述阻塞原因和需要的帮助','area',true)}`,'发送协助请求',()=>{task.state='待协助';log(parentReq,'向 '+form.owner+' 请求协助');finish('mine','已预览协助请求')}];
  case 'report':return [html`${field('desc','复现步骤与实际结果','描述异常，首行自动作为标题','area',true)}${field('title','问题标题',form.desc?.trim().split('\n')[0]||'自动使用首行，可另填')}${choice('req','关联需求',requirements.map(v=>({value:v.id,label:v.id+' · '+v.title})))}${field('expect','预期结果','正确时应该看到什么','area',true)}<div className="pair">${choice('priority','优先级',['高','中','低'])}${check('block','阻塞上线')}</div>`,'提交 Bug',()=>{bugs.unshift({...form,title:form.title?.trim()||form.desc.trim().split('\n')[0],id:'BUG-'+String(bugs.length+1).padStart(2,'0'),author:members[0],state:'待领取',updated:'刚刚'});finish('bugs','已添加问题')}];
- case 'bug':return [html`${reference(b,status(b.state))}${info('关联需求',link(b.req,()=>openReq(requirements.find(r=>r.id===b.req)),'ArrowUpRight'))}${b.task&&info('关联任务',taskLink(requirements.find(r=>r.id===b.req),b.task))}${info('修复人员',who(b.owner))}${info('优先级',b.priority+(b.block?' · 阻塞上线':''))}${info('实际表现',b.desc)}${info('预期结果',b.expect)}${b.state==='待复测'&&rule(b.fix||'e84a93c · 改用可见字段生成表头，已核对桌面端列顺序。','修复记录')}${b.verdict&&info('复测记录',b.verdict)}${['修复中','复测驳回'].includes(b.state)&&field('fix','修复说明','填写变更和验证步骤','area',true)}`,({'待复测':'开始复测','待领取':'领取修复','修复中':'提交复测','复测驳回':'重新提交复测'})[b.state]||'返回列表',()=>{if(b.state==='待复测')go('retest');else if(b.state==='已关闭')go('bugs');else{if(b.state==='待领取'){b.owner=members[0];b.state='修复中'}else{b.state='待复测';b.fix=form.fix}finish('bugs','已更新缺陷状态')}}];
+ case 'bug':return [html`${reference(b,status(b.state))}${info('关联需求',link(b.req,()=>openReq(requirements.find(r=>r.id===b.req)),'ArrowUpRight'))}${b.task&&info('关联任务',taskLink(requirements.find(r=>r.id===b.req),b.task))}${info('修复人员',who(b.owner))}${info('优先级',b.priority+(b.block?' · 阻塞上线':''))}${link('登记工时',()=>whOpenEntry(whFind(b,requirements.find(x=>x.id===b.req),3)),'Clock3')}${info('实际表现',b.desc)}${info('预期结果',b.expect)}${b.state==='待复测'&&rule(b.fix||'e84a93c · 改用可见字段生成表头，已核对桌面端列顺序。','修复记录')}${b.verdict&&info('复测记录',b.verdict)}${['修复中','复测驳回'].includes(b.state)&&field('fix','修复说明','填写变更和验证步骤','area',true)}`,({'待复测':'开始复测','待领取':'领取修复','修复中':'提交复测','复测驳回':'重新提交复测'})[b.state]||'返回列表',()=>{if(b.state==='待复测')go('retest');else if(b.state==='已关闭')go('bugs');else{if(b.state==='待领取'){b.owner=members[0];b.state='修复中'}else{b.state='待复测';b.fix=form.fix}finish('bugs','已更新缺陷状态')}}];
  case 'retest':{const conclude=pass=>{if(!form.desc?.trim())return fail('请填写复测结果与依据');b.verdict=form.desc;b.state=pass?'已关闭':'复测驳回';b.updated='刚刚';finish('bugs',pass?'复测通过，问题已关闭':'已退回修复人')};return [html`${reference(b)}${info('预期结果',b.expect)}${field('desc','复测结果与依据','测试版本、设备、结果和证据位置','area',true)}`,'通过并关闭',()=>conclude(true),btn('退回修复','',()=>conclude(false),'danger')]}
  case 'newver':return [html`${field('name','版本号','例如 1.8.0','text',true)}${field('date','计划发布时间','','datetime-local',true)}${field('note','版本目标','本次迭代希望解决的主要问题','area')}`,'新建版本',()=>{let name=form.name.trim();if(!/^[0-9]+[.][0-9]+[.][0-9]+$/.test(name)||versions.some(v=>v.name===name))return fail('请填写未使用的三段数字版本号');version={name,state:'进行中',date:form.date.replace('T',' '),goal:form.note};versions.unshift(version);finish('versions','已新建 '+name)}];
  case 'notes':return [html`${info('当前版本',version.name)}${field('desc','发布须知','按执行顺序列出检查与回退步骤','area',true)}${rule('保存后需重新核对发布检查表。','须知将生成新修订','warning')}`,'保存须知',()=>{version.note=form.desc;finish('versions','须知已更新')}];
@@ -1300,7 +1893,6 @@ function modalContent(){const x=idea,r=req,b=bug,s=skill;const openVersions=vers
  case 'newskill':return [html`${field('name','名称','团队中的显示名称','text',true)}${field('slug','来源标识','例如 release-notes','text',true)}<div className="pair">${choice('type','类型',skillTypes)}${choice('scope','范围',[project,'全局'])}</div>${field('desc','说明','用简短的描述说明用途和适用对象','area',true)}`,'创建 Skill',()=>{if(skills.some(x=>x.slug===form.slug))return fail('来源标识已存在');skills.unshift({...form,version:'1.0.0',author:members[0],hue:'blue',icon:'Blocks'});finish('skills','已创建 Skill')}];
  case 'types':return [html`${skillTypes.map(t=>info(t,count(skills,x=>x.type===t)+' 个 Skill'))}${field('name','新类型名称','例如 文档','text',true)}`,'添加类型',()=>{if(!form.name.trim()||skillTypes.includes(form.name.trim()))return fail('请输入有效且不重复的类型');skillTypes.push(form.name.trim());finish('skills','已添加类型')}];
  case 'project':return [html`${['协作空间','新项目'].map((p,i)=>html`<button type="button" className="row projectrow" onClick=${()=>{project=p;F=clean();version=versions[0];go(i?'empty':'board')}} key=${p}>${ic('Folder',21,'blue')}<b>${p}</b><small>${i?'空白示例':'示例项目'}</small>${right}${p===project&&ic('Check',18,'blue')}</button>`)}`];
- case 'account':return [html`<div className="row"><${Avatar} name="林悦" size="lg" src=${assets['profile.svg']}/><div><h2>林悦</h2><small>项目成员 · ${project}</small></div></div>${info('界面外观',seg(['浅色','深色'],dark?'深色':'浅色',v=>mode(v==='深色'),'外观'))}${info('技能授权',link('查看 Skill 管理','skills','Blocks'))}${skills.filter(x=>x.installed).map(x=>info(x.name,link('撤销预览',()=>{x.installed=false;refresh()})))}${info('设计评审',link('重新加载初始样例',()=>{location.replace(location.pathname+location.search+'#board');location.reload()},'RotateCcw'))}`,'完成',close];
  case 'conflict':return [html`${rule('你打开页面后，陈一舟已领取了 PM-114。没有覆盖对方的操作。','任务已被领取','warning')}${reference(task,who('陈一舟'))}`,'刷新待办',()=>{task.owner='陈一舟';task.state='进行中';finish('mine','待办已刷新')}];
  }
 }
@@ -1309,7 +1901,7 @@ function overlay(){const [body,label,submit,other]=modalContent();return html`<$
 function design(){const [tick,setTick]=React.useState(0);rerender=setTick;
  const view=isModal(page)?(origin||directModal[page]):page, currentGroup=navId(view);
  const render=({board,ideas:proposals,pool:poolView,detail:iteration,mine:myWork,bugs:issues,versions:releases,skills:directory})[currentGroup];
- return html`${header()}<div key=${pmViews[view]?view:currentGroup} className="canvas">${pmViews[view]?pmContent(view):render(view)}</div>${isModal(page)&&html`<${overlay} key=${page}/>`}${msg&&html`<div className="toast"><${Toast} title=${msg} key=${toastKey} duration=${2200} onOpenChange=${v=>{if(!v){msg='';refresh()}}}/></div>`}`}
+ return html`${header()}<div key=${acViews[view]||pmViews[view]||whViews[view]?view:currentGroup} className="canvas">${acViews[view]?acContent(view):whViews[view]?whContent(view):pmViews[view]?pmContent(view):render(view)}</div>${isModal(page)&&html`<${overlay} key=${page}/>`}${msg&&html`<div className="toast"><${Toast} title=${msg} key=${toastKey} duration=${2200} onOpenChange=${v=>{if(!v){msg='';refresh()}}}/></div>`}`}
 window.addEventListener('hashchange',()=>{const id=current()[0];if(page!==id){F=clean();origin='';go(id)}mode(params().get('mode')==='dark')});
 window.addEventListener('keydown',e=>{if(e.key==='/'&&!e.ctrlKey&&!e.metaKey&&!isModal(page)&&!e.target.closest('input,textarea,[contenteditable]')){const input=document.querySelector('input[type=search]');if(input){e.preventDefault();input.focus()}}});
 // ── 46～75 · 共用交互 ──
@@ -2387,6 +2979,1065 @@ function pmDown(){
  </div>`
 }
 Object.assign(pmViews,{'pm-replay':pmReplay,'pm-frame':pmFrame,'pm-denied':pmDenied,'pm-stale':pmStale,'pm-down':pmDown})
+
+
+// 76～87 · 工时示例共享逐笔记录。页面刷新后还原演示月份。
+const whDays=['一','二','三','四','五','六','日']
+const whKinds=['需求开发','联调测试','需求变更','缺陷修复','验收返工','技术维护','其他']
+const whProjects=['协作空间','知识库']
+const whPeople=['林悦','陈一舟','程砚','宋知夏','周川']
+const whRoles=['前端','后端','数据','产品','测试']
+const whTabs=['人员汇总','工时日历','需求投入','项目与版本','投入分析']
+const whPages=['wh-people','wh-calendar','wh-requests','wh-versions','wh-analysis']
+const whSheets=['月度汇总','每日工时','需求投入','工时明细','Bug 与返工','项目与版本']
+const WH={month:12,week:21,person:'全部人员',kind:'全部类型',project:'全部项目',version:'全部版本',direction:'全部方向',
+  work:0,date:24,hours:'2.5',memo:'适配列选择器，核对导出顺序',selected:'PM-84',allTime:true,
+  drill:null,notice:'',edited:false,lock:{11:true},hoursDay:8,step:0.25,required:false,reason:'',confirm:false,
+  sheets:whSheets.slice(),sheet:'月度汇总',prepared:false,estimate:'24',base:[true,true,true],history:[],
+  suggestions:[{time:'09:32',event:'提交联调',i:0,note:'适配列选择器，核对导出顺序',val:''},
+    {time:'14:10',event:'参与联调',i:1,note:'核对默认语言与回退逻辑',val:''},
+    {time:'16:25',event:'提交修复',i:2,note:'验证隐藏列未写入文件',val:''}]}
+const whCatalog=[
+ ['PM-118','列表导出入口与列选择器适配','PM-84',0,0,24],
+ ['PM-79','按接收人的语言发送通知','PM-79',1,0,32],
+ ['BUG-03','导出后隐藏列重新出现','PM-84',3,0,24],
+ ['PM-83','合并同一任务的多条更新','PM-83',0,0,96],
+ ['KB-12','文档权限与成员范围','KB-12',0,1,110],
+ ['例会','需求评审与技术支持','',6,0,null],
+ ['PM-117','导出接口接收筛选与字段顺序','PM-84',0,0,24],
+ ['PM-114','校验字段访问权限','PM-84',0,0,24],
+ ['PM-84','导出范围联调','PM-84',1,0,24],
+ ['PM-84','调整跨页导出规则','PM-84',2,0,24],
+ ['PM-84','修订空结果提示','PM-84',4,0,24],
+ ['PM-49','更新任务详情中的附件预览','PM-49',0,0,84],
+ ['维护','构建与环境维护','',5,0,null],
+ ['PM-80','大文件断点续传','PM-80',0,0,128],
+ ['PM-87','移动端上传附件','PM-87',1,0,null],
+ ['PM-89','成员可见范围与编辑权限','PM-89',0,0,96],
+ ['PM-83','调整消息合并时间窗','PM-83',2,0,96],
+ ['PM-80','断点恢复后重试','PM-80',4,0,128],
+ ['PM-87','附件预览异常','PM-87',3,0,null]
+].map(([id,title,req,k,p,estimate],i)=>({id,title,req,kind:whKinds[k],project:whProjects[p],version:p?'2.3.0':i===11?'1.6.0':req?'1.7.0':'未关联',estimate,i}))
+const whName=id=>requirements.find(r=>r.id===id)?.title||whCatalog.find(w=>w.req===id)?.title||'非需求工作'
+const whLog=[]
+WH.frozen={11:8}
+
+function whFind(item,r,k=0){
+ const old=whCatalog.find(w=>w.id===item.id&&w.kind===whKinds[k])
+ if(old)return old.i
+ const i=whCatalog.length
+ whCatalog.push({i,id:item.id,title:item.title,req:r?.id||'',kind:whKinds[k],project:'协作空间',version:r?.version||'未关联',estimate:whCatalog.find(w=>w.req===r?.id)?.estimate})
+ return i
+}
+function whInline(){
+ if(WH.lock[12])return html`<small>12 月已封存，仍可提交交付。</small>`
+ return html`<div className="fields">${field('duration','本次工时（小时）','按实际投入填写','text',WH.required)}
+ <div className="row wrap"><small>12 月 24 日</small>${[0.5,1,2,4,8].map(n=>btn(n+' h','',()=>update('duration',String(n)),'secondary',form.duration===String(n)?'chosen':'',{key:n,size:'sm'}))}</div></div>`
+}
+function whSubmit(item,r,k,note){
+ if(WH.lock[12]||!form.duration&&!WH.required)return true
+ if(!whValid(form.duration||'')||+form.duration<=0||whSum(whMineDay(24))+(+form.duration)>24){
+   fail('检查本次小时数，当天总计不能超过 24 小时。');return false
+ }
+ whAdd(whFind(item,r,k),0,24,+form.duration,note)
+ return true
+}
+for(const r of requirements)whFind(r,r)
+const whDayHours=()=>WH.lock[WH.month]?WH.frozen[WH.month]:WH.hoursDay
+
+function whAdd(i,person,day,h,note='',month=12){
+ const w=whCatalog[i]
+ whLog.push({...w,person:whPeople[person],direction:whRoles[person],month,day,h,note:note||w.title})
+}
+const whSum=rows=>rows.reduce((n,row)=>n+row.h,0)
+const whFmt=n=>Number(n.toFixed(2))
+const whDay=(month,day)=>(new Date(2026,month-1,day).getDay()+6)%7
+const whDates=m=>Array.from({length:new Date(2026,m,0).getDate()},(_,i)=>i+1)
+const whBy=(rows,key,value)=>rows.filter(row=>row[key]===value)
+const whUniq=(rows,key)=>[...new Set(rows.map(r=>r[key]))]
+const whWorkDays=m=>whDates(m).filter(d=>whDay(m,d)<5&&(m!==12||d<=24))
+;[[4,3,2],[1,2,1,1.5],[0,1,1],[2,1,3,1],[1,1,0,1.5],[0,0,1]].forEach((days,i)=>days.forEach((h,d)=>{if(h)whAdd(i,0,21+d,h)}))
+;[[6,1,16,5],[6,1,17,4],[7,2,17,6],[8,4,18,4],[9,3,18,4],[9,1,18,2],[2,4,23,1],[10,0,18,1]].forEach(args=>whAdd(...args))
+for(const month of [11,12])for(const d of whWorkDays(month))for(let person=0;person<5;person++){
+ if(month===12&&(person===0&&d>=21||d===24&&person===3))continue
+ const used=whSum(whLog.filter(r=>r.month===month&&r.person===whPeople[person]&&r.day===d))
+ const key=(d+person*3+month)%11
+ const total=month===12&&d===22&&person===2?0:[8,8,7.5,8,8,8,7,8,8.5,8,6][key]
+ const core=[3,13,4,15,14][person], i=month===11||d<12?(key%2?11:core):core
+ const extra=[5,12,14,5,16,12,17,18,5,12,1][key]
+ const other=Math.min(Math.max(total-used,0),[1,2,1.5,2,2.5][person])
+ if(total>used+other)whAdd(i,person,d,total-used-other,'',month)
+ if(other||!total)whAdd(extra,person,d,other,total?'':'当日无项目投入',month)
+}
+const whUpdate=patch=>{Object.assign(WH,{notice:'',prepared:false},patch);refresh()}
+const whGo=(id,patch={})=>{whUpdate({drill:null,confirm:false,...patch});go(id)}
+const whField=(label,key,extra={})=>html`<${Input} label=${label} value=${WH[key]} onChange=${e=>whUpdate({[key]:e.target.value})} ...${extra}/>`
+const whHead=(title,actions,sub)=>html`<div className="heading wrap"><div><h1>${title}</h1>${sub&&html`<small>${sub}</small>`}</div><div className="row wrap">${actions}</div></div>`
+const whCard=(title,content,more)=>html`<section className="panel inset"><div className="whHead row wrap"><h3>${title}</h3>${right}${more}</div>${content}</section>`
+const whLine=(name,val)=>html`<div className="whLine row"><span>${name}</span>${right}<b>${val}</b></div>`
+const whMetric=items=>html`<div className="whMetrics">${items.map(([a,b,c])=>html`<div key=${a}><small>${a}</small><strong>${b}</strong>${c&&html`<small>${c}</small>`}</div>`)}</div>`
+const whJump=(id,txt,icon)=>btn(txt,icon,()=>whGo('wh-'+id))
+const whTitle=w=>html`<b>${w.title}</b><small>${w.id}　·　${w.kind}　·　${w.project}</small>`
+const whShow=(label,rows)=>whUpdate({drill:{label,rows}})
+const whValue=(rows,label)=>rows.length?html`<button className="whNum" onClick=${()=>whShow(label,rows)}>${whSum(rows)}</button>`:'—'
+const whCell=(i,d)=>whLog.filter(r=>r.person===whPeople[0]&&r.month===12&&r.i===i&&r.day===d)
+const whValid=v=>v!==''&&/^\d+(\.\d{1,2})?$/.test(v)&&Number(v)<=24&&Number.isInteger(Number(v)/WH.step)
+function whEdit(i,d,text){
+ if(WH.lock[12])return
+ const edits=[]
+ const lines=text.replace(/\r?\n$/,'').split(/\r?\n/)
+ for(let a=0;a<lines.length;a++){
+  const cols=lines[a].split('\t')
+  for(let b=0;b<cols.length;b++){
+   const day=d+b,idx=whWeekRows().indexOf(i)+a,work=whWeekRows()[idx]
+   const v=cols[b].trim(),old=whCell(work,day)
+   if(work==null||day>=WH.week+7||day>24||old.length>1||v&&!whValid(v))return whUpdate({notice:'请在可填日期内按 '+WH.step+' 小时递增。多笔记录需查看明细。'})
+   edits.push({work,day,old:old[0],v})
+  }
+ }
+ for(const day of new Set(edits.map(e=>e.day))){
+  const diff=edits.filter(e=>e.day===day).reduce((n,e)=>n+Number(e.v)-(e.old?.h||0),0)
+  if(whSum(whMineDay(day))+diff>24)return whUpdate({notice:'12 月 '+day+' 日合计超过 24 小时，本次未修改。'})
+ }
+ for(const {old,v,work,day} of edits){
+  if(old&&v==='')whLog.splice(whLog.indexOf(old),1)
+  else if(old)old.h=Number(v)
+  else if(v)whAdd(work,0,day,Number(v))
+ }
+ whUpdate({edited:true})
+}
+const whMineDay=d=>whLog.filter(r=>r.month===12&&r.person===whPeople[0]&&r.day===d)
+const whWeekRows=()=>[...new Set([0,1,2,3,4,5,...whUniq(whLog.filter(r=>r.month===12&&r.person===whPeople[0]&&r.day>=WH.week&&r.day<WH.week+7),'i')])]
+function whGridCell(i,d){
+ const entries=whCell(i,d),v=entries.length?String(whSum(entries)):''
+ const locked=WH.lock[12]||d>24
+ return html`<td key=${d} className=${d===24?'whToday':whDay(12,d)>4?'whRest':''}>
+ ${entries.length>1?whValue(entries,'12 月 '+d+' 日 · '+whCatalog[i].title):html`<input aria-label=${whCatalog[i].id+' 12月'+d+'日'} inputMode="decimal" disabled=${locked}
+ key=${[i,d,v].join('-')} defaultValue=${v} placeholder=${locked?'':'—'} onFocus=${e=>e.target.select()}
+ onBlur=${e=>{const val=e.target.value.trim();if(val!==v){e.target.value=v;whEdit(i,d,val)}}}
+ onKeyDown=${e=>{if(e.key==='Enter')e.target.blur();if(e.key==='Escape'){e.target.value=v;e.target.blur()}}}
+ onPaste=${e=>{e.preventDefault();e.target.blur();whEdit(i,d,e.clipboardData.getData('text/plain'))}}/>`}</td>`
+}
+const whOpenEntry=(i=0)=>whGo('wh-entry',{work:i,entryKind:whCatalog[i].kind,hours:'',memo:whCatalog[i].title,date:24})
+function whWeek(){
+ const days=Array.from({length:7},(_,i)=>WH.week+i), rows=days.flatMap(whMineDay)
+ const suggestions=WH.suggestions.filter(e=>!e.done)
+ return html`${whHead('我的工时',html`${tool('返回我的任务','ArrowLeft',()=>go('mine',true))}${whJump('people','工时统计','Table2')}${primary('登记工时',()=>whOpenEntry())}`)}
+ <section className="panel inset">
+ <div className="toolbar">${btn('','ChevronLeft',()=>whUpdate({week:WH.week-7}),'ghost','iconbtn',{'aria-label':'上一周',disabled:WH.week<=7})}
+ <b>2026 年 12 月 ${WH.week} 日 – ${WH.week+6} 日</b>
+ ${btn('','ChevronRight',()=>whUpdate({week:WH.week+7}),'ghost','iconbtn',{'aria-label':'下一周',disabled:WH.week>=21})}
+ ${btn('本周','',()=>whUpdate({week:21}))}${right}
+ <small>${WH.lock[12]?'本月已封存':WH.edited?'本页修改已保留':'点击格子填写小时，可粘贴多格'}</small>
+ ${link('待核对 '+suggestions.length+' 项','wh-draft','History')}</div>
+ <div className="tableScroll"><table className="data whGrid"><thead><tr><th>工作事项</th>${days.map((d,j)=>html`<th key=${d} className=${d===24?'whToday':''}>周${whDays[j]}<small>12/${d}${d===24?' · 今天':''}</small></th>`)}<th>合计</th></tr></thead>
+ <tbody>${whWeekRows().map(i=>html`<tr key=${i}><td><button className="whSubject" onClick=${()=>whOpenEntry(i)}>${whTitle(whCatalog[i])}</button></td>${days.map(d=>whGridCell(i,d))}<td><b>${whSum(whBy(rows,'i',i))}</b></td></tr>`)}
+ <tr className="whTotal"><td>每日合计（小时）</td>${days.map(d=>html`<td key=${d}>${whValue(whMineDay(d),'12 月 '+d+' 日')}</td>`)}<td>${whSum(rows)}</td></tr></tbody></table></div>
+ <div className="whFoot row wrap">${link('添加其他事项',()=>whOpenEntry(12),'Plus')}${right}<span>本周已填 <b>${whSum(rows)} 小时</b>　折合 ${whFmt(whSum(rows)/WH.hoursDay)} 人天</span></div></section>
+ ${whCard('今日工作记录',html`<div className="whPad whEvents">${WH.suggestions.map(e=>html`<div key=${e.i}><small>${e.time}　${e.event}</small><b>${whCatalog[e.i].id} · ${e.note}</b></div>`)}</div>`,link('核对记录','wh-draft','ArrowRight'))}`
+}
+
+function whEntry(){
+ const w=whCatalog[WH.work],kind=WH.entryKind||w.kind,same=whCatalog.find(x=>x.id===w.id&&x.kind===kind),prior=whCell(same?.i,WH.date),sum=whSum(prior),h=Number(WH.hours)
+ const valid=whValid(WH.hours)&&h>0&&whSum(whMineDay(WH.date))+h<=24
+ const save=()=>{
+   if(!valid||WH.lock[12])return
+   if(!same)whCatalog.push({...w,i:whCatalog.length,kind})
+   whAdd(same?.i??whCatalog.length-1,0,WH.date,h,WH.memo)
+   whGo('wh-week',{week:WH.date>=21?21:WH.date>=14?14:7,edited:true})
+   say('已在样例周表追加 '+h+' 小时')
+ }
+ return html`${whHead('登记工时',whJump('week','返回周表','ArrowLeft'))}
+ <div className="whSplit">
+ ${whCard('本次投入',html`<div className="whPad whStack">
+ <div className="whPair"><${Select} label="工作事项" options=${whCatalog.filter(item=>whCatalog.find(x=>x.id===item.id)===item||item===w).map(item=>({value:String(item.i),label:item.id+' · '+item.title}))} value=${String(w.i)} onValueChange=${v=>whUpdate({work:+v,entryKind:whCatalog[+v].kind,memo:whCatalog[+v].title})}/><${Select} label="工作类型" options=${opt(whKinds)} value=${kind} onValueChange=${v=>whUpdate({entryKind:v})}/></div>
+ <div className="whPair"><${Select} label="工作日期" options=${opt(Array.from({length:18},(_,i)=>'2026-12-'+String(i+7).padStart(2,'0')))} value=${'2026-12-'+String(WH.date).padStart(2,'0')} onValueChange=${v=>whUpdate({date:+v.slice(-2)})}/>
+ ${whField('本次新增（小时）','hours',{inputMode:'decimal'})}</div>
+ <div className="row wrap"><small>快捷填写</small>${[0.5,1,2,4,8].map(n=>btn(n+' h','',()=>whUpdate({hours:String(n)}),'secondary',h===n?'chosen':'',{key:n,size:'sm'}))}</div>
+ <${Textarea} label="工作说明" value=${WH.memo} rows=${3} onChange=${e=>whUpdate({memo:e.target.value})}/>
+ <small>可沿用交付说明。仅登记实际投入，等待时间不用填写。</small>
+ ${!valid&&html`<p className="red">请按 ${WH.step} 小时递增，当天总计不能超过 24 小时。</p>`}
+ <div className="row wrap"><span>当天此项　${sum} h　→　<b>${valid?sum+h:'—'} h</b></span>${right}${btn('取消','','wh-week')}${btn('确认登记','Check',save,'primary','',{disabled:!valid||!!WH.lock[12]})}</div>
+ </div>`,pill(kind,'blue'))}
+ <div className="whStack">${whCard('所属事项',html`<div className="whPad whStack">${whTitle({...w,kind})}${info('所属需求',w.req?link(w.req+' · '+whName(w.req),()=>whGo('wh-detail',{selected:w.req,allTime:true,month:12})):'非需求工作')}${info('登记人员',who('林悦',true))}${info('版本',w.version)}</div>`)}
+ ${whCard('当天已登记',html`<div className="whPad">${prior.length?prior.map(row=>whLine(row.note,row.h+' h')):html`<small>这天还没有登记此项。</small>`}</div>`,counter(prior.length))}
+ </div></div>`
+}
+function whDraft(){
+ const todo=WH.suggestions.filter(e=>!e.done)
+ const total=todo.reduce((n,e)=>n+Number(e.val||0),0)
+ const invalid=todo.some(e=>e.val&&(!whValid(e.val)||Number(e.val)<=0))||total+whSum(whMineDay(24))>24
+ function confirm(){
+   if(invalid||WH.lock[12])return
+   todo.filter(e=>e.val).forEach(e=>{whAdd(e.i,0,24,+e.val,e.note);e.done=true})
+   whGo('wh-week',{week:21,edited:true});say('本次补录 '+total+' 小时')
+ }
+ return html`${whHead('核对工作记录',whJump('week','返回周表','ArrowLeft'),'2026 年 12 月 24 日　·　林悦')}
+ ${whCard('今日待核对',html`<div className="whPad whStack">
+ <p>以下事项来自提交、联调和修复记录。对照当天已填工时，只补充遗漏的部分。</p>
+ ${WH.suggestions.map(e=>html`<div key=${e.i} className="whDraft"><div><b>${e.time}</b><small>${e.event}</small></div><div>${whTitle(whCatalog[e.i])}<small>${e.note}</small></div>
+ <span>已填 ${whSum(whCell(e.i,24))} h</span>
+ ${e.done?pill(e.done===true?'已补录':'已忽略'):html`<div className="row"><input className="whBox" inputMode="decimal" placeholder="新增小时" aria-label=${whCatalog[e.i].id+' 新增工时'} value=${e.val} onChange=${ev=>{e.val=ev.target.value;refresh()}}/>${link('忽略',()=>{e.done='skip';refresh()})}</div>`}</div>`)}
+ ${invalid&&html`<p className="red">检查输入精度与当天总工时。</p>`}
+ <div className="row wrap">已填 ${whSum(whMineDay(24))} h　·　新增 ${invalid?'—':total} h${right}${btn('确认补录','Check',confirm,'primary','',{disabled:invalid||!total||!!WH.lock[12]})}</div>
+ </div>`,counter(todo.length))}`
+}
+const whScope=()=>['project','version','person','direction','kind'].map(k=>WH[k]).filter(v=>!v.startsWith('全部')).join(' · ')||'全部授权范围'
+const whFilter=rows=>rows.filter(r=>['project','version','person','direction','kind'].every(k=>WH[k].startsWith('全部')||r[k]===WH[k]))
+const whMonth=()=>whFilter(whBy(whLog,'month',WH.month))
+const whReset=()=>whUpdate({project:'全部项目',version:'全部版本',person:'全部人员',kind:'全部类型',direction:'全部方向'})
+function whControls(){
+ const select=(key,caption,arr,width=115)=>pick(caption,[caption,...arr],WH[key],v=>whUpdate({[key]:v}),width)
+ return html`<div className="toolbar">${pick('统计月份',['2026 年 12 月','2026 年 11 月','2026 年 10 月'],'2026 年 '+WH.month+' 月',v=>whUpdate({month:+v.split(' ')[2]}),150)}
+ ${select('project','全部项目',whProjects)}${select('version','全部版本',whUniq(whCatalog,'version'))}
+ ${select('person','全部人员',whPeople)}${select('direction','全部方向',whRoles)}${select('kind','全部类型',whKinds)}
+ ${whScope()!=='全部授权范围'&&link('重置',whReset,'RotateCcw')}${right}${pill(WH.lock[WH.month]?'已封存':'填报中',WH.lock[WH.month]?'gray':'blue')}</div>`
+}
+const whTotal=(rows,label='合计')=>html`<div className="whFoot row wrap"><small>${label} · ${rows.length} 笔　每人天 ${whDayHours()} 小时</small>${right}<b>${whSum(rows)} 小时　${whFmt(whSum(rows)/whDayHours())} 人天</b>${link('查看明细',()=>whShow(label,rows),'ArrowRight')}</div>`
+function whRecords(rows){
+ return table(['工作日期','成员','工作事项','类型','工时（h）','工作说明'],rows.toSorted((a,b)=>b.month-a.month||b.day-a.day).map((w,i)=>html`<tr key=${i}><td>${w.month}/${w.day}</td><td>${w.person}</td><td>${w.id} · ${w.title}</td><td>${w.kind}</td><td><b>${w.h}</b></td><td className="whMemo">${w.note}</td></tr>`),'whRecords',empty('暂无工时记录','调整范围后查看。',''))
+}
+function whDrill(){
+ const {label,rows}=WH.drill
+ const dismiss=()=>whUpdate({drill:null})
+ return html`<${Dialog} open=${true} onOpenChange=${v=>{if(!v)dismiss()}}><${DialogContent} title=${label} className="modal whDialog" aria-describedby=${undefined}>
+ <div className="whStack"><div className="row wrap">${rows.length} 笔记录　<b>${whSum(rows)} 小时</b>${right}<small>按工作日期倒序</small></div>
+ ${whRecords(rows)}<div className="row">${right}${btn('关闭','',dismiss)}</div></div><//><//>`
+}
+function whPeopleTable(rows){
+ const people=whPeople.filter(p=>rows.some(r=>r.person===p))
+ const totals=[...people,'合计']
+ return table(['成员','方向',...whKinds,'总工时','人天'],totals.map(p=>{
+  const sum=p==='合计',own=sum?rows:whBy(rows,'person',p)
+  return html`<tr key=${p} className=${sum?'whTotal':''}><td>${sum?p:who(p,true)}</td><td>${sum?'':own[0].direction}</td>
+  ${whKinds.map(k=>html`<td key=${k}>${whValue(whBy(own,'kind',k),p+' · '+k)}</td>`)}
+  <td className="blue">${whValue(own,p+' · 工时明细')}</td><td>${whFmt(whSum(own)/whDayHours())}</td></tr>`
+ }),'whNumbers')
+}
+function whCalendar(rows){
+ const dates=whDates(WH.month)
+ const statusDay=d=>whDay(WH.month,d)>4?'whRest':WH.month===12&&d===24?'whToday':''
+ return html`<div className="tableScroll"><table className="data whCalendar"><thead><tr><th>成员</th>${dates.map(d=>html`<th key=${d} className=${statusDay(d)}>${d}<small>${whDays[whDay(WH.month,d)]}</small></th>`)}<th>合计</th></tr></thead>
+ <tbody>${whPeople.filter(p=>rows.some(r=>r.person===p)).map(p=>{
+   const own=whBy(rows,'person',p)
+   return html`<tr key=${p}><td>${p}</td>${dates.map(d=>{
+    const list=whBy(own,'day',d),weekend=whDay(WH.month,d)>4
+    return html`<td key=${d} className=${whSum(list)>whDayHours()?'whHigh':statusDay(d)}>${list.length?whValue(list,p+' · '+WH.month+' 月 '+d+' 日'):WH.month===12&&d>24?'':weekend?'休':whScope()==='全部授权范围'?html`<span className="orange">未填</span>`:'—'}</td>`
+   })}<td><b>${whSum(own)}</b></td></tr>`
+ })}</tbody></table></div>
+ <div className="whFoot row wrap"><small>0 已确认无投入　·　休 休息日　·　未填 尚未登记　·　— 筛选内无记录</small>${right}<span className="orange">橙色数字超过 ${whDayHours()} 小时</span></div>`
+}
+const whDiff=(actual,plan)=>plan?html`<span className=${actual>plan?'orange':''}>${actual>plan?'+':''}${whFmt(actual-plan)} h　${actual>plan?'+':''}${((actual-plan)*100/plan).toFixed(1)}%</span>`:'未估时'
+function whRequestTable(rows){
+ return table(['需求 / 工作事项','版本','参与人数','当月工时','累计工时','预估工时','累计偏差',''],whUniq(rows,'req').sort((a,b)=>Number(b==='PM-84')-Number(a==='PM-84')).map(id=>{
+  const own=whBy(rows,'req',id),all=whBy(whLog,'req',id).filter(r=>r.month<=WH.month),total=whSum(all),plan=own[0].estimate
+  const click=()=>id?whGo('wh-detail',{selected:id,allTime:true}):whShow('非需求工作',own)
+  return html`<tr key=${id}><td><button className="whSubject" onClick=${click}><b>${whName(id)}</b><small>${id||'维护、评审与其他'}</small></button></td>
+  <td>${own[0].version}</td><td>${whUniq(own,'person').length}</td><td>${whValue(own,whName(id))}</td><td>${id?total:'—'}</td><td>${plan||'—'}</td><td>${id?whDiff(total,plan):'—'}</td><td>${link('明细',click,'ArrowRight')}</td></tr>`
+ }),'whNumbers')
+}
+function whVersions(rows){
+ return table(['项目','版本','需求数','参与人数','开发','联调测试','变更','修复与返工','其他投入','合计（h）'],whUniq(rows,'version').map(v=>{
+  const own=whBy(rows,'version',v)
+  return html`<tr key=${v}><td>${own[0].project}</td><td><b>${v}</b></td><td>${whUniq(own,'req').filter(Boolean).length}</td><td>${whUniq(own,'person').length}</td>
+  ${[[0],[1],[2],[3,4],[5,6]].map(group=>html`<td key=${group[0]}>${whValue(own.filter(r=>group.includes(whKinds.indexOf(r.kind))),v+' · '+group.map(k=>whKinds[k]).join('与'))}</td>`)}
+  <td className="blue">${whValue(own,v+' · 全部记录')}</td></tr>`
+ }),'whNumbers')
+}
+
+function whBars(rows){
+ const total=whSum(rows)
+ return html`<div className="whPad whStack">${whKinds.map((k,i)=>{
+  const list=whBy(rows,'kind',k),pct=total?100*whSum(list)/total:0
+  return html`<div className="whBar" key=${k}><span>${k}</span><div><i style=${{width:pct+'%',background:['var(--blue)','var(--jade)','var(--violet)','var(--orange)','var(--amber)','var(--text-muted)','var(--border-strong)'][i]}}/></div><b>${whValue(list,k)}</b><small>${pct.toFixed(1)}%</small></div>`
+ })}</div>`
+}
+function whAnalysis(rows){
+ const runs=[['PM-84','前端助手','RUN-314','4 h','¥ 26.80'],['PM-84','后端助手','RUN-308','2 h','¥ 11.20'],['PM-80','前端助手','RUN-302','3.5 h','未回传']]
+ const active=runs.filter(([id])=>WH.month===12&&rows.some(w=>w.req===id))
+ return html`<div className="whPair whPad">
+ ${whCard('真人工时分布',whBars(rows),'小时 / 占比')}
+ ${whCard('外部 Agent 运行',html`${table(['需求','执行端 / 运行','时长','费用'],active.map(([id,agent,run,time,cost])=>html`<tr key=${run}><td>${id}</td><td>${who(agent)}<small>${run}</small></td><td>${time}</td><td>${cost}</td></tr>`),'',empty('无关联运行','该范围暂无已关联的执行记录。',''))}
+ <div className="whPad whStack"><small>按当月选中需求关联运行。机器运行时长单列，人工复核只计入真人工时。缺失费用保留为未回传。</small>
+ ${active.some(x=>x[0]==='PM-84')&&link('查看 PM-84 投入',()=>whGo('wh-detail',{selected:'PM-84',allTime:true}),'ArrowRight')}</div>`)}
+ </div>`
+}
+function whReport(){
+ const index=whPages.indexOf(page),rows=whMonth(),total=whSum(rows)
+ const fix=whSum(rows.filter(r=>[whKinds[3],whKinds[4]].includes(r.kind)))
+ return html`${whHead('工时统计',html`${whJump('week','我的工时','Clock3')}${tool('工时规则与月度封存','Settings2',()=>whGo('wh-settings',{month:WH.month===10?12:WH.month}))}${btn('导出 Excel','Download',()=>whGo('wh-export',{entire:false,report:page}),'primary','',{disabled:!rows.length})}`)}
+ <section className="panel inset">${strip(whTabs,[],index,i=>whGo(whPages[i]))}
+ ${whControls()}
+ ${!rows.length?empty('当前范围没有工时','检查月份或筛选条件。','查看 12 月全部记录',()=>{whReset();whUpdate({month:12})}):html`
+ ${whMetric([['真人工时',total+' h',whFmt(total/whDayHours())+' 人天'],['参与成员',whUniq(rows,'person').length+' 人','按成员去重'],['涉及需求',whUniq(rows,'req').filter(Boolean).length+' 项','不含日常维护和会议'],['修复与返工',fix+' h',total?'占比 '+(100*fix/total).toFixed(1)+'%':'暂无占比']])}
+ ${index===2&&html`<div className="whFoot row wrap"><small>当月按上方条件汇总。累计与偏差按整条需求的全部投入计算。</small>${right}${link('历史估时参考','wh-estimate','History')}</div>`}
+ ${[whPeopleTable,whCalendar,whRequestTable,whVersions,whAnalysis][index](rows)}
+ ${whTotal(rows,WH.month+' 月 · '+whScope())}`}
+ </section>`
+}
+function whDetail(){
+ const id=WH.selected,all=whBy(whLog,'req',id).filter(r=>r.month<=WH.month),rows=WH.allTime?all:whBy(whMonth(),'req',id)
+ const sum=whSum(rows),plan=all[0]?.estimate
+ return html`${whHead('需求投入',html`${whJump('requests','需求投入表','ArrowLeft')}${whJump('estimate','历史估时','History')}${primary('登记工时',()=>whOpenEntry(whCatalog.find(w=>w.req===id&&w.kind===whKinds[0]&&w.id===id)?.i??whCatalog.find(w=>w.req===id)?.i))}`)}
+ <section className="panel inset"><div className="whHead row wrap"><b>${id}　${whName(id)}</b>${right}
+ ${seg(['截至 '+WH.month+' 月末',WH.month+' 月筛选结果'],WH.allTime?'截至 '+WH.month+' 月末':WH.month+' 月筛选结果',v=>whUpdate({allTime:v==='截至 '+WH.month+' 月末'}),'投入范围')}</div>
+ ${whMetric([['预估工时',plan?plan+' h':'未估时','原始估算'],['累计投入',whSum(all)+' h',whFmt(all.reduce((days,r)=>days+r.h/(WH.lock[r.month]?WH.frozen[r.month]:WH.hoursDay),0))+' 人天'],['累计偏差',whDiff(whSum(all),plan),'按完整需求计算'],['当前范围',sum+' h',whUniq(rows,'person').length+' 名参与者']])}
+ <div className="whPair whPad">${whCard('投入构成',whBars(rows),'小时 / 占比')}
+ ${whCard('按成员核对',html`<div className="whPad">${whUniq(rows,'person').map(p=>whLine(who(p,true),whValue(whBy(rows,'person',p),p+' · '+id)))}${whLine('合计',sum+' h')}</div>`)}
+ </div></section>
+ ${whCard('逐笔记录',whRecords(rows),counter(rows.length))}`
+}
+function whEstimate(){
+ const samples=[['PM-36','导出成员权限清单',26,6],['PM-52','批量导出任务明细',34,6],['PM-58','导出筛选后的操作记录',32,6]]
+ const list=samples.filter((_,i)=>WH.base[i]).map(r=>r[2]+r[3]).sort((a,b)=>a-b)
+ const mid=list.length?(list[Math.floor(list.length/2)]+list[Math.ceil(list.length/2)-1])/2:0
+ return html`${whHead('历史估时参考',whJump('requests','返回需求投入','ArrowLeft'),'需求评估　/　新需求 · 导出多项目工时明细')}
+ <div className="whSplit">
+ ${whCard('相似的已完成需求',html`${table(['纳入','需求','开发与联调','修复与返工','实际（h）'],samples.map(([id,title,dev,fix],i)=>html`<tr key=${id}><td><${Checkbox} aria-label=${'纳入 '+id} checked=${WH.base[i]} onCheckedChange=${v=>{WH.base[i]=v;refresh()}}/></td><td>${title}<small>${id} · 数据导出</small></td><td>${dev}</td><td>${fix}</td><td><b>${dev+fix}</b></td></tr>`))}
+ <div className="whPad"><p>勾选范围相近的需求。历史实际工时包含修复与返工，已剔除等待时长。</p></div>`,counter(list.length))}
+ ${whCard('本次预估',html`<div className="whPad whStack">
+ ${whLine('历史中位数',mid?mid+' h':'暂无样本')}
+ ${whLine('实际范围',mid?list[0]+' – '+list.at(-1)+' h':'—')}
+ ${btn('带入中位数','ArrowDown',()=>whUpdate({estimate:String(mid)}),'secondary','',{disabled:!mid})}
+ ${whField('预估工时（小时）','estimate',{inputMode:'decimal'})}
+ <small>估算由负责人确认，不会改动历史需求。</small>
+ ${btn('保存预估草稿','Save',()=>say('样例草稿已保留 '+WH.estimate+' 小时'),'primary','',{disabled:!(Number(WH.estimate)>0&&Number.isFinite(+WH.estimate))})}</div>`)}
+ </div>`
+}
+function whExport(){
+ const rows=WH.entire?whBy(whLog,'month',WH.month):whMonth(),index=whSheets.indexOf(WH.sheet)
+ const data=index===4?rows.filter(r=>[whKinds[3],whKinds[4]].includes(r.kind)):rows
+ const preview=[whPeopleTable,whCalendar,whRequestTable,whRecords,whRecords,whVersions][index]
+ return html`${whHead('导出 Excel',html`${seg(['当前筛选','整月'],WH.entire?'整月':'当前筛选',v=>whUpdate({entire:v==='整月'}),'导出范围')}${btn('返回统计','ArrowLeft',()=>whGo(WH.report||'wh-people'))}`)}
+ <div className="whExport">
+ ${whCard('选择工作表',html`<div className="whPad whStack">
+ ${whSheets.map((name,i)=>html`<div key=${name} className="row">
+ <${Checkbox} label=${name} checked=${WH.sheets.includes(name)} onCheckedChange=${v=>{const sheets=whSheets.filter(s=>s===name?v:WH.sheets.includes(s));whUpdate({sheets,sheet:sheets.includes(WH.sheet)?WH.sheet:sheets[0]||name})}}/>
+ ${right}${tool('预览'+name,'Eye',()=>whUpdate({sheet:name}))}</div>`)}
+ <small>按所选范围导出全部匹配行，保留合计公式、冻结表头和日期格式。</small>
+ ${btn('预览导出结果','FileCheck',()=>whUpdate({prepared:true}),'primary','',{disabled:!WH.sheets.length||!rows.length})}
+ </div>`,counter(WH.sheets.length))}
+ <div className="whStack">${whCard('DevFlow-研发工时统计-2026年'+WH.month+'月.xlsx',html`
+ <div className="whPad whStack"><div className="row wrap">${pill(WH.entire?'整月 · 全部授权范围':whScope(),'blue')}<span>${rows.length} 笔 · ${whSum(rows)} 小时</span>${right}<small>仅包含当前可见字段</small></div>
+ ${WH.prepared&&rule('共 '+WH.sheets.length+' 张表 · '+WH.sheets.join('、')+'。此处仅预览，不生成文件。','已核对导出范围')}
+ </div><div className="whHead row wrap"><h3>${WH.sheet}</h3>${pill(WH.sheets.includes(WH.sheet)?'已选':'未选') }${right}<small>${index===3||index===4?'最多预览 6 行':'按当前范围预览'}</small></div>
+ <div className="whSample">${data.length?preview(index===3||index===4?data.slice(0,6):data):empty('没有匹配记录','当前工作表仅含表头。','')}</div>`,pill('工作簿预览','gray','Table2'))}
+ </div></div>`
+}
+function whSettings(){
+ const locked=WH.lock[WH.month],action=locked?'重新开放':'封存本月'
+ const save=()=>{
+  if(locked&&!WH.reason.trim())return
+  if(!locked)WH.frozen[WH.month]=WH.hoursDay
+  WH.lock[WH.month]=!locked
+  WH.history.unshift(WH.month+' 月 · '+action+'　'+WH.reason)
+  whUpdate({confirm:false,reason:''});say('已更新样例月份')
+ }
+ return html`${whHead('工时规则与月度封存',whJump('people','返回统计','ArrowLeft'))}
+ <div className="whPair">
+ ${whCard('填报规则',html`<div className="whPad whStack">
+ <div className="whPair"><div><small>标准人天</small>${pick('标准人天',['7 小时','7.5 小时','8 小时'],WH.hoursDay+' 小时',v=>whUpdate({hoursDay:parseFloat(v)}),155)}</div>
+ <div><small>最小填报单位</small>${pick('最小填报单位',['0.25 小时','0.5 小时'],WH.step+' 小时',v=>whUpdate({step:parseFloat(v)}),155)}</div></div>
+ ${whLine('工作日','周一至周五') }${whLine('日期口径','北京时间 · 实际工作日')}
+ <${Checkbox} label="提交交付时必须登记工时" checked=${WH.required} onCheckedChange=${v=>whUpdate({required:v})}/>
+ <small>默认提醒。允许补录开放月份，已封存月份保留原折算标准。</small>
+ ${btn('应用到样例','Save',()=>say('已应用到开放月份的样例'),'primary')}
+ </div>`)}
+ ${whCard('月度核对',html`<div className="whPad whStack">
+ <div className="row wrap">${pick('核对月份',['2026 年 12 月','2026 年 11 月'],'2026 年 '+WH.month+' 月',v=>whUpdate({month:+v.split(' ')[2],confirm:false,reason:''}),155)}${right}${pill(locked?'已封存':'填报中',locked?'gray':'blue')}</div>
+ ${whLine('已登记',whSum(whBy(whLog,'month',WH.month))+' h')}
+ ${whLine('核对范围','全部授权项目 · 5 人')}
+ <p>${locked?'本月只读。重新开放需填写原因，原封存记录保留。':'封存后成员无法补录或修改本月工时。请先核对未填日期。'}</p>
+ ${link('查看完整日历',()=>{whReset();whGo('wh-calendar')},'CalendarDays')}
+ ${WH.confirm?html`${locked&&whField('重新开放原因','reason')}<div className="row wrap">${btn('取消','',()=>whUpdate({confirm:false}))}${btn('确认'+action,'Check',save,'primary','',{disabled:locked&&!WH.reason.trim()})}</div>`:btn(action,'LockKeyhole',()=>whUpdate({confirm:true}))}
+ ${WH.history.map((text,i)=>html`<small key=${i}>${text}</small>`)}
+ </div>`)}
+ </div>`
+}
+const whViews={'wh-week':whWeek,'wh-entry':whEntry,'wh-draft':whDraft,'wh-people':whReport,'wh-calendar':whReport,'wh-requests':whReport,'wh-detail':whDetail,'wh-versions':whReport,'wh-analysis':whReport,'wh-estimate':whEstimate,'wh-export':whExport,'wh-settings':whSettings}
+function whContent(id){
+ if(id==='wh-week'&&WH.week===21)requestAnimationFrame(()=>{
+  const grid=document.querySelector('.whGrid')
+  if(grid&&grid.parentElement.clientWidth<760&&grid.parentElement.dataset.opened!=='yes'){
+   grid.parentElement.dataset.opened='yes'
+   grid.parentElement.scrollLeft=grid.querySelector('th.whToday').getBoundingClientRect().right-grid.parentElement.getBoundingClientRect().right+8
+  }
+ })
+ return html`<main className="workspace wh" data-wh=${id}>${WH.notice&&html`<div role="alert">${rule(WH.notice,'未保存修改','warning')}</div>`}
+ ${WH.lock[12]&&['wh-week','wh-entry','wh-draft'].includes(id)&&html`<div className="row wrap">${ic('LockKeyhole')}12 月已封存，仅可查看。${link('查看规则','wh-settings')}</div>`}
+ ${whViews[id]()}${WH.drill&&whDrill()}</main>`
+}
+
+// ── 39 个人中心 · 88 外部 Agent 与接入说明（精简高效版） ──
+const acSwatches=[['系统蓝','#2563EB'],['石墨灰','#353535'],['电光紫','#7747FF'],['翡翠绿','#0DB879'],['琥珀黄','#F3AD20'],['珊瑚红','#F15F55'],['玫粉','#ED4E9D']];
+const acSoundInteraction=[['press','按钮'],['tick','勾选 / 开关'],['release','关闭 / 删除'],['page','链接跳转'],['pulse','保存 / 提交']];
+const acSoundNotice=[['notification','新通知'],['success','操作成功'],['error','操作失败'],['attention','需要关注']];
+const acCapLabels={plan:'拆分需求',develop:'执行开发',fix:'修复 Bug',verify:'独立验证',maintain:'维护任务'};
+const acModes={
+ manual:{label:'纯人工',detail:'停止新取活'},
+ mixed:{label:'混合协作',detail:'按编号领取'},
+ auto:{label:'全自动',detail:'执行端主动取活'}
+};
+const AC={
+ role:'平台管理员',
+ section:'overview',
+ prefTab:'theme',
+ themeChoice:'light',
+ accent:'#2563EB',
+ accentInput:'#2563EB',
+ gradient:true,
+ radii:{container:12,button:8,input:8},
+ motion:'跟随系统',
+ motionPreview:false,
+ soundPack:'音效一',
+ soundClick:true,
+ soundNotice:true,
+ soundVolume:60,
+ rememberVersion:true,
+ sessions:[
+  {id:'s1',device:'本机 Chrome · macOS',where:'当前会话',time:'刚刚活跃',current:true},
+  {id:'s2',device:'办公桌面浏览器 · macOS',where:'127.0.0.1',time:'昨天 18:40',current:false}
+ ],
+ pwCurrent:'',pwNext:'',pwConfirm:'',pwMsg:'',pwErr:'',
+ logoutConfirm:false,
+ memberModal:'',
+ memberTarget:'',
+ memberSource:'新建账号',
+ memberName:'',
+ memberUser:'',
+ memberRole:'研发',
+ memberRemove:false,
+ memberErr:'',
+ projectMembers:[
+  {id:'m1',name:'林悦',username:'@linyue',role:'管理员',kind:'人类成员',note:'当前本人',self:true},
+  {id:'m2',name:'宋知夏',username:'@songzx',role:'产品负责人',kind:'人类成员',note:'可评审与签收'},
+  {id:'m3',name:'陈一舟',username:'@chenyz',role:'研发',kind:'人类成员',note:'进行中 2 项'},
+  {id:'m4',name:'周川',username:'@zhouchuan',role:'研发',kind:'人类成员',note:'待联调 1 项'},
+  {id:'m5',name:'沈宁',username:'@shenning',role:'测试',kind:'人类成员',note:'独立复测'}
+ ],
+ agentTab:0,
+ agentQ:'',
+ agentState:'',
+ agentMode:'mixed',
+ guideMode:'mcp',
+ issueOpen:false,
+ issueName:'',
+ issueDays:'30',
+ issueCaps:['develop','fix'],
+ issueMem:true,
+ issueErr:'',
+ issuedToken:'',
+ inspectGrant:'',
+ policyOpen:false,
+ grants:[
+  {id:'AG-01',name:'前端助手',capabilities:['develop','fix'],issuedBy:'林悦',state:'已授权',expiresAt:'2027-01-20 18:00',clientMode:'常驻',lastSeen:'今天 14:32',memory:true},
+  {id:'AG-02',name:'后端助手',capabilities:['plan','develop','fix','maintain'],issuedBy:'林悦',state:'已授权',expiresAt:'2027-02-01 18:00',clientMode:'定时',lastSeen:'今天 14:15',memory:true},
+  {id:'AG-03',name:'测试助手',capabilities:['verify'],issuedBy:'林悦',state:'已授权',expiresAt:'2027-01-15 18:00',clientMode:'仅交互调用',lastSeen:'今天 13:40',memory:false},
+  {id:'AG-04',name:'旧版巡检端',capabilities:['maintain'],issuedBy:'林悦',state:'已撤销',expiresAt:'2026-12-30 18:00',clientMode:'定时',lastSeen:'昨天 22:10',memory:false}
+ ],
+ runs:[
+  {id:'RUN-104',workId:'T-142',title:'导出 Excel 列映射与汇总行',round:2,agent:'前端助手',action:'develop',state:'运行中',progress:'已完成表头与合计行渲染，正在补 390px 表格滚动回归',next:'运行导出测试并提交产物',heartbeat:'今天 14:32',expiresAt:'今天 14:57'},
+  {id:'RUN-103',workId:'BUG-03',title:'窄屏切换筛选后焦点回到原行',round:1,agent:'测试助手',action:'verify',state:'已完成',progress:'已独立复测 1440 / 390 浅深主题，结论通过',next:'等待版本检查',heartbeat:'今天 13:40',expiresAt:'今天 13:45'}
+ ],
+ maintenance:[
+  {id:'MT-12',title:'巡检 1.7.0 候选构建依赖与安全告警',source:'周期规则',key:'dep-audit',dueAt:'今天 18:00',state:'进行中',owner:'后端助手',updated:'今天 14:15',meta:'第 4 期 · 后端 · 1.7.0'},
+  {id:'MT-11',title:'清理临时隔离预览 schema 残留',source:'运维工单',key:'pg-cleanup',dueAt:'昨天 20:00',state:'已完成',owner:'后端助手',updated:'昨天 20:18',meta:'后端 · 1.7.0'}
+ ],
+ rules:[
+  {id:'MR-01',title:'每日依赖与构建健康巡检',source:'定时巡检 · 后端',cadence:'每天 09:00',state:'已启用',latest:'第 4 期 · 进行中'},
+  {id:'MR-02',title:'周度设计稿与文档断链核对',source:'文档规范 · 前端',cadence:'每周一 10:00',state:'已停用',latest:'第 2 期 · 已完成'}
+ ],
+ queue:[
+  {id:'T-145',kind:'子任务',title:'补充移动端工时日历键盘快捷键',action:'develop',state:'排队中',reason:'等待同模块前置任务 T-142 合并'},
+  {id:'BUG-09',kind:'Bug',title:'撤权后提示文案同步刷新状态',action:'fix',state:'待领取',reason:'允许按编号领取（混合协作）'}
+ ]
+};
+function acSet(patch){Object.assign(AC,patch);refresh()}
+function acCanManage(){return AC.role!=='研发成员'}
+function acIsPlatformAdmin(){return AC.role==='平台管理员'}
+function acRolePicker(){
+ return html`<div className="row wrap"><small>当前角色视角</small>${seg(['平台管理员','项目管理员','研发成员'],AC.role,role=>acSet({role,section:role!=='平台管理员'&&AC.section==='admin'?'overview':AC.section}),'切换角色视角')}</div>`;
+}
+function acBadge(s){
+ const kind=/已授权|已启用|已完成/.test(s)?'success':/运行中|进行中/.test(s)?'active':/待领取|排队中/.test(s)?'info':/已失效|已过期/.test(s)?'warning':'neutral';
+ return html`<${DataTableStatus} tone=${kind} variant="soft" icon=${icons[{active:'CirclePlay',success:'CircleCheck',warning:'Clock3',info:'CircleDot',neutral:'CircleDashed'}[kind]]}>${s}<//>`;
+}
+const acCapText=list=>list.map(k=>acCapLabels[k]||k).join('、');
+function acHex(raw){
+ const m=String(raw||'').trim().match(/^#?([0-9a-fA-F]{6}|[0-9a-fA-F]{3})$/);
+ if(!m)return null;
+ const h=m[1].length===3?m[1].split('').map(c=>c+c).join(''):m[1];
+ return '#'+h.toUpperCase();
+}
+function acCopy(text,tip){
+ try{navigator.clipboard?.writeText(text)?.catch?.(()=>{})}catch{}
+ say(tip);
+}
+function acAccount(){
+ const unreadTotal=requirements.reduce((n,r)=>n+r.unread,0);
+ const installedSkills=skills.filter(s=>s.installed);
+ const sections=[
+  {group:'个人',items:[
+   ['overview','概览与资料','UserRound',null],
+   ['appearance','外观与音效','SlidersHorizontal',null],
+   ['security','账号与安全','LockKeyhole',null]
+  ]},
+  {group:'当前项目',items:[
+   ['project','项目、成员与通知','Users',unreadTotal||null]
+  ]},
+  ...(acIsPlatformAdmin()?[{group:'平台治理',items:[['admin','平台管理','ShieldCheck',null]]}]:[])
+ ];
+ const projectMembers=AC.projectMembers;
+ const editableMembers=projectMembers.filter(m=>!m.self&&m.role!=='管理员');
+ const memberRoles=['普通成员','产品负责人','研发','测试','发布负责人'];
+ const openMemberManage=(m,remove=false)=>acSet({memberModal:'access',memberTarget:m?m.id:(editableMembers[0]?.id||''),memberRole:m?m.role:(editableMembers[0]?.role||'研发'),memberRemove:remove,memberErr:''});
+ const saveMemberAdd=e=>{
+  e.preventDefault();
+  const name=AC.memberName.trim(),username=AC.memberUser.trim();
+  if(!name)return acSet({memberErr:'请输入成员姓名'});
+  if(!username)return acSet({memberErr:'请输入用户名'});
+  const handle=username.startsWith('@')?username:'@'+username;
+  if(AC.projectMembers.some(m=>m.username===handle||m.name===name))return acSet({memberErr:'项目中已有同名或同账号成员'});
+  AC.projectMembers=[...AC.projectMembers,{id:'m'+Date.now(),name,username:handle,role:AC.memberRole,kind:'人类成员',note:AC.memberSource==='已有账号'?'关联已有账号':'新加入成员'}];
+  acSet({memberModal:'',memberName:'',memberUser:'',memberErr:''});
+  say('已添加项目成员 · '+name);
+ };
+ const saveMemberAccess=e=>{
+  e.preventDefault();
+  const target=AC.projectMembers.find(m=>m.id===AC.memberTarget);
+  if(!target)return acSet({memberErr:'请先选择要调整的成员'});
+  if(AC.memberRemove){
+   AC.projectMembers=AC.projectMembers.filter(m=>m.id!==target.id);
+   acSet({memberModal:'',memberTarget:'',memberRemove:false,memberErr:''});
+   say('已将 '+target.name+' 移出当前项目（预览）');
+  }else{
+   target.role=AC.memberRole;
+   acSet({memberModal:'',memberTarget:'',memberErr:''});
+   say('已更新 '+target.name+' 的项目角色为 '+AC.memberRole);
+  }
+ };
+ const applyHex=val=>{
+  const hex=acHex(val);
+  if(hex)acSet({accent:hex,accentInput:hex});
+  else acSet({accentInput:val});
+ };
+ const savePassword=e=>{
+  e.preventDefault();
+  if(!AC.pwCurrent.trim())return acSet({pwErr:'请输入当前密码',pwMsg:''});
+  if(AC.pwNext.length<10)return acSet({pwErr:'新密码至少需要 10 位字符',pwMsg:''});
+  if(AC.pwNext!==AC.pwConfirm)return acSet({pwErr:'两次输入的新密码不一致',pwMsg:''});
+  acSet({pwCurrent:'',pwNext:'',pwConfirm:'',pwErr:'',pwMsg:'登录密码已更新（样例预览），其余会话将退出。'});
+  say('已预览密码更新');
+ };
+ const mainBody=()=>{
+  if(AC.section==='appearance'){
+   const canRadii=acCanManage();
+   const prefTabs=[
+    ['theme','主题与配色','账号与浏览器'],
+    ...(canRadii?[['radius','组件圆角','项目共用']]:[]),
+    ['motion','界面动效','当前浏览器'],
+    ['sound','界面音效','当前浏览器'],
+    ['habits','工作习惯','当前浏览器']
+   ];
+   const activePref=prefTabs.some(x=>x[0]===AC.prefTab)?AC.prefTab:'theme';
+   const setThemeChoice=v=>{
+    acSet({themeChoice:v});
+    if(v==='light')mode(false);
+    else if(v==='dark')mode(true);
+    else say('已设为跟随系统外观（样例预览）');
+   };
+   const radiiMeta=[
+    ['container','容器圆角','卡片、弹窗、抽屉、表格外框等大面','容器卡片'],
+    ['button','按钮圆角','按钮、分段控件、页签、选中菜单项','按钮'],
+    ['input','输入框圆角','输入框、选择器、日期、数字等录入控件','输入框示例']
+   ];
+   return html`<div className="acStack">
+    <div className="acSubnav" role="tablist" aria-label="外观与音效分组">
+     ${prefTabs.map(([k,label,scope])=>html`<button key=${k} type="button" role="tab" aria-selected=${activePref===k} className=${activePref===k?'on':''} onClick=${()=>acSet({prefTab:k})}>${label}<small>${scope}</small></button>`)}
+    </div>
+    ${activePref==='theme'&&html`<div className="acStack">
+     <section className="panel">
+      <div className="acHead"><h3>显示模式</h3>${right}${pill('当前浏览器','gray')}</div>
+      <div className="acPad acStack">
+       <div className="acModeCards" role="radiogroup" aria-label="显示模式">
+        ${[['light','浅色','清晰明亮的工作界面','Sun'],['dark','深色','适合低光环境','Moon'],['system','跟随系统','自动跟随设备外观','Monitor']].map(([v,label,desc,iconName])=>html`<button key=${v} type="button" role="radio" aria-checked=${AC.themeChoice===v} className=${'acModeCard '+(AC.themeChoice===v?'on':'')} onClick=${()=>setThemeChoice(v)}><span className="tile blue">${ic(iconName,18)}</span><div><b>${label}</b><small>${desc}</small></div></button>`)}
+       </div>
+       <small>显示模式只保存在当前浏览器，选择后立即生效。</small>
+      </div>
+     </section>
+     <section className="panel">
+      <div className="acHead"><h3>工作台主题色</h3>${right}${pill('保存后同步账号','blue')}</div>
+      <div className="acPad acStack">
+       <small>先在下方预览，保存后同步到你的账号。其他成员的配色不变。</small>
+       <div className="acLine">
+        <div className="acLineLabel"><b>主题色 ${AC.accent}</b><small>支持自由取色或输入 Hex 色值，颜色不使用透明度</small></div>
+        <div className="acColorCtrl">
+         <label className="acColorPick" title="自由选择任意主题色">
+          <input type="color" aria-label="自由选色" value=${AC.accent} onChange=${e=>applyHex(e.target.value)}/>
+          <span>自由选色</span>
+         </label>
+         <input className="acColorHex" aria-label="主题色色值" value=${AC.accentInput} maxLength=${7} onChange=${e=>applyHex(e.target.value)} onBlur=${()=>acSet({accentInput:AC.accent})}/>
+         <div className="acSwatches">${acSwatches.map(([label,hex])=>html`<button key=${hex} type="button" className=${'acSwatch '+(AC.accent===hex?'on':'')} style=${{background:hex}} aria-label=${label+' '+hex} title=${label+' '+hex} onClick=${()=>applyHex(hex)}>${AC.accent===hex&&ic('Check',14)}</button>`)}</div>
+         ${AC.accent!=='#2563EB'&&btn('恢复系统色','',()=>applyHex('#2563EB'))}
+        </div>
+       </div>
+       <div className="acLine">
+        <div className="acLineLabel"><b>主题色渐变质感</b><small>开启后，主按钮、开关、复选框与进度条按主题色呈现光泽渐变。默认勾选开启，仅保存在当前浏览器，立即生效。</small></div>
+        <div className="acLineVal"><${Checkbox} label="开启主题色渐变质感" checked=${AC.gradient} onCheckedChange=${v=>acSet({gradient:v===true})}/></div>
+       </div>
+       <div className="acGradPreview" data-accent-gradient=${AC.gradient?'':undefined}>
+        <span className="acGradBtn" style=${{backgroundColor:AC.accent}}>主按钮效果</span>
+        <span className="row" style=${{gap:6}}><span style=${{width:16,height:16,borderRadius:4,backgroundColor:AC.accent,color:'#fff',display:'inline-flex',alignItems:'center',justifyContent:'center'}}>${ic('Check',12)}</span><small>已勾选</small></span>
+        <span className="acGradBar" aria-label="进度预览"><i style=${{backgroundColor:AC.accent}}></i></span>
+        ${right}${btn('保存主题色','Save',()=>say('主题色已保存 · '+AC.accent),'primary')}
+       </div>
+      </div>
+     </section>
+    </div>`}
+    ${activePref==='radius'&&canRadii&&html`<section className="panel">
+     <div className="acHead"><h3>工作台圆角（分组）</h3>${right}${pill('项目共用','blue')}</div>
+     <div className="acPad acStack">
+      <small>默认容器 12px，按钮和输入框 8px。头像、圆形图标和开关保留原形。保存后对当前项目全体成员生效。</small>
+      <div className="acRadiiGrid">
+       ${radiiMeta.map(([k,label,tip,sample])=>html`<div key=${k} className="acRadiiBox">
+        <div className="row"><b>${label}</b>${right}<code>${AC.radii[k]}px</code></div>
+        <input type="range" min="4" max="20" step="1" aria-label=${label} value=${AC.radii[k]} onChange=${e=>acSet({radii:{...AC.radii,[k]:Number(e.target.value)}})}/>
+        <small>${tip}</small>
+        <div className="acRadiiDemo" style=${{borderRadius:AC.radii[k]+'px'}}>${sample}</div>
+       </div>`)}
+      </div>
+      <div className="row wrap">${btn('恢复默认圆角','',()=>acSet({radii:{container:12,button:8,input:8}}))}${right}${btn('保存圆角设置','Save',()=>say('圆角设置已保存（项目共用样例）'),'primary')}</div>
+     </div>
+    </section>`}
+    ${activePref==='motion'&&html`<section className="panel">
+     <div className="acHead"><h3>界面动效</h3>${right}${pill('当前浏览器','gray')}</div>
+     <div className="acPad acStack">
+      <div className="acLine">
+       <div className="acLineLabel"><b>动效偏好</b><small>仅保存在当前浏览器，立即生效。减少动效时关闭平滑滚动与弹性过渡。</small></div>
+       <div className="acLineVal">${seg(['跟随系统','完整动效','减少动效'],AC.motion,motion=>acSet({motion}),'动效偏好')}</div>
+      </div>
+      <div className="row wrap">
+       ${btn(AC.motionPreview?'收起预览':'播放预览','Play',()=>acSet({motionPreview:!AC.motionPreview}))}
+       ${AC.motionPreview&&html`<span className="acMotionSample">${ic('Check',15,'blue')}界面反馈预览（当前：${AC.motion}）</span>`}
+      </div>
+     </div>
+    </section>`}
+    ${activePref==='sound'&&html`<section className="panel">
+     <div className="acHead"><h3>界面音效</h3>${right}${pill('当前浏览器','gray')}</div>
+     <div className="acPad acStack">
+      <div className="acLine">
+       <div className="acLineLabel"><b>音效方案</b><small>切换整套交互与通知音色，设置仅保存在当前浏览器</small></div>
+       <div className="acLineVal">${pick('音效方案',['音效一'],AC.soundPack,soundPack=>acSet({soundPack}),140)}</div>
+      </div>
+      <div className="acLine">
+       <div className="acLineLabel"><b>交互音效</b><small>按钮、勾选、开关与页面跳转的轻微反馈</small></div>
+       <div className="acLineVal"><${Checkbox} label="开启交互音效" checked=${AC.soundClick} onCheckedChange=${v=>acSet({soundClick:v===true})}/></div>
+      </div>
+      <div className="acLine">
+       <div className="acLineLabel"><b>通知与结果音</b><small>收到新讨论、需要确认的事项，或保存成功、失败时提醒</small></div>
+       <div className="acLineVal"><${Checkbox} label="开启通知与结果音" checked=${AC.soundNotice} onCheckedChange=${v=>acSet({soundNotice:v===true})}/></div>
+      </div>
+      <div className="acVolRow">
+       <b>音量</b>
+       <input type="range" min="0" max="100" step="1" aria-label="音量" value=${AC.soundVolume} onChange=${e=>acSet({soundVolume:Number(e.target.value)})}/>
+       <code>${AC.soundVolume}%</code>
+      </div>
+      <div className="acStack">
+       <div><small>交互音试听</small><div className="acSoundGrid" style=${{marginTop:6}}>${acSoundInteraction.map(([k,label])=>btn(label,'Play',()=>say(AC.soundVolume===0?'当前音量为 0，请先调高音量再试听。':'试听交互音 · '+label)))}</div></div>
+       <div><small>通知音试听</small><div className="acSoundGrid" style=${{marginTop:6}}>${acSoundNotice.map(([k,label])=>btn(label,'Play',()=>say(AC.soundVolume===0?'当前音量为 0，请先调高音量再试听。':'试听通知音 · '+label)))}</div></div>
+      </div>
+      <small>设置仅保存在当前浏览器，无需点击保存。试听不改变开关。音量为 0 时静音，且跨标签页去重。</small>
+     </div>
+    </section>`}
+    ${activePref==='habits'&&html`<section className="panel">
+     <div className="acHead"><h3>工作习惯</h3>${right}${pill('仅当前浏览器','gray')}</div>
+     <div className="acPad">
+      <div className="acLine">
+       <div className="acLineLabel"><b>「我的任务」默认精简空分类</b><small>关闭时保留当前角色可见的全部分类，开启后仅收起计数为 0 的分类</small></div>
+       <div className="acLineVal"><${Checkbox} label="启用精简显示" checked=${compactMine} onCheckedChange=${v=>{compactMine=v===true;refresh();say(compactMine?'已开启待办精简显示':'已恢复显示全部分类')}}/></div>
+      </div>
+      <div className="acLine">
+       <div className="acLineLabel"><b>记住上次版本筛选</b><small>切换项目后恢复各自上次查看的版本上下文</small></div>
+       <div className="acLineVal"><${Checkbox} label="保留版本筛选" checked=${AC.rememberVersion} onCheckedChange=${v=>acSet({rememberVersion:v===true})}/></div>
+      </div>
+     </div>
+    </section>`}
+   </div>`;
+  }
+
+  if(AC.section==='security')return html`<div className="acStack">
+   <section className="panel">
+    <div className="acHead"><h3>登录密码</h3>${right}${pill('已设置密码 · 免密已关','green','ShieldCheck')}</div>
+    <div className="acPad">
+     <form className="acForm" onSubmit=${savePassword}>
+      <${Input} type="password" label="当前密码" placeholder="输入当前登录密码" value=${AC.pwCurrent} onChange=${e=>acSet({pwCurrent:e.target.value,pwErr:''})}/>
+      <${Input} type="password" label="新密码" placeholder="至少 10 位字符" value=${AC.pwNext} onChange=${e=>acSet({pwNext:e.target.value,pwErr:''})}/>
+      <${Input} type="password" label="确认新密码" placeholder="再次输入新密码" value=${AC.pwConfirm} onChange=${e=>acSet({pwConfirm:e.target.value,pwErr:''})}/>
+      ${AC.pwErr&&html`<div role="alert" className="red">${AC.pwErr}</div>`}
+      ${AC.pwMsg&&rule(AC.pwMsg,'密码更新预览')}
+      <div className="row wrap">${btn('更新登录密码','LockKeyhole',null,'primary','',{type:'submit'})}<small>保存后将立即退出其他已登录设备</small></div>
+     </form>
+    </div>
+   </section>
+   <section className="panel">
+    <div className="acHead"><h3>登录会话</h3>${right}${AC.sessions.length>1&&btn('退出其他会话','LogOut',()=>{acSet({sessions:AC.sessions.filter(s=>s.current)});say('已退出其余会话（样例）')})}</div>
+    ${table(['设备与浏览器','来源','最近活动','状态'],AC.sessions.map(s=>html`<tr key=${s.id}><td><b>${s.device}</b></td><td>${s.where}</td><td className="acNowrap">${s.time}</td><td className="acNowrap">${s.current?pill('当前会话','blue'):pill('已登录','gray')}</td></tr>`))}
+   </section>
+  </div>`;
+
+  if(AC.section==='project')return html`<div className="acStack">
+   <section className="panel">
+    <div className="acHead"><h3>当前项目上下文</h3>${right}${btn('切换项目','Folder','project')}${acCanManage()&&btn('新建项目','Plus',()=>say('新建项目弹窗入口保留在项目切换中'))}</div>
+    <div className="acPad">
+     <div className="acLine">
+      <div className="acLineLabel"><b>${project}</b><small>前缀 PM · 当前版本 ${version.name}（${version.state}） · 你的项目角色为「${AC.role==='研发成员'?'研发成员':'项目管理员'}」</small></div>
+      <div className="acLineVal">${link('前往需求看板','board','ArrowUpRight')}${link('查看工时统计','wh-people','Clock3')}</div>
+     </div>
+     <div className="acLine">
+      <div className="acLineLabel"><b>通知与项目记忆</b><small>当前有 ${unreadTotal} 条未读讨论；项目记忆可按关键词回查历史决策、交付与复盘记录</small></div>
+      <div className="acLineVal">${link('查看未读讨论','discussion','MessageCircle')}${link('检索项目记忆','history','History')}</div>
+     </div>
+    </div>
+   </section>
+   <section className="panel">
+    <div className="acHead"><h3>项目成员与角色</h3>${counter(projectMembers.length)}${right}${acCanManage()?html`${editableMembers.length>0&&btn('管理项目成员','Users',()=>openMemberManage(editableMembers[0],false))}${btn('添加成员','UserPlus',()=>acSet({memberModal:'add',memberSource:'新建账号',memberName:'',memberUser:'',memberRole:'研发',memberErr:''}),'primary')}`:html`<small>仅项目管理员可增减成员与调整角色</small>`}</div>
+    ${table(['成员','账号','角色','类型','状态与说明','操作'],projectMembers.map(m=>{const roleName=m.self&&AC.role==='研发成员'?'研发':m.role;return html`<tr key=${m.id}><td className="acNowrap">${who(m.name,true)}</td><td className="acNowrap"><code>${m.username}</code></td><td className="acNowrap">${pill(roleName,roleName.includes('管理')||roleName.includes('产品')?'blue':'gray')}</td><td className="acNowrap">${m.kind}</td><td>${m.note}</td><td className="acNowrap">${m.self?html`<small>当前本人</small>`:acCanManage()?html`<div className="row acOps">${link('调整角色',()=>openMemberManage(m,false))}<button type="button" className="link acDangerLink" onClick=${()=>openMemberManage(m,true)}>移出项目</button></div>`:html`<small>仅管理员可操作</small>`}</td></tr>`}))}
+   </section>
+   <section className="panel">
+    <div className="acHead"><h3>项目内 Skill 授权</h3>${counter(installedSkills.length)}${right}${link('打开 Skill 管理','skills','Blocks')}</div>
+    <div className="acPad">
+     ${installedSkills.length?installedSkills.map(s=>html`<div key=${s.slug} className="acLine"><div className="acLineLabel"><b>${s.name}</b><small>${s.scope} / ${s.slug} · 版本 ${s.version}</small></div><div className="acLineVal">${link('查看详情',()=>{skill=s;go('skill')})}${acCanManage()&&link('撤销预览',()=>{s.installed=false;refresh();say('已撤销 '+s.name+' 授权预览')})}</div></div>`):html`<div className="acLine"><div className="acLineLabel"><b>当前项目尚未安装额外 Skill</b><small>前往 Skill 目录浏览并核对申请范围后再安装</small></div><div className="acLineVal">${btn('前往 Skill 管理','Blocks','skills')}</div></div>`}
+    </div>
+   </section>
+  </div>`;
+
+  if(AC.section==='admin'&&acIsPlatformAdmin())return html`<div className="acStack">
+   <section className="panel">
+    <div className="acHead"><h3>平台治理</h3>${pill('仅平台管理员可见','violet','ShieldCheck')}</div>
+    <div className="acPad acStack">
+     ${rule('平台管理权限与项目内角色分别授予。普通项目管理员、产品和研发成员无法看到此分区，直接访问管理接口会返回 403。','权限隔离')}
+     <div className="acGrid">
+      <button type="button" className="acCardBtn" onClick=${()=>say('平台管理 → 用户管理（设计预览）')}><span className="tile blue">${ic('Users',18)}</span><div><b>用户管理</b><small>创建或停用平台账号、重置初始密码并配置所属项目成员身份</small></div></button>
+      <button type="button" className="acCardBtn" onClick=${()=>say('平台管理 → 角色与权限（设计预览）')}><span className="tile violet">${ic('ShieldCheck',18)}</span><div><b>角色与权限</b><small>维护基础职责模板与细粒度许可，区分人类审批与自动执行范围</small></div></button>
+      <button type="button" className="acCardBtn" onClick=${()=>say('平台管理 → 管理记录（设计预览）')}><span className="tile gray">${ic('History',18)}</span><div><b>管理审计记录</b><small>按时间核对账号启停、角色变更与跨项目授权操作记录</small></div></button>
+     </div>
+    </div>
+   </section>
+  </div>`;
+
+  // 默认：概览与资料
+  return html`<div className="acStack">
+   <section className="panel inset">
+    <div className="acHero">
+     <${Avatar} name="林悦" size="lg" src=${assets['profile.svg']}/>
+     <div className="acIdentity">
+      <div className="row wrap"><h2>林悦</h2>${pill(AC.role,'blue')}${acIsPlatformAdmin()&&pill('平台管理','violet')}</div>
+      <div className="acSub"><span>@linyue</span><span>·</span><span>当前项目：${project}</span><span>·</span><span>版本 ${version.name}</span></div>
+     </div>
+     <div className="row wrap">
+      ${btn('切换项目','Folder','project')}
+      ${AC.logoutConfirm?html`${btn('取消','',()=>acSet({logoutConfirm:false}))}${btn('确认退出','LogOut',()=>{acSet({logoutConfirm:false});say('已演示退出登录，当前保持设计预览')},'danger')}`:btn('退出登录','LogOut',()=>acSet({logoutConfirm:true}))}
+     </div>
+    </div>
+    <div className="acStats">
+     <button type="button" className="acStat" onClick=${()=>go('discussion')}><span>未读讨论</span><strong>${unreadTotal}</strong></button>
+     <button type="button" className="acStat" onClick=${()=>go('mine')}><span>我的待办</span><strong>${mineTasks().length+assignedBugs().length}</strong></button>
+     <button type="button" className="acStat" onClick=${()=>go('skills')}><span>项目与全局 Skill</span><strong>${installedSkills.length} / ${skills.length}</strong></button>
+     <button type="button" className="acStat" onClick=${()=>acSet({section:'project'})}><span>项目成员</span><strong>${projectMembers.length}</strong></button>
+    </div>
+   </section>
+
+   <div className="acTwo">
+    <section className="panel">
+     <div className="acHead"><h3>个人与界面</h3></div>
+     <div className="acPad acStack">
+      <button type="button" className="acCardBtn" onClick=${()=>acSet({section:'appearance'})}><span className="tile blue">${ic('SlidersHorizontal',18)}</span><div><b>外观与音效</b><small>保留完整显示模式、自由主题色与渐变（默认开启）、项目圆角、界面动效及 9 项音效试听</small></div></button>
+      <button type="button" className="acCardBtn" onClick=${()=>acSet({section:'security'})}><span className="tile gray">${ic('LockKeyhole',18)}</span><div><b>账号密码与会话</b><small>修改登录密码并核对 ${AC.sessions.length} 台已登录设备，支持退出其他会话</small></div></button>
+     </div>
+    </section>
+    <section className="panel">
+     <div className="acHead"><h3>当前项目协作</h3></div>
+     <div className="acPad acStack">
+      <button type="button" className="acCardBtn" onClick=${()=>acSet({section:'project'})}><span className="tile blue">${ic('Users',18)}</span><div><b>成员角色与项目记忆</b><small>${project} 共 ${projectMembers.length} 名成员；随时检索历史决策、交付与未读通知</small></div></button>
+      <button type="button" className="acCardBtn" onClick=${()=>go('skills')}><span className="tile jade">${ic('Blocks',18)}</span><div><b>Skill 目录与授权</b><small>查看项目与全局技能清单，核对申请范围后再确认安装</small></div></button>
+     </div>
+    </section>
+   </div>
+
+   ${acIsPlatformAdmin()&&html`<section className="panel">
+    <div className="acHead"><h3>平台治理入口</h3>${pill('仅平台管理员可见','violet')}${right}${link('展开全部平台管理',()=>acSet({section:'admin'}),'ArrowUpRight')}</div>
+    <div className="acPad">
+     <div className="acLine">
+      <div className="acLineLabel"><b>用户管理、角色权限与审计记录</b><small>与项目权限分开管理；切换顶部「研发成员」视角可验证此区域自动隐藏</small></div>
+      <div className="acLineVal">${btn('打开平台管理','ShieldCheck',()=>acSet({section:'admin'}))}</div>
+     </div>
+    </div>
+   </section>`}
+  </div>`;
+ };
+
+ return html`<div className="acStack">
+  <div className="heading">
+   <div><h1>个人中心</h1><small>将个人资料、外观与音效、安全会话、当前项目协作与平台治理清晰分区，按角色显示可用入口。</small></div>
+   <div className="row wrap">${acRolePicker()}${btn('返回工作区','ArrowLeft',()=>go(previous&&!acViews[previous]?previous:'board'))}</div>
+  </div>
+  <div className="acShell">
+   <aside className="panel acRail" aria-label="个人中心分区">
+    ${sections.map(g=>html`<div key=${g.group}><h4>${g.group}</h4>${g.items.map(([k,label,iconName,badge])=>html`<button key=${k} type="button" className=${'acNavBtn '+(AC.section===k?'on':'')} aria-current=${AC.section===k?'page':undefined} onClick=${()=>acSet({section:k})}>${ic(iconName,16)}<span>${label}</span>${badge!=null&&counter(badge)}</button>`)}</div>`)}
+    <div className="acFoot"><button type="button" className="link" onClick=${()=>{location.replace(location.pathname+location.search+'#board');location.reload()}}>${ic('RotateCcw',14)}重置演示数据</button></div>
+   </aside>
+   <div className="acMain">${mainBody()}</div>
+  </div>
+ ${AC.memberModal==='add'&&html`<${Dialog} open=${true} onOpenChange=${v=>{if(!v)acSet({memberModal:'',memberErr:''})}}><${DialogContent} title="添加成员" className="modal" aria-describedby=${undefined}><form onSubmit=${saveMemberAdd}><div className="fields">
+  <div className="fact"><small>账号来源</small><div>${seg(['新建账号','已有账号'],AC.memberSource,memberSource=>acSet({memberSource}),'账号来源')}</div></div>
+  <${Input} label="姓名" value=${AC.memberName} placeholder="如：林深" onChange=${e=>acSet({memberName:e.target.value,memberErr:''})}/>
+  <${Input} label="用户名" value=${AC.memberUser} placeholder="如：linshen" onChange=${e=>acSet({memberUser:e.target.value,memberErr:''})}/>
+  <div className="fact"><small>项目角色</small><div>${seg(memberRoles,AC.memberRole,memberRole=>acSet({memberRole}),'项目角色')}</div></div>
+  ${AC.memberErr&&html`<div role="alert" className="red">${AC.memberErr}</div>`}
+ </div><div className="row wrap footer">${right}${btn('取消','',()=>acSet({memberModal:'',memberErr:''}))}${btn('确认添加','UserPlus',null,'primary','',{type:'submit'})}</div></form><//><//>`}
+ ${AC.memberModal==='access'&&html`<${Dialog} open=${true} onOpenChange=${v=>{if(!v)acSet({memberModal:'',memberErr:''})}}><${DialogContent} title=${AC.memberRemove?'移出项目成员':'管理项目成员'} className="modal" aria-describedby=${undefined}><form onSubmit=${saveMemberAccess}><div className="fields">
+  <div className="fact"><small>成员</small><div>${pick('选择成员',editableMembers.map(m=>({value:m.id,label:m.name+' · '+m.role})),AC.memberTarget,v=>{const found=editableMembers.find(x=>x.id===v);acSet({memberTarget:v,memberRole:found?found.role:'研发',memberErr:''})},240)}</div></div>
+  ${!AC.memberRemove&&html`<div className="fact"><small>项目角色</small><div>${seg(memberRoles,AC.memberRole,memberRole=>acSet({memberRole}),'项目角色')}</div></div>`}
+  <${Checkbox} label="移出当前项目" checked=${AC.memberRemove} onCheckedChange=${v=>acSet({memberRemove:v===true})}/>
+  <${Alert} title="将同时撤销该成员在本项目的 Agent 委托" tone="warning">操作保留贡献历史和其他项目的成员关系。<//>
+  ${AC.memberErr&&html`<div role="alert" className="red">${AC.memberErr}</div>`}
+ </div><div className="row wrap footer">${right}${btn('取消','',()=>acSet({memberModal:'',memberErr:''}))}${btn(AC.memberRemove?'确认移出项目':'更新角色','',null,AC.memberRemove?'danger':'primary','',{type:'submit'})}</div></form><//><//>`}
+ </div>`;
+}
+
+function acAgents(){
+ const tabs=['Agent 授权','运行记录','维护任务','周期维护','执行队列','接入说明'];
+ const modeInfo=acModes[AC.agentMode]||acModes.mixed;
+ const q=AC.agentQ.trim().toLowerCase();
+ const hitText=(...vals)=>!q||vals.filter(Boolean).join(' ').toLowerCase().includes(q);
+ const grants=AC.grants.filter(a=>hitText(a.name,a.issuedBy,acCapText(a.capabilities))&&(!AC.agentState||a.state===AC.agentState));
+ const runs=AC.runs.filter(r=>hitText(r.id,r.workId,r.title,r.agent,r.progress)&&(!AC.agentState||r.state===AC.agentState));
+ const maintenance=AC.maintenance.filter(m=>hitText(m.id,m.title,m.source,m.key,m.owner)&&(!AC.agentState||m.state===AC.agentState));
+ const rules=AC.rules.filter(r=>hitText(r.id,r.title,r.source,r.cadence)&&(!AC.agentState||r.state===AC.agentState));
+ const queue=AC.queue.filter(r=>hitText(r.id,r.title,r.reason,acCapLabels[r.action])&&(!AC.agentState||r.state===AC.agentState));
+ const stateOpts=[['已授权','已撤销','已过期'],['运行中','已完成'],['进行中','已完成'],['已启用','已停用'],['排队中','待领取']][AC.agentTab]||[];
+ const snippets={
+  mcp:{
+   title:'MCP 客户端 stdio 配置（推荐）',
+   note:'在客户端里把 args 替换为本机仓库 connector/mcp.ts 的绝对路径，连接后调用 tools/list 校验。',
+   code:JSON.stringify({
+    mcpServers:{
+     devflow:{
+      command:'node',
+      args:['/path/to/DevFlow/connector/mcp.ts'],
+      env:{DEVFLOW_URL:'http://127.0.0.1:5197',DEVFLOW_PROJECT:'proj_coop_01',DEVFLOW_TOKEN:'<从上方“授权 Agent”复制的一次性令牌>'}
+     }
+    }
+   },null,2)
+  },
+  cli:{
+   title:'CLI 单项命令校验',
+   note:'仅确认连接读列表即可；开始作业时再按授权调用 claim_task，临时执行权保存在进程私有状态。',
+   code:[
+    'export DEVFLOW_URL="http://127.0.0.1:5197"',
+    'export DEVFLOW_PROJECT="proj_coop_01"',
+    'export DEVFLOW_TOKEN="<一次性令牌>"',
+    '',
+    'node connector/cli.ts tools',
+    "printf '%s\\n' '{\"kind\":\"task\",\"claimable\":true,\"limit\":5}' | node connector/cli.ts list_tasks"
+   ].join('\n')
+  },
+  worker:{
+   title:'常驻或定时 Worker',
+   note:'自动取活需在「自动化规则」切到全自动模式；每个 worker 串行处理，受项目并发上限约束。',
+   code:[
+    'export DEVFLOW_URL="http://127.0.0.1:5197"',
+    'export DEVFLOW_PROJECT="proj_coop_01"',
+    'export DEVFLOW_TOKEN="<一次性令牌>"',
+    'export DEVFLOW_ADAPTER="/path/to/your-adapter.mjs"',
+    'export DEVFLOW_WORK_ROOT="/path/to/work-root"',
+    '',
+    'node connector/worker.ts --once   # 单轮执行；去掉 --once 常驻轮询'
+   ].join('\n')
+  }
+ };
+ const guide=snippets[AC.guideMode]||snippets.mcp;
+ const toggleCap=k=>{
+  const has=AC.issueCaps.includes(k);
+  acSet({issueCaps:has?AC.issueCaps.filter(x=>x!==k):[...AC.issueCaps,k],issueErr:''});
+ };
+ const submitIssue=e=>{
+  e.preventDefault();
+  const name=AC.issueName.trim();
+  if(!name)return acSet({issueErr:'请输入执行端名称'});
+  if(!AC.issueCaps.length)return acSet({issueErr:'请至少选择一项能力'});
+  const id='AG-'+String(AC.grants.length+1).padStart(2,'0');
+  const token='df_ag_preview_'+id.toLowerCase()+'_9x2k7m';
+  AC.grants=[{id,name,capabilities:[...AC.issueCaps],issuedBy:'林悦',state:'已授权',expiresAt:'2027-01-23 18:00',clientMode:'尚未报告模式',lastSeen:'—',memory:AC.issueMem},...AC.grants];
+  acSet({issuedToken:token,issueErr:'',issueName:''});
+ };
+ const inspected=AC.grants.find(g=>g.id===AC.inspectGrant);
+ const revokeInspected=()=>{
+  if(!inspected)return;
+  inspected.state='已撤销';
+  acSet({inspectGrant:''});
+  say('已撤销 '+inspected.name+' 的授权（预览）');
+ };
+ return html`<div className="acStack">
+  <div className="heading">
+   <h1>外部 Agent ${counter(AC.grants.length)}</h1>
+   <div className="row wrap">
+    ${btn('自动化规则','Settings2',()=>acSet({policyOpen:true}))}
+    ${btn('授权 Agent','KeyRound',()=>acSet({issueOpen:true,issueErr:'',issuedToken:''}),'primary')}
+   </div>
+  </div>
+
+  <section className="panel intro row wrap">
+   <span className="tile violet">${ic('Bot',24)}</span>
+   <div>
+    <h3>${modeInfo.label} · ${modeInfo.detail}</h3>
+    <small>项目并发 2 · 单轮 25 分钟 · 重试 2 次 · 运行中 ${AC.runs.filter(r=>r.state==='运行中').length}</small>
+    <small>自动取活需要常驻或定时运行的外部客户端。授权不会启动客户端。</small>
+   </div>
+   ${right}
+   ${btn(AC.agentTab===3?'新建周期维护':'新建维护任务','Plus',()=>say('已打开维护任务表单（预览）'))}
+  </section>
+
+  <section className="panel inset">
+   ${strip(tabs,[AC.grants.length,AC.runs.length,AC.maintenance.length,AC.rules.length,AC.queue.length,null],AC.agentTab,agentTab=>acSet({agentTab,agentQ:'',agentState:''}))}
+   ${AC.agentTab!==5&&html`<div className="toolbar">
+    <div className="search compact"><${SearchField} label="搜索" placeholder=${AC.agentTab===0?'搜索名称、授权人或能力':'搜索编号、标题或执行者'} value=${AC.agentQ} onValueChange=${agentQ=>acSet({agentQ})}/></div>
+    ${pick('全部状态',['全部状态',...stateOpts],AC.agentState||'全部状态',v=>acSet({agentState:v==='全部状态'?'':v}),130)}
+    ${right}
+    ${AC.agentTab===4&&btn('设置单项限制','Settings2',()=>say('可针对单条需求或任务收紧 Agent 权限（预览）'))}
+    ${tool('刷新','RefreshCw',()=>say('已刷新外部 Agent 状态（预览）'))}
+   </div>`}
+
+   ${AC.agentTab===0&&table(['Agent','授权能力','授权人','状态','到期时间','操作'],grants.map(a=>html`<tr key=${a.id}>
+    <td>${who(a.name)}</td>
+    <td className="subject">${acCapText(a.capabilities)}</td>
+    <td>${a.issuedBy}</td>
+    <td>${acBadge(a.state)}</td>
+    <td>${a.expiresAt}</td>
+    <td>${link('查看授权',()=>acSet({inspectGrant:a.id}))}</td>
+   </tr>`),'',empty('没有符合条件的授权记录','调整关键词或状态筛选后再试。','清除筛选',()=>acSet({agentQ:'',agentState:''}),'Bot'))}
+
+   ${AC.agentTab===1&&table(['工作项','执行端','操作','状态','进展与下一步','上次心跳','执行权到期'],runs.map(r=>html`<tr key=${r.id}>
+    <td className="summaryCol"><button type="button" className="textbtn" onClick=${()=>say('查看运行详情 · '+r.id)}>${r.title}</button><small>${r.id} · ${r.workId} · 第 ${r.round} 轮</small></td>
+    <td>${who(r.agent)}</td>
+    <td>${acCapLabels[r.action]||r.action}</td>
+    <td>${acBadge(r.state)}</td>
+    <td className="subject">${r.progress}<small>${r.next}</small></td>
+    <td>${r.heartbeat}</td>
+    <td>${r.expiresAt}</td>
+   </tr>`),'',empty('没有符合条件的运行记录','可按 RUN 编号、工作项或执行端筛选。','清除筛选',()=>acSet({agentQ:'',agentState:''}),'Bot'))}
+
+   ${AC.agentTab===2&&table(['编号','维护任务','来源','计划时间','状态','执行者','更新'],maintenance.map(t=>html`<tr key=${t.id}>
+    <td>${t.id}</td>
+    <td className="subject"><button type="button" className="textbtn" onClick=${()=>say('查看维护任务 · '+t.id)}>${t.title}</button><small>${t.meta}</small></td>
+    <td>${t.source}<small>${t.key}</small></td>
+    <td>${t.dueAt}</td>
+    <td>${acBadge(t.state)}</td>
+    <td>${who(t.owner)}</td>
+    <td>${t.updated}</td>
+   </tr>`),'',empty('没有符合条件的维护任务','调整筛选条件或新建维护任务。','清除筛选',()=>acSet({agentQ:'',agentState:''}),'Wrench'))}
+
+   ${AC.agentTab===3&&table(['周期规则','来源与范围','触发周期','状态','最近一期','操作'],rules.map(r=>html`<tr key=${r.id}>
+    <td className="subject"><b>${r.title}</b><small>${r.id}</small></td>
+    <td>${r.source}</td>
+    <td>${r.cadence}</td>
+    <td>${acBadge(r.state)}</td>
+    <td>${r.latest}</td>
+    <td>${link('查看规则',()=>say('查看周期维护规则 · '+r.id))}</td>
+   </tr>`),'',empty('没有符合条件的周期规则','调整筛选条件后再试。','清除筛选',()=>acSet({agentQ:'',agentState:''}),'Wrench'))}
+
+   ${AC.agentTab===4&&table(['工作项','类型','动作','状态','排队说明','操作'],queue.map(r=>html`<tr key=${r.id}>
+    <td className="subject"><b>${r.title}</b><small>${r.id}</small></td>
+    <td>${r.kind}</td>
+    <td>${acCapLabels[r.action]||r.action}</td>
+    <td>${acBadge(r.state)}</td>
+    <td className="subject">${r.reason}</td>
+    <td>${link('单项限制',()=>say('查看单项限制 · '+r.id))}</td>
+   </tr>`),'',empty('当前没有排队工作','需要自动推进的任务会在此排队。','清除筛选',()=>acSet({agentQ:'',agentState:''}),'Bot'))}
+
+   ${AC.agentTab===5&&html`<div className="acGuide">
+    <div className="acGuideHead">
+     <div>
+      <strong>三步接入外部执行端 · ${project}</strong>
+      <small>当前模式：${modeInfo.label} · 服务地址：http://127.0.0.1:5197 · 项目编号：proj_coop_01</small>
+     </div>
+     ${right}
+     ${seg([{value:'mcp',label:'MCP'},{value:'cli',label:'CLI'},{value:'worker',label:'Worker'}],AC.guideMode,guideMode=>acSet({guideMode}),'接入方式')}
+    </div>
+    <ol className="acGuideSteps">
+     <li>
+      <b>1. 签发一次性令牌并开放模式</b>
+      <span>点击右上角「授权 Agent」按需勾选能力与有效期（90 天内）；按编号领取需「混合协作」，自动取活需「全自动」。</span>
+      <div>${link('立即授权 Agent',()=>acSet({issueOpen:true,issueErr:'',issuedToken:''}))}</div>
+     </li>
+     <li>
+      <b>2. 写入客户端配置</b>
+      <span>${guide.title} — ${guide.note}</span>
+      <div className="acGuideCode">
+       <pre className="acCode">${guide.code}</pre>
+       ${btn('复制配置','Copy',()=>acCopy(guide.code,'已复制 '+AC.guideMode.toUpperCase()+' 配置样例'))}
+      </div>
+     </li>
+     <li>
+      <b>3. 校验连通与权限边界</b>
+      <span>仅接受本机回环地址（127.0.0.1 / localhost / [::1]）。令牌通过进程环境变量注入，不写入仓库、日志或工作项。</span>
+     </li>
+    </ol>
+    <div className="acGuideRules">
+     <span><b>单项目隔离</b>：令牌只对本项目生效，项目记忆需单独勾选。</span>
+     <span><b>独立验证</b>：交付者不能自行复测，不包含产品签收与发布。</span>
+     <span><b>被动接入</b>：平台不会启动客户端或调用模型，需外部进程主动连接。</span>
+     <span><b>即时撤权</b>：撤权立即冻结执行权并拒绝新写入，在途作业请到「运行记录」核对交回。</span>
+    </div>
+   </div>`}
+  </section>
+
+  ${AC.issueOpen&&html`<${Dialog} open=${true} onOpenChange=${v=>{if(!v)acSet({issueOpen:false,issuedToken:'',issueErr:''})}}><${DialogContent} title=${AC.issuedToken?'Agent 已授权':'授权 Agent'} className="modal" aria-describedby=${undefined}>
+   ${AC.issuedToken?html`<div className="fields">
+    <div className="fact"><small>项目编号</small><div><code>proj_coop_01</code></div></div>
+    <div className="fact"><small>已授权能力</small><div>${acCapText(AC.issueCaps)}</div></div>
+    <${Alert} title="令牌仅本次可见" tone="warning">仅交给受托执行端，关闭后无法再查看。请勿写入工作项、聊天或公开日志。<//>
+    <pre className="acCode">${AC.issuedToken}</pre>
+    <div className="row wrap footer">${btn('复制令牌','Copy',()=>acCopy(AC.issuedToken,'已复制一次性令牌（预览）'))}${right}${btn('去接入说明','',()=>acSet({issueOpen:false,issuedToken:'',agentTab:5}))}${btn('完成','',()=>acSet({issueOpen:false,issuedToken:'',agentTab:0}),'primary')}</div>
+   </div>`:html`<form onSubmit=${submitIssue}><div className="fields">
+    <div className="fact"><small>授权项目</small><div>${project}</div></div>
+    <${Input} label="执行端名称" value=${AC.issueName} placeholder="如：构建助手（不与成员重名）" onChange=${e=>acSet({issueName:e.target.value,issueErr:''})}/>
+    <div className="fact"><small>有效期</small><div>${seg([{value:'7',label:'7 天'},{value:'30',label:'30 天'},{value:'90',label:'90 天'}],AC.issueDays,issueDays=>acSet({issueDays}),'有效期')}</div></div>
+    <b>允许执行的动作</b>
+    <div className="acCapGrid">${Object.entries(acCapLabels).map(([k,label])=>html`<${Checkbox} key=${k} label=${label} checked=${AC.issueCaps.includes(k)} onCheckedChange=${()=>toggleCap(k)}/>`)}</div>
+    <${Checkbox} label="允许查阅范围内的项目记忆" checked=${AC.issueMem} onCheckedChange=${v=>acSet({issueMem:v===true})}/>
+    ${AC.issueErr&&html`<div role="alert" className="red">${AC.issueErr}</div>`}
+    <${Alert} title="仅限本项目">独立验证不可验证本人变更，不包含产品签收与发布。<//>
+   </div><div className="row wrap footer">${right}${btn('取消','',()=>acSet({issueOpen:false,issueErr:''}))}${btn('确认授权','KeyRound',null,'primary','',{type:'submit'})}</div></form>`}
+  <//><//>`}
+
+  ${inspected&&html`<${Dialog} open=${true} onOpenChange=${v=>{if(!v)acSet({inspectGrant:''})}}><${DialogContent} title="Agent 授权" className="modal" aria-describedby=${undefined}>
+   <div className="fields">
+    <div className="ref"><div className="row"><span>外部执行端</span>${right}${acBadge(inspected.state)}</div><strong>${inspected.name}</strong></div>
+    <div className="fact"><small>委托人</small><div>${inspected.issuedBy}</div></div>
+    <div className="fact"><small>授权能力</small><div>${acCapText(inspected.capabilities)}</div></div>
+    <div className="fact"><small>项目记忆</small><div>${inspected.memory?'允许查阅授权范围内的历史':'未单独授权'}</div></div>
+    <div className="fact"><small>客户端</small><div>${inspected.clientMode}</div></div>
+    <div className="fact"><small>最近联系</small><div>${inspected.lastSeen}</div></div>
+    <div className="fact"><small>到期时间</small><div>${inspected.expiresAt}</div></div>
+   </div>
+   <div className="row wrap footer">${link('查看运行记录',()=>acSet({inspectGrant:'',agentTab:1,agentQ:inspected.name}))}${right}${btn('关闭','',()=>acSet({inspectGrant:''}))}${inspected.state==='已授权'&&btn('撤销授权','',revokeInspected,'secondary')}</div>
+  <//><//>`}
+
+  ${AC.policyOpen&&html`<${Dialog} open=${true} onOpenChange=${v=>{if(!v)acSet({policyOpen:false})}}><${DialogContent} title="自动化规则" className="modal" aria-describedby=${undefined}>
+   <div className="fields">
+    <div className="fact"><small>协作模式</small><div>${seg([{value:'manual',label:'纯人工'},{value:'mixed',label:'混合协作'},{value:'auto',label:'全自动'}],AC.agentMode,agentMode=>acSet({agentMode}),'协作模式')}</div></div>
+    <small>纯人工仅允许只读查询；混合协作允许按编号领取；全自动允许常驻或定时客户端主动取活。</small>
+   </div>
+   <div className="row wrap footer">${right}${btn('完成','',()=>{acSet({policyOpen:false});say('已切换为 '+acModes[AC.agentMode].label+' 模式（预览）')},'primary')}</div>
+  <//><//>`}
+ </div>`;
+}
+
+const acViews={'account':acAccount,'agents':acAgents};
+function acContent(id){
+ return html`<main className=${'workspace ac'+(id==='agents'?' acWide':'')} data-ac=${id}>${acViews[id]()}</main>`;
+}
 
 theme(dark);go(current()[0]);createRoot(document.querySelector('#app')).render(html`<${design}/>`);
 </script>

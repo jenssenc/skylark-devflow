@@ -51,12 +51,12 @@ function LimitsSummary({value:p}:{value:Limits}) {
   </div>
 }
 function Editor({item,current,close}:Dismiss & {item:Work;current:Limits}) {
-  const {data,project,notify,navigate}=useDevflow()
+  const {data,project,notify,navigate,can:permit}=useDevflow()
   const [policy,set]=useState(current)
   const [reset,confirm]=useState(false)
   const [agents,selectAgents]=useState(!!policy.agentIds)
   const [actions,selectActions]=useState(!!policy.capabilities)
-  const manager=can(project!.role,'pm')
+  const manager=can(project!.role,'pm') && permit('delegate')
   const defaults={...defaultPolicy,...data.policies[0]}
   const queue:QueueRow[]=(data.automationQueue ?? []).filter((w:QueueRow)=>sameTarget(w,item))
   const parents=(data.itemPolicies ?? []).filter((p:Limits)=>limited(p) && (p.kind==='requirement' && p.id===item.req || p.kind==='task' && p.id===item.task))

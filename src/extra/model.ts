@@ -174,13 +174,15 @@ export function versionSelection<T extends {id:string;name:string;state:string}>
 }
 export const closed = (state: string) => ['已关闭','已撤销'].includes(state)
 export const bugStates = ['全部','待我处理','待领取','修复中','待协助','待决策','待复测','复测驳回','已关闭','已挂起','已撤销','待发起人确认']
+export type BugMedia = { id: string; name: string; mime: string; kind: 'image' | 'video'; size: number }
 export type Bug = Revision & {
   title:string; desc:string; expect:string; state:string; priority:string; block:boolean; author:string
   authorId?:string; assignedTo?:string; assignedToId?:string; claimedAt?:string
   owner?:string; req?:string; task?:string; updated?:string; fix?:string; verdict?:string; code?:string
-  scenario?:string; observations?: {by:string;time:string;build:string;detail:string;scenario?:string}[]
+  scenario?:string; media?: BugMedia[]
+  observations?: {by:string;time:string;build:string;detail:string;scenario?:string;media?:BugMedia[]}[]
   reportedBuild?:string; reportEvidence?:string; previousState?:string; logs?: {by:string;time:string;to:string;reason?:string;action?:string}[]
-  reason?:string; build?:string; evidence?:string; rounds?: {round:number; fix:string; code?:string; build?:string; evidence?:string; by:string; byId?:string; time:string; pass?:boolean; verdict?:string; tester?:string; testerId?:string; testedAt?:string}[]
+  reason?:string; build?:string; evidence?:string; rounds?: {round:number; fix:string; code?:string; build?:string; evidence?:string; media?:BugMedia[]; retestMedia?:BugMedia[]; by:string; byId?:string; time:string; pass?:boolean; verdict?:string; tester?:string; testerId?:string; testedAt?:string}[]
 }
 export function bugRights(b: Bug, role: string, me: string, run?:Run, userId?:string, permit:(key:string)=>boolean=()=>true) {
   const locked = !!run && ['运行中','状态未知','已暂停','已撤销'].includes(run.state)
@@ -198,11 +200,29 @@ type RepairGrant = {id:string;name:string;capabilities:string[];expiresAt:string
 export function eligibleMember(m:RepairMember,key?:string){
   return !m.disabled && !m.example && (!key || !m.profileId || m.permissions?.includes(key)===true)
 }
-// Recheck the issuer on each snapshot, including revocation through a role change.
+export function delegatableCapabilities(actor?: { kind?: string; role?: string; disabled?: boolean; example?: boolean; profileId?: string; permissions?: string[] } | null, roleOverride?: string): string[] {
+  if (!actor || actor.kind !== 'human' || actor.disabled || actor.example) return []
+  const role = roleOverride ?? actor.role ?? ''
+  const has = (key: string) => role === 'admin' || !actor.profileId || actor.permissions?.includes(key) === true
+  if (role === 'admin') return ['read','plan','develop','fix','verify','maintain','report']
+  if (role === 'pm' && has('delegate')) return ['read','plan','develop','fix','verify','maintain','report']
+  const list: string[] = ['read']
+  if ((role === 'pm' || role === 'dev') && has('plan')) list.push('plan')
+  if (role === 'dev' && has('develop')) list.push('develop','fix','maintain')
+  if (role === 'qa' && has('verify')) list.push('verify')
+  if (has('bug')) list.push('report')
+  return list
+}
+// Recheck the issuer's live capability ceiling on each snapshot, including role/profile changes.
 export function activeGrants<T extends RepairGrant>(members:RepairMember[],agents:T[],now=Date.now()) {
-  const issuers=new Set(members.filter(m=>m.kind==='human' && eligibleMember(m,'delegate') && (m.role==='pm'||m.role==='admin')).map(m=>m.id))
+  const issuers=new Map(members.filter(m=>m.kind==='human' && m.id).map(m=>[m.id!,delegatableCapabilities(m)]))
   const actors=new Map(members.filter(m=>m.kind==='agent' && m.role==='agent' && eligibleMember(m)).map(m=>[m.id,m.name]))
-  return agents.filter(a=>!a.disabled && !a.example && !a.revokedAt && Date.parse(a.expiresAt)>now && actors.get(a.id)===a.name && (!a.issuedBy||issuers.has(a.issuedBy)))
+  return agents.filter(a=>{
+    if (a.disabled || a.example || a.revokedAt || !(Date.parse(a.expiresAt)>now) || actors.get(a.id)!==a.name || !a.capabilities?.length) return false
+    if (!a.issuedBy) return true
+    const ceiling=issuers.get(a.issuedBy)
+    return !!ceiling?.length && a.capabilities.every(c=>ceiling.includes(c))
+  })
 }
 export function repairCandidates(members:RepairMember[],agents:RepairGrant[],now=Date.now()) {
   const grants=new Set(activeGrants(members,agents,now).filter(a=>a.capabilities.includes('fix')).map(a=>a.id))
@@ -229,7 +249,7 @@ export function bugHandoff(b:Revision,fields:Record<string,string>) {
   if ([reason,summary,next,evidence].some(v=>!v?.trim())) throw new Error('请填写交回原因、接续摘要、下一步和可分享证据')
   return {...ref(b),checked:true,reason,summary,next,evidence,risk}
 }
-export const capabilities: Record<string,string> = {plan:'拆分需求',develop:'开发任务',fix:'修复 Bug',verify:'独立验证',maintain:'执行维护',report:'报告 Bug'}
+export const capabilities: Record<string,string> = {plan:'拆分需求',develop:'开发任务',fix:'修复 Bug',verify:'独立验证',maintain:'执行维护',report:'报告 Bug',read:'查阅项目'}
 export const modes: Record<string,string> = {manual:'纯人工',mixed:'混合协作',auto:'全自动'}
 export const defaultPolicy = {id:'default',revision:0,mode:'manual',paused:false,leaseSeconds:120,maxMinutes:60,maxConcurrent:4,maxRetries:2,maxCost:null as number|null,costUnit:'',capabilities:Object.keys(capabilities),versions:[] as string[],ends:[] as string[]}
 export const capabilityNames = (list?:string[])=>list?.map(c=>capabilities[c] || c).join('、') || '无'
@@ -247,6 +267,10 @@ export function runCost({cost,costUnit,maxCost}:{cost?:number|null,costUnit?:str
   return maxCost==null?actual:actual+' · 本轮上限 '+maxCost+' '+costUnit
 }
 export type Run = Revision & {cost?:number|null;costUnit?:string;maxCost?:number|null;state:string;workId:string;kind:string;agent:string;agentId:string;action:string;takenBy?:string;[k:string]:any}
+export function filterRuns(runs:readonly Run[],query='',agent='',state='') {
+  return runs.toReversed().filter(r=>matches(query,r.id,r.agent,r.title,r.workId,r.progress,r.reason,r.takenBy) &&
+    (!agent || r.agent===agent) && (!state || r.state===state))
+}
 type WorkItem = {state:string;owner?:string;stage?:string;tasks?:unknown[];rounds?:{by?:string}[]}
 function canTransfer(r:Run,item:WorkItem) {
   if (r.action==='verify') return ['待复测','待联调','待测试'].includes(item.state) ||
@@ -256,11 +280,14 @@ function canTransfer(r:Run,item:WorkItem) {
   if (r.kind==='bug') return ['待领取','修复中','复测驳回'].includes(item.state)
   return ['待领取','进行中','待返工','待协助'].includes(item.state)
 }
-export function runRights(r:Run,runs:Run[],role:string,me:string,item?:WorkItem) {
+export function runRights(r:Run,runs:Run[],role:string,me:string,item?:WorkItem,permit:(key:string)=>boolean=()=>true,actorId?:string,agentIssuerId?:string) {
   const latest = runs.findLast(x=>x.kind===r.kind && x.workId===r.workId)
-  const manager=can(role,'pm')
-  const permitted = latest?.id===r.id && (manager || role===(r.action==='verify'?'qa':'dev'))
-  const pause = permitted && r.state==='运行中'
+  const isLatest = latest?.id===r.id
+  const manager = can(role,'pm') && permit('delegate')
+  const roleAllowed = r.action==='verify' ? role==='qa' && permit('verify') : r.action==='plan' ? role==='dev' && permit('plan') : role==='dev' && permit('develop')
+  const issuerPause = !!actorId && !!agentIssuerId && actorId===agentIssuerId
+  const permitted = isLatest && (manager || roleAllowed)
+  const pause = isLatest && (manager || roleAllowed || issuerPause) && r.state==='运行中'
   const eligible = permitted && (!item || canTransfer(r,item))
   const available = eligible && ['运行中','已撤销','状态未知','已暂停','等待中','已失败'].includes(r.state)
   const independent = r.action!=='verify' || (item?.owner!==me && item?.rounds?.at(-1)?.by!==me && r.outcome!=='驳回')

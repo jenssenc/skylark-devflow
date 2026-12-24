@@ -100,10 +100,16 @@ function Details({current,initial,close,now}:Dismiss & {current:CatalogSkill;ini
   const [agentId,selectAgent]=useState('')
   const owner=permit('author')&&!s.shared && (s.scope!=='全局'||user!.canPublishSkills) && (project!.role==='admin' || (s.authorId?s.authorId===user!.id:s.author===user!.name))
   const manager=permit('delegate')&&can(project!.role,'pm')
-  const mayGrant=manager&&permit('author')
+  const allActiveAgents=activeGrants(data.members,data.agents,now)
+  const ownActiveAgents=allActiveAgents.filter(a=>a.issuedBy===user!.id)
+  const mayGrantManager=manager&&permit('author')
+  const mayGrantOwn=permit('skill')&&ownActiveAgents.length>0
+  const mayGrant=mayGrantManager||mayGrantOwn
   const personal=installed(s,data.installs,user!,now)
-  const grants=(data.installs as Install[]).filter(i=>i.skill===s.id && (mine(i,user!) || project!.role==='admin' || (i.kind==='agent' && manager)))
-  const agents=mayGrant?activeGrants(data.members,data.agents,now).filter(a=>!grants.some(i=>i.userId===a.id && installState(i,now)==='已安装')):[]
+  const ownAgentIds=new Set(data.agents.filter(a=>a.issuedBy===user!.id).map(a=>a.id))
+  const grants=(data.installs as Install[]).filter(i=>i.skill===s.id && (mine(i,user!) || project!.role==='admin' || (i.kind==='agent' && (manager || ownAgentIds.has(i.userId??'')))))
+  const candidateAgents=mayGrantManager?allActiveAgents:ownActiveAgents
+  const agents=mayGrant?candidateAgents.filter(a=>!grants.some(i=>i.userId===a.id && installState(i,now)==='已安装')):[]
   const permissionsText=permissions(s)
   const card=<Reference id={s.slug} title={s.name}><Pill hue={color(s)}>{s.type}</Pill><Pill hue="blue">{s.version}</Pill></Reference>
   function go(target:Detail){setDirect(false);set(current);report('');show(target)}
@@ -160,7 +166,7 @@ function Details({current,initial,close,now}:Dismiss & {current:CatalogSkill;ini
     {s.scope==='全局'&&<small>{s.shared?'此版本由全局目录提供。授权与使用统计仅限当前项目。':s.listed&&active?'已发布到本站全局目录。更新、回退或下架后，各项目均需重新授权。':'当前仅在本项目可见。由实例管理员发布新版本后可共享到全局目录。'}</small>}
     {test && personal && <div className="green" role="status">{test}</div>}
     {!!grants.length && <details open={!!personal}><summary>授权记录 · {grants.length}</summary>{grants.map(i=><div key={i.id} className="ex-record"><div className="row wrap"><Who name={i.user}/>{i.version}<Status state={installState(i,now)}/>
-      {installState(i,now)==='已安装' && (mine(i,user!) || project!.role==='admin' || i.grantedById===user!.id) && <Link onClick={()=>{setRecord(i);go('revoke')}}>撤销授权</Link>}</div>
+      {installState(i,now)==='已安装' && (mine(i,user!) || manager || (i.kind==='agent' && ownAgentIds.has(i.userId??''))) && <Link onClick={()=>{setRecord(i);go('revoke')}}>撤销授权</Link>}</div>
       <small>{dateTime(i.time)} · {permissions(i)}{i.expiresAt?' · 到期 '+dateTime(i.expiresAt):''}{i.maxUses?' · 已登记 '+(i.uses?.length??0)+' / '+i.maxUses+' 次':''}</small></div>)}</details>}
     <div className="row wrap">{permit('skill')&&personal && <Link onClick={()=>{setRecord(personal);go('use')}}>登记使用</Link>}
       <Link onClick={()=>go('stats')}>使用统计</Link>{permit('author')&&active && !s.shared && <Link onClick={()=>go('suggest')}>提出改进</Link>}

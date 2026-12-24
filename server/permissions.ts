@@ -1,4 +1,5 @@
 import {fail,type Actor,type ProjectData} from './core.ts'
+import type {Capability} from './automation/contract.ts'
 
 // Custom profiles narrow human duties. Product invariants and ownership checks
 // still apply independently in each handler, including nested dispatches.
@@ -12,11 +13,32 @@ export const groups=[
   ['verify','联调提测、复核或独立验证（按职责）',['dev','qa','pm']],['version','维护版本与发布须知',['pm','release']],
   ['publish','版本状态变更，发布负责人可登记上线',['pm','release']],['author','维护技能与用例',['pm','dev','qa','release']],
   ['delegate','Agent 授权与自动化',['pm']],
+  ['wh_log','填报和更正本人研发工时',all],['wh_summary','查看团队工时汇总与分析',['pm']],
+  ['wh_detail','查看团队工时逐笔明细',['pm']],['wh_export','导出工时 Excel 工作簿',['pm']],
+  ['wh_admin','配置工时规则与月度封存',['pm']],
 ] as const
 export function available(base:string){return groups.filter(g=>(g[2] as readonly string[]).includes(base)).map(g=>g[0] as string)}
+// Every active human project member can delegate external Agents, strictly bounded
+// by their own account's current effective permissions in this project.
+type Delegator=Pick<Actor,'kind'|'role'>&{disabled?:boolean,example?:boolean,profileId?:string|null,permissions?:string[]}
+export function delegatableCapabilities(actor:Delegator):Capability[]{
+  if(actor.kind!=='human'||actor.disabled||actor.example)return []
+  const has=(key:string)=>actor.role==='admin'||!actor.profileId||actor.permissions?.includes(key)===true
+  if(actor.role==='admin')return ['read','plan','develop','fix','verify','maintain','report']
+  if(actor.role==='pm'&&has('delegate'))return ['read','plan','develop','fix','verify','maintain','report']
+  const list:Capability[]=['read']
+  if((actor.role==='pm'||actor.role==='dev')&&has('plan'))list.push('plan')
+  if(actor.role==='dev'&&has('develop'))list.push('develop','fix','maintain')
+  if(actor.role==='qa'&&has('verify'))list.push('verify')
+  if(has('bug'))list.push('report')
+  return list
+}
+export function isAutomationManager(actor:Delegator){
+  return actor.kind==='human'&&!actor.disabled&&!actor.example&&['pm','admin'].includes(actor.role)&&(!actor.profileId||actor.permissions?.includes('delegate')===true)
+}
 function required(type:string,p:Record<string,any>,data?:ProjectData){
   const [area,action]=type.split('.')
-  if(['requirement.read','requirement.readRejection','decision.ack','version.confirm','skill.revoke','automation.complete'].includes(type))return []
+  if(['requirement.read','requirement.readRejection','requirement.readTestDate','decision.ack','version.confirm','automation.complete'].includes(type))return []
   switch(area){
     case 'scenario':return ['verify']
     case 'discussion':return ['discuss']
@@ -53,13 +75,42 @@ function required(type:string,p:Record<string,any>,data?:ProjectData){
 }
 export function authorize(actor:Actor,type:string,p:Record<string,any>={},data?:ProjectData){
   if(actor.kind!=='human'||!actor.profileId)return
+  const has=(key:string)=>actor.permissions?.includes(key)===true
   // Either duty can reach the command. resources.ts checks each duty against
   // its own side of the overlap, including the other task in a negotiation.
   if(type==='task.resources'||type==='task.negotiate'){
-    if(actor.permissions?.includes('plan')||actor.permissions?.includes('develop'))return
+    if(has('plan')||has('develop'))return
     fail(403,'当前项目角色未获任务协调或开发授权，请联系平台管理员','ROLE_PERMISSION')
   }
-  for(const key of required(type,p,data))if(!actor.permissions?.includes(key)){
+  if(type==='automation.maintenance'){
+    if((actor.role==='pm'&&has('delegate'))||(actor.role==='dev'&&has('develop')))return
+    fail(403,'当前项目角色未获维护任务授权，请联系平台管理员','ROLE_PERMISSION')
+  }
+  if(type==='automation.pause'||type==='automation.takeover'||type==='automation.requeue'){
+    if(actor.role==='pm'&&has('delegate'))return
+    const run=data?.runs?.find((r:any)=>r.id===p.id)
+    if(type==='automation.pause'&&run&&data?.agents?.some((a:any)=>a.id===run.agentId&&a.issuedBy===actor.id))return
+    if(run){
+      if(run.action==='verify'){if(actor.role==='qa'&&has('verify'))return}
+      else if(run.action==='plan'){if(actor.role==='dev'&&has('plan'))return}
+      else if(actor.role==='dev'&&has('develop'))return
+    }else if((actor.role==='qa'&&has('verify'))||(actor.role==='dev'&&(has('develop')||has('plan'))))return
+    fail(403,'当前项目角色未获此运行管理授权，请联系平台管理员','ROLE_PERMISSION')
+  }
+  if(type==='skill.revoke'){
+    const install=data?.installs?.find((i:any)=>i.id===p.id)
+    if(!install||install.userId===actor.id)return
+    if(install.kind==='agent'){
+      if(actor.role==='pm'&&has('delegate'))return
+      if(data?.agents?.some((a:any)=>a.id===install.userId&&a.issuedBy===actor.id))return
+    }
+    fail(403,'当前项目角色未获撤销此技能授权的权限，请联系平台管理员','ROLE_PERMISSION')
+  }
+  if(type==='skill.grant'&&p.agentId&&data?.agents?.some((a:any)=>a.id===p.agentId&&a.issuedBy===actor.id)){
+    if(has('skill'))return
+    fail(403,'当前项目角色未获授权「技能使用与个人安装」，请联系平台管理员','ROLE_PERMISSION')
+  }
+  for(const key of required(type,p,data))if(!has(key)){
     const name=groups.find(g=>g[0]===key)?.[1]??'此操作'
     fail(403,'当前项目角色未获授权「'+name+'」，请联系平台管理员','ROLE_PERMISSION')
   }

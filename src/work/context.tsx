@@ -2,12 +2,15 @@ import {createContext, useContext, useEffect, useMemo, useRef, useState, type Re
 import {executionIndex} from './execution'
 import type {Scenario} from './scenario-data'
 import {useExpiry} from './expiry'
+import {testDay} from '../wh/testDate'
 import {useDevflow} from '../client'
 import {canCoordinate, normalize, permits, queue, scheduled, selectItem, selectVersion, type Entity, type Filters, type Person, type Requirement, type Snapshot, type Task} from './model'
 
 export type Panel =
-  | {kind:'account'|'project'|'newProject'|'members'|'member'|'password'|'access'|'history'|'notifications'}
+  | {kind:'account'|'project'|'newProject'|'members'|'member'|'password'|'history'|'notifications'}
+  | {kind:'access',memberId?:string,remove?:boolean}
   | {kind:'create',scenario?:Scenario}
+  | {kind:'queue',route:'ideas'|'bugs'|'agents',id:string}
   | {kind:'evaluate'|'reject'|'restore'|'schedule'|'edit'|'split'|'claim'|'accept'|'decision'|'move'|'preview', req:Requirement, stage?:string, task?:Task, decision?:Entity}
   | {kind:'task',req:Requirement,task:Task}
   | {kind:'resolve',req:Requirement,decision:Entity}
@@ -23,12 +26,16 @@ function useWorkspace() {
   const client=useDevflow()
   const {page,id,project,user,data}=client
   const actor:Person={...user!,role:project?.role??user!.role}
-  const allowedPage=(name:string)=>name!=='agents'||(['pm','admin'].includes(actor.role)&&client.can('delegate'))
+  const allowedPage=(name:string)=>name!=='agents'||(actor.kind==='human'&&!actor.disabled&&!actor.example)
   const snapshot:Snapshot=useMemo(()=>({...data,requirements:normalize(data.requirements,user!)}),[data,user])
   const deadlines=[...snapshot.runs.filter(r=>r.state==='运行中'||r.state==='已暂停'&&!r.endedAt).map(r=>r.expiresAt),
     ...snapshot.agents.filter(a=>!a.revokedAt).map(a=>a.expiresAt),
     ...snapshot.decisions.filter(d=>d.state==='待决策'&&!d.supplement&&d.revisitAt).map(d=>d.revisitAt)]
-  const now=useExpiry(deadlines)
+  // Refresh all visible date labels together at Beijing midnight.
+  const calendarNow=Date.now()
+  const today=testDay(calendarNow)
+  const tomorrow=testDay(calendarNow+86400000)
+  const now=useExpiry([...deadlines,tomorrow+'T00:00:00+08:00'])
   const expired=deadlines.filter(value=>Date.parse(value)<=now).length
   const execution=useMemo(()=>executionIndex(snapshot),[snapshot,expired])
   const items=useMemo(()=>queue(snapshot,actor,execution),[snapshot,actor.id,actor.role,actor.name,execution])
@@ -36,14 +43,15 @@ function useWorkspace() {
   const [versionName,chooseVersion]=useState('')
   const [boardFilters,setBoardFilters]=useState<Filters>({})
   const [poolFilters,setPoolFilters]=useState<Filters>({})
+  const [mineFilters,setMineFilters]=useState<Filters>({})
   const [tab,setTab]=useState(0)
   const [mineTab,setMineTab]=useState(0)
   const [drafts,setDrafts]=useState<Record<string,string>>({})
   const [returnView,setReturnView]=useState('board')
-  // Only keep navigation state within this account, project and role.
-  const mineReturn=useRef<{filters:Filters;row:string;top:number;left:number}|null>(null)
+  const mineDetail=page==='mine'&&id.match(/^(\d+):(.+)$/)
   const scroll=useRef({left:0,top:0,id:'',view:''})
-  const selected = (page==='detail'||page==='pool') && id ? selectItem(snapshot.requirements,id) : undefined
+  const selected = mineDetail ? selectItem(snapshot.requirements,mineDetail[2]) :
+    (page==='detail'||page==='pool') && id ? selectItem(snapshot.requirements,id) : undefined
   const version=selectVersion(snapshot.versions,selected?.req?.version || versionName)
   const versionRows=snapshot.requirements.filter(r=>scheduled(r)&&r.version===version?.name)
   const members=snapshot.members.filter(m=>!m.example&&!m.disabled&&(m.kind==='human'||snapshot.agents.some(a=>a.id===m.id&&!a.revokedAt&&Date.parse(a.expiresAt)>Date.now())))
@@ -60,25 +68,42 @@ function useWorkspace() {
   function confirmLeave(){return !hasDraft||window.confirm('还有未发布的讨论。确定放弃草稿并离开当前项目吗？')}
   function close(){
     setDialog(null)
-    if(page==='pool' && id){
-      if(returnView==='mine'&&mineReturn.current)goBack()
-      else client.navigate('pool')
-    }
+    if(page==='pool' && id)client.navigate('pool')
+    if(mineDetail&&selected?.req&&!scheduled(selected.req))goBack()
     if(page==='detail' && selected?.task)client.navigate('detail',selected.req?.id)
   }
-  function go(next:string,key?:string,from?:'board'|'list'|'mine') {
+  function go(next:string,key?:string,from?:'board'|'list') {
+    if(page==='mine'&&key){
+      if(next==='detail'||next==='pool'){
+        const {req,task}=selectItem(snapshot.requirements,key)
+        if(req){
+          if(task)setDialog({kind:'task',req,task})
+          else show(req)
+          return
+        }
+      }
+      if(next==='bugs'&&snapshot.bugs.some(b=>b.id===key)||
+         next==='ideas'&&snapshot.proposals.some(p=>p.id===key)||
+         next==='agents'&&allowedPage(next)&&snapshot.runs.some(r=>r.id===key)){
+        setDialog({kind:'queue',route:next,id:key})
+        return
+      }
+    }
     setDialog(null)
     if(next!=='detail'||key!==id)setTab(0)
-    if(next==='mine' && page!=='mine')setMineTab(0)
+    if(next==='mine' && page!=='mine' && !page.startsWith('wh-')){setMineTab(0);setMineFilters({})}
     // Preserve the source across detail tabs and browser back/forward only.
-    if(from || next!=='detail' || page!=='detail'){
-      setReturnView(from??'board')
-      if(from!=='mine')mineReturn.current=null
-    }
+    if(from || next!=='detail' || page!=='detail')setReturnView(from??'board')
     client.navigate(next,key)
   }
   function show(r: Requirement, section=0) {
-    const from=page==='mine'&&mineReturn.current?'mine':page==='list'?'list':undefined
+    if(page==='mine'){
+      setDialog(null)
+      setTab(section)
+      client.navigate('mine',mineTab+':'+r.id)
+      return
+    }
+    const from=page==='list'?'list':undefined
     if(!scheduled(r)) {go('pool',r.id,from);setTab(section);if(page==='pool'&&id===r.id)setDialog({kind:'evaluate',req:r});return}
     if(page==='board'||page==='list') {
       const rail = document.querySelector<HTMLElement>('.rental-kanban [class*="kanban-board_scroller"],.board>.panel:not(.summary)')
@@ -90,10 +115,7 @@ function useWorkspace() {
     setTab(section)
   }
   function goBack(){
-    if(returnView==='mine'&&mineReturn.current){
-      setTab(0)
-      client.navigate('mine')
-    }else go(returnView==='list'?'list':'board')
+    go(page==='mine'?'mine':returnView==='list'?'list':'board')
   }
   function locate(r: Requirement) {
     setBoardFilters({}); setPoolFilters({})
@@ -104,19 +126,21 @@ function useWorkspace() {
   // A deep link is resolved only inside the freshly selected project.
   useEffect(()=>{
     setDialog(null)
+    if(mineDetail)setMineTab(Number(mineDetail[1]))
     if(!id||!selected?.req)return
     const {req,task}=selected
     if(page==='pool' && scheduled(req)) {client.navigate('detail',req.id);return}
     if(page==='detail' && !scheduled(req)) {client.navigate('pool',req.id);return}
-    if(page==='pool')setDialog({kind:'evaluate',req})
+    if(page==='pool'||mineDetail&&!scheduled(req))setDialog({kind:'evaluate',req})
     if(page==='detail'){
       chooseVersion(req.version)
       if(task)setDialog({kind:'task',req,task})
     }
   },[page,id,selected?.req?.id,selected?.task?.id])
-  return { ...client,user:actor,allowedPage,data:snapshot,items,execution,version,versionRows,chooseVersion,boardFilters,setBoardFilters,
-    poolFilters,setPoolFilters,dialog,open:setDialog,close,go,show,locate,tab,setTab,mineTab,setMineTab,
-    drafts,setDrafts,members,waitOwners,helpers,coordinators,confirmLeave,returnView,mineReturn,backFromDetail:goBack,scroll,selected }
+  return { ...client,user:actor,allowedPage,today,tomorrow,data:snapshot,items,execution,version,versionRows,chooseVersion,boardFilters,setBoardFilters,
+    poolFilters,setPoolFilters,mineFilters,setMineFilters,dialog,open:setDialog,close,go,show,locate,tab,setTab,mineTab,setMineTab,
+    drafts,setDrafts,members,waitOwners,helpers,coordinators,confirmLeave,returnView:page==='mine'?'mine':returnView,
+    mineDetail:!!mineDetail,backFromDetail:goBack,scroll,selected }
 }
 export function Workspace({children}:{children:ReactNode}) {
   const value=useWorkspace()

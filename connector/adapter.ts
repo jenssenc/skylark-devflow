@@ -6,16 +6,51 @@ import { z } from 'zod'
 import { agentCommands, commands, note } from '../server/automation/contract.ts'
 import { ApiError, type Json } from './api.ts'
 
-export type Local = { adapter: string, root: string, timeoutMs: number }
+export type Local = {
+  adapter: string, root: string, timeoutMs: number,
+  mode?: 'sandbox' | 'trusted', repo?: string, memoryMb?: number,
+  env?: Record<string, string>, stderr?: 'ignore' | 'inherit',
+}
 export async function settings(env = process.env): Promise<Local> {
   const adapter = env.DEVFLOW_ADAPTER ?? ''
   const root = env.DEVFLOW_WORK_ROOT ?? ''
   const timeoutMs = Number(env.DEVFLOW_TIMEOUT_MS ?? 3600000)
+  const mode = (env.DEVFLOW_ADAPTER_MODE ?? 'sandbox') as 'sandbox' | 'trusted'
+  const stderr = (env.DEVFLOW_ADAPTER_STDERR ?? 'ignore') as 'ignore' | 'inherit'
+  const defaultMemory = mode === 'trusted' ? 2048 : 256
+  const memoryMb = Number(env.DEVFLOW_ADAPTER_MEMORY_MB ?? defaultMemory)
+  const repoRaw = env.DEVFLOW_ADAPTER_REPO ?? ''
   if (!isAbsolute(adapter) || !isAbsolute(root) || !adapter.endsWith('.mjs') || !Number.isSafeInteger(timeoutMs) ||
-      timeoutMs < 100 || timeoutMs > 86400000 || !(await stat(adapter)).isFile() || !(await stat(root)).isDirectory()) {
-    throw new ApiError(400,'LOCAL_CONFIG','请提供本机可信 .mjs 适配器、独立工作目录及有效超时时间')
+      timeoutMs < 100 || timeoutMs > 86400000 || !['sandbox','trusted'].includes(mode) || !['ignore','inherit'].includes(stderr) ||
+      !Number.isSafeInteger(memoryMb) || memoryMb < 256 || memoryMb > 8192 ||
+      !(await stat(adapter)).isFile() || !(await stat(root)).isDirectory()) {
+    throw new ApiError(400,'LOCAL_CONFIG','请提供本机可信 .mjs 适配器、独立工作目录及有效超时与运行配置')
   }
-  return {adapter:await realpath(adapter),root:await realpath(root),timeoutMs}
+  let repo: string | undefined
+  if (repoRaw) {
+    if (!isAbsolute(repoRaw) || !(await stat(repoRaw)).isDirectory()) {
+      throw new ApiError(400,'LOCAL_CONFIG','DEVFLOW_ADAPTER_REPO 须为已存在的本机绝对目录路径')
+    }
+    repo = await realpath(repoRaw)
+  }
+  const forwarded: Record<string, string> = { LANG: 'C.UTF-8' }
+  if (mode === 'trusted') {
+    for (const key of ['PATH', 'HOME', 'USER', 'TMPDIR', 'SHELL', 'TERM']) {
+      if (typeof env[key] === 'string') forwarded[key] = env[key]!
+    }
+    if (repo) forwarded.DEVFLOW_REPO = repo
+    if (env.DEVFLOW_ADAPTER_ENV) {
+      for (const raw of env.DEVFLOW_ADAPTER_ENV.split(',')) {
+        const key = raw.trim()
+        if (!key) continue
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || /^DEVFLOW_/i.test(key)) {
+          throw new ApiError(400,'LOCAL_CONFIG','DEVFLOW_ADAPTER_ENV 仅接受非 DEVFLOW_ 前缀的环境变量名')
+        }
+        if (typeof env[key] === 'string') forwarded[key] = env[key]!
+      }
+    }
+  }
+  return { adapter:await realpath(adapter), root:await realpath(root), timeoutMs, mode, repo, memoryMb, env:forwarded, stderr }
 }
 // Plain NDJSON only. Remote work text never becomes a path, argv, executable,
 // shell expression or environment variable. A local adapter may emit several
@@ -49,10 +84,20 @@ export async function runAdapter(local:Local, workspace:string, input:Json, sign
   const cwd = join(local.root,workspace)
   await mkdir(cwd,{mode:0o700})
   signal.throwIfAborted()
-  const child = spawn(process.execPath,[
-    '--permission','--allow-fs-read=' + local.adapter,'--allow-fs-read=' + cwd,'--allow-fs-write=' + cwd,
-    '--disable-proto=throw','--max-old-space-size=256',local.adapter,
-  ],{ cwd, shell:false, env:{ LANG:'C.UTF-8' }, stdio:['pipe','pipe','ignore'] })
+  const mode = local.mode ?? 'sandbox'
+  const memoryMb = local.memoryMb ?? (mode === 'trusted' ? 2048 : 256)
+  const nodeArgs = mode === 'trusted'
+    ? ['--disable-proto=throw', '--max-old-space-size=' + memoryMb, local.adapter]
+    : ['--permission', '--allow-fs-read=' + local.adapter, '--allow-fs-read=' + cwd, '--allow-fs-write=' + cwd,
+      '--disable-proto=throw', '--max-old-space-size=' + memoryMb, local.adapter]
+  const childEnv: Record<string, string> = { LANG:'C.UTF-8', ...(local.env ?? {}) }
+  if (mode === 'trusted' && local.repo) childEnv.DEVFLOW_REPO = local.repo
+  for (const key of Object.keys(childEnv)) {
+    if (/^DEVFLOW_/i.test(key) && key !== 'DEVFLOW_REPO') delete childEnv[key]
+  }
+  const child = spawn(process.execPath, nodeArgs, {
+    cwd, shell:false, env:childEnv, stdio:['pipe','pipe',local.stderr ?? 'ignore'],
+  })
   const stop = () => { if (child.exitCode === null && !child.signalCode) child.kill('SIGKILL') }
   const done = once(child,'close').then(([code])=>code === 0,()=>false)
   child.once('spawn',()=>onStart?.())

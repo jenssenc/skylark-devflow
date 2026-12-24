@@ -1,6 +1,8 @@
-import {useState} from 'react'
-import {Bug,Eye,HandHelping} from 'lucide-react'
-import {Alert} from '../ui'
+import {useRef,useState} from 'react'
+import {Bug,Clock3,Eye,HandHelping} from 'lucide-react'
+import {Alert,Textarea} from '../ui'
+import {InlineHoursField,useInlineHours} from '../wh/InlineHours'
+import {canWh} from '../wh/api'
 import {Btn,Checks,Fact,Link,Reference,Sheet,Status,Who,useFields} from './controls'
 import {useWork} from './context'
 import {canDevelop,canDiscussRequirement,canHandoff,canPlan,canTest,closed,dependencies,ends,isPM,lines,onHold,stamp,type Requirement,type Task} from './model'
@@ -22,29 +24,37 @@ export function Split({r}:{r:Requirement}){
   const {user,data,members,close,act,notify}=useWork()
   const rev=useRevision(r,data.requirements.find(item=>item.id===r.id),false,true)
   const [dependsOn,setDepends]=useState<string[]>([])
+  const [showDeps,setShowDeps]=useState(false)
+  const [showCriteria,setShowCriteria]=useState(false)
   const [key]=useState(()=>crypto.randomUUID())
   const fields=useFields({owner:'待领取',end:r.ends.length===1?r.ends[0]:'通用'})
-  const {field,choice,values:v}=fields
+  const {choice,set,values:v}=fields
   const developers=members.filter(m=>m.kind==='agent'?data.agents.some(a=>a.id===m.id&&a.capabilities?.includes('develop')):canDevelop(m))
   const rows=(v.title||'').split(/\r?\n/).map(line=>line.trim()).filter(Boolean).map(title=>({
     title,end:title.match(/^(前端|后端|数据层|移动端|设计|测试|数据(?=[:：\s]))/)?.[1].replace('数据层','数据')||v.end
   }))
+  const customCriteria=lines(v.criteria)
   async function submit(){
     if(!rows.length)throw Error('请填写子任务名称')
-    const result=await act('task.create',{key,req:r.id,revision:rev.base.revision,...(rows.length===1?rows[0]:{items:rows}),desc:v.desc,owner:v.owner==='待领取'?'':v.owner,dependsOn,criteria:lines(v.criteria),...scopeInput(v)})
+    const result=await act('task.create',{key,req:r.id,revision:rev.base.revision,...(rows.length===1?rows[0]:{items:rows}),desc:v.desc,owner:v.owner==='待领取'?'':v.owner,dependsOn,criteria:customCriteria})
     close();notify(result.createdIds?'已添加 '+result.createdIds.length+' 个子任务':'已添加子任务 '+result.id)
   }
+  function submitShortcut(e:React.KeyboardEvent<HTMLTextAreaElement>){
+    if((e.metaKey||e.ctrlKey)&&e.key==='Enter'){e.preventDefault();e.currentTarget.form?.requestSubmit()}
+  }
   return <Sheet title="拆分子任务" label="添加子任务" close={close} disabled={rev.changed||!canPlan(user,rev.base)} submit={submit}>
-    {rev.notice}<Reference item={rev.base}/>{field('title','子任务名称','每行一项，可用前端、后端、测试等开头','area',true)}
-    {rows.length>0&&<small aria-live="polite">{rows.length} 项 · {rows.map(row=>row.end).join('、')}</small>}
-    {!!r.criteria?.length&&<Fact label="沿用需求验收">{r.criteria.join('、')}</Fact>}
-    <details className="work-more"><summary>默认方向、指派与验收说明 · {v.end} · {v.owner}</summary><div className="fields">
+    {rev.notice}<Reference item={rev.base}/>
+    <Textarea className="work-title-area" label="子任务名称" rows={3} required placeholder="每行一项，可用前端、后端、测试等开头自动识别方向" value={v.title||''} onChange={e=>set('title',e.target.value)} onKeyDown={submitShortcut}/>
+    {rows.length>0&&<small className="work-split-preview" aria-live="polite">将创建 {rows.length} 项 · {rows.map(row=>row.end).join('、')}</small>}
     <div className="pair">{choice('end','默认方向',['通用',...ends,'测试',...r.ends])}{choice('owner','指派给',['待领取',...developers.map(m=>m.name)])}</div>
-    {field('desc','验收说明','仅补充本次拆分共用的交付要求','area')}</div></details>
-    <details className="work-more"><summary>依赖、验收条款与工作范围</summary><div className="fields">
-      <Prerequisites tasks={rev.base.tasks} ids={dependsOn} set={setDepends}/>
-      {field('criteria','验收条款','每行一条，留空沿用需求条款','area')}<ScopeFields fields={fields}/><ProposedScope values={v}/>
-    </div></details>
+    <Textarea className="work-compact-area" label="补充说明（可选）" rows={2} placeholder="可不填，默认沿用需求说明与验收条件" value={v.desc||''} onChange={e=>set('desc',e.target.value)} onKeyDown={submitShortcut}/>
+    {!!r.criteria?.length&&!customCriteria.length&&<small className="work-split-inherit">默认沿用需求验收 · {r.criteria.join('、')}</small>}
+    <div className="row wrap work-split-extras work-optional">
+      {!!rev.base.tasks.length&&<Link onClick={()=>setShowDeps(x=>!x)}>{showDeps?'收起前置任务':dependsOn.length?'前置任务（'+dependsOn.length+'）':'+ 设置前置任务'}</Link>}
+      <Link onClick={()=>setShowCriteria(x=>!x)}>{showCriteria?'收起验收条款':customCriteria.length?'自定义验收条款（'+customCriteria.length+'）':'+ 自定义验收条款'}</Link>
+    </div>
+    {showDeps&&!!rev.base.tasks.length&&<div className="work-split-panel"><Prerequisites tasks={rev.base.tasks} ids={dependsOn} set={setDepends}/></div>}
+    {showCriteria&&<div className="work-split-panel"><Textarea className="work-compact-area" label="验收条款" rows={2} placeholder="每行一条，留空沿用需求验收条款" value={v.criteria||''} onChange={e=>set('criteria',e.target.value)}/></div>}
   </Sheet>
 }
 function AutomaticFacts({facts,reason}:{facts:Record<string,any>,reason?:string}) {
@@ -79,7 +89,7 @@ export function Evidence({t}:{t:Task}) {
 type Mode = 'claim'|'deliver'|'assist'|'resume'|'verify'|'integrate'|'invalidate'|'dependencies'|'view'
 const labels:Record<Mode,[string,string]>={claim:['任务领取','确认领取'],deliver:['提交联调','提交联调'],assist:['请求协助','发送协助请求'],resume:['处理协助请求','解除协助'],verify:['独立验证','提交验证结论'],integrate:['联调提测','完成联调并提测'],invalidate:['要求复验','确认复验'],dependencies:['调整前置任务','保存依赖'],view:['任务详情','']}
 export function TaskDialog({r,task}:{r:Requirement,task:Task}) {
-  const {data,user,helpers,open,close,act,notify,show,go,page,setMineTab,execution,refresh,can,allowedPage}=useWork()
+  const {data,user,helpers,open,close,act,notify,show,go,execution,refresh,can,allowedPage}=useWork()
   const req=data.requirements.find(x=>x.id===r.id)??r
   const self=task.owner===user.name
   const currentRun=execution.byRequirement.get(req.id)?.find(row=>row.run.workId===task.id&&(!row.run.kind||row.run.kind==='task'))
@@ -120,10 +130,19 @@ export function TaskDialog({r,task}:{r:Requirement,task:Task}) {
   // terms. Use the same visible subset for the controls and the command.
   const criteria=selected.filter(term=>pending.includes(term))
   const [invalid,setInvalid]=useState<string[]>([])
+  const [hoursInput,setHoursInput]=useState('')
+  const [hoursError,setHoursError]=useState('')
+  const [deliverDone,setDeliverDone]=useState<any>(null)
+  const delivered=useRef<any>(null)
+  const inlineHours=useInlineHours(hoursInput,setHoursInput)
   const canChange=can('verify')&&!!d&&req.stage!=='已上线'&&['待联调','待测试','已完成'].includes(t.state)&&(!locked||t.state==='已完成')&&(isPM(user)||canTest(user))
   const [title,label]=labels[mode]
   const stage=['claim','view','deliver','verify','integrate','resume'].includes(mode)
   async function submit(){
+    if(mode==='deliver'){
+      const preErr=inlineHours.validateBeforeParent()
+      if(preErr)throw Error(preErr)
+    }
     const build={round:d?.round,code:d?.code,build:d?.build}
     let payload:Record<string,unknown>={}
     switch(mode){
@@ -137,9 +156,21 @@ export function TaskDialog({r,task}:{r:Requirement,task:Task}) {
       case 'dependencies':payload={dependsOn};break
       case 'view':return close()
     }
+    if(mode==='deliver'){
+      if(!delivered.current){
+        delivered.current=await act('task.deliver',{...rev.ref,...payload})
+        setDeliverDone(delivered.current)
+      }
+      try{
+        const h=await inlineHours.submitHours({targetKind:'task',targetId:t.id,workKind:t.state==='待返工'?'验收返工':'需求开发',note:(v.evidence||t.title).trim(),sourceRef:v.code||undefined})
+        close();notify(t.id+' · '+delivered.current.state+(h.skipped?'':'（已登记 '+h.hours+' h）'))
+      }catch(e:any){
+        setHoursError(e.message)
+      }
+      return
+    }
     const reply=await act('task.'+mode,{...rev.ref,...payload})
     close();notify(t.id+' · '+reply.state)
-    if(page==='mine'&&mode==='claim')setMineTab(2)
   }
   const graph=relations(req.tasks,t.id)
   const currentCriteria:string[]=t.criteria?.length?t.criteria:req.criteria??[]
@@ -164,9 +195,10 @@ export function TaskDialog({r,task}:{r:Requirement,task:Task}) {
     {d&&<Link icon={Eye} onClick={()=>open({kind:'preview',req,task:t})}>预览交付</Link>}
     {can('discuss')&&editable&&t.state!=='已完成'&&(canDiscussRequirement(user,req)||self)&&<Link onClick={()=>open({kind:'decision',req,task:t})}>请求决策</Link>}
     {can('plan')&&editable&&canPlan(user,req)&&t.state==='待领取'&&req.tasks.length>1&&<Link onClick={()=>setMode('dependencies')}>调整依赖</Link>}
+    {canWh(user,'wh_log')&&<Link icon={Clock3} onClick={()=>{close();go('wh-entry','task:'+t.id)}}>登记工时</Link>}
     {can('bug')&&<Link icon={Bug} onClick={()=>go('bugs','new-'+t.id)}>提交关联 Bug</Link>}
   </div>
-  return <Sheet title={title} close={close} label={label} submit={submit} disabled={mustReopen||rev.changed||blocked&&['deliver','verify','claim','integrate'].includes(mode)||staleInvalid||mode==='verify'&&(!criteria.length||!!t.pendingImpact)||mode==='assist'&&!helpers.includes(v.helper)} other={<>
+  return <Sheet title={title} close={close} label={mode==='deliver'&&deliverDone?'重试登记工时':label} submit={submit} disabled={!deliverDone&&(mustReopen||rev.changed||blocked&&['deliver','verify','claim','integrate'].includes(mode)||staleInvalid||mode==='verify'&&(!criteria.length||!!t.pendingImpact)||mode==='assist'&&!helpers.includes(v.helper))} other={<>
     {mode==='deliver'&&can('discuss')&&<Btn icon={HandHelping} onClick={()=>setMode('assist')}>请求协助</Btn>}
     {mode==='assist'&&<Link onClick={()=>setMode('deliver')}>返回交付</Link>}
     {canIntegrate&&mode==='verify'&&<Btn onClick={()=>setMode('integrate')}>仅提测</Btn>}
@@ -193,11 +225,12 @@ export function TaskDialog({r,task}:{r:Requirement,task:Task}) {
       {queue?.reason&&!currentRun?.tab&&mode!=='deliver'&&mode!=='claim'&&<small>受托队列 · {queue.reason}</small>}
     </>}
     {mode==='claim'&&<><details className="work-more work-optional"><summary>声明工作范围</summary><div className="fields"><ScopeFields fields={fields}/></div></details><ProposedScope task={t} values={v}/></>}
-    {mode==='deliver'&&<>{field('code','提交标识','例如 e84a93c','text',true)}{field('evidence','自测说明','说明测试环境、过程与结果','area',true)}
-      <details className="work-more work-optional"><summary>候选构建、预览和风险</summary><div className="fields">
+    {mode==='deliver'&&<>{!deliverDone&&<>{field('code','提交标识','例如 e84a93c','text',true)}{field('evidence','自测说明','说明测试环境、过程与结果','area',true)}</>}
+      <InlineHoursField state={inlineHours} hoursError={hoursError}/>
+      {!deliverDone&&<><details className="work-more work-optional"><summary>候选构建、预览和风险</summary><div className="fields">
         {field('build','候选构建','留空使用提交标识')}{field('preview','预览地址','HTTPS 或本机地址','url')}{field('expiresAt','预览有效期（北京时间）','','datetime-local')}
         {field('repo','仓库')}{field('environment','测试环境')}{field('path','操作路径')}{field('device','设备尺寸')}{field('risk','遗留风险')}
-      </div></details><BasisFields fields={fields} terms={deliveryTerms}/></>}
+      </div></details><BasisFields fields={fields} terms={deliveryTerms}/></>}</>}
     {mode==='assist'&&<>{choice('helper','协作人',helpers)}{!v.helper&&<small>请先添加其他项目成员。</small>}{field('help','需要对方做什么','描述阻塞原因和需要的帮助','area',true)}</>}
     {mode==='resume'&&field('result','处理结果','记录已解决的问题或仍需确认的事项','area')}
     {mode==='dependencies'&&<Prerequisites tasks={req.tasks.filter(item=>item.id!==t.id&&!graph.after.has(item.id))} ids={dependsOn} set={setDepends}/>}

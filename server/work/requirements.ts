@@ -1,18 +1,27 @@
 import { fail, nextId, uid, type Context } from '../core.ts'
+import { readResolvedAttachment } from '../attachments.ts'
 import { authorize } from '../permissions.ts'
-import { active, allow, canReceive, check, checkExecution, checkOwnerChange, contentRevision, ensure, flag, human, link, list, member, openVersion, pm, record, refreshStage,
+import { active, allow, canReceive, check, checkExecution, checkOwnerChange, contentRevision, ensure, flag, human, link, list, member, noteTestSubmission, openVersion, pm, record, refreshStage,
   required, requirement, requirements, revision, stamp, text, touchTask, unblocked,
   type Input, type Requirement, type Stage } from './model.ts'
 import {lookupScenario} from './scenarios.ts'
 import { accept, criteria, scopeChanged } from './evidence.ts'
 
-function attachments(value: unknown) {
+function attachments(ctx: Context, value: unknown) {
   if (value == null) return []
   check(Array.isArray(value) && value.length <= 32, '附件列表格式或数量有误')
   return value.map(item => {
-    const url = link(item?.url, '附件')
+    const rawUrl = text(item?.url, '附件地址', 2048)
+    check(rawUrl, '请提供附件地址')
+    if (rawUrl.startsWith('/api/projects/')) {
+      const resolved = readResolvedAttachment(ctx, rawUrl)
+      check(resolved, '附件不存在或不属于当前项目，请重新上传')
+      const name = text(item?.name, '附件名称', 256) || resolved.name
+      return { id: resolved.id, name, url: resolved.url, size: resolved.size, mime: resolved.mime }
+    }
+    const url = link(rawUrl, '附件')
     check(url, '请提供附件地址')
-    return { name: required(item.name, '附件名称', 256), url }
+    return { name: required(item?.name, '附件名称', 256), url }
   })
 }
 function create(ctx: Context, p: Input) {
@@ -35,7 +44,7 @@ function create(ctx: Context, p: Input) {
   const scenario=p.sourceScenario===undefined?undefined:lookupScenario(ctx,p.sourceScenario)
   const r: Requirement = {
     title: required(p.title, '需求标题', 256), desc: text(p.desc, '需求说明', 64000), tag: text(p.tag, '标签', 128),
-    ends: list(p.ends, '涉及端'), criteria: criteria(p.criteria), attachments: attachments(p.attachments),
+    ends: list(p.ends, '涉及端'), criteria: criteria(p.criteria), attachments: attachments(ctx, p.attachments),
     baseline: link(p.baseline, '基线'), design: link(p.design, '设计'), source, author: ctx.actor.name, authorId: ctx.actor.id, owner, version,
     urgent, state: version ? '已排期' : '待评估', stage: '待领取', revision: 1, scopeRevision: 1, updated: ctx.now,
     tasks: [], logs: [], comments: [], reads: {}, id: nextId(ctx.data, ctx.prefix),
@@ -67,8 +76,16 @@ export function archiveOutdatedGuide(r: Requirement) {
     delete r.guide
   }
 }
+function originalAuthorId(r: Requirement) {
+  const creator = r.logs[0]
+  return r.authorId ?? (creator?.by === r.author && creator.action.startsWith('创建需求') ? creator.byId : undefined)
+}
 function edit(ctx: Context, r: Requirement, p: Input) {
-  allow(pm(ctx) || (!r.version && r.author === ctx.actor.name && r.state === '待评估'))
+  // Display names can change or be reused. Older records use the creation log.
+  // If neither source identifies the author, the PM can use existing edit rights.
+  const authorId = originalAuthorId(r)
+  const isAuthor = !!authorId && authorId === ctx.actor.id
+  allow(pm(ctx) || (!r.version && isAuthor && r.state === '待评估'))
   ensure(r.stage !== '已上线', '已上线需求不可再编辑')
   if (p.urgent !== undefined && p.urgent !== r.urgent) {
     allow(pm(ctx), '仅产品负责人可调整加急')
@@ -83,7 +100,7 @@ function edit(ctx: Context, r: Requirement, p: Input) {
     criteria: p.criteria === undefined ? r.criteria : criteria(p.criteria),
     baseline: p.baseline === undefined ? r.baseline : link(p.baseline, '基线'),
     design: p.design === undefined ? r.design : link(p.design, '设计'),
-    attachments: p.attachments === undefined ? r.attachments : attachments(p.attachments),
+    attachments: p.attachments === undefined ? r.attachments : attachments(ctx, p.attachments),
   }
   const changed = (Object.keys(patch) as (keyof typeof patch)[]).filter(k => JSON.stringify(patch[k]) !== JSON.stringify(r[k]))
   check(changed.length, '需求内容没有变化')
@@ -177,9 +194,24 @@ function move(ctx: Context, r: Requirement, p: Input) {
       t.state = '待测试'
       touchTask(ctx, t)
     }
+    if (submitted.length) noteTestSubmission(ctx, r)
     refreshStage(r)
   } else fail(409, '该阶段需通过领取、任务交付、验证、验收或发布操作进入', 'INVALID_STATE')
   record(ctx, r, 'requirement.move', from + ' → ' + r.stage + (reason ? ' · ' + reason : ''), { from, owner: r.hold?.owner || r.owner })
+}
+// This is a calendar day, not a timestamp or an estimate of hours. The claim
+// and its optional date share a single revision and operation receipt.
+function updateTestDate(ctx: Context, r: Requirement, value: unknown) {
+  check(typeof value === 'string' && (value === '' || (/^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$/.test(value) &&
+    Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value)), '请填写有效的预计提测日')
+  const from = r.expectedTestDate ?? ''
+  if (from === value) return ''
+  r.expectedTestDate = value
+  // Keep one actionable notice per requirement. Earlier changes stay in the log.
+  const pending = ctx.data.members.filter(m => m.kind === 'human' && !m.example && !m.disabled &&
+    (m.role === 'pm' || m.role === 'admin') && m.id !== ctx.actor.id).map(m => m.id)
+  r.testDateNotice = { ...stamp(ctx), revision:r.revision+1, from, to:value, pending }
+  return '预计提测日 · ' + (from || '待确定') + ' → ' + (value || '待确定')
 }
 export function handleRequirement(ctx: Context, type: string, p: Input) {
   if (type === 'requirement.create') return create(ctx, p)
@@ -194,8 +226,7 @@ export function handleRequirement(ctx: Context, type: string, p: Input) {
       ensure(!r.version && r.state === '待评估', '只可否决待评估需求')
       r.reason = required(p.reason, '否决原因')
       r.state = '已否决'
-      const creator = r.logs[0]
-      const authorId = r.authorId ?? (creator?.by === r.author && creator.action.startsWith('创建需求') ? creator.byId : undefined)
+      const authorId = originalAuthorId(r)
       const recipient = ctx.data.members.find(m => m.kind === 'human' && !m.example && m.id === authorId)
       r.rejections ??= []
       r.rejections.push({ ...stamp(ctx), revision: r.revision + 1, reason: r.reason, recipientId: recipient?.id })
@@ -217,16 +248,33 @@ export function handleRequirement(ctx: Context, type: string, p: Input) {
       record(ctx, r, type, '恢复评估', { author: r.author })
       break
     }
-    case 'requirement.claim':
+    case 'requirement.readTestDate': {
+      const notice = r.testDateNotice
+      allow(pm(ctx) && !!notice && notice.pending.includes(ctx.actor.id), '当前账号没有此提测通知')
+      ensure(notice.revision === p.noticeRevision, '提测日期已更新，请查看最新通知')
+      notice.pending = notice.pending.filter(id => id !== ctx.actor.id)
+      break
+    }
+    case 'requirement.testDate': {
+      allow(pm(ctx) || ((human(ctx,'dev') || ctx.actor.kind === 'agent') && r.owner === ctx.actor.name), '仅需求负责人或产品负责人可调整提测日')
+      active(ctx,r)
+      ensure(!r.testSubmittedAt && r.stage !== '待测试', '已提测的需求不能修改预计提测日')
+      const change = updateTestDate(ctx,r,p.expectedTestDate)
+      if (change) record(ctx,r,type,change)
+      break
+    }
+    case 'requirement.claim': {
       allow(human(ctx, 'dev', 'pm') || ctx.actor.kind === 'agent')
       active(ctx, r)
       unblocked(r)
       ensure(r.stage === '待领取' && (!r.owner || r.owner === ctx.actor.name), '需求已由他人负责或不可领取', 'CLAIM_CONFLICT')
+      const change = p.expectedTestDate === undefined ? '' : updateTestDate(ctx,r,p.expectedTestDate)
       r.owner = ctx.actor.name
       r.claimedAt = ctx.now
       r.stage = '进行中'
-      record(ctx, r, type, '领取需求', { owner: r.owner })
+      record(ctx, r, type, change ? '领取需求 · '+change : '领取需求', { owner: r.owner })
       break
+    }
     case 'requirement.move': move(ctx, r, p); break
     case 'requirement.accept':
       active(ctx, r)

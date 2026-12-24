@@ -21,10 +21,14 @@ export type Task = Entity & {
   helper?: string, reason?: string, dependsOn?: string[], needsReview?: string[], criteria?: string[], pendingDecisions?: string[],
   rounds?: Record<string, any>[], code?: string, evidence?: string, build?: string
 }
+export type Attachment = { id?: string; name: string; url: string; size?: number; mime?: string }
 export type Requirement = Entity & {
+  claimedAt?:string, expectedTestDate?:string, testSubmittedAt?:string,
+  testDateNotice?:{revision:number,by:string,time:string,from:string,to:string,pending:string[]},
   authorId?:string, rejections?:{by:string,byId:string,time:string,revision:number,recipientId?:string,reason:string,readAt?:string,restoredAt?:string}[],
   title: string, desc: string, author: string, owner: string, source: string, stage: string, state: string, version: string,
   urgent: boolean, tag: string, ends: string[], updated: string, tasks: Task[], criteria?: string[],
+  baseline?: string, design?: string, attachments?: Attachment[],
   comments: {id: string, by: string, body: string, time: string, links?: {id:string,kind:string,by:string,build?:string,version?:string,round?:number}[]}[], logs: {by: string, byId?:string, action: string, time: string}[],
   scenarios?: Scenario[], sourceScenario?: string,
   reads?: Record<string, number>, unread: number, guide?:Guide
@@ -42,6 +46,11 @@ export function unreadRejections(rows:Requirement[],actorId:string){
 export function lines(s = '') { return unique(s.split(/\r?\n/).map(s => s.trim())) }
 export const ref = (item: Entity) => ({id: item.id, revision: item.revision})
 export const isPM = (actor: Person) => actor.kind === 'human' && ['pm', 'admin'].includes(actor.role)
+export function requirementAuthorId(r:Requirement){
+  const creator=r.logs[0]
+  return r.authorId??(creator&&creator.by===r.author&&creator.action.startsWith('创建需求')?creator.byId:undefined)
+}
+export const ownsRequirement=(actor:Person,r:Requirement)=>requirementAuthorId(r)===actor.id
 export const permits=(actor:Person,key:string)=>!actor.disabled&&(!actor.profileId||actor.permissions?.includes(key)===true)
 export const canCoordinate=(actor:Person)=>permits(actor,'plan')&&(isPM(actor)||actor.role==='dev')
 export const canDiscussRequirement=(actor:Person,r:Requirement)=>permits(actor,'discuss')&&(isPM(actor)||actor.name===r.owner)
@@ -107,7 +116,7 @@ export function normalize(items: any[], user: Person): Requirement[] {
       unread: comments.slice(read).filter(c => c.by !== user.name).length}
   })
 }
-export type Filters = Partial<{ q: string, end: string, tag: string, owner: string, by: string, status: string, hot: boolean, unread: boolean, version: string, agent:string, takeover:boolean }>
+export type Filters = Partial<{ testDateSort:1|-1, q: string, end: string, tag: string, owner: string, by: string, status: string, hot: boolean, unread: boolean, version: string, agent:string, takeover:boolean }>
 export function hit(s = '', ...terms: unknown[]) { return terms.join(' ').toLowerCase().includes(s.trim().toLowerCase()) }
 export function matched(rows: Requirement[], f: Filters) {
   return rows.filter(r => hit(f.q, r.id, r.title, r.author, r.owner, ...r.tasks.flatMap(t => [t.id, t.title, t.owner]))
@@ -137,6 +146,16 @@ export function previewURL(text: unknown) {
     return (url.protocol === 'https:' || (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) && !url.username && !url.password ? url.href : ''
   } catch { return '' }
 }
+const LOCAL_ATTACHMENT_RE = /^\/api\/projects\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/attachments\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+export function isLocalAttachmentUrl(text: unknown): text is string {
+  return typeof text === 'string' && LOCAL_ATTACHMENT_RE.test(text)
+}
+export function formatBytes(bytes?: number) {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return ''
+  if (bytes < 1024) return bytes + ' B'
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB'
+  return (bytes / (1024 * 1024)).toFixed(1) + ' MB'
+}
 export function stamp(value?: string, year = false) {
   if (!value) return '—'
   const date = new Date(value)
@@ -162,13 +181,14 @@ const dateRank=(value:unknown)=>{
 // Reuse one snapshot of current assignments for the dialog and queue counts.
 export function decisionContext(data:Snapshot, now=Date.now(), latest=latestRuns(data.runs)){
   const grants=new Map(data.agents.map(a=>[a.id,a]))
-  const managers=new Set(data.members.filter(m=>isPM(m)&&!m.example&&permits(m,'delegate')).map(m=>m.id))
+  const canDelegateDev=new Set(data.members.filter(m=>m.kind==='human'&&!m.disabled&&!m.example&&
+    (m.role==='admin'||(m.role==='pm'&&permits(m,'delegate'))||(m.role==='dev'&&permits(m,'develop')))).map(m=>m.id))
   const developers=new Set(data.members.filter(m=>{
     if(m.disabled||m.example)return false
     if(m.kind==='human')return canDevelop(m)
     const a=grants.get(m.id)
     return a&&m.role==='agent'&&a.name===m.name&&!a.revokedAt&&!a.disabled&&!a.example&&
-      Date.parse(a.expiresAt)>now&&a.capabilities?.includes('develop')&&(!a.issuedBy||managers.has(a.issuedBy))
+      Date.parse(a.expiresAt)>now&&a.capabilities?.includes('develop')&&(!a.issuedBy||canDelegateDev.has(a.issuedBy))
   }).map(m=>m.name))
   return {latest,now,developers}
 }
@@ -190,7 +210,7 @@ export function queue(data: Snapshot, user: Person, index=executionIndex(data)):
   const pm = isPM(user), dev = canDevelop(user), qa = canTest(user), me = user.name
   const held = (id: string,kind='task') => executionHeld(index.latest.get(kind+'/'+id),me)
   for (const req of data.requirements) {
-    const own = req.owner === me, mine = req.authorId ? req.authorId===user.id : req.author===me
+    const own = req.owner === me, mine = ownsRequirement(user,req)
     const add = (tab: number, type = '需求') => items.push({type, req, tab, id: req.id, title: req.title,
       owner: req.owner, updated: req.updated, state: scheduled(req) ? req.stage : req.state, sub: [req.id, req.version || '未排期', due(req)].join('　')})
     if (mine) add(10)
@@ -244,10 +264,12 @@ export function queue(data: Snapshot, user: Person, index=executionIndex(data)):
     if(!ownMaintenance(data,user,m))continue
     items.push({type:'维护任务',route:'mine',id:m.id,tab:2,title:m.title,owner:m.owner,end:m.end,version:m.version,state:m.state,updated:m.updated,sub:[m.id,m.version,m.end].filter(Boolean).join('　')})
   }
-  if(!pm||!permits(user,'delegate'))return items
+  const managesAutomation=pm&&permits(user,'delegate')
+  const ownAgents=managesAutomation?null:new Set(data.agents.filter(a=>a.issuedBy===user.id).map(a=>a.id))
+  if(!managesAutomation&&!ownAgents?.size)return items
   for (const a of index.all) {
     const {run,tab,req,version,end}=a
-    if(!tab)continue
+    if(!tab||(ownAgents&&!ownAgents.has(run.agentId)))continue
     items.push({type:'Agent 运行',route:'agents',tab,id:run.id,title:run.title||run.workId,owner:a.agent,req,end,version,activity:a,
       state:a.state,updated:a.time,sub:activityText(a)})
   }

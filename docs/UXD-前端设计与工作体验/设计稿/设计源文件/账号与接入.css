@@ -1,0 +1,132 @@
+/* 39 个人中心 · 88 外部 Agent 与接入说明 */
+.ac{--ac-gap:16px;max-width:1360px;width:100%;margin-inline:auto}
+.ac .heading{gap:12px}
+.ac .heading small{margin-top:4px}
+.acWide .inset>.strip{overflow-x:auto;scrollbar-width:none}
+.acWide .strip [role=tablist]{flex-wrap:nowrap;width:max-content}
+.ac .panel,.ac .acStack,.ac .acGrid>*,.ac .acTwo>*,.ac .acMain,.ac .acRail{min-width:0}
+.acStack{display:flex;flex-direction:column;gap:var(--ac-gap)}
+.acHead,.acFoot,.acPad{padding:var(--ac-gap)}
+.acHead,.acFoot{min-height:48px;padding-block:12px}
+.acHead{border-bottom:1px solid var(--border-subtle);display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.acHead h2,.acHead h3{font-size:15px}
+.acFoot{border-top:1px solid var(--border-subtle);font-size:13px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.person.active{background:var(--ux-blue-soft);color:var(--blue);font-weight:600;padding-inline:8px}
+
+/* 个人中心双栏结构 */
+.acShell{display:grid;grid-template-columns:228px minmax(0,1fr);gap:18px;align-items:start}
+.acRail{position:sticky;top:0;display:flex;flex-direction:column;gap:4px;padding:10px}
+.acRail h4{font-size:11px;padding:10px 10px 4px;font-weight:600;color:var(--text-muted);text-transform:none}
+.acRail h4:first-child{padding-top:4px}
+.acNavBtn{width:100%;height:36px;padding:0 11px;border-radius:8px;display:flex;align-items:center;gap:9px;font-size:13px;color:var(--text-secondary);text-align:left}
+.acNavBtn:hover{background:var(--ux-hover);color:var(--foreground)}
+.acNavBtn.on{background:var(--ux-blue-soft);color:var(--blue);font-weight:600}
+.acNavBtn .counter{margin-left:auto;font-size:11px}
+.acNavBtn.on .counter{background:var(--accent-solid);color:var(--accent-solid-foreground)}
+
+/* 顶部身份概览卡与统计条 */
+.acHero{padding:18px 20px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.acIdentity{min-width:0;flex:1 1 240px}
+.acIdentity h2{font-size:18px;line-height:24px}
+.acIdentity .acSub{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px;font-size:13px;color:var(--text-secondary)}
+.acStats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--border-subtle)}
+.acStat{padding:14px 18px;text-align:left;display:flex;flex-direction:column;gap:4px;border-radius:0}
+.acStat+.acStat{border-left:1px solid var(--border-subtle)}
+.acStat:hover{background:var(--surface-muted)}
+.acStat strong{font-size:20px;line-height:26px;color:var(--foreground)}
+.acStat span{font-size:12px;color:var(--text-muted)}
+
+/* 通用网格与信息行 */
+.acTwo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--ac-gap);align-items:start}
+.acGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.acCardBtn{padding:14px;border-radius:10px;border:1px solid var(--border);background:var(--surface);text-align:left;display:flex;align-items:flex-start;gap:12px;transition:border-color .15s,background-color .15s}
+.acCardBtn:hover{border-color:var(--border-strong);background:var(--surface-muted)}
+.acCardBtn b{display:block;font-size:14px;color:var(--foreground);margin-bottom:3px}
+.acCardBtn small{line-height:18px;color:var(--text-muted)}
+.acLine{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--border-subtle);font-size:13px;flex-wrap:wrap}
+.acLine:first-child{padding-top:0}
+.acLine:last-child{padding-bottom:0;border-bottom:0}
+.acLineLabel{min-width:0;flex:1 1 180px}
+.acLineLabel b{display:block;font-size:13px;font-weight:500;color:var(--foreground)}
+.acLineLabel small{margin-top:2px}
+.acLineVal{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+
+/* 外观与音效分组、自由选色与默认渐变预览 */
+.acSubnav{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px;background:var(--surface);border:1px solid var(--border);border-radius:10px}
+.acSubnav button{height:32px;padding:0 12px;border-radius:7px;font-size:13px;color:var(--text-secondary);display:inline-flex;align-items:center;gap:6px}
+.acSubnav button:hover{background:var(--ux-hover);color:var(--foreground)}
+.acSubnav button.on{background:var(--ux-blue-soft);color:var(--blue);font-weight:600}
+.acColorCtrl{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.acColorPick{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 9px 0 6px;border-radius:var(--control);border:1px solid var(--border);background:var(--surface);font-size:12.5px}
+.acColorPick input[type=color]{width:20px;height:20px;padding:0;border:0;background:none;cursor:pointer}
+.acColorHex{width:82px;height:32px;padding:0 8px;border-radius:var(--control);border:1px solid var(--border);background:var(--surface);font:12.5px/1 ui-monospace,SFMono-Regular,Consolas,monospace;text-transform:uppercase}
+.acSwatches{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.acSwatch{width:26px;height:26px;border-radius:999px;border:2px solid transparent;display:inline-flex;align-items:center;justify-content:center;color:#fff}
+.acSwatch.on{outline:2px solid var(--foreground);outline-offset:2px}
+.acModeCards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.acModeCard{padding:12px 14px;border-radius:10px;border:1px solid var(--border);background:var(--surface);text-align:left;display:flex;align-items:flex-start;gap:10px}
+.acModeCard:hover{border-color:var(--border-strong);background:var(--surface-muted)}
+.acModeCard.on{border-color:color-mix(in srgb,var(--blue) 55%,var(--border));background:color-mix(in srgb,var(--ux-blue-soft) 55%,var(--surface))}
+.acModeCard b{display:block;font-size:13px;color:var(--foreground)}
+.acModeCard small{margin-top:2px;line-height:17px}
+.acGradPreview{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:12px 14px;border-radius:10px;border:1px solid var(--border);background:var(--surface-muted)}
+.acGradPreview .acGradBtn{padding:0 14px;height:32px;border-radius:var(--control);color:#fff;font-size:13px;font-weight:500;display:inline-flex;align-items:center;justify-content:center}
+.acGradPreview[data-accent-gradient] .acGradBtn{background-image:linear-gradient(180deg,color-mix(in srgb,#fff 18%,transparent),color-mix(in srgb,#000 12%,transparent));box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 28%,transparent)}
+.acGradPreview .acGradBar{width:130px;height:8px;border-radius:999px;background:var(--border);overflow:hidden}
+.acGradPreview .acGradBar i{display:block;height:100%;width:68%;border-radius:inherit}
+.acGradPreview[data-accent-gradient] .acGradBar i{background-image:linear-gradient(90deg,color-mix(in srgb,#fff 16%,transparent),transparent)}
+.acRadiiGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.acRadiiBox{padding:12px 14px;border-radius:10px;border:1px solid var(--border);background:var(--surface-muted);display:flex;flex-direction:column;gap:8px}
+.acRadiiBox input[type=range],.acVolRow input[type=range]{width:100%;accent-color:var(--blue)}
+.acRadiiDemo{height:38px;border:1px solid var(--border-strong);background:var(--surface);display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--text-secondary)}
+.acSoundGrid{display:flex;flex-wrap:wrap;gap:8px}
+.acVolRow{display:grid;grid-template-columns:60px minmax(0,1fr) 44px;align-items:center;gap:10px;font-size:13px}
+.acMotionSample{padding:10px 14px;border-radius:8px;border:1px solid var(--border);background:var(--surface-muted);display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--foreground)}
+.acForm{display:grid;gap:12px;max-width:460px}
+.ac .data th,.ac .data td{padding:10px 14px;height:auto}
+.ac .data td{white-space:normal;vertical-align:top;line-height:1.55}
+.ac .data td.acNowrap,.ac .data th.acNowrap,.acWide .data th,.acWide .data td:not(.subject){white-space:nowrap;vertical-align:middle}
+.acWide .data td.subject{vertical-align:middle}
+.ac .data code{font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;padding:1px 5px;border-radius:4px;background:var(--surface-muted);color:var(--foreground)}
+.acOps{gap:12px}
+.acDangerLink{color:var(--red)}
+.acDangerLink:hover{color:var(--red)}
+
+/* 外部 Agent 页内嵌「接入说明」页签（与实页 .ex-guide 一致） */
+.acGuide{padding:18px 20px 20px;display:grid;gap:14px}
+.acGuideHead{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.acGuideHead strong{display:block;font-size:15px}
+.acGuideHead small{margin-top:3px}
+.acGuideSteps{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.acGuideSteps li{display:grid;gap:6px;padding:12px 14px;border:1px solid var(--border);border-radius:var(--control);background:var(--surface)}
+.acGuideSteps li b{font-size:13.5px;color:var(--foreground)}
+.acGuideSteps li>span{font-size:13px;color:var(--text-secondary);line-height:1.55;overflow-wrap:anywhere}
+.acGuideCode{display:grid;gap:8px;justify-items:start}
+.acCode{margin:0;width:100%;padding:12px 14px;border-radius:8px;background:var(--surface-muted);border:1px solid var(--border-subtle);color:var(--foreground);font:12.5px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;overflow:auto;max-width:100%;white-space:pre}
+.acGuideRules{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 16px;padding:12px 14px;border-radius:var(--control);background:var(--surface-muted);font-size:12.5px;color:var(--text-secondary);line-height:1.55}
+.acGuideRules b{color:var(--foreground)}
+.acCapGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px}
+
+@media(max-width:1020px){
+ .acShell{grid-template-columns:100%}
+ .acRail{position:static;flex-direction:row;overflow:auto;padding:8px;gap:6px;align-items:center}
+ .acRail>div{display:flex;gap:6px;flex:none;align-items:center}
+ .acRail h4{display:none}
+ .acRail .acFoot{border-top:0;padding:0 6px;margin-left:auto;flex:none}
+ .acNavBtn{width:auto;flex:none;height:34px;white-space:nowrap}
+ .acTwo{grid-template-columns:100%}
+}
+@media(max-width:760px){
+ .ac{--ac-gap:12px}
+ .acHero{padding:14px}
+ .acHead,.acFoot,.acPad{padding:12px}
+ .acStats{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .acStat{padding:12px}
+ .acStat:nth-child(3){border-left:0;border-top:1px solid var(--border-subtle)}
+ .acStat:nth-child(4){border-top:1px solid var(--border-subtle)}
+ .acGrid,.acModeCards,.acRadiiGrid,.acCapGrid{grid-template-columns:100%}
+ .acForm{max-width:none}
+ .acGuide{padding:14px 12px 16px}
+ .acGuideRules{grid-template-columns:1fr}
+ .acCode{font-size:12px;padding:10px 12px}
+}

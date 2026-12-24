@@ -23,7 +23,7 @@ try{
  const want=async value=>assert((await body()).includes(value),'未找到 '+value+' · '+(await body()).slice(-300))
  {
  for(const [file,both]of [['DevFlow-设计总览.html',true],['设计源文件/DevFlow-画册源码.html',false]]){
-  await p.goto(url(file)+'#pm-today&mode='+(both?'both':'light'));await p.locator('#items button').first().waitFor();assert.equal(await p.locator('#items button').count(),75)
+  await p.goto(url(file)+'#pm-today&mode='+(both?'both':'light'));await p.locator('#items button').first().waitFor();assert.equal(await p.locator('#items button').count(),context.screens.length)
   for(const f of p.frames().slice(1))await f.locator('main.pm').waitFor()
   assert.equal(p.frames().length,both?3:2)
   await p.locator('#find').fill('场景分歧');await p.locator('#p53').click();await p.frameLocator('iframe').first().locator('main[data-pm="pm-diff"]').waitFor();await p.locator('#next').click();await p.frameLocator('iframe').first().locator('main[data-pm="pm-decision"]').waitFor()

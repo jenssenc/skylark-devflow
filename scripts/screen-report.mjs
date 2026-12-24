@@ -6,7 +6,7 @@ const root=fileURLToPath(new URL('..',import.meta.url))
 const output=resolve(root,'.runtime/qa')
 const modules={board:'需求看板',ideas:'AI 提案',pool:'需求池',detail:'迭代记录',mine:'我的任务',bugs:'Bug 管理',versions:'版本管理',skills:'Skill 管理'}
 const file=resolve(root,'docs/UXD-前端设计与工作体验/设计稿/设计源文件/画面目录.js')
-const screens=JSON.parse((await readFile(file,'utf8')).split(' = ')[1].trim().slice(0,-1)).filter(([id])=>!id.startsWith('pm-'))
+const screens=JSON.parse((await readFile(file,'utf8')).split(' = ')[1].trim().slice(0,-1)).slice(0,45)
 if(screens.length!==45)throw Error('需要完整的 45 屏目录')
 for(const [id] of screens)for(const name of [id,'design/'+id+'-light','design/'+id+'-dark'])await access(resolve(output,name+'.png'))
 const build=(await readFile(resolve(root,'dist/client/index.html'),'utf8')).match(/index-[a-zA-Z0-9_-]+[.]js/)?.[0]

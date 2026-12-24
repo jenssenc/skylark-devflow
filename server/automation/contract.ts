@@ -1,7 +1,8 @@
 // Shared by the synchronous command handler and MCP/CLI input schemas. No server imports.
 import { z } from 'zod'
 
-export const CAPABILITIES = ['plan', 'develop', 'fix', 'verify', 'maintain', 'report'] as const
+export const CAPABILITIES = ['plan', 'develop', 'fix', 'verify', 'maintain', 'report', 'read'] as const
+export type Capability = typeof CAPABILITIES[number]
 export const actions = ['plan', 'develop', 'fix', 'verify', 'maintain'] as const
 export const kinds = ['requirement', 'task', 'bug', 'maintenance'] as const
 export type Action = typeof actions[number]
@@ -41,7 +42,7 @@ const task = z.strictObject({
   dependsOn: labels.optional(), resources: labels.optional(),
 })
 export const commands = {
-  plan: z.strictObject({ revision, tasks: z.array(task).min(1).max(50) }),
+  plan: z.strictObject({ revision, expectedTestDate: z.iso.date().optional(), tasks: z.array(task).min(1).max(50) }),
   'task.deliver': z.strictObject({ ...objectRef, code: proof.build, evidence: note, build: proof.build.optional(),
     preview: remarks, expiresAt: z.iso.datetime({offset:true}).optional(), environment: remarks, path: remarks, device: remarks, risk: remarks, repo: remarks,
     api:remarks, schema:remarks, basis:z.array(basis).max(64).optional(), criteria: z.array(note).max(32).optional() }),
@@ -54,9 +55,10 @@ export const commands = {
     options: z.array(id).max(12).optional(), reason: remarks, against: remarks, evidence: remarks, dueAt: id.optional() }),
   'requirement.comment': z.strictObject({ ...objectRef, body: note }),
   'bug.create': z.strictObject({ req: id.optional(), task: id.optional(), title: id, desc: note,
-    expect: note, key: id.optional(), build: id.optional(), evidence: note.optional(), priority: z.enum(['高','中','低']).optional(), block: z.boolean().optional() }),
-  'bug.fix': z.strictObject({ ...objectRef, fix: note, code: id, build: id, evidence: note }),
-  'bug.retest': z.strictObject({ ...objectRef, ...proof, verdict: note }),
+    expect: note, key: id.optional(), build: id.optional(), evidence: note.optional(), priority: z.enum(['高','中','低']).optional(), block: z.boolean().optional(),
+    mediaIds: z.array(z.uuid()).max(10).optional() }),
+  'bug.fix': z.strictObject({ ...objectRef, fix: note, code: id, build: id, evidence: note, mediaIds: z.array(z.uuid()).max(10).optional() }),
+  'bug.retest': z.strictObject({ ...objectRef, ...proof, verdict: note, mediaIds: z.array(z.uuid()).max(10).optional() }),
   'maintenance.complete': z.strictObject({ ...objectRef, evidence: note }),
 }
 export type Command = keyof typeof commands
@@ -99,4 +101,5 @@ export const agentCommands = {
   'automation.release': z.strictObject({ ...runRef, reason: note }),
   'automation.fail': z.strictObject({ ...runRef, reason: note, retryable: z.boolean().optional() }),
   'automation.execute': z.strictObject({ ...runRef, command: z.enum(Object.keys(commands) as Command[]), payload: z.record(z.string(),z.unknown()) }),
+  'automation.reportBug': commands['bug.create'],
 }

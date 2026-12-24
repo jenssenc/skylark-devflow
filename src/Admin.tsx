@@ -76,7 +76,7 @@ function Editor({dialog:v,d:directory,close,save,open}:{dialog:Dialog;d:Director
       <Fact label="调整为"><Select label="分配角色" value={selected} placeholder="选择角色" options={[...choices,...d.profiles.map(p=>({value:p.id,label:p.name+' · 自定义'})),...(m?[{value:'remove',label:'移出当前项目'}]:[])]} onValueChange={setRole}/></Fact>
       {remove?<Alert tone="warning" title="移出会撤销本人在此项目签发的 Agent 委托，贡献历史保留。"/>:selected&&<p className="ref">{permissionNames(d,next?.base??selected,next).join('、')||'仅保留项目阅读权限'}</p>}
       {selected==='admin'&&<small>项目管理员可以管理本项目成员，无法查看平台账号目录。</small>}
-      {m&&['pm','admin'].includes(m.role)&&!remove&&selected&&(!['pm','admin'].includes(next?.base??selected)||next&&!next.permissions.includes('delegate'))&&<Alert tone="warning" title="变更后将撤销此人在该项目签发的 Agent 委托。"/>}
+      {m&&!remove&&selected&&(m.role!==(next?.base??selected)||next)&&<Alert tone="warning" title="变更职责或收窄权限后，超出新范围的已签发 Agent 委托将被撤销。"/>}
     </>}
   </Sheet>
 }
