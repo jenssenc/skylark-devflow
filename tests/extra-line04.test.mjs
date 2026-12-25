@@ -63,7 +63,7 @@ const delivery = { code: 'export-columns', build: 'export-candidate-1', evidence
 const manage = async (env, payload, status = 200) => (await env.call('/admin', payload, env.pm, status)).json
 const account = (env, id, revision, change) => manage(env, { action: 'account', id, revision, change })
 
-test('PG · 停用或收窄开发权限后版本增员不把现有任务计为可继续', local, async t => {
+test('PG · 停用后排除现有任务，恢复后成员可继续交付或交回公开队列', local, async t => {
   const env = await scenario(t)
   const { act, command, view, newUser, pm, stored } = env
   const dev = await newUser('preview-current', '预演原研发', 'dev')
@@ -91,14 +91,14 @@ test('PG · 停用或收窄开发权限后版本增员不把现有任务计为�
   await manage(env, { action: 'access', id: user.id, projectId: env.project, previous: { role: 'dev', profileId: null },
     next: { role: 'dev', profileId: profile.id, profileRevision: 1 } })
   const restricted = await simulate()
-  assert.equal(restricted.before, 0)
-  assert.match(restricted.blocked.find(b => b.task === task.id)?.reason, /权限/)
+  assert.equal(restricted.before, 1)
+  assert.ok(!restricted.blocked.some(b => b.task === task.id))
   assert.deepEqual(restricted.assignments, [])
   const handoff = { ...ref(task), checked: true, reason: '职责已转移', summary: '保留原任务编号', next: '核对导出项' }
   const returned = await act('task.handoff', handoff, pm)
   assert.equal(returned.id, task.id)
   const available = await simulate()
-  assert.deepEqual(available.assignments, [{ name: '预演接续研发', task: task.id, req: req.id, action: '开发' }])
+  assert.deepEqual(available.assignments, [{ name: user.name, task: task.id, req: req.id, action: '开发' }])
   assert.equal((await act('task.claim', ref(returned), next)).owner, '预演接续研发')
 })
 

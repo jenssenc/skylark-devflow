@@ -6,7 +6,7 @@ import {digest,session,secret,display,password,username,hashPassword} from './id
 import {type Actor,type Context,type ProjectData,uid,fail} from './core.ts'
 import {transaction,type Database,type Connection} from './db.ts'
 import * as automation from './automation/index.ts'
-import {operationId as operation,type Capability} from './automation/contract.ts'
+import {MEMORY_CAPABILITIES,operationId as operation,STATELESS_AGENT_CAPABILITIES,type Capability} from './automation/contract.ts'
 import * as work from './work/index.ts'
 import {captureScenario} from './work/scenarios.ts'
 import {importSignals} from './work/signals.ts'
@@ -25,7 +25,7 @@ const readCommands=new Set(['requirement.list','proposal.list','bug.list','versi
 const command=z.strictObject({type:z.string().regex(/^[a-z]+\.[a-zA-Z]+$/),payload:z.record(z.string(),z.unknown()).default({}),operationId:operation,expectedActorId:z.uuid().optional()})
 const person=z.strictObject({username,password,name:display,role:z.enum(['pm','dev','qa','release','member'])})
 const agent=z.strictObject({name:display,capabilities:z.array(z.enum(automation.CAPABILITIES)).min(1).max(automation.CAPABILITIES.length),expiresAt:z.iso.datetime({offset:true}),memory:z.boolean().optional()})
-  .refine(g=>!g.memory||g.capabilities.some(c=>['read','plan','develop','fix','verify'].includes(c)))
+  .refine(g=>!g.memory||g.capabilities.some(c=>MEMORY_CAPABILITIES.includes(c)))
 const agentRotate=z.strictObject({expiresAt:z.iso.datetime({offset:true}),capabilities:z.array(z.enum(automation.CAPABILITIES)).min(1).max(automation.CAPABILITIES.length).optional(),memory:z.boolean().optional()})
 
 export function projectContext(id:string,prefix:string,data:ProjectData,actor:Actor){
@@ -139,9 +139,13 @@ async function previous(conn:Connection,ctx:Context,req:FastifyRequest,opId:stri
     saved.result=openReceipt(req,opId,saved.result)
     const view={...ctx,data:structuredClone(ctx.data)}
     automation.publicData(view)
-    if(saved.command==='automation.reportBug'){
+    if(Object.hasOwn(STATELESS_AGENT_CAPABILITIES,saved.command)){
       const self=view.data.agents.find((a:any)=>a.id===ctx.actor.id)
-      if(!self?.capabilities?.includes('report') || !view.data.bugs.some((b:any)=>b.id===saved.result.id)){
+      const needed=STATELESS_AGENT_CAPABILITIES[saved.command]
+      if(!needed.some(c=>self?.capabilities?.includes(c))){
+        fail(403,'当前授权无法读取此操作','FORBIDDEN')
+      }
+      if(saved.command==='automation.reportBug'&&!view.data.bugs.some((b:any)=>b.id===saved.result.id)){
         fail(403,'当前授权无法读取此操作','FORBIDDEN')
       }
       return {result:saved.result,revision:Number(saved.revision)}
@@ -259,7 +263,7 @@ export async function membership(db:Database,req:FastifyRequest,action:'member'|
       const disallowed=nextCaps.filter(c=>!ceiling.includes(c))
       if(disallowed.length)fail(403,'所选能力超出本人账号权限范围：'+disallowed.join('、'),'FORBIDDEN')
       const nextMemory=input.memory===undefined?!!found.memory:input.memory
-      if(nextMemory&&!nextCaps.some(c=>['read','plan','develop','fix','verify'].includes(c)))fail(400,'项目记忆需有查阅、拆分、开发、修复或验证能力','INVALID_INPUT')
+      if(nextMemory&&!nextCaps.some(c=>MEMORY_CAPABILITIES.includes(c)))fail(400,'项目记忆需有查阅、建子任务、开发、修复、验证或产品管理能力','INVALID_INPUT')
       const token='dfa_'+secret()
       await conn.query('UPDATE df_session SET revoked_at=now() WHERE principal_id=$1 AND project_id=$2 AND revoked_at IS NULL',[agentId,ctx.projectId])
       await conn.query('INSERT INTO df_session (digest,principal_id,project_id,expires_at) VALUES($1,$2,$3,$4)',[digest(token),agentId,ctx.projectId,input.expiresAt])

@@ -1,4 +1,5 @@
 import type { Context } from '../core.ts'
+import { skillView } from '../base-skills.ts'
 import { myBugs } from './bugs.ts'
 import { period } from './proposals.ts'
 import { bool, choice, human, invalid, optional, unsupported, type Row } from './shared.ts'
@@ -65,7 +66,7 @@ export function list(ctx: Context, type: string, p: Row) {
     }
     case 'skill.list': {
       const filter = exact('author', 'type', 'scope')
-      rows = data.skills.filter(s => filter(s) && match(s.name, s.desc, s.slug, s.author, s.source))
+      rows = data.skills.map(skillView).filter(s => filter(s) && match(s.name, s.desc, s.slug, s.author, s.source, s.instructions))
       break
     }
     default: return unsupported()

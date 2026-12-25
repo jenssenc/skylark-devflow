@@ -29,7 +29,7 @@ test('外观 · 390px 深色输入透明色与快速键盘切换后，显示、�
   assert.equal(row.theme_color,appearance.themeColor)
   await btn('主题色 #7747FF').waitFor()
   await role('tab',/^界面动效/).click()
-  await btn('完整动效').click()
+  await role('radio','完整动效').click()
   await page.locator('html[data-reduced-motion=false]').waitFor()
   await role('tab',/^主题与配色/).click()
   const system=role('radio','跟随系统')

@@ -115,6 +115,8 @@ test('等我决定按当前委托截止和负责人资格计算，已交付项�
   assert.equal(ready(now),3)
   assert.equal(ready(now+1000),2)
   data.members=[custom(pm,'decide'),custom(dev,'discuss'),agent]
+  assert.equal(ready(now),2)
+  data.members[1].disabled=true
   assert.equal(ready(now),1)
 })
 

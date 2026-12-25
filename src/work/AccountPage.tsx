@@ -219,9 +219,9 @@ export function AccountPage(){
 
         {section==='guide'&&<UserGuide/>}
 
-        {section==='appearance'&&<div className="df-ac-stack">
-          <AppearanceSettings layout="compact"/>
-        </div>}
+        {section==='appearance'&&<section className="panel df-appearance-surface">
+          <AppearanceSettings/>
+        </section>}
 
         {section==='security'&&<div className="df-ac-stack">
           <section className="panel">

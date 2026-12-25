@@ -1,8 +1,20 @@
 // Shared by the synchronous command handler and MCP/CLI input schemas. No server imports.
 import { z } from 'zod'
 
-export const CAPABILITIES = ['plan', 'develop', 'fix', 'verify', 'maintain', 'report', 'read'] as const
+const safeFieldKey = /^[A-Za-z0-9_.-]{1,64}$/
+export function invalidField(issue?: { code?: string, path?: PropertyKey[], keys?: string[] }) {
+  const prefix = issue?.path?.length ? issue.path.map(String).join('.') : ''
+  if (issue?.code === 'unrecognized_keys' && issue.keys?.length) {
+    const names = issue.keys.slice(0, 3).filter(key => safeFieldKey.test(key))
+    if (names.length) return names.map(key => prefix ? `${prefix}.${key}` : key).join('、')
+    return prefix ? `${prefix} 的未知字段` : '未知字段'
+  }
+  return prefix || '参数'
+}
+
+export const CAPABILITIES = ['propose', 'request', 'schedule', 'plan', 'develop', 'verify', 'report', 'fix', 'accept', 'maintain', 'read'] as const
 export type Capability = typeof CAPABILITIES[number]
+export const MEMORY_CAPABILITIES: readonly Capability[] = ['read', 'plan', 'develop', 'fix', 'verify', 'request', 'schedule', 'accept']
 export const actions = ['plan', 'develop', 'fix', 'verify', 'maintain'] as const
 export const kinds = ['requirement', 'task', 'bug', 'maintenance'] as const
 export type Action = typeof actions[number]
@@ -84,6 +96,21 @@ export const management = {
 export const signal=z.strictObject({key:id,task:id,at:z.iso.datetime({offset:true}),kind:z.enum(['git','pr','ci','build','release']),
   code:proof.build,pr:id.optional(),files:z.int().nonnegative().optional(),build:proof.build.optional(),preview:z.string().max(1024).optional(),
   status:z.enum(['passed','failed','pending','unknown']).optional()})
+const proposalItem = z.strictObject({
+  title: z.string().trim().min(1).max(200),
+  desc: z.string().trim().min(1).max(8000),
+  source: z.string().trim().max(120).optional(),
+  tag: z.string().trim().max(60).optional(),
+  externalId: z.string().trim().max(200).optional(),
+  impact: z.enum(['', '高', '中', '低']).optional(),
+  cost: z.enum(['', '小', '中', '大']).optional(),
+  priority: z.enum(['', '高', '中', '低', '待评估']).optional(),
+  evidence: z.string().trim().max(8000).optional(),
+  observation: z.string().trim().max(8000).optional(),
+  suggestion: z.string().trim().max(8000).optional(),
+})
+const periodValue = z.union([z.string().trim().max(80), z.int().nonnegative()])
+const urlField = z.string().trim().max(2048).optional()
 export const agentCommands = {
   'automation.signal':z.strictObject({...runRef,workRevision:revision,event:signal}),
   'automation.context': z.strictObject({ id, lease:id, workId:id, snapshotId:id.optional() }),
@@ -102,4 +129,71 @@ export const agentCommands = {
   'automation.fail': z.strictObject({ ...runRef, reason: note, retryable: z.boolean().optional() }),
   'automation.execute': z.strictObject({ ...runRef, command: z.enum(Object.keys(commands) as Command[]), payload: z.record(z.string(),z.unknown()) }),
   'automation.reportBug': commands['bug.create'],
+  'automation.proposalCreate': proposalItem.extend({ period: periodValue.optional() }),
+  'automation.proposalImport': z.strictObject({
+    name: z.string().trim().min(1).max(240),
+    period: periodValue,
+    sourceId: z.string().trim().max(200).optional(),
+    content: z.string().max(500_000).optional(),
+    items: z.array(proposalItem).min(1).max(300),
+  }),
+  'automation.requirementCreate': z.strictObject({
+    title: z.string().trim().min(1).max(256),
+    desc: z.string().trim().max(64000).optional(),
+    version: z.string().trim().max(128).optional(),
+    owner: z.string().trim().max(128).optional(),
+    urgent: z.boolean().optional(),
+    tag: z.string().trim().max(128).optional(),
+    ends: labels.optional(),
+    criteria: z.array(note).max(32).optional(),
+    baseline: urlField,
+    design: urlField,
+    expectedTestDate: z.iso.date().optional(),
+  }),
+  'automation.requirementEdit': z.strictObject({
+    ...objectRef,
+    title: z.string().trim().min(1).max(256).optional(),
+    desc: z.string().trim().max(64000).optional(),
+    tag: z.string().trim().max(128).optional(),
+    urgent: z.boolean().optional(),
+    ends: labels.optional(),
+    criteria: z.array(note).max(32).optional(),
+    baseline: urlField,
+    design: urlField,
+  }),
+  'automation.requirementSchedule': z.strictObject({
+    ...objectRef,
+    version: id,
+    owner: z.string().trim().max(128).optional(),
+    urgent: z.boolean().optional(),
+    expectedTestDate: z.union([z.iso.date(), z.literal('')]).optional(),
+  }),
+  'automation.requirementTestDate': z.strictObject({ ...objectRef, expectedTestDate: z.union([z.iso.date(), z.literal('')]) }),
+  'automation.requirementComment': commands['requirement.comment'],
+  'automation.requirementAccept': z.strictObject({ ...objectRef, evidence: z.string().trim().max(8000).optional() }),
+  'automation.requirementReopenAccept': z.strictObject({ ...objectRef, reason: note }),
+  'automation.taskFeedback': z.strictObject({
+    ...objectRef,
+    build: proof.build,
+    criterion: note,
+    reason: note,
+    path: note,
+    device: note,
+    region: remarks,
+    code: proof.build.optional(),
+    round: revision.optional(),
+  }),
+}
+export const STATELESS_AGENT_CAPABILITIES: Record<string, readonly Capability[]> = {
+  'automation.reportBug': ['report'],
+  'automation.proposalCreate': ['propose'],
+  'automation.proposalImport': ['propose'],
+  'automation.requirementCreate': ['request'],
+  'automation.requirementEdit': ['request'],
+  'automation.requirementSchedule': ['schedule'],
+  'automation.requirementTestDate': ['schedule'],
+  'automation.requirementComment': ['request', 'schedule', 'accept'],
+  'automation.requirementAccept': ['accept'],
+  'automation.requirementReopenAccept': ['accept'],
+  'automation.taskFeedback': ['accept'],
 }

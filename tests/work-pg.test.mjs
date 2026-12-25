@@ -547,7 +547,7 @@ test('工作项 PG · 停用裁决人及补证人后可转交、换人，同编�
   assert.equal(accepted.tasks[0].rounds[0].tester,'独立测试')
 })
 
-test('工作项 PG · 自定义角色按当前权限指派，权限收窄保留原归属，允许有权者核对交回',local,async t=>{
+test('工作项 PG · 自定义角色可以接受指派，权限收窄后仍可协作，交回后仅新负责人可交付',local,async t=>{
   const {act,command,view,newUser,project,call,pm,base}=await scenario(t)
   const admin=async (body,status=200)=>(await call('/admin',body,pm,status)).json
   async function restricted(username,name,role,permissions){
@@ -561,9 +561,11 @@ test('工作项 PG · 自定义角色按当前权限指派，权限收窄保留�
   const dev=await restricted('scope-dev','受限研发','dev',['develop'])
   const manager=await restricted('scope-pm','受限产品','pm',['plan'])
   const v=await act('version.create',{name:'2.3.0',date:'2030-05-01'})
-  await command('requirement.create',{title:'越权指派',owner:'受限研发'},pm,400)
-  const r=await act('requirement.create',{title:'核对指派',version:v.name,owner:'受限产品'})
-  await command('requirement.schedule',{...ref(r),version:v.name,owner:'受限研发'},pm,400)
+  const companion=await act('requirement.create',{title:'直接指派',owner:'受限研发',version:v.name})
+  assert.equal(companion.owner,'受限研发')
+  const initial=await act('requirement.create',{title:'核对指派',version:v.name})
+  const r=await act('requirement.schedule',{...ref(initial),version:v.name,owner:'受限研发'})
+  assert.equal(r.owner,'受限研发')
   await command('requirement.move',{...ref(r),stage:'受阻',owner:'受限研发',reason:'核对'},pm,400)
   const create={req:r.id,revision:r.revision,title:'检查列序',end:'界面',owner:'受限研发'}
   const receipt=randomUUID()
@@ -577,11 +579,13 @@ test('工作项 PG · 自定义角色按当前权限指派，权限收窄保留�
   await dev.change([])
   const parent=await current()
   assert.equal(parent.tasks[0].owner,'受限研发')
-  await command('task.create',{...create,revision:parent.revision},pm,400)
-  await command('task.deliver',{...ref(task),code:'stale',evidence:'旧授权'},dev.headers,403)
+  const assigned=await act('task.create',{...create,req:companion.id,title:'核对空值',revision:companion.revision},pm)
+  assert.equal(assigned.owner,'受限研发')
+  await command('task.deliver',{...ref(task),code:'stale',evidence:'未受指派'},manager.headers,403)
   const released=await act('task.handoff',releaseAssignment(task),manager.headers)
   const {headers:replacement,change}=await restricted('scope-next','替补','dev',['discuss','develop','verify'])
   const claimed=await act('task.claim',ref(released),replacement)
+  await command('task.deliver',{...ref(claimed),code:'stale',evidence:'已交回'},dev.headers,403)
   await command('task.assist',{...ref(claimed),helper:'受限研发',reason:'权限已撤回'},replacement,400)
   const sent=await act('task.deliver',{...ref(claimed),code:'v2',evidence:'核对通过'},replacement)
   await command('requirement.move',{...ref(await current()),stage:'待测试'},manager.headers,403)

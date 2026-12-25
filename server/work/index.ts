@@ -8,20 +8,25 @@ import { listRequirements } from './list.ts'
 // The root authenticates the actor and calls automation.guard on every dispatch.
 // Restrict the business commands independently of any caller-supplied role.
 const technical = new Map<string, string[]>([
-  ['requirement.claim', ['plan']], ['requirement.testDate', ['plan']], ['task.create', ['plan']], ['task.claim', ['develop']],
+  ['requirement.create', ['request']], ['requirement.edit', ['request']],
+  ['requirement.schedule', ['schedule']],
+  ['requirement.claim', ['plan', 'develop']], ['requirement.testDate', ['plan', 'schedule']],
+  ['requirement.accept', ['accept']], ['requirement.move', ['accept']],
+  ['task.create', ['plan']], ['task.claim', ['develop']],
   ['task.deliver', ['develop']], ['task.assist', ['develop']], ['task.resume', ['develop']],
-  ['task.integrate', ['verify']], ['task.verify', ['verify']], ['decision.create', ['plan', 'develop']],
-  ['requirement.comment', ['plan', 'develop', 'verify', 'fix']],
+  ['task.integrate', ['verify']], ['task.verify', ['verify']], ['task.feedback', ['accept']],
+  ['decision.create', ['plan', 'develop']],
+  ['requirement.comment', ['plan', 'develop', 'verify', 'fix', 'request', 'schedule', 'accept']],
 ])
-// Ownership survives a role change so a manager can reconcile and hand off.
-// It must not grant the former role's authority to start or advance work.
+// Only project coordination and resource management require the planning
+// role. The work handlers validate the owner for splitting and delivery.
 const workingRoles: Record<string, string[]> = {
-  'task.create': ['pm','dev'], 'task.dependencies': ['pm','dev'], 'task.deliver': ['dev'],
+  'task.dependencies': ['pm','dev'],
   'task.resources': ['pm','dev'], 'task.negotiate': ['pm','dev'],
 }
 export function handle(ctx: Context, type: string, p: Input) {
   const { actor, data } = ctx
-  allow(data.members.some(m => !m.disabled && m.id === actor.id && m.kind === actor.kind && m.role === actor.role && m.name === actor.name), '没有当前项目访问权限')
+  allow(!actor.disabled && !actor.example && data.members.some(m => !m.disabled && !m.example && m.id === actor.id && m.kind === actor.kind && m.role === actor.role && m.name === actor.name), '没有当前项目访问权限')
   if (actor.kind === 'agent') {
     const agent = data.agents.find(a => a.id === actor.id && a.name === actor.name)
     allow(agent && !agent.revokedAt && Date.parse(agent.expiresAt) > Date.parse(ctx.now) &&

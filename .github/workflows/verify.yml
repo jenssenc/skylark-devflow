@@ -1,4 +1,4 @@
-name: DevFlow
+name: skylark-devflow
 on: [push, pull_request]
 permissions:
   contents: read

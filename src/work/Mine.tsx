@@ -7,7 +7,7 @@ import {Btn,Count,Create, Empty, Fact, Pick, Reference, SearchBox, Sheet, Status
 import {InlineHoursField,useInlineHours} from '../wh/InlineHours'
 import {canWh} from '../wh/api'
 import {TestDateHint} from '../wh/TestDateField'
-import {canCoordinate,canDevelop,ends,filterQueue,inTab,isPM,ownMaintenance,scheduled,stamp,tabs,type Entity,type Filters,type QueueItem} from './model'
+import {canWork,canDevelop,ends,filterQueue,inTab,isPM,ownMaintenance,scheduled,stamp,tabs,type Entity,type Filters,type QueueItem} from './model'
 import {Detail} from './Iteration'
 import {Changes} from './Throughput'
 import {prioritize} from './updates'
@@ -99,8 +99,8 @@ export function Mine(){
   const maintenance=id&&(data.maintenance.find(m=>m.id===id&&ownMaintenance(data,user,m))||(heldMaint?.id===id?heldMaint:undefined))
   const dev=canDevelop(user),pm=isPM(user),verify=can('verify')
   const display=tabs.map((_,i)=>i).filter(i=>items.some(row=>row.tab===i)||[0,10].includes(i)||
-    i===1&&(dev||canCoordinate(user))||i===3&&can('discuss')||i===4&&(can('plan')||pm&&can('accept'))||
-    [2,6,7].includes(i)&&dev||i===5&&verify&&['dev','qa','admin'].includes(user.role)||
+    [1,2,6].includes(i)&&canWork(user)||i===3&&can('discuss')||i===4&&(can('plan')||pm&&can('accept'))||
+    i===7&&dev||i===5&&verify&&['dev','qa','admin'].includes(user.role)||
     i===8&&verify&&['qa','admin'].includes(user.role)||[9,11].includes(i)&&pm&&can('decide')||[12,13].includes(i)&&(pm&&can('delegate')||data.agents.some(a=>a.issuedBy===user.id)))
   // Preserve the original role-based list. Compact mode only removes empty groups.
   const visible=compactTabs?display.filter(i=>i===0||i===10||items.some(row=>row.tab===i)):display

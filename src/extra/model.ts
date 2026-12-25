@@ -204,13 +204,25 @@ export function delegatableCapabilities(actor?: { kind?: string; role?: string; 
   if (!actor || actor.kind !== 'human' || actor.disabled || actor.example) return []
   const role = roleOverride ?? actor.role ?? ''
   const has = (key: string) => role === 'admin' || !actor.profileId || actor.permissions?.includes(key) === true
-  if (role === 'admin') return ['read','plan','develop','fix','verify','maintain','report']
-  if (role === 'pm' && has('delegate')) return ['read','plan','develop','fix','verify','maintain','report']
-  const list: string[] = ['read']
+  if (role === 'admin') return ['propose','request','schedule','plan','develop','verify','report','fix','accept','maintain','read']
+  const list: string[] = []
+  if (has('proposal')) list.push('propose')
+  if (role === 'pm' && has('request')) list.push('request')
+  if (role === 'pm' && has('plan')) list.push('schedule')
+  if (role === 'pm' && has('delegate')) {
+    list.push('plan','develop','verify','report','fix')
+    if (has('accept')) list.push('accept')
+    list.push('maintain','read')
+    return list
+  }
   if ((role === 'pm' || role === 'dev') && has('plan')) list.push('plan')
-  if (role === 'dev' && has('develop')) list.push('develop','fix','maintain')
+  if (role === 'dev' && has('develop')) list.push('develop')
   if (role === 'qa' && has('verify')) list.push('verify')
   if (has('bug')) list.push('report')
+  if (role === 'dev' && has('develop')) list.push('fix')
+  if (role === 'pm' && has('accept')) list.push('accept')
+  if (role === 'dev' && has('develop')) list.push('maintain')
+  list.push('read')
   return list
 }
 // Recheck the issuer's live capability ceiling on each snapshot, including role/profile changes.
@@ -249,7 +261,9 @@ export function bugHandoff(b:Revision,fields:Record<string,string>) {
   if ([reason,summary,next,evidence].some(v=>!v?.trim())) throw new Error('请填写交回原因、接续摘要、下一步和可分享证据')
   return {...ref(b),checked:true,reason,summary,next,evidence,risk}
 }
-export const capabilities: Record<string,string> = {plan:'拆分需求',develop:'开发任务',fix:'修复 Bug',verify:'独立验证',maintain:'执行维护',report:'报告 Bug',read:'查阅项目'}
+export const capabilities: Record<string,string> = {
+  propose:'提交提案',request:'提出需求',schedule:'需求排期',plan:'建子任务',develop:'开发任务',verify:'独立验证',report:'报告 Bug',fix:'修复 Bug',accept:'产品验收',maintain:'执行维护',read:'查阅项目',
+}
 export const modes: Record<string,string> = {manual:'纯人工',mixed:'混合协作',auto:'全自动'}
 export const defaultPolicy = {id:'default',revision:0,mode:'manual',paused:false,leaseSeconds:120,maxMinutes:60,maxConcurrent:4,maxRetries:2,maxCost:null as number|null,costUnit:'',capabilities:Object.keys(capabilities),versions:[] as string[],ends:[] as string[]}
 export const capabilityNames = (list?:string[])=>list?.map(c=>capabilities[c] || c).join('、') || '无'

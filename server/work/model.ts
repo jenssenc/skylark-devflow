@@ -2,6 +2,7 @@ import { fail, type Actor, type Context } from '../core.ts'
 import type {Scenario} from '../../src/work/scenario-data.ts'
 import { authorize } from '../permissions.ts'
 import { guard } from '../automation/index.ts'
+import type { Capability } from '../automation/contract.ts'
 import { activeAgent, reviewStatus } from '../automation/queue.ts'
 
 export type Input = Record<string, unknown>
@@ -33,6 +34,7 @@ export type Delivery = Stamp & {
   invalidations?: (Stamp & { reason: string, criteria: string[], scopeRevision: number, afterChecks?: number })[]
 }
 export type Task = {
+  direct?: boolean,
   id: string, title: string, desc: string, end: string, owner: string, state: TaskState, revision: number,
   key?: string, batchSize?: number, assignedTo?: string, assignedToId?: string, assignedResources?: string[], updated?: string, claimedAt?: string,
   author?: string, reqRevision?: number, scopeRevision?: number,
@@ -43,8 +45,10 @@ export type Task = {
   helper?: string, reason?: string, resumeState?: TaskState, needsReview?: string[], pendingImpact?: BasisChange,
   assists?: (Stamp & { helper: string, reason: string, resolvedBy?: string, resolvedAt?: string, result?: string })[]
 }
+export type SignoffBug = { id: string, task?: string, code: string, build: string, round: number, tester: string, block: boolean }
 export type Signoff = Stamp & { revision: number, scopeRevision: number, version: string, evidence: string,
-  tasks: { id: string, code: string, build: string, round: number, tester: string }[] }
+  tasks: { id: string, code: string, build: string, round: number, tester: string }[],
+  bugs?: SignoffBug[] }
 export type Requirement = {
   id: string, title: string, desc: string, author: string, owner: string, version: string, stage: Stage,
   expectedTestDate?: string, testSubmittedAt?: string,
@@ -74,6 +78,11 @@ export function stamp(ctx: Context): Stamp {
   return { by: ctx.actor.name, byId: ctx.actor.id, time: ctx.now, ...(issuedBy ? { issuedBy } : {}) }
 }
 export const pm = (ctx: Context) => human(ctx, 'pm')
+export function agentCap(ctx: Context, capability: Capability) {
+  if (ctx.actor.kind !== 'agent') return false
+  const grant = activeAgent(ctx, ctx.actor.id)
+  return !!grant && grant.capabilities?.includes(capability) && ctx.actor.capabilities?.includes(capability)
+}
 export function human(ctx: Context, ...roles: string[]) {
   return ctx.actor.kind === 'human' && (ctx.actor.role === 'admin' || roles.includes(ctx.actor.role))
 }
@@ -134,7 +143,7 @@ export function canReceive(person: Actor, command: string, payload: Input = {}) 
     throw error
   }
 }
-export function member(ctx: Context, value: unknown, label = '负责人', duty?: 'plan' | 'develop' | 'assist') {
+export function member(ctx: Context, value: unknown, label = '负责人', duty?: 'plan' | 'develop' | 'assist' | 'direct') {
   const name = text(value, label, 128)
   if (!name) return ''
   const person = ctx.data.members.find(m => m.name === name)
@@ -145,13 +154,13 @@ export function member(ctx: Context, value: unknown, label = '负责人', duty?:
     check(duty !== 'assist', '请选择有权处理协助请求的真人成员')
     const agent = activeAgent(ctx,person.id)
     check(agent && agent.name === name, label + '授权不可用')
+    if (duty === 'direct') check(agent.capabilities?.some((c: string) => c === 'plan' || c === 'develop'), label + '缺少开发或拆分委托')
     if (duty === 'plan' || duty === 'develop') check(agent.capabilities?.includes(duty), label + '缺少对应委托')
   } else {
-    if (duty === 'plan') check(['dev', 'admin', 'pm'].includes(person.role), '请指派给有权协调需求的成员或执行端')
-    if (duty === 'develop') check(['dev', 'admin'].includes(person.role), '请指派给研发成员或开发执行端')
-    const command = duty === 'plan' ? 'task.create' : duty === 'develop' ? 'task.deliver' :
-      duty === 'assist' ? 'task.resume' : 'requirement.move'
-    check(canReceive(person, command), label + '当前角色无权处理此项工作')
+    // Active human members can take requirements or tasks in any role.
+    if (!duty || duty === 'assist') {
+      check(canReceive(person, duty === 'assist' ? 'task.resume' : 'requirement.move'), label + '当前角色无权处理此项工作')
+    }
   }
   return person.name
 }

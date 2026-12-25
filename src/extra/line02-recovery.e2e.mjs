@@ -314,9 +314,16 @@ test('第 2 线 · 从空项目到版本反查、浅深主题、长文本和收�
     await page.waitForFunction(value=>document.documentElement.style.colorScheme===value,dark?'dark':'light')
   }
   await go('ideas');await button('进入本地工作区').click()
-  const empty=[['ideas','还没有提案','新建提案'],['bugs','尚无 Bug','提交 Bug'],['versions','尚无版本','新建版本'],['skills','暂无 Skill','创建 Skill'],['agents','还没有授权 Agent','授权 Agent']]
+  const empty=[['ideas','还没有提案','新建提案'],['bugs','尚无 Bug','提交 Bug'],['versions','尚无版本','新建版本'],['skills','暂无项目 Skill','创建 Skill'],['agents','还没有授权 Agent','授权 Agent']]
   for(const [route,title,action] of empty){
-    await go(route);await page.getByText(title,{exact:true}).waitFor()
+    await go(route)
+    if(route==='skills'){
+      await page.getByText('项目协作通用接入',{exact:true}).waitFor()
+      assert.equal(await page.locator('.skillcard').count(),6)
+      await page.getByRole('combobox',{name:'全部来源',exact:true}).click()
+      await page.getByRole('option',{name:f.projects.find(p=>p.id===f.project).name,exact:true}).click()
+    }
+    await page.getByText(title,{exact:true}).waitFor()
     await page.locator('.ex-page .empty').getByRole('button',{name:action,exact:true}).click()
     await modalTitle(action)
     for(const [dark,narrow] of [[false,false],[true,false],[false,true],[true,true]]){

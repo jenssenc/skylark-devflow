@@ -6,9 +6,9 @@ import {Account, Header, Login} from './work/account'
 import {Empty, Unknown} from './work/controls'
 import {Board} from './work/Board'
 import {Editor, Pool, RequirementDialog} from './work/requirements'
-import {Iteration} from './work/Iteration'
+import {BoardDetail,Iteration} from './work/Iteration'
 import {Mine} from './work/Mine'
-import {Split, TaskDialog} from './work/tasks'
+import {DirectDelivery, Split, TaskDialog} from './work/tasks'
 import {Decision, Resolve} from './work/decisions'
 import {Preview} from './work/preview'
 import './work/appearance/appearance.css'
@@ -37,6 +37,7 @@ function Overlay(){
   if(!('req' in p))return p.kind==='create'?<Editor scenario={p.scenario}/>:<Account key={p.kind+(p.kind==='access'?(p.memberId??'')+(p.remove?'-rm':''):'')} kind={p.kind} memberId={p.kind==='access'?p.memberId:undefined} removeMode={p.kind==='access'?p.remove:undefined}/>
   switch(p.kind){
     case 'task':return <TaskDialog key={p.task.id} r={p.req} task={p.task}/>
+    case 'deliver':return <DirectDelivery key={p.req.id} r={p.req}/>
     case 'split':return <Split r={p.req}/>
     case 'edit':return <Editor req={p.req}/>
     case 'decision':return <Decision r={p.req} task={p.task} previous={p.decision}/>
@@ -65,7 +66,7 @@ function Main(){
   if(!project)return <Empty title="尚未加入项目" detail="可以新建项目以开始协作。" action="新建项目" icon={Folder} onClick={()=>open({kind:'newProject'})}/>
   if(restricted)return <Empty icon={LockKeyhole} title="当前身份无权访问" action="返回我的任务" onClick={()=>go('mine')}/>
   switch(page){
-    case 'board':case 'list':return <Board/>
+    case 'board':case 'list':case 'gantt':case 'wh-gantt':return <Board detail={id?<BoardDetail/>:null}/>
     case 'pool':return <Pool/>
     case 'detail':return <Iteration/>
     case 'mine':return <Mine/>
@@ -86,7 +87,7 @@ function Shell(){
     window.addEventListener('keydown',focusSearch)
     return ()=>window.removeEventListener('keydown',focusSearch)
   },[])
-  return <><Header/><div className="canvas" key={page==='list'?'board':page.startsWith('wh-')?'wh':page}>
+  return <><Header/><div className="canvas" key={page==='list'||page==='gantt'||page==='wh-gantt'?'board':page.startsWith('wh-')?'wh':page}>
     <PageBoundary><Suspense fallback={<div className="skeleton" role="status">正在载入页面…</div>}><Main/></Suspense></PageBoundary>
   </div>{(!error||dialog?.kind==='project'||dialog?.kind==='account'||dialog?.kind==='newProject')&&<Overlay/>}</>
 }

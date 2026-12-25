@@ -1,5 +1,5 @@
 import {useLayoutEffect, useRef, useState, type ComponentProps} from 'react'
-import {ArrowUpRight, Blocks, CalendarCheck, ChevronLeft, ChevronRight, CircleCheck, CircleDot, CirclePlay, Clock3, HandHelping, Handshake, Inbox, MessagesSquare, Monitor, Network, Pencil, Rocket, ScanLine, Server, Smartphone, SquarePen, UserRoundCheck, Zap, type LucideIcon} from 'lucide-react'
+import {ArrowUpRight, Blocks, CalendarCheck, ChevronLeft, ChevronRight, CircleCheck, CircleDot, CirclePlay, Clock3, HandHelping, Handshake, Inbox, Layers, Maximize2, MessagesSquare, Minimize2, Monitor, Network, Pencil, Rocket, ScanLine, Server, SlidersHorizontal, Smartphone, SquarePen, UserRoundCheck, Zap, type LucideIcon} from 'lucide-react'
 import {isMotionReduced} from '@admin/app/motionPreferences'
 import {KanbanBoard, Progress, Segmented, t} from '../ui'
 import {Btn, Count, Create, Empty, Sheet, Status, Table, Tool, Tools, Unread, Who, options} from './controls'
@@ -7,8 +7,10 @@ import {AgentFilter,CardActivity} from './RunStatus'
 import {visibleActivity} from './execution'
 import {useWork} from './context'
 import {TestDateField,TestDateHint} from '../wh/TestDateField'
+import {Gantt} from '../wh/Gantt'
+import {ganttFacts} from '../wh/ganttModel'
 import {compareTestDates} from '../wh/testDate'
-import {canCoordinate, due, ends, isPM, matched, moveStages, onHold, ref, stages, stamp, totals, unique, waiting, type Requirement} from './model'
+import {canWork, due, ends, isPM, matched, moveStages, onHold, ref, scheduled, stages, stamp, totals, unique, waiting, type Requirement} from './model'
 
 const icons = [CircleDot,SquarePen,CirclePlay,Handshake,UserRoundCheck,HandHelping,MessagesSquare,Blocks,Clock3,CircleCheck,Rocket]
 const hues = ['blue','amber','violet','amber','orange','violet','red','blue','jade','jade','blue']
@@ -19,15 +21,18 @@ export function EndIcon({end}:{end:string}) {
   return <Icon size={14} aria-hidden/>
 }
 function StageIcon({i}:{i:number}) {const Icon=icons[i]||CircleDot;return <Icon aria-hidden size={16} className={hues[i]}/>}
-function Summary() {
-  const {version:v,versionRows,go}=useWork()
-  const counts=totals(versionRows)
-  return <div className="summary panel"><button className="release" onClick={()=>go('versions',v?.id)}>
-    <span className="tile blue"><CalendarCheck size={25}/></span><div><b>{v?.name||'暂无版本'} <ArrowUpRight size={14}/></b>
-    <small>{v?(['已上线','复盘'].includes(v.state)?'已发布':v.state==='草拟'?'草拟':'计划发布')+'　'+stamp(v.date,true):'前往版本管理'}</small></div></button>
+function Summary({rows,allVersions}:{rows:Requirement[],allVersions:boolean}) {
+  const {version:v,data,go}=useWork()
+  const counts=totals(rows)
+  return <div className="summary panel">
+    {allVersions
+      ? <div className="release"><span className="tile blue"><Layers size={25}/></span><div><b>全部版本</b><small>{data.versions.length} 个版本　·　{rows.length} 条需求</small></div></div>
+      : <button className="release" onClick={()=>go('versions',v?.id)}>
+          <span className="tile blue"><CalendarCheck size={25}/></span><div><b>{v?.name||'暂无版本'} <ArrowUpRight size={14}/></b>
+          <small>{v?(['已上线','复盘'].includes(v.state)?'已发布':v.state==='草拟'?'草拟':'计划发布')+'　'+stamp(v.date,true):'前往版本管理'}</small></div></button>}
     {stats.map(([label,Icon,color],i)=><div key={label} className="stat"><span className={'tile '+color}><Icon size={19}/></span>
-      <div><small>{label}</small><b>{counts[i]}{i===4&&<em> / {versionRows.length}</em>}</b></div>
-      {i===4&&<Progress value={counts[i]} max={versionRows.length||1} aria-label="上线进度"/>}</div>)}
+      <div><small>{label}</small><b>{counts[i]}{i===4&&<em> / {rows.length}</em>}</b></div>
+      {i===4&&<Progress value={counts[i]} max={rows.length||1} aria-label="上线进度"/>}</div>)}
   </div>
 }
 function Card({r}:{r:Requirement}) {
@@ -60,7 +65,7 @@ function BoardCards({rows}:{rows:Requirement[]}) {
   const owners=unique(rows.map(r=>r.owner||'未指派'))
   const cards=rows.map(r=>({id:r.id,title:r.title,column:String(Math.max(0,stages.indexOf(r.stage))),assignee:String(owners.indexOf(r.owner||'未指派'))}))
   const reorder=isPM(user)&&can('plan')
-  const movable=(r:Requirement)=>reorder||moveStages(user,r).length>0||r.stage==='待领取'&&canCoordinate(user)&&(!r.owner||r.owner===user.name)
+  const movable=(r:Requirement)=>reorder||moveStages(user,r).length>0||r.stage==='待领取'&&canWork(user)&&(!r.owner||r.owner===user.name)
   const bridge={disabled:saving,t,cardLabel:(c:{id:string})=>c.id,canCreate:()=>false,onCreate:()=>open({kind:'create'}),
     onOpen:(id:string)=>{const r=refs.get(id);if(r)show(r)},
     renderCard:(c:{id:string})=>{const r=refs.get(c.id);return r?<Card r={r}/>:null},
@@ -83,7 +88,7 @@ function BoardCards({rows}:{rows:Requirement[]}) {
       catch(e:any){notify(e.message);await refresh().catch(()=>{})}finally{setSaving(false)}
       return
     }
-    if(stage==='进行中'&&r.stage==='待领取'&&canCoordinate(user)&&!onHold(r)&&(!r.owner||r.owner===user.name))return open({kind:'claim',req:r})
+    if(stage==='进行中'&&r.stage==='待领取'&&canWork(user)&&!onHold(r)&&(!r.owner||r.owner===user.name))return open({kind:'claim',req:r})
     if(stage==='已验收'||stage==='已上线')return notify('请先核对交付记录，通过产品验收或版本管理完成操作')
     if(r.hold?stage!==r.hold.from:!waiting.includes(stage)&&!(stage==='待测试'&&['已验收','联调中'].includes(r.stage)))return notify(r.hold?'请先恢复到'+r.hold.from:'请通过领取、交付或验证更新该阶段')
     if(!moveStages(user,r).includes(stage))return notify('当前身份无权调整该阶段')
@@ -103,13 +108,50 @@ function BoardCards({rows}:{rows:Requirement[]}) {
     <KanbanBoard bridge={bridge} columns={columns} people={owners.map((name,i)=>({name,id:String(i)}))} cards={cards} onCardsChange={move} title="需求看板"/>
   </div>
 }
-export function Board({state}:{state?:React.ReactNode}) {
-  const {can,versionRows,project,data,execution,version,chooseVersion,page,go,open,show,scroll,boardFilters:f,setBoardFilters:change}=useWork()
+export function Board({state,detail}:{state?:React.ReactNode,detail?:React.ReactNode}) {
+  const {can,versionRows,project,data,execution,version,chooseVersion,page,go,open,show,scroll,today,
+    selected,returnView,boardFilters:f,setBoardFilters:change}=useWork()
   const [locating,setLocating]=useState(false)
+  const [showFilters,setShowFilters]=useState(false)
+  const [expanded,setExpanded]=useState(false)
+  const lastPosition=useRef(scroll.current)
+  const detailId=detail?selected?.req?.id:undefined
+  useLayoutEffect(()=>{
+    if(!detailId)return
+    const previous=lastPosition.current
+    if(!scroll.current.id){
+      scroll.current=previous.id===detailId&&previous.view===returnView
+        ? previous : {left:0,top:0,canvas:0,id:detailId,view:'locate'}
+    }
+    lastPosition.current=scroll.current
+    const canvas=document.querySelector<HTMLElement>('.canvas')
+    if(canvas)canvas.scrollTop=0
+  },[detailId,returnView,scroll])
   const list=page==='list'
-  const activity=versionRows.flatMap(r=>execution.byRequirement.get(r.id)??[])
+  const gantt=page==='gantt'||page==='wh-gantt'
+  const allVersions=!!f.allVersions
+  const scopeRows=allVersions?data.requirements.filter(scheduled):versionRows
+  const activity=scopeRows.flatMap(r=>execution.byRequirement.get(r.id)??[])
   const takeovers=visibleActivity(activity,f.agent,true).length
-  const rows=matched(versionRows,f).filter(r=>!f.agent&&!f.takeover||visibleActivity(execution.byRequirement.get(r.id)??[],f.agent,f.takeover).length)
+  const filtered=matched(scopeRows,f).filter(r=>!f.agent&&!f.takeover||visibleActivity(execution.byRequirement.get(r.id)??[],f.agent,f.takeover).length)
+  const rows=gantt&&f.risks?filtered.filter(r=>ganttFacts(r,today,data.versions).risk):filtered
+  const windowOpen=expanded&&!detail&&!state&&(!gantt||filtered.length>0)
+  useLayoutEffect(()=>{
+    if(!windowOpen)return
+    const background=document.querySelectorAll<HTMLElement>('#app>.topbar:not([inert]),.gantt-board>:is(.heading,.summary,.toolbar):not([inert])')
+    background.forEach(element=>{element.inert=true})
+    const escape=(event:KeyboardEvent)=>{
+      if(event.key!=='Escape'||event.defaultPrevented||event.isComposing||event.repeat||event.ctrlKey||event.metaKey||event.altKey)return
+      if(document.querySelector('[role="dialog"],[role="alertdialog"],[role="listbox"],[role="menu"],.df-dt-popover,[data-dragging],[data-card-id][data-lifted]'))return
+      event.preventDefault()
+      setExpanded(false)
+    }
+    window.addEventListener('keydown',escape)
+    return ()=>{
+      window.removeEventListener('keydown',escape)
+      background.forEach(element=>{element.inert=false})
+    }
+  },[windowOpen,gantt])
   const order=f.testDateSort
   if(list&&order)rows.sort((a,b)=>compareTestDates(a,b,order))
   const dateHeader=<button type="button" className="wh-plan-link" onClick={()=>change({...f,testDateSort:order===1?-1:order===-1?undefined:1})}
@@ -117,7 +159,7 @@ export function Board({state}:{state?:React.ReactNode}) {
   const create=()=>open({kind:'create'})
   // Only position on entry, version or filter changes. Live updates must not
   // move the board while someone is reading, and explicit returns take priority.
-  const hasCards=!list&&!state&&rows.length>0
+  const hasCards=!detail&&!list&&!gantt&&!state&&rows.length>0
   useLayoutEffect(()=>{
     if(!hasCards||rows.some(r=>r.id===scroll.current.id))return
     const frame=requestAnimationFrame(()=>{
@@ -141,33 +183,70 @@ export function Board({state}:{state?:React.ReactNode}) {
   },[f,hasCards,version?.id])
   useLayoutEffect(()=>{
     const pos=scroll.current
-    if(!pos.id||state)return
+    if(!pos.id||state||detail)return
     if(!rows.some(row=>row.id===pos.id)){
-      scroll.current={left:0,top:0,id:'',view:''}
+      scroll.current={left:0,top:0,canvas:0,id:'',view:''}
       return
     }
     const frame=requestAnimationFrame(()=>{
       const item=Array.from(document.querySelectorAll<HTMLElement>('.board [data-card-id],.board [data-work-id]')).find(el=>(el.dataset.cardId||el.dataset.workId)===pos.id)
       if(!item)return
-      const target=rail()||document.querySelector<HTMLElement>('.board>.panel:not(.summary)')
-      if(target&&pos.view===page){target.scrollTop=pos.top;(target.querySelector('.tableScroll')||target).scrollLeft=pos.left}
-      if(pos.view==='locate')item.scrollIntoView({block:'nearest',inline:'nearest'})
-      item.focus({preventScroll:true});scroll.current={left:0,top:0,id:'',view:''}
+      const viewKey=gantt?'gantt':page
+      const target=gantt
+        ? document.querySelector<HTMLElement>('.gx-scroll')
+        : rail()||document.querySelector<HTMLElement>('.board>.panel:not(.summary)')
+      if(target&&pos.view===viewKey){
+        target.scrollTop=pos.top
+        const canvas=document.querySelector<HTMLElement>('.canvas')
+        if(canvas)canvas.scrollTop=pos.canvas
+        const inner=target.querySelector('.tableScroll')||target
+        inner.scrollLeft=pos.left
+      }
+      const box=item.getBoundingClientRect(),bounds=target?.getBoundingClientRect()
+      if(pos.view==='locate'||bounds&&(box.right<=bounds.left||box.left>=bounds.right||box.bottom<=bounds.top||box.top>=bounds.bottom)){
+        item.scrollIntoView({block:'nearest',inline:'nearest'})
+      }
+      item.focus({preventScroll:true});scroll.current={left:0,top:0,canvas:0,id:'',view:''}
     })
     return ()=>cancelAnimationFrame(frame)
-  },[page,rows.length,state,version?.id])
-  return <main className="workspace board work-board"><div className="heading"><h1>需求看板{!state&&<Count n={rows.length}/>}</h1><div className="row gap">{!state&&<>
+  },[detail,gantt,page,rows.length,state,version?.id])
+  if(detail&&!state)return detail
+  const hasSecondaryFilter=Boolean(f.q||f.owner||f.hot||f.unread||f.end||f.tag)
+  const handleVersion=(selected:string)=>{
+    if(selected==='全部版本'){change({...f,allVersions:true,week:undefined});return}
+    chooseVersion(selected)
+    change(gantt?{...f,allVersions:false,week:undefined}:{})
+  }
+  const switchView=(next:string)=>{
+    if(next!=='甘特表'&&(f.risks||f.week!==undefined)){
+      const {risks:_r,week:_w,...rest}=f
+      change(rest)
+    }
+    setShowFilters(false)
+    if(gantt||next==='甘特表')setExpanded(false)
+    go(next==='甘特表'?'gantt':next==='列表'?'list':'board')
+  }
+  const expandButton=<Btn size="sm" icon={windowOpen?Minimize2:Maximize2} className={(gantt?'gx-expand':'board-expand')+(windowOpen?' chosen':'')}
+    aria-pressed={windowOpen} aria-label={windowOpen?'退出放大':'放大窗口'} title={windowOpen?'退出放大（Esc）':'放大窗口'}
+    onClick={()=>setExpanded(!windowOpen)}>{windowOpen?'退出放大':'放大窗口'}</Btn>
+  const filterToggle=<Btn icon={SlidersHorizontal} className={'gx-filter-toggle'+(hasSecondaryFilter?' chosen':'')} aria-label="筛选" title="筛选" aria-expanded={showFilters} onClick={()=>setShowFilters(open=>!open)}>筛选</Btn>
+  return <>{windowOpen&&<div className="gx-backdrop" aria-hidden="true" onClick={()=>setExpanded(false)}/>}
+  <main className={'workspace board work-board'+(gantt?' gantt-board':windowOpen?' board-expanded':'')} data-wh={gantt?'wh-gantt':undefined} aria-label="需求看板">
+    <div className="heading"><h1>需求看板{!state&&<Count n={rows.length}/>}</h1><div className="row gap">{!state&&<>
       {(!!takeovers||f.takeover)&&<Btn size="sm" className={f.takeover?'chosen':''} aria-pressed={!!f.takeover} onClick={()=>change({...f,takeover:!f.takeover})}>待接管 {takeovers}</Btn>}
       <AgentFilter rows={activity} value={f.agent} onChange={agent=>change({...f,agent})}/><Create onClick={create}/></>}</div></div>
-    {project&&!state&&<Summary/>}
-    {!state&&<div className="toolbar"><Tools kind="board" f={f} change={change} rows={versionRows} version={version?.name} onVersion={v=>{chooseVersion(v);change({})}}/>
-      <span className="grow"/><div className="row tools-end">{!list&&<div className="locator">
+    {project&&!state&&<Summary rows={scopeRows} allVersions={allVersions}/>}
+    {!state&&<div className={'toolbar'+(showFilters?' gx-show':'')}><Tools kind="board" f={f} change={change} rows={scopeRows} version={version?.name} allowAllVersions onVersion={handleVersion}/>
+      {gantt&&filterToggle}
+      <span className="grow"/><div className="row tools-end">{!gantt&&windowOpen&&filterToggle}{!list&&!gantt&&<div className="locator">
         <Tool label="向左移动" icon={ChevronLeft} onClick={()=>rail()?.scrollBy({left:-300,behavior:isMotionReduced()?'instant':'smooth'})}/>
-        <Btn icon={ScanLine} variant="ghost" disabled={!rows.length} onClick={()=>setLocating(true)}>定位列</Btn>
+        <Btn icon={ScanLine} variant="ghost" aria-label="定位列" title="定位列" disabled={!rows.length} onClick={()=>setLocating(true)}>定位列</Btn>
         <Tool label="向右移动" icon={ChevronRight} onClick={()=>rail()?.scrollBy({left:300,behavior:isMotionReduced()?'instant':'smooth'})}/></div>}
-        <Segmented label="显示方式" className="segments" options={options(['看板','列表'])} value={list?'列表':'看板'} onValueChange={v=>go(v==='列表'?'list':'board')}/></div></div>}
-    {state||!rows.length?<div className="panel blank">{state || (versionRows.length?<Empty onClick={()=>change({})}/>:data.requirements.length?<Empty title="当前版本暂无需求" detail="可以从需求池安排版本，或选择其他版本查看。" action="查看需求池" icon={Inbox} onClick={()=>go('pool')}/>:<Empty title="这个项目还没有需求" detail="创建第一条需求，安排到版本或留在需求池。" action="新建需求" icon={Inbox} onClick={can('request')?create:undefined}/>)}</div>:
-      list?<div className="panel"><Table cls="wh-plan-list" cols={['编号','需求','状态','负责人',dateHeader,'方向','子任务','更新']} rows={rows.map(r=><tr key={r.id} onClick={()=>show(r)}><td>{r.id} <Unread n={r.unread}/></td><td><button className="link" data-work-id={r.id}>{r.title}</button><CardActivity req={r}/></td><td><Status s={r.stage}/></td><td><Who name={r.owner}/></td><td><TestDateField req={r}/></td><td>{r.ends.join('、')||'待拆分'}</td><td>{due(r)}</td><td>{stamp(r.updated)}</td></tr>)}/></div>:<BoardCards rows={rows}/>}
+        <Segmented label="显示方式" className="segments" options={options(['看板','列表','甘特表'])} value={gantt?'甘特表':list?'列表':'看板'} onValueChange={switchView}/>
+        {!gantt&&expandButton}</div></div>}
+    {state||(gantt?!filtered.length:!rows.length)?<div className="panel blank">{state || (scopeRows.length?<Empty onClick={()=>change({})}/>:data.requirements.length?<Empty title={allVersions?'当前项目暂无已排期需求':'当前版本暂无需求'} detail="可以从需求池安排版本，或选择其他版本查看。" action="查看需求池" icon={Inbox} onClick={()=>go('pool')}/>:<Empty title="这个项目还没有需求" detail="创建第一条需求，安排到版本或留在需求池。" action="新建需求" icon={Inbox} onClick={can('request')?create:undefined}/>)}</div>:
+      gantt?<Gantt rows={rows} filtered={filtered} versions={data.versions} version={version} today={today} allVersions={allVersions} risks={!!f.risks} expanded={windowOpen} week={f.week} onWeek={week=>change({...f,week})} onRisks={risks=>change({...f,risks})} expandButton={expandButton} onOpen={r=>show(r)} onPool={()=>go('pool')}/>:
+      list?<div className="panel"><Table cls="wh-plan-list" cols={['编号','需求','状态','负责人',dateHeader,'方向','子任务','更新']} rows={rows.map(r=><tr key={r.id} onClick={()=>show(r)}><td>{r.id} <Unread n={r.unread}/>{allVersions&&<small>{r.version}</small>}</td><td><button className="link" data-work-id={r.id}>{r.title}</button><CardActivity req={r}/></td><td><Status s={r.stage}/></td><td><Who name={r.owner}/></td><td><TestDateField req={r}/></td><td>{r.ends.join('、')||'待拆分'}</td><td>{due(r)}</td><td>{stamp(r.updated)}</td></tr>)}/></div>:<BoardCards rows={rows}/>}
     {locating&&<Sheet title="定位列" close={()=>setLocating(false)}><div className="locateGrid">{stages.map((name,i)=><button key={name} type="button" className="row" onClick={()=>{setLocating(false);requestAnimationFrame(()=>moveTo(i))}}><StageIcon i={i}/>{name}<span className="grow"/><Count n={rows.filter(r=>r.stage===name).length}/></button>)}</div></Sheet>}
-  </main>
+  </main></>
 }

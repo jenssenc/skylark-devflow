@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { nextId, uid, type Context } from '../core.ts'
+import { activeAgent } from '../automation/queue.ts'
 import { change, choice, conflict, denied, entity, event, expected, human, invalid, isSelf, optional, record, required, state, strings, unsupported, type Row } from './shared.ts'
 
 export function period(value: unknown): string {
@@ -195,6 +196,15 @@ function batch(ctx: Context, p: Row) {
   return { results }
 }
 export function proposalCommand(ctx: Context, type: string, p: Row) {
+  if (ctx.actor.kind === 'agent') {
+    if (!['proposal.create', 'proposal.import'].includes(type)) denied('提案审核与复盘须由真人产品负责人操作')
+    const grant = activeAgent(ctx, ctx.actor.id)
+    if (!grant || !grant.capabilities?.includes('propose') || !ctx.actor.capabilities?.includes('propose')) {
+      denied('当前执行端未获得提交提案授权')
+    }
+    if (type === 'proposal.create') return create(ctx, fields(p), period(p.period))
+    return importFile(ctx, p)
+  }
   human(ctx)
   if (type === 'proposal.create') return create(ctx, fields(p), period(p.period))
   if (type === 'proposal.import') return importFile(ctx, p)

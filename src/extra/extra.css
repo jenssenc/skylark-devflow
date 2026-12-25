@@ -2,11 +2,14 @@
 .ex-page:focus-visible, .ex-modal :is(h2,.ex-error):focus-visible { outline:2px solid var(--focus-ring); outline-offset:3px }
 .ex-modal .ex-error { margin-top:12px; overflow-wrap:anywhere }
 .ex-modal .ex-error small { display:block }
-/* Keep the ZELO header and actions outside the form's scroll area. */
+/* Keep the ZELO header and actions outside the form's scroll area.
+   Target the second direct div (dialog body) instead of :last-child so portaled
+   popovers (e.g. DateTimeField calendar/time menu) appended inside [role=dialog]
+   never strip body padding:0 / flex layout and cause modal jitter. */
 .ex-modal.modal[role=dialog] { display:flex; flex-direction:column; overflow:hidden; --ex-pad:var(--space-6) }
-.ex-modal.modal[role=dialog]>div:first-child { flex:none }
-.ex-modal.modal[role=dialog]>div:last-child { padding:0 }
-.ex-modal>div:last-child, .ex-modal form { display:flex; flex-direction:column; min-height:0 }
+.ex-modal.modal[role=dialog]>div:first-of-type { flex:none }
+.ex-modal.modal[role=dialog]>div:nth-of-type(2) { padding:0 }
+.ex-modal>div:nth-of-type(2), .ex-modal form { display:flex; flex-direction:column; min-height:0 }
 .ex-modal .ex-scroll { position:relative; overflow:auto; min-height:0; overscroll-behavior:contain; padding:var(--ex-pad) var(--ex-pad) 20px; scroll-padding-block:12px }
 .ex-modal form>.ex-fieldset { flex:none }
 .ex-modal .ex-fieldset>.footer { margin:0 var(--ex-pad); padding-bottom:var(--ex-pad) }
@@ -16,12 +19,13 @@
 .ex-page .periods button { height:auto; min-height:32px; text-align:left }
 .ex-page .ideaId, .ex-page .ideaText .pill, .ex-page .skillcard .pill, .ex-page .who { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .ex-page .skillcard .pill { max-width:34% }
+.ex-modal .ex-skill-steps { display:grid; gap:8px; padding-inline-start:1.6em; margin:10px 0 0; list-style:decimal; font-size:13px; line-height:1.65; overflow-wrap:anywhere }
 .ex-page .strip, .ex-page .strip [role=tablist] { overflow-x:auto; scrollbar-width:thin }
 .ex-page .strip button[role=tab] { flex-shrink:0; min-width:max-content }
 .ex-page .ex-signatures { margin-top:10px }
 .ex-page .ex-record, .ex-modal .ex-record { display:grid; gap:8px; margin:12px 0; overflow-wrap:anywhere }
 .ex-page summary, .ex-modal summary { cursor:pointer; color:var(--text-secondary); font-size:13px; padding-block:6px }
-.ex-page summary:hover, .ex-modal summary:hover { color:var(--blue) }
+.ex-page summary:hover, .ex-modal summary:hover { color:var(--accent-strong,var(--blue)) }
 .ex-modal details[open]>summary { margin-bottom:8px }
 .ex-modal .pair>*, .ex-modal .fields>*, .ex-modal .ref>*, .ex-page .intro>div { min-width:0 }
 .ex-modal .fact>div, .ex-modal .fields p, .ex-notes p { white-space:pre-wrap }
@@ -77,7 +81,7 @@
 .bug-media-grid.is-compact { grid-template-columns:repeat(auto-fill,minmax(96px,1fr)); gap:6px; margin-top:6px }
 .bug-media-card { display:grid; grid-template-rows:auto auto; overflow:hidden; padding:0; border:1px solid var(--border); border-radius:10px; background:var(--surface); text-align:left; color:inherit; transition:border-color .15s,box-shadow .15s }
 .bug-media-card:hover { border-color:var(--border-strong); box-shadow:var(--shadow-raised) }
-.bug-media-card:focus-visible { outline:2px solid var(--blue); outline-offset:2px }
+.bug-media-card:focus-visible { outline:2px solid var(--accent,var(--blue)); outline-offset:2px }
 .bug-media-thumb { position:relative; display:block; aspect-ratio:4/3; overflow:hidden; background:var(--surface-muted) }
 .bug-media-thumb img, .bug-media-thumb video { display:block; width:100%; height:100%; object-fit:cover }
 .bug-media-play { position:absolute; inset:0; margin:auto; display:grid; place-items:center; width:30px; height:30px; border-radius:999px; background:rgb(15 23 42 / .64); color:#fff; backdrop-filter:blur(2px) }

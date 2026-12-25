@@ -15,6 +15,7 @@ export const tags = ['数据管理', '协作流程', '通知', '使用体验', '
 export const roles: Record<string, string> = { admin: '管理员', pm: '产品负责人', dev: '研发', qa: '测试', release: '发布负责人', member: '项目成员', agent: '外部 Agent' }
 export const tabs = ['全部待办', '待我领取', '我进行中', '协助请求', '待我确认', '待我联调', '待我返工', '待我修复', '待我复测', '待我复盘', '我发起的', '等我决定', '委托中', '待接管']
 export type Task = Entity & {
+  direct?: boolean,
   title: string, desc: string, end: string, owner: string, state: string, updated?: string,
   worktree?: string, resources?: string[], resourceUntil?: string, resourceRevision?: number, negotiations?: Agreement[],
   resourceHistory?: (Scope & {by:string,time:string,owner:string,reason:string,resourceRevision:number})[],
@@ -52,7 +53,11 @@ export function requirementAuthorId(r:Requirement){
 }
 export const ownsRequirement=(actor:Person,r:Requirement)=>requirementAuthorId(r)===actor.id
 export const permits=(actor:Person,key:string)=>!actor.disabled&&(!actor.profileId||actor.permissions?.includes(key)===true)
-export const canCoordinate=(actor:Person)=>permits(actor,'plan')&&(isPM(actor)||actor.role==='dev')
+// Participation is separate from planning, release, verification and bug repair.
+export const canWork=(actor:Person)=>actor.kind==='human'&&!actor.disabled&&!actor.example
+export const canSplit=(actor:Person,r:Requirement)=>canWork(actor)&&(r.owner===actor.name||isPM(actor)&&permits(actor,'plan'))
+export const canDeliverRequirement=(actor:Person,r:Requirement)=>canWork(actor)&&r.owner===actor.name&&
+  scheduled(r)&&r.stage==='进行中'&&!r.tasks.length&&!onHold(r)
 export const canDiscussRequirement=(actor:Person,r:Requirement)=>permits(actor,'discuss')&&(isPM(actor)||actor.name===r.owner)
 export const canDecide=(actor:Person)=>isPM(actor)&&!actor.example&&permits(actor,'decide')
 export const decisionAssignedTo=(d:Entity,user:Person)=>canDecide(user)&&(!d.assignedId||d.assignedId===user.id||user.role==='admin')
@@ -101,7 +106,7 @@ export function ownMaintenance(data:Snapshot,user:Person,item:Entity){
   return owners.length===1&&owners[0].kind==='human'&&owners[0].id===user.id&&!owners[0].disabled&&!owners[0].example
 }
 export const completed = (r: Requirement) => r.tasks.filter(t => t.state === '已完成').length
-export const due = (r: Requirement) => r.tasks.length ? '任务完成 ' + completed(r) + ' / ' + r.tasks.length : '未拆任务'
+export const due = (r: Requirement) => r.tasks.length===1&&r.tasks[0].direct ? '直接交付 · '+r.tasks[0].state : r.tasks.length ? '任务完成 ' + completed(r) + ' / ' + r.tasks.length : '未拆任务'
 export const totals = (rows: Requirement[]) => {
   const counts = [0, 0, 0, 0, 0]
   for (const r of rows) counts[r.stage === '待领取' ? 0 : r.stage === '待测试' ? 2 : r.stage === '已验收' ? 3 : r.stage === '已上线' ? 4 : 1]++
@@ -116,7 +121,7 @@ export function normalize(items: any[], user: Person): Requirement[] {
       unread: comments.slice(read).filter(c => c.by !== user.name).length}
   })
 }
-export type Filters = Partial<{ testDateSort:1|-1, q: string, end: string, tag: string, owner: string, by: string, status: string, hot: boolean, unread: boolean, version: string, agent:string, takeover:boolean }>
+export type Filters = Partial<{ testDateSort:1|-1, q: string, end: string, tag: string, owner: string, by: string, status: string, hot: boolean, unread: boolean, version: string, agent:string, takeover:boolean, allVersions:boolean, risks:boolean, week:number }>
 export function hit(s = '', ...terms: unknown[]) { return terms.join(' ').toLowerCase().includes(s.trim().toLowerCase()) }
 export function matched(rows: Requirement[], f: Filters) {
   return rows.filter(r => hit(f.q, r.id, r.title, r.author, r.owner, ...r.tasks.flatMap(t => [t.id, t.title, t.owner]))
@@ -185,7 +190,7 @@ export function decisionContext(data:Snapshot, now=Date.now(), latest=latestRuns
     (m.role==='admin'||(m.role==='pm'&&permits(m,'delegate'))||(m.role==='dev'&&permits(m,'develop')))).map(m=>m.id))
   const developers=new Set(data.members.filter(m=>{
     if(m.disabled||m.example)return false
-    if(m.kind==='human')return canDevelop(m)
+    if(m.kind==='human')return canWork(m)
     const a=grants.get(m.id)
     return a&&m.role==='agent'&&a.name===m.name&&!a.revokedAt&&!a.disabled&&!a.example&&
       Date.parse(a.expiresAt)>now&&a.capabilities?.includes('develop')&&(!a.issuedBy||canDelegateDev.has(a.issuedBy))
@@ -206,7 +211,7 @@ export function pendingDecisions(data:Snapshot,user:Person,now=Date.now(),latest
 }
 export function queue(data: Snapshot, user: Person, index=executionIndex(data)): QueueItem[] {
   const items: QueueItem[] = []
-  if(user.disabled||user.example||user.kind!=='human')return items
+  if(!canWork(user))return items
   const pm = isPM(user), dev = canDevelop(user), qa = canTest(user), me = user.name
   const held = (id: string,kind='task') => executionHeld(index.latest.get(kind+'/'+id),me)
   for (const req of data.requirements) {
@@ -219,9 +224,9 @@ export function queue(data: Snapshot, user: Person, index=executionIndex(data)):
     if (paused) {
       if (permits(user,'plan')&&(req.hold?.owner===me||req.stage==='待发起人确认'&&mine&&!req.pendingDecisions?.length&&!req.hold))add(4)
     } else if (req.stage==='待领取') {
-      if (canCoordinate(user)&&(own||!req.owner)&&!held(req.id,'requirement'))add(1)
+      if ((own||!req.owner)&&!held(req.id,'requirement'))add(1)
     } else if (pm && permits(user,'accept') && req.tasks.length && completed(req) === req.tasks.length) add(4, '产品验收')
-    else if (own && canPlan(user,req) && !held(req.id,'requirement')) add(2)
+    else if (own && !held(req.id,'requirement') && (!req.tasks.some(t=>t.direct) || req.tasks.length>1)) add(2)
     for (const task of req.tasks) {
       const self = task.owner === me
       const actionable = !paused && !held(task.id) && !task.pendingDecisions?.length && !task.helper && !dependencies(req, task).length
@@ -231,13 +236,13 @@ export function queue(data: Snapshot, user: Person, index=executionIndex(data)):
           state:'待人工复核',updated:task.pendingImpact.time,sub:[task.id,req.id,task.build,task.pendingImpact.reason].filter(Boolean).join('　')})
         continue
       }
-      if (task.state === '待领取' && dev && (!task.owner || self) && actionable) tab = 1
+      if (task.state === '待领取' && (!task.owner || self) && actionable) tab = 1
       else if (task.state === '待协助' && task.helper && (task.helper === me || self) && permits(user,'discuss') && !held(task.id)) tab = 3
-      else if (dev && self && actionable && task.state === '进行中') tab = 2
-      else if (dev && self && actionable && task.state === '待返工') tab = 6
+      else if (self && actionable && task.state === '进行中') tab = 2
+      else if (self && actionable && task.state === '待返工') tab = 6
       else if (task.state === '待联调' && actionable && permits(user,'verify') && (qa || pm || user.role==='dev'&&(self||own))) tab = 5
       else if (task.state === '待测试' && qa && independent(task,user) && actionable) tab = 8
-      if (tab) items.push({type: '开发任务', tab, req, task, id: task.id, title: task.title, state: task.state, owner: task.owner, end: task.end,
+      if (tab) items.push({type: task.direct?'需求交付':'开发任务', tab, req, task, id: task.id, title: task.title, state: task.state, owner: task.owner, end: task.end,
         updated: task.updated || req.updated, sub: [task.id, req.id, task.end, req.version, task.code || '未提交'].filter(Boolean).join('　')})
     }
   }

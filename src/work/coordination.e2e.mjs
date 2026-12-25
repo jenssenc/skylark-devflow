@@ -47,7 +47,7 @@ test('我的任务按角色完整展示，精简显示只收起原来可见的�
   const toggle=p.getByRole('switch',{name:'精简显示待办分类'})
   await toggle.waitFor()
   const original=await names()
-  assert.deepEqual(original,['全部待办','协助请求','待我确认','待我联调','待我复测','我发起的'])
+  assert.deepEqual(original,['全部待办','待我领取','我进行中','协助请求','待我确认','待我联调','待我返工','待我复测','我发起的'])
   assert.equal(await toggle.isChecked(),false)
   await p.getByRole('tab',{name:/待我复测/}).click()
   await toggle.click()
@@ -64,6 +64,28 @@ test('我的任务按角色完整展示，精简显示只收起原来可见的�
   await admin.locator('.mine-tabs [role=tab]').first().waitFor()
   assert.equal(await admin.locator('.mine-tabs [role=tab]').count(),14)
   assert.equal(await admin.getByRole('switch',{name:'精简显示待办分类'}).isChecked(),false)
+})
+
+test('全部待办不重复列出等待任务，筛选保留阻塞缺陷，新增变化仍能查看',local,async t=>{
+  const open=await web(t),f=await session(t)
+  const dev=await f.newUser('mine-wait-dev','研发','dev')
+  const version=(await f.act('version.create',{name:'1.0',date:'2030-01-01'})).name
+  const req=await f.act('requirement.create',{version,title:'按筛选导出'})
+  await f.act('task.create',{req:req.id,revision:req.revision,title:'导出表格',end:'前端'})
+  const bug=await f.act('bug.create',{title:'隐藏列仍导出',desc:'出现隐藏字段',expect:'只导出可见列',block:true})
+  const page=await open(f,'mine')
+  const results=page.locator('.mine-results')
+  await button(results,bug.title).waitFor()
+  assert.equal(await results.locator('.work-changes').count(),0)
+  await page.getByRole('searchbox').fill(bug.id)
+  assert.equal(await results.locator('[data-queue-row]').count(),1)
+  assert.match(await results.locator('tbody').innerText(),/阻塞/)
+  await page.getByRole('searchbox').fill('')
+  const current=(await f.view()).data.requirements.find(row=>row.id===req.id)
+  await f.act('requirement.comment',{...ref(current),body:'请复核导出范围'},dev)
+  await results.getByText(/上次查看后有/).click()
+  await button(results,/请复核导出范围/).waitFor()
+  assert.doesNotMatch(await results.innerText(),/项在等待|项可先做/)
 })
 
 test('候选预览记录脱敏步骤，直接带入 Bug 并补充到原问题',local,async t=>{

@@ -4,7 +4,8 @@ import type {Scenario} from './scenario-data'
 import {useExpiry} from './expiry'
 import {testDay} from '../wh/testDate'
 import {useDevflow} from '../client'
-import {canCoordinate, normalize, permits, queue, scheduled, selectItem, selectVersion, type Entity, type Filters, type Person, type Requirement, type Snapshot, type Task} from './model'
+import {singleScope} from './direct'
+import {normalize, permits, queue, scheduled, selectItem, selectVersion, type Entity, type Filters, type Person, type Requirement, type Snapshot, type Task} from './model'
 
 export type Panel =
   | {kind:'account'|'project'|'newProject'|'members'|'member'|'password'|'history'|'notifications'}
@@ -12,6 +13,7 @@ export type Panel =
   | {kind:'create',scenario?:Scenario}
   | {kind:'queue',route:'ideas'|'bugs'|'agents',id:string}
   | {kind:'evaluate'|'reject'|'restore'|'schedule'|'edit'|'split'|'claim'|'accept'|'decision'|'move'|'preview', req:Requirement, stage?:string, task?:Task, decision?:Entity}
+  | {kind:'deliver',req:Requirement}
   | {kind:'task',req:Requirement,task:Task}
   | {kind:'resolve',req:Requirement,decision:Entity}
 
@@ -47,17 +49,19 @@ function useWorkspace() {
   const [tab,setTab]=useState(0)
   const [mineTab,setMineTab]=useState(0)
   const [drafts,setDrafts]=useState<Record<string,string>>({})
-  const [returnView,setReturnView]=useState('board')
+  const boardView=page==='board'||page==='list'||page==='gantt'||page==='wh-gantt'
+  const returnView=page==='mine'?'mine':page==='list'?'list':page==='gantt'||page==='wh-gantt'?'gantt':'board'
   const mineDetail=page==='mine'&&id.match(/^(\d+):(.+)$/)
-  const scroll=useRef({left:0,top:0,id:'',view:''})
+  const scroll=useRef({left:0,top:0,canvas:0,id:'',view:''})
   const selected = mineDetail ? selectItem(snapshot.requirements,mineDetail[2]) :
-    (page==='detail'||page==='pool') && id ? selectItem(snapshot.requirements,id) : undefined
-  const version=selectVersion(snapshot.versions,selected?.req?.version || versionName)
+    (boardView||page==='detail'||page==='pool') && id ? selectItem(snapshot.requirements,id) : undefined
+  const version=selectVersion(snapshot.versions,boardView ? versionName : selected?.req?.version || versionName)
   const versionRows=snapshot.requirements.filter(r=>scheduled(r)&&r.version===version?.name)
   const members=snapshot.members.filter(m=>!m.example&&!m.disabled&&(m.kind==='human'||snapshot.agents.some(a=>a.id===m.id&&!a.revokedAt&&Date.parse(a.expiresAt)>Date.now())))
   const waitOwners=members.filter(m=>m.kind==='human'&&permits(m,'plan')).map(m=>m.name)
   const helpers=members.filter(m=>m.name!==actor.name&&m.kind==='human'&&permits(m,'discuss')).map(m=>m.name)
-  const coordinators=members.filter(m=>m.kind==='agent'?snapshot.agents.some(a=>a.id===m.id&&a.capabilities?.includes('plan')):canCoordinate(m)).map(m=>m.name)
+  const coordinators=(ends:string[],tasks:Task[]=[])=>members.filter(m=>m.kind==='human'||snapshot.agents.some(a=>
+    a.id===m.id&&(a.capabilities?.includes('plan')||singleScope(ends,tasks)&&a.capabilities?.includes('develop')))).map(m=>m.name)
   const hasDraft=Object.values(drafts).some(v=>v.trim())
   useEffect(()=>{
     if(!hasDraft)return
@@ -70,9 +74,9 @@ function useWorkspace() {
     setDialog(null)
     if(page==='pool' && id)client.navigate('pool')
     if(mineDetail&&selected?.req&&!scheduled(selected.req))goBack()
-    if(page==='detail' && selected?.task)client.navigate('detail',selected.req?.id)
+    if((boardView||page==='detail') && selected?.task)client.navigate(page,selected.req?.id)
   }
-  function go(next:string,key?:string,from?:'board'|'list') {
+  function go(next:string,key?:string) {
     if(page==='mine'&&key){
       if(next==='detail'||next==='pool'){
         const {req,task}=selectItem(snapshot.requirements,key)
@@ -92,8 +96,6 @@ function useWorkspace() {
     setDialog(null)
     if(next!=='detail'||key!==id)setTab(0)
     if(next==='mine' && page!=='mine' && !page.startsWith('wh-')){setMineTab(0);setMineFilters({})}
-    // Preserve the source across detail tabs and browser back/forward only.
-    if(from || next!=='detail' || page!=='detail')setReturnView(from??'board')
     client.navigate(next,key)
   }
   function show(r: Requirement, section=0) {
@@ -103,24 +105,32 @@ function useWorkspace() {
       client.navigate('mine',mineTab+':'+r.id)
       return
     }
-    const from=page==='list'?'list':undefined
-    if(!scheduled(r)) {go('pool',r.id,from);setTab(section);if(page==='pool'&&id===r.id)setDialog({kind:'evaluate',req:r});return}
-    if(page==='board'||page==='list') {
-      const rail = document.querySelector<HTMLElement>('.rental-kanban [class*="kanban-board_scroller"],.board>.panel:not(.summary)')
-      const inner=rail?.querySelector('.tableScroll')
-      scroll.current={left:inner?.scrollLeft||rail?.scrollLeft||0,top:rail?.scrollTop||0,id:r.id,view:page}
+    if(!scheduled(r)) {go('pool',r.id);setTab(section);if(page==='pool'&&id===r.id)setDialog({kind:'evaluate',req:r});return}
+    if(boardView){
+      if(!id){
+        if(!boardFilters.allVersions)chooseVersion(r.version)
+        const rail=document.querySelector<HTMLElement>(returnView==='gantt'?'.gx-scroll':
+          returnView==='list'?'.board>.panel:not(.summary)':'.rental-kanban [class*="kanban-board_scroller"]')
+        const inner=rail?.querySelector('.tableScroll')||rail
+        const canvas=document.querySelector<HTMLElement>('.canvas')?.scrollTop||0
+        scroll.current={left:inner?.scrollLeft||0,top:rail?.scrollTop||0,canvas,id:r.id,view:returnView}
+      }
+      setDialog(null)
+      setTab(section)
+      if(id!==r.id)client.navigate(page,r.id)
+      return
     }
     chooseVersion(r.version)
-    go('detail',r.id,from)
+    go('detail',r.id)
     setTab(section)
   }
   function goBack(){
-    go(page==='mine'?'mine':returnView==='list'?'list':'board')
+    go(returnView)
   }
   function locate(r: Requirement) {
     setBoardFilters({}); setPoolFilters({})
     chooseVersion(r.version||'')
-    scroll.current={left:0,top:0,id:r.id,view:'locate'}
+    scroll.current={left:0,top:0,canvas:0,id:r.id,view:'locate'}
     go(scheduled(r)?'board':'pool')
   }
   // A deep link is resolved only inside the freshly selected project.
@@ -130,7 +140,11 @@ function useWorkspace() {
     if(!id||!selected?.req)return
     const {req,task}=selected
     if(page==='pool' && scheduled(req)) {client.navigate('detail',req.id);return}
-    if(page==='detail' && !scheduled(req)) {client.navigate('pool',req.id);return}
+    if((boardView||page==='detail') && !scheduled(req)) {client.navigate('pool',req.id);return}
+    if(boardView){
+      if(!versionName&&!boardFilters.allVersions)chooseVersion(req.version)
+      if(task)setDialog({kind:'task',req,task})
+    }
     if(page==='pool'||mineDetail&&!scheduled(req))setDialog({kind:'evaluate',req})
     if(page==='detail'){
       chooseVersion(req.version)
@@ -139,7 +153,7 @@ function useWorkspace() {
   },[page,id,selected?.req?.id,selected?.task?.id])
   return { ...client,user:actor,allowedPage,today,tomorrow,data:snapshot,items,execution,version,versionRows,chooseVersion,boardFilters,setBoardFilters,
     poolFilters,setPoolFilters,mineFilters,setMineFilters,dialog,open:setDialog,close,go,show,locate,tab,setTab,mineTab,setMineTab,
-    drafts,setDrafts,members,waitOwners,helpers,coordinators,confirmLeave,returnView:page==='mine'?'mine':returnView,
+    drafts,setDrafts,members,waitOwners,helpers,coordinators,confirmLeave,returnView,
     mineDetail:!!mineDetail,backFromDetail:goBack,scroll,selected }
 }
 export function Workspace({children}:{children:ReactNode}) {

@@ -14,3 +14,79 @@
 .workspace[data-compact] .nav { position: static; flex-direction: row; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; scrollbar-color: var(--border) transparent; padding: var(--space-1); }
 .workspace[data-compact] .nav button { width: auto; flex: 0 0 auto; white-space: nowrap; }
 .workspace[data-compact] .label small { display: none; }
+
+/* ZELO 最新版顶部下划线页签工作区 */
+.tabsWorkspace { display: flex; flex-direction: column; min-width: 0; }
+.tabsHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: 24px;
+  min-width: 0;
+}
+.tabsNav {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  min-width: 0;
+}
+.tabsNav::-webkit-scrollbar { display: none; }
+.tabsNav button {
+  position: relative;
+  flex: 0 0 auto;
+  padding: 0 2px 12px;
+  scroll-margin-block: 16px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  transition: color 140ms ease;
+}
+.tabsNav button:hover { color: var(--foreground); }
+.tabsNav button[aria-selected="true"] {
+  color: var(--foreground);
+  font-weight: 600;
+}
+.tabsNav button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: 4px;
+}
+.tabBar {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--foreground);
+}
+.tabScope {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding-bottom: 12px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.tabScope svg { width: 14px; height: 14px; stroke-width: 1.75; }
+.tabsWorkspace[data-compact] .tabsHeader {
+  gap: 8px;
+  margin-bottom: 18px;
+}
+.tabsWorkspace[data-compact] .tabsNav {
+  gap: 18px;
+}
+.tabsWorkspace[data-compact] .tabScope {
+  display: none;
+}

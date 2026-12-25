@@ -48,9 +48,21 @@ test('PG · 需求本地附件上传、安全校验、跨项目隔离、删除�
   assert.equal(pdf.status, 200)
   const png = await upload(f.url, f.base, f.pm, '示意图.png', PNG_1X1, 'image/png')
   assert.equal(png.status, 200)
+  const htmlBytes = Buffer.from('<!doctype html><meta charset="utf-8"><title>交互原型</title><h1>Demo</h1>', 'utf8')
+  const html = await upload(f.url, f.base, f.pm, '交互原型.html', htmlBytes, 'text/html')
+  assert.equal(html.status, 200)
+  assert.equal(html.json.name, '交互原型.html')
+  // HTML prototype must ALWAYS be served as forced download with sandbox CSP (never inline)
+  const htmlDl = await fetch(f.url + html.json.url, { headers: f.pm })
+  assert.equal(htmlDl.status, 200)
+  assert.match(htmlDl.headers.get('content-disposition') ?? '', /^attachment;/)
+  assert.equal(htmlDl.headers.get('x-content-type-options'), 'nosniff')
+  assert.match(htmlDl.headers.get('content-security-policy') ?? '', /default-src 'none';\s*sandbox/)
+  assert.deepEqual(Buffer.from(await htmlDl.arrayBuffer()), htmlBytes)
+  await f.call(f.base + '/attachments/' + html.json.id, undefined, f.pm, 200, 'DELETE')
 
   for (const [name, buf, mime] of [
-    ['xss.html', Buffer.from('<script>alert(1)</script>'), 'text/html'],
+    ['binary.html', Buffer.from([0x3c, 0x00, 0x3e]), 'text/html'],
     ['vector.svg', Buffer.from('<svg onload="alert(1)"/>'), 'image/svg+xml'],
     ['script.js', Buffer.from('console.log(1)'), 'application/javascript'],
     ['fake.pdf', Buffer.from('NOT A PDF'), 'application/pdf'],

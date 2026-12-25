@@ -1,5 +1,5 @@
 import {executionHeld} from './relations.ts'
-import {canDevelop,dependencies,isPM,scheduled,onHold,pendingDecisions,type Person,type Requirement,type Snapshot,type Task,type Entity} from './model.ts'
+import {canWork,dependencies,isPM,scheduled,onHold,pendingDecisions,type Person,type Requirement,type Snapshot,type Task,type Entity} from './model.ts'
 
 export const signalNames:Record<string,string>={git:'提交',pr:'PR',ci:'CI',build:'构建',release:'发布事件'}
 export const testNames:Record<string,string>={passed:'通过',failed:'失败',pending:'进行中',unknown:'未知'}
@@ -58,7 +58,7 @@ export function parallel(data:Snapshot,user:Person,only?:Requirement){
       const reasons=waits(data,r,t)
       if(reasons.length){
         if(isPM(user)||r.owner===user.name||t.owner===user.name)blocked.push({r,t,reason:reasons.join('、')})
-      }else if(canDevelop(user)&&['待领取','进行中','待返工'].includes(t.state)&&(!t.owner||t.owner===user.name)&&
+      }else if(canWork(user)&&['待领取','进行中','待返工'].includes(t.state)&&(!t.owner||t.owner===user.name)&&
           !onHold(r)&&!executionHeld(data.runs.findLast(a=>a.workId===t.id),user.name))available.push({r,t})
     }
   }

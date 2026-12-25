@@ -2,7 +2,7 @@ import {useEffect,useMemo,useRef,useState} from 'react'
 import {Link,External} from './controls'
 import {useWork} from './context'
 import {isPM,ref,stamp,type Entity,type Requirement,type Task} from './model'
-import {brief,parallel,signalText} from './brief'
+import {brief,signalText} from './brief'
 import {mergeUpdates} from './updates'
 
 // The bookmark contains an opaque event ID only. It is distinct from a read
@@ -18,7 +18,6 @@ export function Changes({req}:{req?:Requirement}){
     document.addEventListener('visibilitychange',save)
     return ()=>{clearTimeout(timer);document.removeEventListener('visibilitychange',save)}
   },[latest,scope])
-  const {blocked,available}=useMemo(()=>req?{blocked:[],available:[]}:parallel(data,user),[data,user,req])
   const start=data.events.findIndex(e=>e.id===prior)
   const relevant=new Set(items.map(x=>x.id))
   const changes=prior?data.events.slice(start+1).flatMap(e=>{
@@ -26,14 +25,17 @@ export function Changes({req}:{req?:Requirement}){
     const id=data.runs.find(a=>a.id===e.subject)?.workId??e.subject
     const d=data.decisions.find(d=>d.id===id),b=data.bugs.find(b=>b.id===id),v=data.versions.find(v=>v.id===id)
     const r=data.requirements.find(r=>r.id===(d?.req||b?.req||id)||r.tasks.some(t=>t.id===id))
+    // Shared requirement history stays available, but the personal change
+    // summary should not offer a teammate's assigned work as my next action.
+    if(!req&&!relevant.has(id)&&r?.tasks.some(t=>t.id===id&&t.owner&&t.owner!==user.name))return []
     if(req?r?.id!==req.id:!isPM(user)&&!relevant.has(id)&&b?.author!==user.name&&b?.owner!==user.name&&r?.owner!==user.name&&r?.author!==user.name&&!r?.tasks.some(t=>t.owner===user.name||t.helper===user.name))return []
     if(!r&&!b&&!v)return []
     return [{...e,time:e.time,subject:id,type:'item',original:e.type,r,d,b,v}]
   }):[]
   const rows=mergeUpdates(changes)
-  if(!rows.length&&(!blocked.length||req)&&!(prior&&start<0))return null
+  if(!rows.length)return null
   return <details className="work-more work-changes">
-    <summary>{[rows.length>0&&'上次查看后有 '+rows.length+' 项变化',!req&&blocked.length>0&&blocked.length+' 项在等待',!req&&blocked.length>0&&available.length>0&&available.length+' 项可先做',prior&&start<0&&'仅显示近期变化'].filter(Boolean).join(' · ')}</summary>
+    <summary>上次查看后有 {rows.length} 项变化{start<0&&' · 仅显示近期变化'}</summary>
     <div className="fields">
       {rows.map(({event:e,count})=>{
         const {r,d,b,v,subject:id}=e,t=r?.tasks.find(x=>x.id===id)
@@ -45,8 +47,6 @@ export function Changes({req}:{req?:Requirement}){
           }
         }}>{v?.name||id} · {t?.title||b?.title||d?.title||r?.title} · {state}</Link><small>{count>1?'合并 '+count+' 条 · ':''}{stamp(e.time)}</small></div>
       })}
-      {!req&&blocked.map(({r,t,reason})=><div key={t.id}><Link onClick={()=>open({kind:'task',req:r,task:t})}>{t.id} · {t.title}</Link>　等待 {reason}</div>)}
-      {!req&&!!blocked.length&&!!available.length&&<div className="row wrap">可先做 {available.slice(0,5).map(({r,t})=><Link key={t.id} onClick={()=>open({kind:'task',req:r,task:t})}>{t.id} · {t.title}</Link>)}</div>}
     </div>
   </details>
 }

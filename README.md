@@ -1,8 +1,14 @@
-# DevFlow
+# 云雀 Skylark（`skylark-devflow`）
 
-DevFlow 是给产品、研发和测试共用的项目工作区。PM 把目标、版本与验收条件写在需求里，成员和获授权的外部 Agent 在同一张看板领取、协作、返工和交付。没有 Agent 时可以走完人工流程。项目无需配置推理模型。
+云雀（Skylark，Git 仓库名 `skylark-devflow`，代码与环境兼容标识沿用 `DevFlow` / `devflow`）是给产品、研发和测试共用的项目工作区。PM 把目标、版本与验收条件写在需求里，成员和获授权的外部 Agent 在同一张看板领取、协作、返工和交付。没有 Agent 时可以走完人工流程。项目无需配置推理模型。
 
-[专项导航](docs/文档导航.md) · [技术架构](docs/DF-研发协作平台/DF-研发协作平台-开发任务.md#architecture) · [验收与边界](docs/DF-研发协作平台/DF-研发协作平台-开发记录.md#local) · [接入外部执行端](connector/README.md) · [设计总览](docs/UXD-前端设计与工作体验/设计稿/DevFlow-设计总览.html)
+[GitHub 仓库（skylark-devflow）](https://github.com/jenssenc/skylark-devflow) · [专项导航](docs/文档导航.md) · [技术架构](docs/DF-研发协作平台/DF-研发协作平台-开发任务.md#architecture) · [验收与边界](docs/DF-研发协作平台/DF-研发协作平台-开发记录.md#local) · [接入外部执行端](connector/README.md) · [设计总览](docs/UXD-前端设计与工作体验/设计稿/DevFlow-设计总览.html)
+
+```sh
+git clone https://github.com/jenssenc/skylark-devflow.git
+cd skylark-devflow
+npm ci && npm run dev
+```
 
 ## 本机团队工作区
 
@@ -62,6 +68,6 @@ DevFlow 是给产品、研发和测试共用的项目工作区。PM 把目标、
 | [server](server/) | 身份、项目、事务和 HTTP。业务规则分为 [工作项](docs/DF-研发协作平台/DF-研发协作平台-开发任务.md#work)、[提案与质量](docs/DF-研发协作平台/DF-研发协作平台-开发任务.md#extra)、[自动化](docs/DF-研发协作平台/DF-研发协作平台-开发任务.md#automation) |
 | [connector](connector/) | MCP stdio、CLI、常驻或定时客户端，适配器由执行方提供 |
 | [tests](tests/) | 真实数据库、跨角色、进程中断、产物与浏览器测试，前端单元和工作台回归也在 src 下 |
-| [UXD 设计稿](docs/UXD-前端设计与工作体验/设计稿/DevFlow-设计总览.html) | 01～88 共用原画册，含 39 个人中心重设计、76～87 [工时专项](docs/WH-研发工时与投入分析/WH-研发工时与投入分析-需求.md)与 88 [外部 Agent 与接入说明](docs/UXD-前端设计与工作体验/UXD-前端设计与工作体验-需求.md#agent-connect)，按[画面索引](docs/UXD-前端设计与工作体验/设计稿/画面索引.md)定位。生成方式见[导出与验收](docs/UXD-前端设计与工作体验/UXD-前端设计与工作体验-开发任务.md#criteria) |
+| [UXD 设计稿](docs/UXD-前端设计与工作体验/设计稿/DevFlow-设计总览.html) | 01～89 共用原画册，含 39 个人中心重设计、76～87 与 89 [工时专项](docs/WH-研发工时与投入分析/WH-研发工时与投入分析-需求.md)及 88 [外部 Agent 与接入说明](docs/UXD-前端设计与工作体验/UXD-前端设计与工作体验-需求.md#agent-connect)，按[画面索引](docs/UXD-前端设计与工作体验/设计稿/画面索引.md)定位。生成方式见[导出与验收](docs/UXD-前端设计与工作体验/UXD-前端设计与工作体验-开发任务.md#criteria) |
 
-项目使用独立 Git 仓库，默认分支 main。依赖、数据库、环境文件、日志和浏览器证据均保存在 Git 之外。组件来源和许可见 [尺寸与映射](docs/UXD-前端设计与工作体验/UXD-前端设计与工作体验-开发任务.md#components) 和 [vendor/zelo](vendor/zelo/)。
+项目使用独立 Git 仓库 `skylark-devflow`（`https://github.com/jenssenc/skylark-devflow`），默认分支 `main`。依赖、数据库、环境文件、日志和浏览器证据均保存在 Git 之外。组件来源和许可见 [尺寸与映射](docs/UXD-前端设计与工作体验/UXD-前端设计与工作体验-开发任务.md#components) 和 [vendor/zelo](vendor/zelo/)。

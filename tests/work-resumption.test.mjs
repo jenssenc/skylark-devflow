@@ -64,7 +64,7 @@ test('工作项转换 · 等待中撤销预指派的委托，答复须保留阻�
   t.diagnostic('核对交回后替补领取原编号 ' + claimed.run.workId)
 })
 
-test('工作项转换 · 合并答复按在办任务的现任开发权限判断，已交付项由独立测试接续', local, async t => {
+test('工作项转换 · 合并答复保留成员已接手的任务，已交付项由独立测试接续', local, async t => {
   const { task, ask, act, view, current, command, call, newUser, pm, base } = await setup(t)
   const dev = await newUser('line03-owner', '原开发', 'dev')
   const qa = await newUser('line03-check', '独立验证人', 'qa')
@@ -77,13 +77,14 @@ test('工作项转换 · 合并答复按在办任务的现任开发权限判断�
   await call(base+'/access', {action:'role',id:user.id,previous:'dev',role:'member'}, pm)
   const result = await act('decision.resolveGroup', {decisions:[ref(first),ref(second)],answer:'保留表头',reason:'统一导出规则'})
   const [working, submitted] = (await current()).tasks
-  await command('task.deliver', {...ref(working),...delivery}, dev, 403)
+  await command('task.deliver', {...ref(working),...delivery}, qa, 403)
+  assert.equal((await act('task.deliver', {...ref(working),...delivery}, dev)).state,'待联调')
   const verified = await act('task.verify', {...ref(submitted),pass:true,evidence:'确认下载提示'}, qa)
   assert.equal(verified.state, '已完成')
   assert.equal(working.owner, user.name)
-  assert.deepEqual(result.ready, [other.id])
-  assert.deepEqual(result.blocked, [pending.id])
-  assert.deepEqual(result.decisions[0].blocked, [pending.id])
+  assert.deepEqual(result.ready, [pending.id,other.id])
+  assert.deepEqual(result.blocked, [])
+  assert.deepEqual(result.decisions[0].ready, [pending.id])
   assert.deepEqual(result.decisions[1].ready, [other.id])
 })
 

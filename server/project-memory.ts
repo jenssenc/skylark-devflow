@@ -1,5 +1,6 @@
 import {z} from 'zod'
 import {fail,type Context} from './core.ts'
+import {MEMORY_CAPABILITIES} from './automation/contract.ts'
 import {inScope,rights,type Row,type Work} from './automation/queue.ts'
 import {permits,policyForWork} from './automation/limits.ts'
 import {decisionView,itemView,pick} from './automation/view.ts'
@@ -20,7 +21,7 @@ export function projectMemory(ctx:Context,input:unknown){
     const policy=resolve(w)
     if(policy.paused || !inScope(w,policy))return false
     return capabilities.some(cap=>{
-      if(cap!=='read'&&cap!=='plan'&&cap!=='develop'&&cap!=='verify'&&cap!=='fix')return false
+      if(!MEMORY_CAPABILITIES.includes(cap))return false
       return permits(policy,agent.id,cap)
     })
   }

@@ -1,11 +1,13 @@
+import { directExecution } from './tasks.ts'
+import { singleScope } from '../../src/work/direct.ts'
 import { fail, nextId, uid, type Context } from '../core.ts'
 import { readResolvedAttachment } from '../attachments.ts'
 import { authorize } from '../permissions.ts'
-import { active, allow, canReceive, check, checkExecution, checkOwnerChange, contentRevision, ensure, flag, human, link, list, member, noteTestSubmission, openVersion, pm, record, refreshStage,
-  required, requirement, requirements, revision, stamp, text, touchTask, unblocked,
+import { active, agentCap, allow, canReceive, check, checkExecution, checkOwnerChange, contentRevision, ensure, flag, human, link, list, member, noteTestSubmission, openVersion, pm, record, refreshStage,
+  required, requirement, requirements, revision, saveTask, stamp, text, touchTask, unblocked,
   type Input, type Requirement, type Stage } from './model.ts'
 import {lookupScenario} from './scenarios.ts'
-import { accept, criteria, scopeChanged } from './evidence.ts'
+import { accept, criteria, deliver, scopeChanged } from './evidence.ts'
 
 function attachments(ctx: Context, value: unknown) {
   if (value == null) return []
@@ -28,10 +30,13 @@ function create(ctx: Context, p: Input) {
   const version = text(p.version, '版本', 128)
   const urgent = p.urgent === undefined ? false : flag(p.urgent, '加急')
   const source = text(p.source, '需求来源', 128) || '人工'
-  allow(pm(ctx) || !(version || p.owner || urgent || source !== '人工'), '仅产品负责人可排期、指派、加急或采纳提案')
+  const canSchedule = pm(ctx) || agentCap(ctx, 'schedule')
+  allow(canSchedule || !(version || p.owner || urgent || source !== '人工'), '仅产品负责人或具备需求排期授权的执行端可排期、指派或加急')
   if (version) openVersion(ctx, version)
-  const owner = member(ctx, p.owner, '需求协调人', 'plan')
+  const ends = list(p.ends, '涉及端')
+  const owner = member(ctx, p.owner, '需求负责人', singleScope(ends) ? 'direct' : 'plan')
   if (source !== '人工') {
+    allow(pm(ctx), '提案采纳须由产品负责人人工审核')
     const proposal = ctx.data.proposals.find(item => item.id === source)
     check(proposal, '请核对需求来源')
     // Only the proposal handler can provide the live row. JSON cannot express
@@ -44,7 +49,7 @@ function create(ctx: Context, p: Input) {
   const scenario=p.sourceScenario===undefined?undefined:lookupScenario(ctx,p.sourceScenario)
   const r: Requirement = {
     title: required(p.title, '需求标题', 256), desc: text(p.desc, '需求说明', 64000), tag: text(p.tag, '标签', 128),
-    ends: list(p.ends, '涉及端'), criteria: criteria(p.criteria), attachments: attachments(ctx, p.attachments),
+    ends, criteria: criteria(p.criteria), attachments: attachments(ctx, p.attachments),
     baseline: link(p.baseline, '基线'), design: link(p.design, '设计'), source, author: ctx.actor.name, authorId: ctx.actor.id, owner, version,
     urgent, state: version ? '已排期' : '待评估', stage: '待领取', revision: 1, scopeRevision: 1, updated: ctx.now,
     tasks: [], logs: [], comments: [], reads: {}, id: nextId(ctx.data, ctx.prefix),
@@ -85,10 +90,11 @@ function edit(ctx: Context, r: Requirement, p: Input) {
   // If neither source identifies the author, the PM can use existing edit rights.
   const authorId = originalAuthorId(r)
   const isAuthor = !!authorId && authorId === ctx.actor.id
-  allow(pm(ctx) || (!r.version && isAuthor && r.state === '待评估'))
+  const canRequest = pm(ctx) || agentCap(ctx, 'request')
+  allow(canRequest || (!r.version && isAuthor && r.state === '待评估'))
   ensure(r.stage !== '已上线', '已上线需求不可再编辑')
   if (p.urgent !== undefined && p.urgent !== r.urgent) {
-    allow(pm(ctx), '仅产品负责人可调整加急')
+    allow(pm(ctx) || agentCap(ctx, 'schedule'), '仅产品负责人或具备需求排期授权的执行端可调整加急')
     authorize(ctx.actor,'requirement.schedule')
   }
   const patch = {
@@ -115,12 +121,12 @@ function edit(ctx: Context, r: Requirement, p: Input) {
   record(ctx, r, 'requirement.edit', substantive ? '编辑需求内容' : changed.includes('title') ? '调整标题标点' : '调整加急或标签', { changed, scopeRevision: r.scopeRevision })
 }
 function schedule(ctx: Context, r: Requirement, p: Input) {
-  allow(pm(ctx))
+  allow(pm(ctx) || agentCap(ctx, 'schedule'))
   ensure(r.state !== '已否决' && r.stage !== '已上线', '已否决或已上线的需求不可排期')
   const version = required(p.version, '计划版本', 128)
   openVersion(ctx, version)
   const owner = p.owner === undefined && version === r.version ? r.owner :
-    member(ctx, p.owner === undefined ? r.owner : p.owner, '需求协调人', 'plan')
+    member(ctx, p.owner === undefined ? r.owner : p.owner, '需求负责人', singleScope(r.ends,r.tasks) ? 'direct' : 'plan')
   const urgent = p.urgent === undefined ? r.urgent : flag(p.urgent, '加急')
   const from = r.version
   if (owner !== r.owner) checkOwnerChange(ctx, r)
@@ -171,7 +177,7 @@ function move(ctx: Context, r: Requirement, p: Input) {
     delete r.hold
     refreshStage(r)
   } else if (r.stage === '已验收') {
-    allow(pm(ctx))
+    allow(pm(ctx) || agentCap(ctx, 'accept'))
     ensure(stage === '待测试', '已验收需求只可撤回至待测试')
     check(reason, '请填写撤回原因')
     delete r.acceptance
@@ -256,15 +262,22 @@ export function handleRequirement(ctx: Context, type: string, p: Input) {
       break
     }
     case 'requirement.testDate': {
-      allow(pm(ctx) || ((human(ctx,'dev') || ctx.actor.kind === 'agent') && r.owner === ctx.actor.name), '仅需求负责人或产品负责人可调整提测日')
+      allow(pm(ctx) || agentCap(ctx, 'schedule') || r.owner === ctx.actor.name, '仅需求负责人或产品负责人可调整提测日')
       active(ctx,r)
       ensure(!r.testSubmittedAt && r.stage !== '待测试', '已提测的需求不能修改预计提测日')
       const change = updateTestDate(ctx,r,p.expectedTestDate)
       if (change) record(ctx,r,type,change)
       break
     }
+    case 'requirement.deliver': {
+      allow(ctx.actor.kind === 'human')
+      const t = directExecution(ctx, r)
+      deliver(ctx, r, t, p)
+      return saveTask(ctx, r, t, 'task.deliver', '直接交付需求 · ' + t.code)
+    }
     case 'requirement.claim': {
-      allow(human(ctx, 'dev', 'pm') || ctx.actor.kind === 'agent')
+      allow(ctx.actor.kind === 'human' || agentCap(ctx, 'plan') ||
+        (singleScope(r.ends, r.tasks) && agentCap(ctx, 'develop')))
       active(ctx, r)
       unblocked(r)
       ensure(r.stage === '待领取' && (!r.owner || r.owner === ctx.actor.name), '需求已由他人负责或不可领取', 'CLAIM_CONFLICT')

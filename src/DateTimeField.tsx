@@ -205,24 +205,37 @@ export const DateTimeField = forwardRef<HTMLInputElement, DateTimeFieldProps>(fu
 
   const portalHost = () => rootRef.current?.closest<HTMLElement>('[role="dialog"]') ?? document.body
 
+  const measureCalStyle = () =>
+    dateTriggerRef.current ? computePopoverStyle(dateTriggerRef.current, 320, 390, portalHost()) : {}
+
+  const measureTimeStyle = () =>
+    timeTriggerRef.current
+      ? computePopoverStyle(
+          timeTriggerRef.current,
+          Math.max(128, timeTriggerRef.current.getBoundingClientRect().width),
+          252,
+          portalHost(),
+        )
+      : {}
+
   const reposition = () => {
-    const host = portalHost()
-    if (calOpen && dateTriggerRef.current) {
-      setCalStyle(computePopoverStyle(dateTriggerRef.current, 320, 390, host))
-    }
-    if (timeOpen && timeTriggerRef.current) {
-      setTimeStyle(computePopoverStyle(timeTriggerRef.current, Math.max(128, timeTriggerRef.current.getBoundingClientRect().width), 252, host))
-    }
+    if (calOpen && dateTriggerRef.current) setCalStyle(measureCalStyle())
+    if (timeOpen && timeTriggerRef.current) setTimeStyle(measureTimeStyle())
   }
 
   useLayoutEffect(() => {
     if (!calOpen && !timeOpen) return
     reposition()
+    const onScroll = (e: Event) => {
+      const target = e.target as Node | null
+      if (target && (calPopoverRef.current?.contains(target) || timeMenuRef.current?.contains(target))) return
+      reposition()
+    }
     window.addEventListener('resize', reposition)
-    window.addEventListener('scroll', reposition, true)
+    window.addEventListener('scroll', onScroll, true)
     return () => {
       window.removeEventListener('resize', reposition)
-      window.removeEventListener('scroll', reposition, true)
+      window.removeEventListener('scroll', onScroll, true)
     }
   }, [calOpen, timeOpen])
 
@@ -281,6 +294,7 @@ export const DateTimeField = forwardRef<HTMLInputElement, DateTimeFieldProps>(fu
     window.clearTimeout(closeTimer.current)
     setTimeOpen(false)
     setMonth(clampMonth(parsedDate ?? new Date(), minDate, maxDate))
+    setCalStyle(measureCalStyle())
     setCalOpen(true)
   }
 
@@ -399,7 +413,12 @@ export const DateTimeField = forwardRef<HTMLInputElement, DateTimeFieldProps>(fu
             onClick={() => {
               if (disabled || readOnly) return
               setCalOpen(false)
-              setTimeOpen(v => !v)
+              if (timeOpen) {
+                setTimeOpen(false)
+              } else {
+                setTimeStyle(measureTimeStyle())
+                setTimeOpen(true)
+              }
             }}
           >
             <Clock3 size={16} strokeWidth={1.75} aria-hidden="true" />

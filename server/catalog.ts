@@ -1,5 +1,6 @@
 import {fail,type Context} from './core.ts'
 import type {Connection} from './db.ts'
+import {catalogDefaults} from './base-skills.ts'
 
 // Consumers see only the reviewed definition. Project members, suggestions,
 // replay cases, private history and installations never enter this table.
@@ -18,6 +19,9 @@ export async function readCatalog(conn:Connection,ctx:Context,writeType?:string)
   if(actor.kind==='human')actor.canPublishSkills=actor.role==='admin'&&registry.publisher_id===actor.id
   const {rows}=await conn.query('SELECT definition FROM df_global_skill WHERE origin_id<>$1 ORDER BY slug',[ctx.projectId])
   const published=new Map(rows.map(row=>[row.definition.id,row.definition]))
+  // Resolve defaults at read time for old, new, restored and team projects alike.
+  // Installations below still bind a project, subject, revision and quota.
+  for(const entry of catalogDefaults([...data.skills,...published.values()]))published.set(entry.id,entry)
   for(const install of data.installs){
     if(install.state!=='已安装')continue
     const agent=install.kind==='agent'&&data.agents.find(a=>a.id===install.userId)

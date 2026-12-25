@@ -5,7 +5,7 @@ import {InlineHoursField,useInlineHours} from '../wh/InlineHours'
 import {canWh} from '../wh/api'
 import {Btn,Checks,Fact,Link,Reference,Sheet,Status,Who,useFields} from './controls'
 import {useWork} from './context'
-import {canDevelop,canDiscussRequirement,canHandoff,canPlan,canTest,closed,dependencies,ends,isPM,lines,onHold,stamp,type Requirement,type Task} from './model'
+import {canWork,canSplit,canDeliverRequirement,canDiscussRequirement,canHandoff,canPlan,canTest,closed,dependencies,ends,isPM,lines,onHold,stamp,type Requirement,type Task} from './model'
 import {executionHeld,independent,relations,reviewCriteria} from './relations'
 import {ProposedScope,ScopeEditor,ScopeFields,ScopeSummary,scopeDraft,scopeInput,type ScopeAction} from './Scope'
 import {BasisDialog,BasisFields,BasisHistory,BasisLine,BasisList,ImpactAlert} from './BasisView'
@@ -29,7 +29,7 @@ export function Split({r}:{r:Requirement}){
   const [key]=useState(()=>crypto.randomUUID())
   const fields=useFields({owner:'待领取',end:r.ends.length===1?r.ends[0]:'通用'})
   const {choice,set,values:v}=fields
-  const developers=members.filter(m=>m.kind==='agent'?data.agents.some(a=>a.id===m.id&&a.capabilities?.includes('develop')):canDevelop(m))
+  const developers=members.filter(m=>m.kind==='agent'?data.agents.some(a=>a.id===m.id&&a.capabilities?.includes('develop')):canWork(m))
   const rows=(v.title||'').split(/\r?\n/).map(line=>line.trim()).filter(Boolean).map(title=>({
     title,end:title.match(/^(前端|后端|数据层|移动端|设计|测试|数据(?=[:：\s]))/)?.[1].replace('数据层','数据')||v.end
   }))
@@ -42,11 +42,12 @@ export function Split({r}:{r:Requirement}){
   function submitShortcut(e:React.KeyboardEvent<HTMLTextAreaElement>){
     if((e.metaKey||e.ctrlKey)&&e.key==='Enter'){e.preventDefault();e.currentTarget.form?.requestSubmit()}
   }
-  return <Sheet title="拆分子任务" label="添加子任务" close={close} disabled={rev.changed||!canPlan(user,rev.base)} submit={submit}>
+  return <Sheet title="拆分子任务" label="添加子任务" close={close} disabled={rev.changed||!canSplit(user,rev.base)} submit={submit}>
     {rev.notice}<Reference item={rev.base}/>
     <Textarea className="work-title-area" label="子任务名称" rows={3} required placeholder="每行一项，可用前端、后端、测试等开头自动识别方向" value={v.title||''} onChange={e=>set('title',e.target.value)} onKeyDown={submitShortcut}/>
     {rows.length>0&&<small className="work-split-preview" aria-live="polite">将创建 {rows.length} 项 · {rows.map(row=>row.end).join('、')}</small>}
     <div className="pair">{choice('end','默认方向',['通用',...ends,'测试',...r.ends])}{choice('owner','指派给',['待领取',...developers.map(m=>m.name)])}</div>
+    <small>{v.owner==='待领取'?'未指派，项目成员均可领取。':'仅进入 '+v.owner+' 的待办。'}</small>
     <Textarea className="work-compact-area" label="补充说明（可选）" rows={2} placeholder="可不填，默认沿用需求说明与验收条件" value={v.desc||''} onChange={e=>set('desc',e.target.value)} onKeyDown={submitShortcut}/>
     {!!r.criteria?.length&&!customCriteria.length&&<small className="work-split-inherit">默认沿用需求验收 · {r.criteria.join('、')}</small>}
     <div className="row wrap work-split-extras work-optional">
@@ -86,6 +87,59 @@ export function Evidence({t}:{t:Task}) {
     </div>
   </details>)}</div>
 }
+// A delivery receipt is final even when the separate hours write is retried.
+// Both entry points bind hours to the execution record returned by the server.
+function useDelivery(fields:ReturnType<typeof useFields>,criteria:string[],target:{id:string,revision:number},task?:Task){
+  const {act,close,notify}=useWork()
+  const {field,values:v}=fields
+  const deliveryTerms=[...new Set([...criteria,...lines(v.extraCriteria)])]
+  const [hoursInput,setHoursInput]=useState('')
+  const [hoursError,setHoursError]=useState('')
+  const [deliverDone,setDeliverDone]=useState(false)
+  const delivered=useRef<Task|null>(null)
+  const inlineHours=useInlineHours(hoursInput,setHoursInput)
+  async function submit(){
+    const preErr=inlineHours.validateBeforeParent()
+    if(preErr)throw Error(preErr)
+    if(!delivered.current){
+      const receipt:Task=await act(task?'task.deliver':'requirement.deliver',{
+        ...target,criteria:deliveryTerms,api:v.api,schema:v.schema,basis:deliveryBasis(deliveryTerms,v),
+        code:v.code,evidence:v.evidence,repo:v.repo,build:v.build,environment:v.environment,preview:v.preview,
+        expiresAt:iso(v.expiresAt),path:v.path,device:v.device,risk:v.risk,
+      })
+      delivered.current=receipt
+      setDeliverDone(true)
+    }
+    try{
+      const h=await inlineHours.submitHours({targetKind:'task',targetId:delivered.current.id,
+        workKind:task?.state==='待返工'?'验收返工':'需求开发',note:delivered.current.evidence||v.evidence,sourceRef:delivered.current.code})
+      close();notify(target.id+' · '+delivered.current.state+(h.skipped?'':'（已登记 '+h.hours+' h）'))
+    }catch(e:any){setHoursError(e.message)}
+  }
+  const form=<>{!deliverDone&&<>{field('code','提交标识','例如 e84a93c','text',true)}{field('evidence','自测说明','说明测试环境、过程与结果','area',true)}</>}
+      <InlineHoursField state={inlineHours} hoursError={hoursError}/>
+      {!deliverDone&&<><details className="work-more work-optional"><summary>候选构建、预览和风险</summary><div className="fields">
+        {field('build','候选构建','留空使用提交标识')}{field('preview','预览地址','HTTPS 或本机地址','url')}{field('expiresAt','预览有效期（北京时间）','','datetime-local')}
+        {field('repo','仓库')}{field('environment','测试环境')}{field('path','操作路径')}{field('device','设备尺寸')}{field('risk','遗留风险')}
+      </div></details><BasisFields fields={fields} terms={deliveryTerms}/></>}</>
+  return {done:deliverDone,submit,form}
+}
+export function DirectDelivery({r}:{r:Requirement}){
+  const {user,close,data,execution}=useWork()
+  const current=data.requirements.find(x=>x.id===r.id)
+  const rev=useRevision(r,current)
+  const fields=useFields()
+  const delivery=useDelivery(fields,rev.base.criteria??[],rev.ref)
+  const available=current&&canDeliverRequirement(user,current)&&!executionHeld(execution.latest.get('requirement/'+r.id),user.name)
+  return <Sheet title="提交交付" label={delivery.done?'重试登记工时':'提交联调'} close={close}
+    disabled={!delivery.done&&(!available||rev.changed)} submit={delivery.submit}>
+    {!delivery.done&&rev.notice}
+    <Reference item={rev.base}/>
+    {!available&&!delivery.done&&<Alert tone="warning" title="需求已变化，请返回核对分工和当前阶段"/>}
+    {delivery.form}
+  </Sheet>
+}
+
 type Mode = 'claim'|'deliver'|'assist'|'resume'|'verify'|'integrate'|'invalidate'|'dependencies'|'view'
 const labels:Record<Mode,[string,string]>={claim:['任务领取','确认领取'],deliver:['提交联调','提交联调'],assist:['请求协助','发送协助请求'],resume:['处理协助请求','解除协助'],verify:['独立验证','提交验证结论'],integrate:['联调提测','完成联调并提测'],invalidate:['要求复验','确认复验'],dependencies:['调整前置任务','保存依赖'],view:['任务详情','']}
 export function TaskDialog({r,task}:{r:Requirement,task:Task}) {
@@ -99,8 +153,8 @@ export function TaskDialog({r,task}:{r:Requirement,task:Task}) {
   const editable=!closed(req)&&!locked
   const missing=dependencies(req,task)
   const blocked=!!(onHold(req)||task.pendingDecisions?.length||task.helper||missing.length)
-  const canClaim=editable&&canDevelop(user)&&task.state==='待领取'&&(!task.owner||self)&&!blocked
-  const canDeliver=editable&&self&&canDevelop(user)&&['进行中','待返工'].includes(task.state)&&!blocked
+  const canClaim=editable&&canWork(user)&&task.state==='待领取'&&(!task.owner||self)&&!blocked
+  const canDeliver=editable&&self&&canWork(user)&&['进行中','待返工'].includes(task.state)&&!blocked
   const canResume=can('discuss')&&editable&&task.helper&&(self||task.helper===user.name||isPM(user))
   const canVerify=editable&&!task.pendingImpact&&canTest(user)&&independent(task,user)&&!blocked&&['待联调','待测试'].includes(task.state)
   const canIntegrate=can('verify')&&editable&&!task.pendingImpact&&!blocked&&task.state==='待联调'&&['dev','qa','pm','admin'].includes(user.role)
@@ -130,24 +184,18 @@ export function TaskDialog({r,task}:{r:Requirement,task:Task}) {
   // terms. Use the same visible subset for the controls and the command.
   const criteria=selected.filter(term=>pending.includes(term))
   const [invalid,setInvalid]=useState<string[]>([])
-  const [hoursInput,setHoursInput]=useState('')
-  const [hoursError,setHoursError]=useState('')
-  const [deliverDone,setDeliverDone]=useState<any>(null)
-  const delivered=useRef<any>(null)
-  const inlineHours=useInlineHours(hoursInput,setHoursInput)
+  const currentCriteria:string[]=t.criteria?.length?t.criteria:req.criteria??[]
+  const delivery=useDelivery(fields,currentCriteria,rev.ref,t)
+  const deliverDone=delivery.done
   const canChange=can('verify')&&!!d&&req.stage!=='已上线'&&['待联调','待测试','已完成'].includes(t.state)&&(!locked||t.state==='已完成')&&(isPM(user)||canTest(user))
   const [title,label]=labels[mode]
   const stage=['claim','view','deliver','verify','integrate','resume'].includes(mode)
   async function submit(){
-    if(mode==='deliver'){
-      const preErr=inlineHours.validateBeforeParent()
-      if(preErr)throw Error(preErr)
-    }
+    if(mode==='deliver')return delivery.submit()
     const build={round:d?.round,code:d?.code,build:d?.build}
     let payload:Record<string,unknown>={}
     switch(mode){
       case 'claim':payload=scopeInput(v,t);break
-      case 'deliver':payload={criteria:deliveryTerms,api:v.api,schema:v.schema,basis:deliveryBasis(deliveryTerms,v),code:v.code,evidence:v.evidence,repo:v.repo,build:v.build,environment:v.environment,preview:v.preview,expiresAt:iso(v.expiresAt),path:v.path,device:v.device,risk:v.risk};break
       case 'assist':payload={helper:v.helper,reason:v.help};break
       case 'resume':payload={reason:v.result};break
       case 'integrate':payload={evidence:v.integration};break
@@ -156,25 +204,10 @@ export function TaskDialog({r,task}:{r:Requirement,task:Task}) {
       case 'dependencies':payload={dependsOn};break
       case 'view':return close()
     }
-    if(mode==='deliver'){
-      if(!delivered.current){
-        delivered.current=await act('task.deliver',{...rev.ref,...payload})
-        setDeliverDone(delivered.current)
-      }
-      try{
-        const h=await inlineHours.submitHours({targetKind:'task',targetId:t.id,workKind:t.state==='待返工'?'验收返工':'需求开发',note:(v.evidence||t.title).trim(),sourceRef:v.code||undefined})
-        close();notify(t.id+' · '+delivered.current.state+(h.skipped?'':'（已登记 '+h.hours+' h）'))
-      }catch(e:any){
-        setHoursError(e.message)
-      }
-      return
-    }
     const reply=await act('task.'+mode,{...rev.ref,...payload})
     close();notify(t.id+' · '+reply.state)
   }
   const graph=relations(req.tasks,t.id)
-  const currentCriteria:string[]=t.criteria?.length?t.criteria:req.criteria??[]
-  const deliveryTerms=[...new Set([...currentCriteria,...lines(v.extraCriteria)])]
   const staleInvalid=mode==='invalidate'&&invalid.some(term=>!applicable.includes(term))
   if(rev.taken){
     const current=rev.taken
@@ -213,7 +246,7 @@ export function TaskDialog({r,task}:{r:Requirement,task:Task}) {
       {t.dependsOn?.length?<Fact label="前置任务">{t.dependsOn.join('、')}<small>{missing.length?'未完成 '+missing.join('、'):'已全部完成'}</small></Fact>:null}
       {req.hold&&<Alert tone="warning" title={req.hold.stage}>{req.hold.owner} · {req.hold.reason}</Alert>}
       <HandoffNotes task={t}/>
-      {can('plan')&&canHandoff(data,user,req,t)&&<Link onClick={()=>setHandoff(true)}>{data.agents.some(a=>a.name===t.owner)?'解除预指派':'交回共享队列'}</Link>}
+      {(can('plan')||self)&&canHandoff(data,user,req,t)&&<Link onClick={()=>setHandoff(true)}>{data.agents.some(a=>a.name===t.owner)?'解除预指派':'交回共享队列'}</Link>}
       {mode!=='claim'&&<ScopeSummary req={req} task={t} edit={setScope}/>}
       {t.pendingImpact&&<ImpactAlert change={t.pendingImpact}/>}
       {canChange&&<Link onClick={()=>setBasis(true)}>{t.pendingImpact?'人工复核影响':'记录依据变更'}</Link>}
@@ -225,12 +258,7 @@ export function TaskDialog({r,task}:{r:Requirement,task:Task}) {
       {queue?.reason&&!currentRun?.tab&&mode!=='deliver'&&mode!=='claim'&&<small>受托队列 · {queue.reason}</small>}
     </>}
     {mode==='claim'&&<><details className="work-more work-optional"><summary>声明工作范围</summary><div className="fields"><ScopeFields fields={fields}/></div></details><ProposedScope task={t} values={v}/></>}
-    {mode==='deliver'&&<>{!deliverDone&&<>{field('code','提交标识','例如 e84a93c','text',true)}{field('evidence','自测说明','说明测试环境、过程与结果','area',true)}</>}
-      <InlineHoursField state={inlineHours} hoursError={hoursError}/>
-      {!deliverDone&&<><details className="work-more work-optional"><summary>候选构建、预览和风险</summary><div className="fields">
-        {field('build','候选构建','留空使用提交标识')}{field('preview','预览地址','HTTPS 或本机地址','url')}{field('expiresAt','预览有效期（北京时间）','','datetime-local')}
-        {field('repo','仓库')}{field('environment','测试环境')}{field('path','操作路径')}{field('device','设备尺寸')}{field('risk','遗留风险')}
-      </div></details><BasisFields fields={fields} terms={deliveryTerms}/></>}</>}
+    {mode==='deliver'&&delivery.form}
     {mode==='assist'&&<>{choice('helper','协作人',helpers)}{!v.helper&&<small>请先添加其他项目成员。</small>}{field('help','需要对方做什么','描述阻塞原因和需要的帮助','area',true)}</>}
     {mode==='resume'&&field('result','处理结果','记录已解决的问题或仍需确认的事项','area')}
     {mode==='dependencies'&&<Prerequisites tasks={req.tasks.filter(item=>item.id!==t.id&&!graph.after.has(item.id))} ids={dependsOn} set={setDepends}/>}

@@ -1,3 +1,4 @@
+import { singleScope } from '../../src/work/direct.ts'
 import { fail, nextId, uid, type Context } from '../core.ts'
 import { active, allow, check, checkOwnerChange, contentRevision, dependencies, ensure, human, list, member, noteTestSubmission, pm, required, requirement,
   revision, saveTask, stamp, taskById, text, unblocked, type Input, type Requirement, type Task } from './model.ts'
@@ -20,7 +21,7 @@ function validateDependencies(r: Requirement, ids: string[], target?: string) {
 }
 function splitParent(ctx: Context, p: Input) {
   const r = requirement(ctx, p.req)
-  allow(pm(ctx) || r.owner === ctx.actor.name, '仅协调人或产品负责人可拆分任务')
+  allow(pm(ctx) || r.owner === ctx.actor.name, '仅需求负责人或产品负责人可拆分任务')
   contentRevision(r, p.revision)
   active(ctx, r)
   unblocked(r)
@@ -32,7 +33,7 @@ function create(ctx: Context, r: Requirement, p: Input, batchSize?: number) {
   const desc = text(p.desc, '验收说明')
   const end = required(p.end, '涉及端', 128)
   allow(ctx.actor.kind === 'human' || !p.owner, '自动拆分不得指派他人')
-  const owner = member(ctx, p.owner, '开发负责人', 'develop')
+  const owner = member(ctx, p.owner, '子任务负责人', 'develop')
   const dependsOn = list(p.dependsOn, '前置任务')
   validateDependencies(r, dependsOn)
   const terms = criteria(p.criteria)
@@ -69,8 +70,24 @@ function create(ctx: Context, r: Requirement, p: Input, batchSize?: number) {
   if (!r.ends.includes(end)) r.ends.push(end)
   return saveTask(ctx, r, t, 'task.create', '拆分子任务')
 }
+// A human needs an execution record only at submission. An external developer
+// needs its ID when the lease starts, for progress, handoff and evidence.
+export function directExecution(ctx: Context, r: Requirement) {
+  active(ctx, r)
+  unblocked(r)
+  ensure(!r.tasks.length, '已有子任务，请按分工交付')
+  if (ctx.actor.kind === 'agent') ensure(singleScope(r.ends), '涉及多个端，请先按分工拆分')
+  allow(r.owner === ctx.actor.name && r.stage === '进行中', '请先领取本需求')
+  const t: Task = {
+    id: nextId(ctx.data, ctx.prefix), title: r.title, desc: '', end: r.ends[0] || '通用', direct: true,
+    author: ctx.actor.name, owner: ctx.actor.name, state: ctx.actor.kind === 'agent' ? '待领取' : '进行中',
+    claimedAt: r.claimedAt, revision: 1, updated: ctx.now, reqRevision: r.revision, scopeRevision: r.scopeRevision ?? 1,
+    criteria: [], dependsOn: [], rounds: [], pendingDecisions: [],
+  }
+  r.tasks.push(t)
+  return t
+}
 function claim(ctx: Context, r: Requirement, t: Task, p: Input) {
-  allow(human(ctx, 'dev') || ctx.actor.kind === 'agent')
   unblocked(r, t)
   ensure(['待领取', '待返工'].includes(t.state) && (!t.owner || t.owner === ctx.actor.name),
     '任务已由其他成员领取或不再可领', 'CLAIM_CONFLICT')

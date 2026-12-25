@@ -1,3 +1,4 @@
+import { singleScope } from '../../src/work/direct.ts'
 import { createHash } from 'node:crypto'
 import { fail, type Context } from '../core.ts'
 import { delegatableCapabilities, isAutomationManager } from '../permissions.ts'
@@ -221,8 +222,8 @@ function assignment(ctx: Context, item: Row, action: Action, name: string, actor
   if (action === 'verify') return samePersonOrIssuer(ctx, item, actorId, name) ? '需要独立验证人' : ''
   return item.owner && item.owner !== name ? '已有其他负责人' : ''
 }
-export function blockedByBug(ctx:Context,w:Work) {
-  return w.kind === 'task' && ctx.data.bugs.some((b:Row) => b.block && !['已关闭','已撤销'].includes(b.state) &&
+export function blockedByBug(ctx:Context,w:Work,action?:Action) {
+  return (w.kind === 'task' || (w.kind === 'requirement' && action === 'develop')) && ctx.data.bugs.some((b:Row) => b.block && !['已关闭','已撤销'].includes(b.state) &&
     (b.task ? b.task === w.item.id : !b.req || b.req === w.req?.id))
 }
 function blocked(ctx: Context, w: Work, action: Action, last: Row | undefined, rules: EffectivePolicy, count: number) {
@@ -239,7 +240,7 @@ function blocked(ctx: Context, w: Work, action: Action, last: Row | undefined, r
   if (last?.state === '已失败' && (!last.retryAt || last.failures > rules.maxRetries)) return '等待人工处理'
   if (last?.retryAt && Date.parse(last.retryAt) > now(ctx)) return '故障退避中'
   const { item } = w
-  if (blockedByBug(ctx,w)) return '等待关联阻塞缺陷解除'
+  if (blockedByBug(ctx,w,action)) return '等待关联阻塞缺陷解除'
   if (action==='verify' && (!item.build || !item.rounds?.length)) return '缺少候选构建或交付轮次'
   if (ctx.actor.kind==='agent') {
     const reason=assignment(ctx,item,action,ctx.actor.name,ctx.actor.id)
@@ -250,7 +251,7 @@ function blocked(ctx: Context, w: Work, action: Action, last: Row | undefined, r
 }
 // The human queue and the command handler evaluate the same limits against
 // the same project revision. A valid grant does not imply an online worker.
-export function candidates(ctx: Context, pending:Work[]=[]): Candidate[] {
+export function candidates(ctx: Context, pending:Work[]=[], preferDevelopment=false): Candidate[] {
   const access=ctx.actor.kind==='agent' ? rights(ctx) : undefined
   const grants=access ? [] : ctx.data.agents.filter(a=>activeAgent(ctx,a.id))
   const resolve=policyForWork(ctx,access?.rules ?? policy(ctx))
@@ -271,9 +272,17 @@ export function candidates(ctx: Context, pending:Work[]=[]): Candidate[] {
   const queue: Candidate[] = []
   for (const w of [...objects(ctx),...pending]) {
     const { item, kind, req } = w
-    const action = actionFor(w)
+    let action = actionFor(w)
     if (!action) continue
     const rules=resolve(w)
+    if (action === 'plan' && singleScope(item.ends, item.tasks)) {
+      // Prefer the established planning contract for dual-purpose clients unless
+      // they explicitly ask to develop. An assigned developer needs no plan grant.
+      const available = (a: 'develop' | 'plan') => access
+        ? access.capabilities.includes(a) && permits(rules, ctx.actor.id, a)
+        : grants.some(g => (!item.owner || item.owner === g.name) && g.capabilities.includes(a) && permits(rules, g.id, a))
+      if (available('develop') && (preferDevelopment || !available('plan'))) action = 'develop'
+    }
     if (access && (!access.capabilities.includes(action) || !inScope(w,rules) || !permits(rules,ctx.actor.id,action))) continue
     if (kind !== 'bug' && req && (req.state !== '已排期' || !req.version || ['已验收','已上线'].includes(req.stage))) continue
     const key = workKey(kind,item.id)

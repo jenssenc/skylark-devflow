@@ -40,6 +40,7 @@ export function useAppearance(themeColor?:string|null,radii?:ProjectRadii){
     return ()=>window.removeEventListener('storage',invalidate)
   },[])
   function setMode(next:Mode){
+    if(next===preference)return
     const root=document.documentElement
     const order=++choice.current
     if(!document.startViewTransition||reduced||document.hidden||root.hasAttribute('data-theme-reveal')){writeMode(next);return}

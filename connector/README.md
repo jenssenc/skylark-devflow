@@ -1,4 +1,4 @@
-# DevFlow 外部执行端
+# 云雀 Skylark（`skylark-devflow`）外部执行端
 
 客户端主动读取和领取。每位执行者使用自己的项目授权。服务端不会启动客户端、访问桌面会话、替执行者调用模型或部署代码。项目默认纯人工，混合模式按编号领取，全自动模式允许常驻或定时客户端领取下一项。
 
@@ -10,6 +10,7 @@
 |---|---|---|
 | 已有 MCP 客户端 | Node 可执行文件，唯一参数为 `connector/mcp.ts` 的绝对路径 | stdio，只承载协议消息。每次列工具与调用都重新读取项目授权 |
 | 单项命令 | `node connector/cli.ts tools` 或 `node connector/cli.ts 工具名` | 标准输入接收最多 1 MiB 的 UTF-8 JSON 对象。成功时标准输出打印一行 JSON |
+| 只读提醒 | `node connector/watch.ts` | 先显示询问并退出。开发人员同意后加 `--confirmed` 运行，每次有变化时输出一行 JSON |
 | 常驻客户端 | `node connector/worker.ts` | 独立 MCP stdio 子进程主动取活。每个 worker 串行处理，多进程受项目并发上限约束 |
 | 定时或单轮执行 | `node connector/worker.ts --once` | 最多领取一项。无活时退出 0 且无标准输出。调度由执行端所在环境负责 |
 
@@ -38,11 +39,29 @@
 
 ~~~sh
 node connector/cli.ts tools
-printf '%s\n' '{"kind":"maintenance","claimable":true,"limit":5}' | node connector/cli.ts list_tasks
+node connector/cli.ts get_project_context
+printf '%s\n' '{"watch":true,"limit":100}' | node connector/cli.ts list_tasks
 ~~~
 
 3. 从列表取工作编号与修订，读取 `get_work`。只确认连接时到此为止。需要开始工作时再按授权使用 `claim_task`，或由 worker 取下一项。领取回包含敏感 lease，接入程序应保存在当前进程的私有状态中，避免打印到共享日志。
 4. 要离线试跑开发、修复、复测与回写，运行文末的进程测试。测试自行创建项目、授权和本机适配器工作区并在结束时清理，不需要外部模型、仓库或令牌。
+
+<a id="watch"></a>
+## 新需求和 Bug 提醒
+
+每个项目自带六份基础 Skill。首次接入调用 `get_project_context`，在 `baseSkills` 中读取「项目协作通用接入」。项目自行维护的 Skill 需要单独授权，只有 `skills` 中的版本可通过 `get_skill` 读取和登记使用。升级连接器后重连原客户端即可。
+
+1. 先按服务地址、项目和 Agent 核对已有定时任务和上次选择。若有 `polling` 且尚未选择，向开发人员提出 `polling.question`。默认建议每 5 分钟一次，范围按授权裁剪。只获开发授权的执行端可以检查需求和子任务，要查看 Bug 还需相应查阅或修复授权。
+2. 开发人员明确同意后，在客户端保存选择并按约定建立一个定时任务，回报任务编号、下次检查时间和停止方式。拒绝、无回复或无人值守时保持关闭，重连时复用已有选择。每轮调用 `list_tasks` 并传入 `polling.arguments`。需要缩小范围时附加 `kind` 或 `version`。按 `nextCursor` 翻页，完整读完后再替换基线。
+3. 首轮只建立基线。以后只提醒新增、重新开放、转给本人或刚刚变得可领取的事项。普通评论和重复读取不重复提醒。只读检查不领取、不写心跳、不触发维护。撤权、授权过期或项目暂停时停止。网络异常时保留最近完整结果并退避。收到停止要求后取消定时任务并核对结果。
+
+客户端没有定时能力时，可以在本机前台运行 [watch.ts](watch.ts)。先执行 `node connector/watch.ts` 核对范围，获得同意后再执行下面的示例。可按需选择 `requirement`、`task` 和 `bug` 的子集，间隔为 1 至 1440 分钟。
+
+~~~sh
+node connector/watch.ts --confirmed --minutes 5 --kinds requirement,task,bug
+~~~
+
+收到 `started` 才算启动。进程在标准输出报告 `changed`，提醒展示由客户端负责。按 Ctrl+C 停止，退出后不再运行。基线仅存于当前进程，重启时重新建立。仅需提醒时不要启动会领取工作的 Worker。
 
 ## 取活与周期维护
 
@@ -62,8 +81,8 @@ MCP 成功调用的结果位于 `content[0].text`，客户端解析其中的 JSO
 
 | 工具 | 可发现条件 | 输入与结果 |
 |---|---|---|
-| `get_project_context` | 有效项目授权 | `{includeRuns?,decisionActions?}` → 项目、本人授权、策略、版本、Skill 摘要。includeRuns=false 省略历史运行。decisionActions 数组只筛选本人负责、全自动且未暂停的 plan 或 develop 项上的待确认决定 |
-| `list_tasks` | 有效项目授权 | 可组合 kind、action、state、version、claimable。cursor 为偏移，limit 默认 30、上限 100。返回 items、total、nextCursor、counts |
+| `get_project_context` | 有效项目授权 | `{includeRuns?,includeBaseSkills?,decisionActions?}` → 项目、本人授权、策略、版本、Skill 摘要。includeRuns=false 省略历史运行，includeBaseSkills=false 省略基础说明与轮询询问。decisionActions 数组只筛选本人负责、全自动且未暂停的 plan 或 develop 项上的待确认决定 |
+| `list_tasks` | 有效项目授权 | 可组合 kind、action、state、version、claimable。watch=true 只查可见的公开或本人待办，含只读项，另返回 scopes 和 paused。cursor 为偏移，limit 默认 30、上限 100。返回 items、total、nextCursor、counts |
 | `get_work` | 有效项目授权 | `{kind,id}` → item、queue、brief、decisions、handoffs 等。只作为子任务关联上下文可见的父需求可能没有 queue。工作范围外返回 404 |
 | `get_requirement`、`get_dependencies` | read、plan、develop、fix、verify 任一 | `{id}` → 前者用需求编号读需求上下文，后者用任务编号读 dependencies、hidden 和 reason。受限依赖只显示数量 |
 | `get_bug` | read、fix、verify 或 report | `{id}` → 缺陷、修复和复测上下文 |
@@ -137,7 +156,7 @@ MCP 成功调用的结果位于 `content[0].text`，客户端解析其中的 JSO
 
 适配器输入含本轮 maxCost、costUnit、cost。maxCost 为 null 表示未设置，项目上限为 0 时不发新执行权。未设置上限时，实际计量只更新运行与快照修订，首次上报单位不会改变 contentId。运行中可收紧上限，放宽和清除只影响后续轮次。上例第二次回报后的累计费用为 1.25 元。如果上限为 1 元，平台保留实报的 1.25 元，返回已暂停，并冻结原工作等待人工核对。MCP 和 CLI 调用方收到已暂停须立即停止外部作业。worker 遇到已知上限会立即终止本轮适配器并提交该次回报，也会在收到服务端暂停回执时立即停止，丢弃缓冲中的后续交付。触顶不走故障重试。
 
-DevFlow 只能依据已收到的实际回报停止后续授权。回报延迟、未回报或平台外继续发生的费用，仍须在供应商端控制。缺少费用回报时，既有时长、次数和租约限制继续生效。
+云雀 Skylark（`skylark-devflow`）只能依据已收到的实际回报停止后续授权。回报延迟、未回报或平台外继续发生的费用，仍须在供应商端控制。缺少费用回报时，既有时长、次数和租约限制继续生效。
 
 ## 本机适配器协议
 

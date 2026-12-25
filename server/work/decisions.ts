@@ -62,7 +62,7 @@ function canContinue(ctx: Context, r: Requirement, t: Task, run?: Row) {
     if (!owner) return false
     if (owner.kind === 'agent') {
       if (!activeAgent(ctx,owner.id)?.capabilities?.includes('develop')) return false
-    } else if (!['dev','admin'].includes(owner.role) || !canReceive(owner,'task.deliver')) return false
+    } else if (!canReceive(owner,'task.deliver')) return false
   }
   // A decision does not return an invalid lease. Keep it in the blocked
   // count until the execution owner or manager reconciles the run.

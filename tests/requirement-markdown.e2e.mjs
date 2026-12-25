@@ -57,24 +57,49 @@ test('需求 Markdown E2E：一键填入模板、粘贴与拖拽图片、实时�
     return !!ta && /!\[交互线框\.png\]\(\/api\/projects\/[0-9a-f-]+\/attachments\/[0-9a-f-]+\)/i.test(ta.value)
   })
 
-  // 4. Switch to Preview tab and verify headings, table, and both uploaded images render
+  // 3b. Insert an HTML prototype file directly into Markdown body via file input
+  const htmlProto = '<!doctype html><meta charset="utf-8"><title>交互原型</title><h1>Demo</h1>'
+  await dialog.getByLabel('正文插入文件', { exact: true }).setInputFiles({
+    name: '交互原型.html',
+    mimeType: 'text/html',
+    buffer: Buffer.from(htmlProto, 'utf8'),
+  })
+  await p.waitForFunction(() => {
+    const ta = document.querySelector('textarea.work-md-textarea')
+    return !!ta && /\[交互原型\.html\]\(\/api\/projects\/[0-9a-f-]+\/attachments\/[0-9a-f-]+\)/i.test(ta.value)
+  })
+
+  // 4. Switch to Preview tab and verify headings, table, inline HTML chip, and both uploaded images render
   await dialog.getByRole('button', { name: '预览' }).click()
   const preview = dialog.getByRole('region', { name: '需求说明预览' })
   await preview.waitFor()
   await preview.locator('h2', { hasText: '为什么做' }).waitFor()
   await preview.locator('table.rules th', { hasText: '界面反馈' }).waitFor()
+  await preview.locator('a.work-md-file-chip', { hasText: '交互原型.html' }).waitFor()
   assert.equal(await preview.locator('.work-md-img-btn img').count(), 2)
 
-  // 5. Submit requirement -> check detail view renders full Markdown + lightbox
+  // 5. Submit requirement -> check detail view renders bold prominent progressnote + full Markdown + inline HTML chip + lightbox
   await dialog.getByRole('button', { name: '创建需求' }).click()
   await dialog.waitFor({ state: 'hidden' })
 
   await p.getByRole('button', { name: /需求正文支持 Markdown 与插图/ }).first().click()
+  const progressStyle = await p.locator('article.prose .progressnote').evaluate(el => {
+    const s = getComputedStyle(el)
+    return { size: parseFloat(s.fontSize), weight: Number(s.fontWeight) }
+  })
+  assert.ok(progressStyle.size >= 15, '顶部任务说明应使用大字着重显示')
+  assert.ok(progressStyle.weight >= 700, '顶部任务说明应使用粗体着重显示')
+
   const prose = p.locator('article.prose .work-md')
   await prose.waitFor()
   await prose.locator('h2', { hasText: '为什么做' }).waitFor()
   await prose.locator('h2', { hasText: '改什么' }).waitFor()
   await prose.locator('table.rules td', { hasText: '正常路径' }).waitFor()
+  const htmlChip = prose.locator('a.work-md-file-chip', { hasText: '交互原型.html' })
+  await htmlChip.waitFor()
+  const [dl] = await Promise.all([p.waitForEvent('download'), htmlChip.click()])
+  const { readFile } = await import('node:fs/promises')
+  assert.equal(await readFile(await dl.path(), 'utf8'), htmlProto)
   assert.equal(await prose.locator('.work-md-img-btn img').count(), 2)
 
   // Click image to open lightbox, then Esc closes lightbox cleanly

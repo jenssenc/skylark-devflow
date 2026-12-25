@@ -1,5 +1,5 @@
 import {useId, useRef, useState, type ComponentProps, type ReactNode} from 'react'
-import {CirclePlay, CircleCheck, CircleX, Clock3, CircleDot, CircleDashed, UserRound, Inbox, Search, Plus, Zap, MessageCircle, RotateCcw, FileText, Paperclip, ExternalLink, type LucideIcon} from 'lucide-react'
+import {ArrowDownToLine, CirclePlay, CircleCheck, CircleX, Clock3, CircleDot, CircleDashed, UserRound, Inbox, Search, Plus, Zap, MessageCircle, RotateCcw, Paperclip, ExternalLink, type LucideIcon} from 'lucide-react'
 import {Alert, Avatar, Button, Checkbox, DataTableStatus, Dialog, DialogContent, Input, SearchField, Select, Tabs, TabsList, TabsTrigger, Textarea} from '../ui'
 import {useDevflow,type PendingCommand} from '../client'
 import {OperationNumber} from '../ReceiptStatus'
@@ -25,14 +25,16 @@ export function External({url,children}:{url:string,children:ReactNode}) {
 export function AttachmentLink({attachment}:{attachment:Attachment}) {
   if (isLocalAttachmentUrl(attachment.url)) {
     const size = formatBytes(attachment.size)
-    return <a className="work-file-chip" href={attachment.url} download={attachment.name} title={attachment.name + (size ? ' · ' + size : '')}>
-      <FileText size={14} aria-hidden/><span>{attachment.name}</span>{size && <small>{size}</small>}
+    const isHtml = /\.html?$/i.test(attachment.name)
+    const tip = attachment.name + (size ? ' · ' + size : '') + (isHtml ? ' · 下载后用浏览器打开' : '')
+    return <a className="work-file-chip is-local" href={`${attachment.url}?download=1`} download={attachment.name} title={tip}>
+      <ArrowDownToLine size={13} aria-hidden/><span>{attachment.name}</span>{size && <small>{size}</small>}
     </a>
   }
   const href = previewURL(attachment.url)
   if (!href) return <small>链接不可用</small>
   return <a className="work-file-chip" href={href} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" title={href}>
-    <Paperclip size={14} aria-hidden/><span>{attachment.name}</span><ExternalLink size={12} aria-hidden/>
+    <Paperclip size={13} aria-hidden/><span>{attachment.name}</span><ExternalLink size={12} aria-hidden/>
   </a>
 }
 export function Count({n}:{n:number}) {return <span className="counter">{n}</span>}
@@ -73,12 +75,14 @@ export function Pick({label,value,values,onChange,width=116,all=true}:{label:str
 export function Toggle({label,icon,onClick,checked}:{label:string,icon:LucideIcon,onClick:()=>void,checked?:boolean}) {
   return <Btn icon={icon} className={checked?'chosen':''} aria-pressed={!!checked} onClick={onClick}>{label}</Btn>
 }
-export function Tools({kind,rows,f,change,version,onVersion}:{kind:'board'|'pool'|'detail',rows:Requirement[],f:Filters,change:(f:Filters)=>void,version?:string,onVersion?:(v:string)=>void}) {
+export function Tools({kind,rows,f,change,version,onVersion,allowAllVersions}:{kind:'board'|'pool'|'detail',rows:Requirement[],f:Filters,change:(f:Filters)=>void,version?:string,onVersion?:(v:string)=>void,allowAllVersions?:boolean}) {
   const {data}=useDevflow()
   const patch = (p:Filters)=>change({...f,...p})
+  const versionValues=data.versions.map(v=>v.name)
+  const pickVersions=allowAllVersions&&versionValues.length?['全部版本',...versionValues]:versionValues
   return <>
     <SearchBox value={f.q} onChange={q=>patch({q})} label={kind==='board'?undefined:'搜索需求、提出人或协作者'}/>
-    {onVersion && <Pick label="选择版本" all={false} values={data.versions.map(v=>v.name)} value={version} onChange={onVersion} width={100}/>}
+    {onVersion && <Pick label="选择版本" all={false} values={pickVersions} value={allowAllVersions&&f.allVersions?'全部版本':version} onChange={onVersion} width={allowAllVersions?116:100}/>}
     {kind==='board' && <Pick label="全部方向" values={[...ends,...rows.flatMap(r=>r.ends)]} value={f.end} onChange={end=>patch({end})} width={108}/>}
     {kind!=='pool' && <Pick label="全部标签" values={[...tags,...rows.map(r=>r.tag)]} value={f.tag} onChange={tag=>patch({tag})}/>}
     {kind==='board' ? <Pick label="负责人" values={rows.flatMap(r=>[r.owner||'未指派',...r.tasks.map(t=>t.owner)])} value={f.owner} onChange={owner=>patch({owner})} width={128}/> : <>

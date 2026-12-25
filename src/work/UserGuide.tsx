@@ -290,8 +290,8 @@ const devRoutine = [
   },
   {
     step: '2',
-    title: '在「迭代记录」拆任务',
-    body: '领取需求时可选提测日。多人共用一个日期，在列表点日期改期会通知 PM。按端拆任务并设置前置依赖。',
+    title: '在需求详情拆任务',
+    body: '从看板、列表或甘特表打开需求，按端拆任务并设置依赖。关闭详情会回到原位置。领取时可选提测日，多人共用一个日期，在列表改期会通知 PM。',
   },
   {
     step: '3',
@@ -342,12 +342,12 @@ export function UserGuide(){
         <span className="tile blue"><BookOpen size={20}/></span>
         <div className="df-ac-identity">
           <div className="row wrap">
-            <h2>DevFlow 平台使用手册</h2>
+            <h2>云雀 Skylark 平台使用手册</h2>
             <span className="pill blue">业务逻辑说明</span>
             <span className="pill gray">开发协作指南</span>
           </div>
           <div className="df-ac-sub">
-            <span>4 张流程图快速看懂 DevFlow 全链路业务：从想法提案、研发交付、测试拦截到版本上线与 Agent 协同。</span>
+            <span>4 张流程图快速看懂云雀（Skylark）全链路业务：从想法提案、研发交付、测试拦截到版本上线与 Agent 协同。</span>
           </div>
         </div>
         {project&&<div className="row wrap">

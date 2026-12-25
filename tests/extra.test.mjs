@@ -784,10 +784,10 @@ test('增员预演按人员角色、独立验证和依赖逐项匹配，不假�
   assert.equal(no.capacity.before, 1)
   assert.equal(no.capacity.after, 2)
   assert.equal(no.capacity.assignments[0].task, a.id)
-  assert.equal(no.capacity.assignments[0].name, admin.name)
+  assert.equal(no.capacity.assignments[0].name, pm.name)
   assert.match(no.capacity.blocked.find(x => x.task === b.id).reason, new RegExp(a.id))
   assert.match(no.capacity.excluded.find(x => x.name === dev.name).reason, /进行中/)
-  assert.match(no.capacity.excluded.find(x => x.name === pm.name).reason, /角色/)
+  assert.match(no.capacity.excluded.find(x => x.name === admin.name).reason, /已在本次试算中分配/)
   const plus = simulate([qa.name, qa.name, other.name, admin.name])
   assert.equal(plus.capacity.before, 1)
   assert.equal(plus.capacity.after, 3)
@@ -1020,7 +1020,7 @@ test('旧快照缺员可按原预指派、已领取或修复轮次核对交回�
   }
 })
 
-test('排除停用及受限修复人，停止发放已收窄职责的待办和增员名额', () => {
+test('修复和复测按权限控制，公开子任务可试配有效成员，停用人员始终排除', () => {
   const {act,data} = project()
   const restricted = { ...dev, profileId:'read-only', permissions:['bug'] }
   const observer = { ...qa, profileId:'report-only', permissions:['bug'] }
@@ -1040,8 +1040,9 @@ test('排除停用及受限修复人，停止发放已收窄职责的待办和�
   const task = act(pm,'task.create',{req:req.id,revision:req.revision,title:'列顺序',end:'前端'})
   const preview = () => act(pm,'version.preview',{id:v.id,addExecutors:[restricted.name,disabled.name,observer.name]}).capacity
   const limited = preview()
-  assert.deepEqual(limited.assignments,[])
-  assert.equal(limited.excluded.length,3)
+  assert.deepEqual(limited.assignments,[{name:restricted.name,task:task.id,req:req.id,action:'开发'}])
+  assert.equal(limited.excluded.length,2)
+  assert.ok(limited.excluded.some(row=>row.name===disabled.name))
   restricted.permissions.push('develop')
   assert.equal(preview().assignments[0]?.task,task.id)
 })

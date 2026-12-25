@@ -213,14 +213,15 @@ test('可导入的示例提案文件保留外部编号与缺失的评估项', as
 
 test('各角色和自定义角色的可授能力严格以本人权限为上限，权限收窄后自动剔除超范围 Agent',()=>{
   const human=(role,permissions,profileId)=>({id:'u-'+role,name:role,kind:'human',role,...(profileId?{profileId,permissions}:{})})
-  assert.deepEqual(delegatableCapabilities(human('admin')),['read','plan','develop','fix','verify','maintain','report'])
-  assert.deepEqual(delegatableCapabilities(human('pm')),['read','plan','develop','fix','verify','maintain','report'])
-  assert.deepEqual(delegatableCapabilities(human('pm',['plan'],'p1')),['read','plan'])
-  assert.deepEqual(delegatableCapabilities(human('dev')),['read','plan','develop','fix','maintain','report'])
-  assert.deepEqual(delegatableCapabilities(human('dev',['develop'],'p2')),['read','develop','fix','maintain'])
-  assert.deepEqual(delegatableCapabilities(human('qa')),['read','verify','report'])
-  assert.deepEqual(delegatableCapabilities(human('release')),['read','report'])
-  assert.deepEqual(delegatableCapabilities(human('member')),['read','report'])
+  assert.deepEqual(delegatableCapabilities(human('admin')),['propose','request','schedule','plan','develop','verify','report','fix','accept','maintain','read'])
+  assert.deepEqual(delegatableCapabilities(human('pm')),['propose','request','schedule','plan','develop','verify','report','fix','accept','maintain','read'])
+  assert.deepEqual(delegatableCapabilities(human('pm',['plan'],'p1')),['schedule','plan','read'])
+  assert.deepEqual(delegatableCapabilities(human('pm',['proposal','request'],'p1b')),['propose','request','read'])
+  assert.deepEqual(delegatableCapabilities(human('dev')),['propose','plan','develop','report','fix','maintain','read'])
+  assert.deepEqual(delegatableCapabilities(human('dev',['develop'],'p2')),['develop','fix','maintain','read'])
+  assert.deepEqual(delegatableCapabilities(human('qa')),['propose','verify','report','read'])
+  assert.deepEqual(delegatableCapabilities(human('release')),['propose','report','read'])
+  assert.deepEqual(delegatableCapabilities(human('member')),['propose','report','read'])
   assert.deepEqual(delegatableCapabilities(human('member',['discuss'],'p3')),['read'])
   assert.deepEqual(delegatableCapabilities({...human('dev'),disabled:true}),[])
   const now=Date.parse('2030-01-01T00:00:00Z'),exp='2030-02-01T00:00:00Z'

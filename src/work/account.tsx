@@ -17,7 +17,7 @@ import {testDateNotices} from '../wh/testDate'
 import {Blocks as Skills,Bug,Columns3,Files,GitBranch,Inbox,Sparkles,SquareCheck} from 'lucide-react'
 
 const nav=[['board','需求看板',Columns3],['ideas','AI 提案',Sparkles],['pool','需求池',Inbox],['detail','迭代记录',Files],['mine','我的任务',SquareCheck],['bugs','Bug 管理',Bug],['versions','版本管理',GitBranch],['skills','Skill 管理',Skills]] as const
-const Brand=()=> <><img src="/brand/zelo-icon-white.svg" alt=""/>DevFlow</>
+const Brand=({full=false}:{full?:boolean})=> <><img src="/brand/skylark-white.svg" alt=""/><span>云雀</span>{full&&<small className="brand-en">Skylark</small>}</>
 export function Login(){
   const {login,error,dark,setDark,refresh}=useDevflow()
   const [local,setLocal]=useState(false)
@@ -39,7 +39,7 @@ export function Login(){
     setBusy(demo?'demo':'password');setProblem('')
     try{await login(demo?'demo':username.trim(),demo?'':password)}catch(e:any){setProblem(e.message)}finally{setBusy('')}
   }
-  return <main className="work-login"><section className="panel"><div className="heading"><h1 className="brand"><Brand/></h1><Tool label={dark?'切换浅色':'切换深色'} icon={dark?Sun:Moon} onClick={()=>setDark(!dark)}/></div>
+  return <main className="work-login"><section className="panel"><div className="heading"><h1 className="brand"><Brand full/></h1><Tool label={dark?'切换浅色':'切换深色'} icon={dark?Sun:Moon} onClick={()=>setDark(!dark)}/></div>
     <form className="fields" onSubmit={e=>{e.preventDefault();void enter()}}>
       <Input label="用户名" autoComplete="username" required value={username} onChange={e=>setUsername(e.target.value)}/>
       <Input type="password" label="密码" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/>
@@ -49,9 +49,9 @@ export function Login(){
     </form></section></main>
 }
 export function Header(){
-  const {project,user,data,items,page,go,open,dark,setDark,loading,error,allowedPage}=useWork()
+  const {project,user,data,items,page,id,go,open,dark,setDark,loading,error,allowedPage,backFromDetail}=useWork()
   const ready=!!project&&!loading&&!error
-  const active=page==='list'?'board':page.startsWith('wh-')?'mine':page
+  const active=page==='list'||page==='gantt'||page==='wh-gantt'?'board':page.startsWith('wh-')?'mine':page
   const unread=data.requirements.reduce((n,r)=>n+r.unread,0)
   const rejections=unreadRejections(data.requirements,user.id)
   const notifications=data.decisions.filter(d=>pendingReceipt(d,user.id)||permits(user,'discuss')&&d.supplement?.actorId===user.id)
@@ -93,13 +93,14 @@ export function Header(){
   useEffect(()=>{
     const whTitles:Record<string,string>={'wh-week':'我的工时','wh-entry':'登记工时','wh-draft':'核对工作记录','wh-people':'工时统计','wh-calendar':'工时日历','wh-requests':'需求投入','wh-detail':'需求投入明细','wh-versions':'项目与版本投入','wh-analysis':'投入分析','wh-estimate':'历史估时参考','wh-export':'导出 Excel','wh-settings':'工时规则与月度封存'}
     const title=page==='admin'?'平台管理':page==='appearance'?'外观与音效':page==='account'?'个人中心':page==='agents'?'Agent 授权':whTitles[page]??nav.find(([name])=>name===active)?.[1]??'Agent 授权'
-    document.title=[page==='list'?'需求列表':title,project?.name,'DevFlow'].filter(Boolean).join(' · ')
+    document.title=[page==='list'?'需求列表':page==='gantt'||page==='wh-gantt'?'需求甘特表':title,project?.name,'云雀 Skylark'].filter(Boolean).join(' · ')
   },[page,project?.name])
   function item([key,name,Icon]:typeof nav[number]) {
     const n=key==='ideas'?data.proposals.filter(p=>p.state==='待审核').length:key==='mine'?items.filter(x=>inTab(x,0)).length:null
-    return <button key={key} className={'navitem '+(active===key?'active':'')} aria-current={active===key?'page':undefined} onClick={()=>go(key)}><Icon size={17} strokeWidth={1.75}/>{name}{ready&&n!==null&&<Count n={n}/>}</button>
+    const navigate=key==='board'&&active===key&&id?backFromDetail:()=>go(key)
+    return <button key={key} className={'navitem '+(active===key?'active':'')} aria-current={active===key?'page':undefined} onClick={navigate}><Icon size={17} strokeWidth={1.75}/>{name}{ready&&n!==null&&<Count n={n}/>}</button>
   }
-  return <header className="topbar work-header"><button className="brand" onClick={()=>go('board')}><Brand/></button>
+  return <header className="topbar work-header"><button className="brand" title="云雀 Skylark" aria-label="云雀 Skylark" onClick={()=>go('board')}><Brand/></button>
     <button className="project" title={project?.name} onClick={()=>open({kind:'project'})}><Folder className="blue" size={16}/><span>{project?.name||'选择项目'}</span><ChevronDown size={14}/></button>
     <nav className="topnav" aria-label="项目导航">{project&&nav.slice(0,7).map(item)}</nav><div className="account">{project&&allowedPage('agents')&&<button key="agents" className={'navitem '+(active==='agents'?'active':'')} aria-current={active==='agents'?'page':undefined} onClick={()=>go('agents')}><Bot size={17} strokeWidth={1.75}/>Agent 授权</button>}{project&&item(nav[7])}<i className="divider"/>
       {ready&&<button className="work-bell" aria-label={'通知，'+unread+' 条未读讨论'+(answers?'，'+answers+' 条待确认或补证':'')+(rejected?'，'+rejected+' 条需求否决通知':'')+(dateNotices.length?'，'+dateNotices.length+' 条提测日期通知':'')} title="通知" onClick={()=>open({kind:'notifications'})}><Bell size={16}/><Unread n={unread+answers+rejected+dateNotices.length}/></button>}

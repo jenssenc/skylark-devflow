@@ -1,6 +1,6 @@
 import type { Context } from '../core.ts'
 import { liveReason, running, samePersonOrIssuer } from '../automation/queue.ts'
-import { allow, blockers, check, checkExecution, decisions, ensure, flag, human, instant, link, list, pm, refreshStage, required,
+import { agentCap, allow, blockers, check, checkExecution, decisions, ensure, flag, human, instant, link, list, pm, refreshStage, required,
   stamp, text, touchTask, unblocked, type AutomaticDelivery, type BasisChange, type Delivery, type Input, type Requirement, type Task } from './model.ts'
 import { applicable, basisFor, evidenceCurrent, overall, reviewTerms, submittedBasis, updateBasis } from './basis.ts'
 export { evidenceCurrent } from './basis.ts'
@@ -197,7 +197,7 @@ export function changeBasis(ctx: Context, r: Requirement, t: Task, p: Input, man
 }
 
 export function feedback(ctx: Context, r: Requirement, t: Task, p: Input) {
-  allow(pm(ctx))
+  allow(pm(ctx) || agentCap(ctx, 'accept'))
   checkExecution(ctx, t)
   ensure(['待联调', '待测试', '已完成'].includes(t.state), '当前无可退回的交付')
   const d = current(t, p)
@@ -225,7 +225,7 @@ export function feedback(ctx: Context, r: Requirement, t: Task, p: Input) {
 }
 
 export function accept(ctx: Context, r: Requirement, p: Input) {
-  allow(pm(ctx))
+  allow(pm(ctx) || agentCap(ctx, 'accept'))
   unblocked(r)
   ensure(!decisions(ctx).some(d => d.req === r.id && d.state === '待决策'), '仍有待决策事项')
   ensure(!blockers(ctx, r).length, '仍有未解除的阻塞缺陷', 'BLOCKED')
@@ -237,7 +237,23 @@ export function accept(ctx: Context, r: Requirement, p: Input) {
     ensure(d.tester && evidenceCurrent(r,t), '缺少有效的独立验证证据')
     return { id: t.id, code: d.code, build: d.build, round: d.round, tester: d.tester }
   })
-  const acceptance = { ...stamp(ctx), version: r.version, tasks, revision: r.revision + 1,
+  const taskIds = new Set(r.tasks.map(t => t.id))
+  const bugs = ctx.data.bugs
+    .filter(b => b.state === '已关闭' && (b.req === r.id || (b.task && taskIds.has(b.task))))
+    .flatMap(b => {
+      const last = b.rounds?.at(-1)
+      if (!last || last.pass !== true || !last.tester || !last.code) return []
+      return [{
+        id: b.id,
+        ...(b.task ? { task: b.task } : {}),
+        code: last.code,
+        build: last.build || last.code,
+        round: last.round,
+        tester: last.tester,
+        block: !!b.block,
+      }]
+    })
+  const acceptance = { ...stamp(ctx), version: r.version, tasks, ...(bugs.length ? { bugs } : {}), revision: r.revision + 1,
     scopeRevision: r.scopeRevision ?? 1, evidence: text(p.evidence ?? p.note, '验收说明') }
   r.acceptances ??= []
   r.acceptances.push(acceptance)

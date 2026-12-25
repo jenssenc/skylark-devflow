@@ -1,4 +1,5 @@
 import type { Context } from '../core.ts'
+import { baseSkills, skillView } from '../base-skills.ts'
 import { candidates, inScope, lastRuns, liveReason, manager, now, objects, policy, reviewStatus, rights, running, workKey, type Candidate, type Row, type Work } from './queue.ts'
 import { permits, policyForWork } from './limits.ts'
 import { ownsMaintenance, schedule } from './maintenance.ts'
@@ -101,12 +102,28 @@ export function publicData(ctx: Context): void {
   const reqIds = new Set(queue.flatMap(c => c.req ? [c.req.id] : []))
   const byWork = new Map([...objects(ctx)].map(w => [workKey(w.kind,w.item.id),w]))
   const latest = lastRuns(ctx)
+  const pmCaps = access ? (['request', 'schedule', 'accept'] as const).filter(c => access.capabilities.includes(c)) : []
+  const hasPmReq = pmCaps.length > 0
+  const canPmReadWork = (w: Work) => {
+    if (!hasPmReq || w.kind === 'maintenance') return false
+    if (w.req?.version && access!.rules.versions.length && !access!.rules.versions.includes(w.req.version)) return false
+    const effective = resolve(w)
+    return pmCaps.some(cap => permits(effective, ctx.actor.id, cap))
+  }
+  const pmRunFields = 'id revision kind workId workRevision title action agentId agent state round startedAt updated heartbeatAt expiresAt endedAt progress next risk reason outcome failures rejections'
   const runs = d.runs.flatMap((row: Row) => {
     const w = byWork.get(workKey(row.kind,row.workId))
-    if (access && (!w || !inScope(w,access.rules) || row.agentId !== ctx.actor.id || !access.capabilities.includes(row.action) ||
-        !permits(resolve(w),ctx.actor.id,row.action))) return []
-    const r = runView(row)
-    if (agent && r.conflicts) r.conflicts=r.conflicts.map((c:Row)=>ids.has(c.workId) ? c : {resources:c.resources})
+    let pmSummary = false
+    if (access) {
+      const own = !!w && inScope(w,access.rules) && row.agentId === ctx.actor.id &&
+        access.capabilities.includes(row.action) && permits(resolve(w),ctx.actor.id,row.action)
+      if (!own) {
+        if (!w || !canPmReadWork(w)) return []
+        pmSummary = true
+      }
+    }
+    const r = pmSummary ? pick(row, pmRunFields) : runView(row)
+    if (agent && !pmSummary && r.conflicts) r.conflicts=r.conflicts.map((c:Row)=>ids.has(c.workId) ? c : {resources:c.resources})
     if (w && latest.get(workKey(row.kind,row.workId)) === row) Object.assign(r,reviewStatus(ctx,row,w.item))
     if (r.state === running) {
       const reason = w ? liveReason(ctx,row,w,resolve(w)) : '工作项已移除，须核对成果'
@@ -119,6 +136,7 @@ export function publicData(ctx: Context): void {
   })
   const agents = d.agents.map((a: Row) => pick(a, 'id name kind role capabilities issuedBy issuedByName expiresAt revokedAt createdAt rotatedAt clientMode lastSeen memory'))
   if (!agent || !access) {
+    d.skills = d.skills.map(skillView)
     if (!manager(ctx)) {
       // Keep the project board's execution status and assignment checks, plus full
       // management details for agents personally issued by the current user,
@@ -153,6 +171,7 @@ export function publicData(ctx: Context): void {
   }
   const { rules, capabilities } = access
   const me = { ...agents.find((a: Row) => a.id === ctx.actor.id), capabilities }
+  const hasProposalRead = capabilities.includes('propose')
   const readCaps = (['read', 'report'] as const).filter(c => capabilities.includes(c))
   const hasAction = (['plan', 'develop', 'fix', 'verify', 'maintain'] as const).some(c => capabilities.includes(c))
   const canReadWork = (w: Work) => {
@@ -161,9 +180,28 @@ export function publicData(ctx: Context): void {
     if (!inScope(w, effective)) return false
     return readCaps.some(cap => permits(effective, ctx.actor.id, cap))
   }
+  const canPmReadReq = (r: Row) => {
+    if (!hasPmReq) return false
+    if (r.version && rules.versions.length && !rules.versions.includes(r.version)) return false
+    const effective = resolve({ kind: 'requirement', item: r, req: r })
+    return pmCaps.some(cap => permits(effective, ctx.actor.id, cap))
+  }
   const readableTaskIds = new Set<string>(queue.filter(c => c.kind === 'task').map(c => c.item.id))
   const readableReqIds = new Set<string>(reqIds)
   const readableBugIds = new Set<string>(queue.filter(c => c.kind === 'bug').map(c => c.item.id))
+  if (hasPmReq) {
+    for (const r of d.requirements) {
+      if (!canPmReadReq(r)) continue
+      readableReqIds.add(r.id)
+      for (const t of r.tasks ?? []) {
+        if (hasAction && t.state === '已完成' && !['待测试', '已验收', '已上线'].includes(r.stage)) continue
+        readableTaskIds.add(t.id)
+      }
+    }
+    for (const b of d.bugs) {
+      if (!b.req || readableReqIds.has(b.req)) readableBugIds.add(b.id)
+    }
+  }
   if (readCaps.length) {
     for (const r of d.requirements) {
       if (r.state !== '已排期' || !r.version || ['已验收', '已上线'].includes(r.stage)) continue
@@ -189,14 +227,24 @@ export function publicData(ctx: Context): void {
     }
   }
   const visibleIds = new Set<string>([...ids, ...readableReqIds, ...readableTaskIds, ...readableBugIds])
+  // A parent may only be visible as context for a child. Only a direct read
+  // grant can add non-queue items to alerts, and inherited pauses still apply.
+  function readableItem(w: Work, visible?: Set<string>) {
+    const item = itemView(w,visible)
+    const effective = resolve(w)
+    if (!effective.paused && inScope(w,effective) &&
+        [...readCaps,...pmCaps].some(cap=>permits(effective,ctx.actor.id,cap))) item.watchable=true
+    return item
+  }
   function taskView(w: Work) {
     const deps = visibleDependencies(ctx, w, access!, resolve)
-    const result = itemView(w, new Set(deps.map(t => t.id)))
+    const result = readableItem(w, new Set(deps.map(t => t.id)))
     result.dependencies = deps.map(t => pick(t, 'id title owner state revision build evidence code'))
     return result
   }
   const requirements = d.requirements.filter((r: Row) => readableReqIds.has(r.id)).map((r: Row) => ({
-    ...itemView({ item: r, kind: 'requirement' }),
+    ...readableItem({ item: r, kind: 'requirement', req:r }),
+    ...(hasPmReq ? pick(r, 'source author authorId reason baseline design acceptance') : {}),
     tasks: (r.tasks ?? []).filter((t: Row) => readableTaskIds.has(t.id)).map((t: Row) => taskView({ kind: 'task', item: t, req: r, task: t })),
   }))
   const decisions = d.decisions.filter((q: Row) => readableReqIds.has(q.req)).flatMap((q: Row) => decisionView(q, visibleIds))
@@ -210,27 +258,38 @@ export function publicData(ctx: Context): void {
     if(source.supersededBy)decision.obsolete = true
   }
   const visibleActions = new Map(queue.map(c=>[workKey(c.kind,c.item.id),c.action]))
-  const handoffs = d.handoffs.filter((h: Row) => h.action && visibleActions.get(workKey(h.kind,h.workId)) === h.action)
+  const handoffs = d.handoffs.filter((h: Row) =>
+    (h.action && visibleActions.get(workKey(h.kind,h.workId)) === h.action) ||
+    (hasPmReq && h.kind !== 'maintenance' && visibleIds.has(h.workId)))
     .map((h: Row) => pick(h,'id runId workId workRevision round action kind by time summary next risk evidence reason checked previousOwner fromOwner'))
   const installs = d.installs.filter((i: Row) => i.state === '已安装' && i.userId === ctx.actor.id && i.projectId === ctx.projectId &&
     (!i.expiresAt || Date.parse(i.expiresAt)>now(ctx)) && (!i.maxUses || (i.uses?.length ?? 0)<i.maxUses) &&
     d.skills.some((s: Row) => s.id === i.skill && s.state !== '已下架' && s.version === i.version && s.scope === i.scope &&
       i.permissions?.length === s.permissions?.length && s.permissions?.every((permission:string)=>i.permissions.includes(permission))))
   const skills = d.skills.filter((s: Row) => installs.some((i: Row) => i.skill === s.id))
-    .map((s: Row) => pick(s,'id name slug desc scope type version permissions'))
+    .map((s: Row) => pick(skillView(s),'id name slug desc scope type version permissions instructions'))
   const versionNames = new Set(requirements.map((r: Row) => r.version))
+  const versions = d.versions
+    .filter((v: Row) => hasPmReq ? (!rules.versions.length || rules.versions.includes(v.name)) : versionNames.has(v.name))
+    .map((v: Row) => pick(v,'name state date revision'))
+  const proposals = hasProposalRead
+    ? d.proposals.map((p: Row) => pick(p,'id title desc author authorId state source period impact cost priority tag reason req externalId observation evidence suggestion baseline target window guardrail release revision created updated reviews history'))
+    : []
+  const members = capabilities.includes('schedule')
+    ? d.members.filter((m: Row) => !m.disabled && !m.example).map((m: Row) => pick(m,'id name kind role'))
+    : [pick(me,'id name kind role')]
   const clean = {
-    requirements, decisions, runs, handoffs, skills, queue: queue.map(queueView),
-    members: [pick(me,'id name kind role')], agents: [me], policies: [{...rules, capabilities}],
+    requirements, decisions, runs, handoffs, skills, baseSkills, queue: queue.map(queueView),
+    members, agents: [me], policies: [{...rules, capabilities}],
     maintenance: queue.filter(c => c.kind === 'maintenance').map(c => itemView(c)),
     bugs: d.bugs.filter((b: Row) => readableBugIds.has(b.id)).map((b: Row) => {
       const req = d.requirements.find((r: Row) => r.id === b.req)
       const task = req?.tasks?.find((t: Row) => t.id === b.task)
-      return itemView({ kind: 'bug', item: b, req, task })
+      return readableItem({ kind: 'bug', item: b, req, task })
     }),
-    versions: d.versions.filter((v: Row) => versionNames.has(v.name)).map((v: Row) => pick(v,'name state date revision')),
+    versions,
     installs: installs.map((i: Row) => pick(i,'skill version permissions state')),
-    files: [], events: [], releases: [], proposals: [], skillTypes: [],
+    files: [], events: [], releases: [], proposals, skillTypes: [],
   }
   // Deny by default, including future root-level datasets and nested audit records.
   for (const k of Object.keys(d)) delete d[k]

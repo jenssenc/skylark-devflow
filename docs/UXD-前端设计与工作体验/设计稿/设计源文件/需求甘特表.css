@@ -1,12 +1,38 @@
 /* WH-R14 · 需求看板内的只读甘特表。左栏与时间轴共用行高和滚动容器。 */
-.gantt-board .toolbar .gx-filter-toggle{display:none}
+.board .toolbar .gx-filter-toggle{display:none}
 .gantt-board .summary>div.release{display:flex;align-items:center}
 .board>.panel.gx{--gx-left:clamp(456px,36%,640px);--gx-plan:var(--blue);--gx-done:var(--jade);--gx-late:var(--red);--gx-after:var(--orange);display:flex;flex:1;flex-direction:column;min-height:280px;overflow:hidden}
+.gx-backdrop{position:fixed;inset:0;z-index:39;background:color-mix(in srgb,var(--foreground) 22%,transparent)}
+.board.board-expanded,.board>.panel.gx.gx-expanded{position:fixed;inset:12px;z-index:40;min-height:0;box-shadow:0 20px 56px rgb(15 23 42 / .22);border-color:var(--border-strong)}
+.board.board-expanded{height:auto;padding:12px;gap:10px;background:var(--calm);border:1px solid var(--border-strong);border-radius:var(--edge)}
+.board-expanded>:is(.heading,.summary){display:none}
+.board-expanded>.toolbar{flex:none}
+.board-expanded>.panel:not(.summary){flex:1;overscroll-behavior:contain}
+.board-expanded .kanban-board_scroller__c6FXF{overscroll-behavior:contain}
+.board .toolbar button.board-expand{height:36px;flex:none}
+.board .toolbar button.board-expand.chosen{background:var(--accent-soft);color:var(--accent-strong,var(--blue));border-color:transparent}
+@media(min-width:761px){
+ .board-expanded .wh-plan-list td{height:48px;padding-block:8px}
+ .board-expanded .kanban-board_board__UjJco{--w:max(234px,calc((100vw - 38px) / 8))}
+}
+@media(max-width:1350px){
+ .board .toolbar .tools-end button.board-expand[data-rental-arc-button]{font-size:0;gap:0;padding:0;min-width:36px;width:36px}
+}
+@media(min-width:761px) and (max-width:1550px){
+ .board:not(.gantt-board) .toolbar>.search{flex:1 1 156px;min-width:130px;max-width:280px}
+ .board:not(.gantt-board) .toolbar>.grow{display:none}
+ .board:not(.gantt-board) .toolbar>.pick{max-width:104px}
+ .board:not(.gantt-board) .toolbar>.pick button[role=combobox],.board:not(.gantt-board) .toolbar>button[data-rental-arc-button]:not(.iconbtn){padding-inline:8px}
+}
+.board>.panel.gx.gx-expanded .gx-row:not(.gx-head){min-height:50px}
+.board>.panel.gx.gx-expanded .gx-info{padding-block:5px}
 .gx-tools{padding:10px 16px;gap:14px;border-bottom:1px solid var(--border-subtle);font-size:13px}
 .gx-tools .gx-move{gap:6px}
+.gx-tools .gx-actions{gap:8px;flex:none}
+.gx-exp-ver{font-size:12px}
 .gx-move b{font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
 .gx-tools button[data-rental-arc-button]:not(.iconbtn){height:32px;min-height:32px;font-size:13px;padding:0 11px}
-.gx-tools button.chosen{background:var(--ux-blue-soft);color:var(--blue);border-color:transparent}
+.gx-tools button.chosen{background:var(--accent-soft);color:var(--accent-strong,var(--blue));border-color:transparent}
 .gx-key{gap:16px;margin-left:8px;color:var(--text-secondary);font-size:12px}
 .gx-key span,.gx-bottom>span{display:inline-flex;align-items:center;gap:6px}
 .gx-key i{height:9px;width:9px;border-radius:3px;background:var(--gx-plan)}
@@ -20,7 +46,8 @@
 .gx-name b,.gx-name>span,.gx-who{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .gx-name b{font-size:13.5px;font-weight:550;line-height:20px}
 .gx-name>span{display:flex;align-items:center;gap:9px;line-height:17px;font-size:12px;color:var(--text-muted)}
-.gx-name:hover b,.gx-current{color:var(--blue)}
+.gx-name:hover b{color:var(--accent-strong,var(--blue))}
+.gx-current{color:var(--blue)}
 .gx-info .gx-mini{display:none}
 .gx-who,.gx-target{color:var(--text-secondary)}
 .gx-who .who{font-size:13px}
@@ -103,6 +130,14 @@
  .gantt-board .toolbar .pick button[role=combobox]{padding-inline:6px}
  .gantt-board .toolbar .tools-end{margin-left:auto}
  .board>.panel.gx{min-height:410px;--gx-left:42%}
+ .board.board-expanded,.board>.panel.gx.gx-expanded{inset:0;border-radius:0;border:0}
+ .board.board-expanded{padding:8px;gap:8px}
+ .board-expanded .toolbar:not(.gx-show)>:not(.tools-end){display:none}
+ .board-expanded .toolbar .tools-end{order:-1}
+ .board-expanded .toolbar .tools-end .gx-filter-toggle{display:flex}
+ .board:not(.gantt-board) .tools-end .segments{margin-left:auto}
+ .board:not(.gantt-board) .toolbar .tools-end{gap:6px}
+ .board-expanded .toolbar.gx-show{max-height:55%;overflow:auto;overscroll-behavior:contain}
  .gx-info{grid-template-columns:minmax(0,1fr);gap:0;padding:7px 8px}
  .gx-head .gx-target,.gx-info>.gx-target{display:none}
  .gx-name b{font-size:12px;line-height:17px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
@@ -110,10 +145,13 @@
  .gx-mini{flex-basis:100%}
  .gx-mini>span{display:inline}
  .gx-tools{padding:6px 8px;gap:5px}
+ .gx-tools .gx-actions{gap:4px}
  .gx-move b{font-size:12px}
  .gx-tools .gx-move{gap:3px}
  .gx-tools button[data-rental-arc-button]:not(.iconbtn){min-height:30px;height:30px;font-size:12px;padding:0 7px}
  .gx-tools button[data-rental-arc-button]:not(.iconbtn) svg{display:none}
+ .gx-tools button.gx-expand[data-rental-arc-button]{font-size:0;gap:0;padding:0;width:30px;min-width:30px}
+ .gx-tools button.gx-expand[data-rental-arc-button] svg{display:block}
  .gx-tools .iconbtn{min-width:25px;width:25px}
  .gx-days>div{font-size:11px}
  .gx-days .gx-today b{min-width:20px}
@@ -124,6 +162,14 @@
  .gx-bottom>span.grow{display:none}
  .gx-bottom .link{margin-left:auto}
  .gantt-board .gx-move b{font-size:12px}
+}
+@media(max-width:465px){
+ .board .tools-end .locator .iconbtn{display:none}
+ .board-expanded .toolbar .tools-end .gx-filter-toggle[data-rental-arc-button]{font-size:0;gap:0;padding:0;width:34px;flex:none}
+}
+@media(max-width:380px){
+ .board:not(.gantt-board) .toolbar .tools-end .segments button{padding-inline:6px}
+ .board-expanded .toolbar .tools-end .locator button[data-rental-arc-button]{font-size:0;gap:0;min-width:32px}
 }
 @media(max-width:370px){
  #app:has(.gantt-board) .topbar .brand{font-size:0;gap:0}
@@ -136,6 +182,7 @@
  .gx-tools .gx-move{gap:1px}
  .gx-tools .iconbtn{min-width:21px;width:21px}
  .gx-tools button[data-rental-arc-button]:not(.iconbtn){padding:0 5px}
+ .gx-tools button.gx-expand[data-rental-arc-button]{width:24px;min-width:24px;padding:0}
  .gx-days .gx-today span,.gx-days .gx-release span{font-size:10px}
  .gx-bottom{gap:4px}
 }

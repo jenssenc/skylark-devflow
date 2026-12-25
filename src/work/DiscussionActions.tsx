@@ -2,14 +2,14 @@ import {useState} from 'react'
 import {Select,Textarea} from '../ui'
 import {Link,Sheet,options} from './controls'
 import {useWork} from './context'
-import {canDiscussRequirement,canPlan,closed,decisionAssignedTo,ends,isPM,onHold,ownsRequirement,ref,scheduled,schedulingVersions,type Requirement} from './model'
+import {canDiscussRequirement,canSplit,closed,decisionAssignedTo,ends,isPM,onHold,ownsRequirement,ref,scheduled,schedulingVersions,type Requirement} from './model'
 
 type Comment=Requirement['comments'][number]
 export function DiscussionActions({r,c}:{r:Requirement,c:Comment}){
   const {data,user,open,go,show,can}=useWork()
   const [action,choose]=useState('')
   const active=scheduled(r)&&!closed(r),owner=canDiscussRequirement(user,r)
-  const items=[active&&!onHold(r)&&canPlan(user,r)&&'任务',active&&(owner||r.tasks.some(t=>t.owner===user.name&&t.state!=='已完成'))&&'决策',
+  const items=[active&&!onHold(r)&&canSplit(user,r)&&'任务',active&&(owner||r.tasks.some(t=>t.owner===user.name&&t.state!=='已完成'))&&'决策',
     can('bug')&&'缺陷',active&&r.tasks.some(t=>t.owner===user.name&&!t.helper&&['进行中','待返工'].includes(t.state))&&'协助',
     active&&can('decide')&&data.decisions.some(d=>d.req===r.id&&d.state==='待决策'&&decisionAssignedTo(d,user))&&'答复',
     can('request')&&r.stage!=='已上线'&&(isPM(user)||(!r.version&&ownsRequirement(user,r)&&r.state==='待评估'))&&'验收条件',

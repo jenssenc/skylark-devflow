@@ -35,6 +35,8 @@ export function extractInlineAttachmentUrls(text?: string): string[] {
 }
 
 const ALLOWED_EXTENSIONS: Record<string, { mime: string; check: 'text' | 'pdf' | 'zip' | 'ole' | 'png' | 'jpeg' | 'gif' | 'webp' | 'avif' }> = {
+  html: { mime: 'text/html; charset=utf-8', check: 'text' },
+  htm: { mime: 'text/html; charset=utf-8', check: 'text' },
   md: { mime: 'text/markdown; charset=utf-8', check: 'text' },
   markdown: { mime: 'text/markdown; charset=utf-8', check: 'text' },
   txt: { mime: 'text/plain; charset=utf-8', check: 'text' },
@@ -149,15 +151,15 @@ export function detectAttachment(buf: Buffer, fileName: string, declaredMime = '
   if (!buf.length) fail(400, '上传文件不能为空', 'INVALID_ATTACHMENT')
   if (buf.length > MAX_ATTACHMENT_BYTES) fail(413, '单个附件大小不能超过 20 MB', 'ATTACHMENT_TOO_LARGE')
   const lowerMime = declaredMime.split(';')[0].trim().toLowerCase()
-  if (lowerMime === 'image/svg+xml' || lowerMime === 'text/html' || lowerMime === 'application/xhtml+xml' || lowerMime.includes('javascript')) {
-    fail(400, '为保障安全，不支持上传 HTML、SVG 或脚本文件', 'INVALID_ATTACHMENT')
+  if (lowerMime === 'image/svg+xml' || lowerMime === 'application/xhtml+xml' || lowerMime.includes('javascript')) {
+    fail(400, '为保障安全，不支持上传 SVG 或脚本文件', 'INVALID_ATTACHMENT')
   }
   const name = sanitizeName(fileName)
   const dot = name.lastIndexOf('.')
   const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
   const rule = Object.hasOwn(ALLOWED_EXTENSIONS, ext) ? ALLOWED_EXTENSIONS[ext] : undefined
   if (!rule) {
-    fail(400, '不支持该文件类型，请上传 Markdown、文本、PDF、Office 文档、压缩包或常见图片', 'INVALID_ATTACHMENT')
+    fail(400, '不支持该文件类型，请上传 HTML 原型、Markdown、文本、PDF、Office 文档、压缩包或常见图片', 'INVALID_ATTACHMENT')
   }
   verifyBytes(buf, rule.check, ext)
   return { name, mime: rule.mime, ext }

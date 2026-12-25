@@ -24,13 +24,25 @@ type Delegator=Pick<Actor,'kind'|'role'>&{disabled?:boolean,example?:boolean,pro
 export function delegatableCapabilities(actor:Delegator):Capability[]{
   if(actor.kind!=='human'||actor.disabled||actor.example)return []
   const has=(key:string)=>actor.role==='admin'||!actor.profileId||actor.permissions?.includes(key)===true
-  if(actor.role==='admin')return ['read','plan','develop','fix','verify','maintain','report']
-  if(actor.role==='pm'&&has('delegate'))return ['read','plan','develop','fix','verify','maintain','report']
-  const list:Capability[]=['read']
+  if(actor.role==='admin')return ['propose','request','schedule','plan','develop','verify','report','fix','accept','maintain','read']
+  const list:Capability[]=[]
+  if(has('proposal'))list.push('propose')
+  if(actor.role==='pm'&&has('request'))list.push('request')
+  if(actor.role==='pm'&&has('plan'))list.push('schedule')
+  if(actor.role==='pm'&&has('delegate')){
+    list.push('plan','develop','verify','report','fix')
+    if(has('accept'))list.push('accept')
+    list.push('maintain','read')
+    return list
+  }
   if((actor.role==='pm'||actor.role==='dev')&&has('plan'))list.push('plan')
-  if(actor.role==='dev'&&has('develop'))list.push('develop','fix','maintain')
+  if(actor.role==='dev'&&has('develop'))list.push('develop')
   if(actor.role==='qa'&&has('verify'))list.push('verify')
   if(has('bug'))list.push('report')
+  if(actor.role==='dev'&&has('develop'))list.push('fix')
+  if(actor.role==='pm'&&has('accept'))list.push('accept')
+  if(actor.role==='dev'&&has('develop'))list.push('maintain')
+  list.push('read')
   return list
 }
 export function isAutomationManager(actor:Delegator){
@@ -43,6 +55,7 @@ function required(type:string,p:Record<string,any>,data?:ProjectData){
     case 'scenario':return ['verify']
     case 'discussion':return ['discuss']
     case 'requirement':
+      if(action==='claim'||action==='deliver')return []
       if(action==='comment')return ['discuss']
       if(action==='accept')return ['accept']
       if(action==='move'&&p.stage==='待测试'&&p.before===undefined){
@@ -55,6 +68,7 @@ function required(type:string,p:Record<string,any>,data?:ProjectData){
       return ['plan']
     case 'decision':return [action==='create'||(action==='manage'&&p.action==='提交补证')?'discuss':'decide']
     case 'task':
+      if(action==='claim'||action==='deliver')return []
       if(['assist','resume'].includes(action))return ['discuss']
       if(['create','dependencies','handoff'].includes(action))return ['plan']
       if(['integrate','verify','invalidate','changeBasis','reviewImpact'].includes(action))return ['verify']
@@ -76,6 +90,13 @@ function required(type:string,p:Record<string,any>,data?:ProjectData){
 export function authorize(actor:Actor,type:string,p:Record<string,any>={},data?:ProjectData){
   if(actor.kind!=='human'||!actor.profileId)return
   const has=(key:string)=>actor.permissions?.includes(key)===true
+  // Project participation covers one's own work only. Keep scheduling,
+  // managing others, verification and agent delegation independently gated.
+  if(type==='task.create'||type==='requirement.testDate'){
+    const id=type==='task.create'?p.req:p.id
+    if(data?.requirements.some(r=>r.id===id&&r.owner===actor.name))return
+  }
+  if(type==='task.handoff'&&data?.requirements.some(r=>r.tasks.some((t:{id:string,owner:string})=>t.id===p.id&&t.owner===actor.name)))return
   // Either duty can reach the command. resources.ts checks each duty against
   // its own side of the overlap, including the other task in a negotiation.
   if(type==='task.resources'||type==='task.negotiate'){

@@ -13,7 +13,9 @@ const page='DevFlow-交互设计稿.html', gallery='DevFlow-设计总览.html'
 function bundle(name){
  let text=read(name)
   .replaceAll('资源/brand/zelo-icon-white.svg',assets['zelo-icon-white.svg'])
+  .replaceAll('资源/brand/skylark-favicon.svg',assets['skylark-favicon.svg'])
   .replaceAll("brand+'profile.svg'","assets['profile.svg']").replaceAll("brand+'zelo-icon-white.svg'","assets['zelo-icon-white.svg']")
+  .replaceAll("brand+'skylark-white.svg'","assets['skylark-white.svg']")
   .replaceAll("brand+'assistant-'+portraits[i]+'.svg'","assets['assistant-'+portraits[i]+'.svg']")
   .replace("const brand='资源/brand/';",()=> 'const assets='+JSON.stringify(assets)+';')
   .replaceAll('DevFlow-页面源码.html',page)
@@ -36,7 +38,7 @@ assert(screens.slice(45,75).every(([id,,,,nav,topic,req])=>id.startsWith('pm-')&
 assert(screens.slice(75,87).every(([id,,,,nav,topic,req],i)=>id.startsWith('wh-')&&nav&&topic&&req==='WH-R'+String(i+1).padStart(2,'0')))
 assert.equal(screens[87][0],'agents');assert.equal(screens[87][4],'agents');assert.equal(screens[87][6],'UXD-R13')
 assert.equal(screens[88][0],'wh-gantt');assert.equal(screens[88][4],'board');assert.equal(screens[88][6],'WH-R14')
-const index=['# DevFlow · 画面索引','','[打开设计总览](DevFlow-设计总览.html)　·　[开发与验收](../UXD-前端设计与工作体验-开发任务.md#screens)　·　[返回导航](../../文档导航.md)','','点击编号进入浅深对照，点击标题直接试用。01～'+screens.length+' 共用一份 [HTML 源文件](设计源文件/DevFlow-页面源码.html)。','','| 编号 | 模块 | 交互稿 | 需求 | 对照重点 |','|---|---|---|---|---|']
+const index=['# 云雀 Skylark（skylark-devflow）· 画面索引','','[打开设计总览](DevFlow-设计总览.html)　·　[开发与验收](../UXD-前端设计与工作体验-开发任务.md#screens)　·　[返回导航](../../文档导航.md)','','点击编号进入浅深对照，点击标题直接试用。01～'+screens.length+' 共用一份 [HTML 源文件](设计源文件/DevFlow-页面源码.html)。','','| 编号 | 模块 | 交互稿 | 需求 | 对照重点 |','|---|---|---|---|---|']
 screens.forEach(([key,group,title,note,,,req],i)=>{
  assert(main.includes("'"+key+"'") && album.includes('"'+key+'"'),key)
  const ref=req?(req.startsWith('WH-')||req.startsWith('UXD-')?req:'DF-'+req):'UXD-R'+String(1+[4,9,13,19,23,27,32,37].filter(last=>i>=last).length).padStart(2,'0')

@@ -1,10 +1,47 @@
-import {useEffect,useRef,useState} from 'react'
+import {useEffect,useLayoutEffect,useMemo,useRef,useState,type CSSProperties} from 'react'
+import {createPortal} from 'react-dom'
 import {CalendarClock} from 'lucide-react'
+import {Calendar} from '@arc/calendar/calendar'
+import dateStyles from '@arc/date-picker/date-picker.module.css'
 import {DateTimeField} from '../ui'
 import {useWork} from '../work/context'
-import {canPlan,ref,scheduled,type Requirement} from '../work/model'
+import {canSplit,ref,scheduled,type Requirement} from '../work/model'
 import {executionHeld} from '../work/relations'
 import {testDateStatus} from './testDate'
+
+const pad=(n:number)=>String(n).padStart(2,'0')
+const formatKey=(date:Date)=>`${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())}`
+function parseLocalDate(raw?:string):Date|undefined{
+  if(!raw)return undefined
+  const match=/^(\d{4})-(\d{2})-(\d{2})$/.exec(raw.trim())
+  if(!match)return undefined
+  const year=Number(match[1]),month=Number(match[2]),day=Number(match[3])
+  const date=new Date(year,month-1,day)
+  return date.getFullYear()===year&&date.getMonth()===month-1&&date.getDate()===day?date:undefined
+}
+function monthStart(date:Date){return new Date(date.getFullYear(),date.getMonth(),1)}
+function computeStyle(anchor:HTMLElement,host:HTMLElement):CSSProperties{
+  const rect=anchor.getBoundingClientRect()
+  const vw=window.innerWidth,vh=window.innerHeight
+  const width=Math.min(312,vw-24)
+  const estimated=386
+  const below=vh-rect.bottom-12
+  const above=rect.top-12
+  const openAbove=below<estimated&&above>below
+  const top=openAbove?Math.max(12,rect.top-Math.min(estimated,above)-6):Math.min(vh-12,rect.bottom+6)
+  const left=Math.max(12,Math.min(rect.left,vw-width-12))
+  const maxHeight=Math.max(200,openAbove?above-6:below-6)
+  let offsetLeft=0,offsetTop=0
+  if(host!==document.body){
+    const cs=getComputedStyle(host)
+    if(cs.transform&&cs.transform!=='none'){
+      const hostRect=host.getBoundingClientRect()
+      offsetLeft=hostRect.left
+      offsetTop=hostRect.top
+    }
+  }
+  return {position:'fixed',zIndex:1200,top:top-offsetTop,left:left-offsetLeft,width,maxHeight,right:'auto',bottom:'auto'}
+}
 
 export function TestDateChoices({value,choose,disabled}:{value:string,choose:(day:string)=>void,disabled?:boolean}){
   const {today,tomorrow}=useWork()
@@ -26,28 +63,50 @@ export function TestDateHint({req}:{req:Requirement}){
   return <span className={'wh-plan-hint '+tone}>预计提测 {label}</span>
 }
 export function TestDateField({req}:{req:Requirement}){
-  const {user,act,notify,execution,refresh,data}=useWork()
+  const {user,act,notify,execution,refresh,data,today,tomorrow}=useWork()
   const {label,tone,done}=useDateStatus(req)
   const [base,edit]=useState<Requirement>()
   const [busy,setBusy]=useState(false)
+  const [style,setStyle]=useState<CSSProperties>({})
   const root=useRef<HTMLDivElement>(null)
   const button=useRef<HTMLButtonElement>(null)
-  const editable=!done&&scheduled(req)&&canPlan(user,req)&&
+  const popover=useRef<HTMLElement>(null)
+  const parsed=useMemo(()=>parseLocalDate(base?.expectedTestDate??req.expectedTestDate),[base?.expectedTestDate,req.expectedTestDate])
+  const fallbackDate=useMemo(()=>parseLocalDate(today)??new Date(),[today])
+  const [month,setMonth]=useState(()=>monthStart(parsed??fallbackDate))
+  const editable=!done&&scheduled(req)&&canSplit(user,req)&&
     data.versions.some(v=>v.name===req.version&&['进行中','待发布'].includes(v.state))&&
     !executionHeld(execution.latest.get('requirement/'+req.id),user.name)
+  const host=()=>(root.current?.closest('[role="dialog"]') as HTMLElement|null)??document.body
+  useLayoutEffect(()=>{
+    if(!base||!button.current)return
+    const update=()=>{if(button.current)setStyle(computeStyle(button.current,host()))}
+    update()
+    window.addEventListener('resize',update)
+    window.addEventListener('scroll',update,true)
+    return ()=>{window.removeEventListener('resize',update);window.removeEventListener('scroll',update,true)}
+  },[base])
   useEffect(()=>{
     if(!base)return
     if(!editable||base.id!==req.id){edit(undefined);return}
     const dismiss=(e:PointerEvent)=>{
-      if(e.target instanceof Element&&!root.current?.contains(e.target)&&!e.target.closest('.df-dt-popover'))edit(undefined)
+      if(e.target instanceof Element&&!root.current?.contains(e.target)&&!popover.current?.contains(e.target))edit(undefined)
+    }
+    const onKey=(e:KeyboardEvent)=>{
+      if(e.key==='Escape'){e.stopPropagation();close()}
     }
     document.addEventListener('pointerdown',dismiss)
-    root.current?.querySelector('button')?.focus({preventScroll:true})
-    return ()=>document.removeEventListener('pointerdown',dismiss)
+    document.addEventListener('keydown',onKey)
+    return ()=>{document.removeEventListener('pointerdown',dismiss);document.removeEventListener('keydown',onKey)}
   },[base,editable,req.id])
   function close(){
     edit(undefined)
     requestAnimationFrame(()=>button.current?.focus({preventScroll:true}))
+  }
+  function openPicker(){
+    if(base){close();return}
+    setMonth(monthStart(parseLocalDate(req.expectedTestDate)??fallbackDate))
+    edit(req)
   }
   async function save(day:string){
     if(!base||busy)return
@@ -63,9 +122,22 @@ export function TestDateField({req}:{req:Requirement}){
   }
   const text=<span className={tone} title={req.expectedTestDate}>{label}</span>
   if(!editable)return text
-  return <div ref={root} onClick={e=>e.stopPropagation()} onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();close()}}}>
-    {base?<TestDateChoices value={base.expectedTestDate||''} choose={save} disabled={busy}/>:
-      <button type="button" ref={button} className="wh-plan-link" aria-label={req.id+' 预计提测 '+label}
-        disabled={busy} onClick={()=>edit(req)}><CalendarClock size={14}/>{text}</button>}
+  const currentValue=base?.expectedTestDate||''
+  return <div ref={root} className="wh-plan-wrap" onClick={e=>e.stopPropagation()}>
+    <button type="button" ref={button} className="wh-plan-link" aria-label={req.id+' 预计提测 '+label}
+      aria-haspopup="dialog" aria-expanded={!!base} disabled={busy} onClick={openPicker}><CalendarClock size={14}/>{text}</button>
+    {base&&typeof document!=='undefined'&&createPortal(
+      <aside ref={popover} className={[dateStyles.popover,'df-dt-popover','wh-date-popover'].join(' ')}
+        role="region" aria-label="预计提测日 日历" style={style} onClick={e=>e.stopPropagation()}>
+        <div className="row wrap wh-date-quick" role="group" aria-label="快捷提测日期">
+          {[today,tomorrow].map((day,index)=><button key={day} type="button" disabled={busy}
+            aria-pressed={currentValue===day} onClick={()=>save(day)}>{index?'明天':'今天'}</button>)}
+          <span className="grow"/>
+          {currentValue&&<button type="button" className="link" disabled={busy} onClick={()=>save('')}>清除</button>}
+        </div>
+        <Calendar value={parsed} onChange={date=>save(date?formatKey(date):'')} month={month} onMonthChange={setMonth} locale="zh-CN" showToday/>
+      </aside>,
+      host(),
+    )}
   </div>
 }

@@ -51,6 +51,8 @@ export function Editor({req:r,scenario}:{req?:Requirement,scenario?:Scenario}) {
   })
   const [urgent,setUrgent]=useState(!!r?.urgent)
   const [selected,setSelected]=useState<string[]>(r?.ends??[])
+  const owners=coordinators(selected)
+  const invalidOwner=!r&&v.owner!=='未指派'&&!owners.includes(v.owner)
   const [criteriaRows,setCriteriaRows]=useState<string[]>(() => {
     const initial = r?.criteria?.length ? r.criteria : (scenario?.criterion ? [scenario.criterion] : [])
     return initial.length ? [...initial] : ['']
@@ -84,7 +86,7 @@ export function Editor({req:r,scenario}:{req?:Requirement,scenario?:Scenario}) {
   }
   const urgentToggle=<Checkbox label="标记为加急" checked={urgent} onCheckedChange={v=>setUrgent(v===true)}/>
   const outdated=!r&&v.version!=='暂不排期'&&!versions.includes(v.version)
-  return <Sheet title={r?'编辑需求':'新建需求'} close={close} label={busyUpload?'上传中…':r?'保存修改':'创建需求'} disabled={edit.changed||outdated||busyUpload} prepare={prepare}>
+  return <Sheet title={r?'编辑需求':'新建需求'} close={close} label={busyUpload?'上传中…':r?'保存修改':'创建需求'} disabled={edit.changed||outdated||busyUpload||invalidOwner} prepare={prepare}>
     <div className="work-optional work-req-form">
       {edit.notice}{r&&<Fact label="需求编号">{r.id}</Fact>}
       {scenario&&<small>沿用 {scenario.req} · {scenario.build} 的操作场景</small>}
@@ -96,7 +98,8 @@ export function Editor({req:r,scenario}:{req?:Requirement,scenario?:Scenario}) {
         onChange={next=>set('desc',next)}
         onUploadingChange={setUploadingDesc}
       />
-      {!r&&pm&&<div className="pair">{choice('version','计划版本',['暂不排期',...versions])}{choice('owner','负责人',['未指派',...coordinators])}</div>}
+      {!r&&pm&&<div className="pair">{choice('version','计划版本',['暂不排期',...versions])}{choice('owner','负责人',['未指派',...owners])}</div>}
+      {invalidOwner&&<Alert tone="warning" title="请重新选择负责人">成员或授权范围已变化，多端需求需选择真人成员或可拆分任务的 Agent。</Alert>}
       {outdated&&<Alert title="计划版本已停止接收需求，请重新选择" tone="warning"/>}
       {!r&&!pm&&<small>新需求将进入需求池，等待产品负责人评估。</small>}
 
@@ -181,7 +184,7 @@ export function RequirementDialog({panel}:{panel:Extract<Panel,{kind:'evaluate'|
     }
     case 'reject':return <Sheet title="否决与原因" {...common} label="确认否决" danger submit={()=>run('reject',{reason:v.reason},'已保留否决原因')}>{rev.notice}{head}{field('reason','原因','说明当前判断和后续建议','area',true)}<Alert title={canNotify?'将通知提出人':'提出人无可用项目账号'} tone="warning">原需求仍可查阅，后续可以恢复评估。{!canNotify&&'本次仅保留记录。'}</Alert></Sheet>
     case 'schedule':return <Sheet title="排期与加急" {...common} disabled={rev.changed||!!versions.length&&!versions.includes(targetVersion)} label={versions.length?'确认排期':'前往版本管理'} submit={()=>versions.length?run('schedule',{version:targetVersion,owner:v.owner===(r.owner||'未指派')?undefined:v.owner==='未指派'?'':v.owner,urgent:urgent===r.urgent?undefined:urgent},r.id+' 已安排到 '+targetVersion):go('versions')}>
-      {rev.notice}{head}{versions.length?<>{choice('version','目标版本',versions)}{choice('owner','负责人',['未指派',r.owner,...coordinators])}<Checkbox label="在看板优先标记为加急" checked={urgent} onCheckedChange={v=>setUrgent(v===true)}/>
+      {rev.notice}{head}{versions.length?<>{choice('version','目标版本',versions)}{choice('owner','负责人',['未指派',r.owner,...coordinators(r.ends,r.tasks)])}<Checkbox label="在看板优先标记为加急" checked={urgent} onCheckedChange={v=>setUrgent(v===true)}/>
         {versions.includes(targetVersion)?<Fact label="计划发布">{stamp(data.versions.find(x=>x.name===targetVersion)?.date,true)}</Fact>:<Alert title="目标版本已停止接收需求，请重新选择" tone="warning"/>}
         {r.version&&v.version!==r.version&&<Alert title="改期需重新核对交付" tone="warning">已有 {r.tasks.length} 个任务，{blockers(r,data.bugs).length} 项阻塞。改期后原验收失效。</Alert>}
       </>:<Alert title="暂无可排期版本">请先在版本管理中新建版本。</Alert>}
@@ -189,7 +192,7 @@ export function RequirementDialog({panel}:{panel:Extract<Panel,{kind:'evaluate'|
     case 'claim':return <Sheet title="领取需求" {...common} label="确认领取" submit={()=>run('claim',testDate===undefined?{}:{expectedTestDate:testDate},'已领取 '+r.id)}>{rev.notice}{head}<Fact label="版本">{r.version}</Fact>
       <div>预计提测日（选填）<TestDateChoices value={planned} choose={setTestDate}/>
         {planned&&release!=='—'&&planned>release.replaceAll('/','-')&&<small className="orange">晚于计划发版日 {release}</small>}</div>
-      {r.desc&&<RequirementMarkdown text={r.desc} projectId={project?.id ?? ''} compact/>}<Alert title="领取需求协调工作">可拆分和跟踪子任务，子任务仍需独立领取。</Alert></Sheet>
+      {r.desc&&<RequirementMarkdown text={r.desc} projectId={project?.id ?? ''} compact/>}<small>领取后可直接交付，也可以添加子任务请同事协作。</small></Sheet>
     case 'move':{
       const restoring=!!rev.base.hold, rollback=rev.base.stage==='已验收'
       const stages=moveStages(user,rev.base)

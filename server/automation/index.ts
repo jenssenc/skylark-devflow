@@ -1,9 +1,11 @@
+import { directExecution } from '../work/tasks.ts'
+import { type Requirement } from '../work/model.ts'
 import { randomUUID } from 'node:crypto'
 import type { ZodType } from 'zod'
 import { fail, uid, type Context } from '../core.ts'
 import { append } from '../work/signals.ts'
 import { executionContext } from './context.ts'
-import { agentCommands, commands, management, type Command } from './contract.ts'
+import { agentCommands, commands, invalidField, management, STATELESS_AGENT_CAPABILITIES, type Capability, type Command, type Policy } from './contract.ts'
 import { dispatch } from './guard.ts'
 import { change, completeMaintenance, event, handoff, manage, transfer } from './lifecycle.ts'
 import { baseline, blockedByBug, candidates, checkRevision, conflict, deny, digest, findWork, inScope, invalid, iso, liveReason,
@@ -19,7 +21,7 @@ export { publicData } from './view.ts'
 
 function parse(schema: ZodType, input: unknown): Row {
   const result = schema.safeParse(input)
-  if (!result.success) invalid('输入不符合命令约定，请核对 ' + (result.error.issues[0].path.join('.') || '参数'))
+  if (!result.success) invalid('输入不符合命令约定，请核对 ' + invalidField(result.error.issues[0] as any))
   return result.data as Row
 }
 // Guard against accidentally pasting a live credential into public evidence.
@@ -35,16 +37,32 @@ function claim(ctx: Context, p: Row, automatic: boolean) {
   if (automatic && project.mode !== 'auto') deny('项目未开放持续取活')
   const due = automatic && !project.paused && capabilities.includes('maintain') && (!p.actions || p.actions.includes('maintain'))
     ? schedule(ctx).filter(s=>!s.reason).map(s=>s.work) : []
-  const queue = candidates(ctx,due)
-  const selected = automatic ? queue.find(c => c.rules.mode==='auto' && !c.reason && !c.autoAfter && (!p.actions || p.actions.includes(c.action))) :
+  // A client that requests only development can skip the planning lease.
+  const direct = automatic ? p.actions?.includes('develop') && !p.actions.includes('plan') : p.action === 'develop'
+  const queue = candidates(ctx,due,direct)
+  const initial = automatic ? queue.find(c => c.rules.mode==='auto' && !c.reason && !c.autoAfter && (!p.actions || p.actions.includes(c.action))) :
     queue.find(c => c.kind === p.kind && c.item.id === p.id && (!p.action || c.action === p.action))
-  if (!selected) return automatic ? null : deny('工作项不可领取')
+  if (!initial) return automatic ? null : deny('工作项不可领取')
+  if (!automatic) checkRevision(initial.item,p.revision)
+  let selected = initial
+  if (initial.kind === 'requirement' && initial.action === 'develop') {
+    if (p.resumeReason) deny()
+    if (initial.reason) conflict(initial.reason)
+    // Claim and bind a single execution record in the same project transaction.
+    // Re-evaluate scope and policy on that exact record before issuing its lease.
+    const req = initial.item as Requirement
+    if (req.stage === '待领取') dispatch(ctx,'requirement.claim',{id:req.id,revision:req.revision})
+    const task = directExecution(ctx,req)
+    const next = candidates(ctx).find(c => c.kind === 'task' && c.item.id === task.id)
+    if (!next || next.action !== 'develop' || (automatic && next.rules.mode !== 'auto')) conflict('当前需求不可直接领取')
+    selected = next
+  }
   const { item, kind, action, last, reason, rules } = selected
-  if (!automatic) checkRevision(item,p.revision)
   // Asking for help ends a lease. Only the original owner can explicitly
   // acknowledge receipt and resume through a fresh, revision-checked claim.
   if (p.resumeReason) {
-    if (kind !== 'task' || action !== 'develop' || !item.helper || item.owner !== ctx.actor.name) deny()
+    if (kind !== 'task' || action !== 'develop' || item.owner !== ctx.actor.name) deny()
+    if (!item.helper) conflict('任务当前没有可解除的协助请求')
     if (reason !== '等待协助') conflict(reason || '任务当前没有可解除的协助请求')
     dispatch(ctx,'task.resume',{id:item.id,revision:item.revision,reason:p.resumeReason})
     const resumed = candidates(ctx).find(c => c.kind === kind && c.item.id === item.id)
@@ -65,6 +83,7 @@ function claim(ctx: Context, p: Row, automatic: boolean) {
   const deadline = Math.min(now(ctx) + rules.maxMinutes * 60000, Date.parse(agent.expiresAt),
     ctx.actor.expiresAt ? Date.parse(ctx.actor.expiresAt) : Infinity)
   const visible = new Set(queue.map(c => c.item.id))
+  visible.add(item.id)
   const run = {
     id:uid(), revision:1, kind, workId:item.id, workRevision:item.revision, title:item.title, action,
     agentId:ctx.actor.id, agent:ctx.actor.name, issuedBy:agent.issuedBy ?? '', policyRevision:rules.revision,
@@ -237,25 +256,25 @@ function update(ctx: Context, type: string, p: Row) {
   const retryAt = p.retryable && failures <= rules.maxRetries ? iso(now(ctx) + Math.min(300000,1000 * 2 ** failures)) : ''
   return change(ctx,type,r,{ state:'已失败', failures, reason:p.reason, retryAt })
 }
-export function handle(ctx: Context, type: string, raw: any): any {
-  if (Object.hasOwn(management,type)) {
-    if (ctx.actor.kind !== 'human') deny()
-    const p = parse(management[type as keyof typeof management],raw)
-    checkPublicFields(p)
-    return manage(ctx,type,p)
+function checkStatelessScope(ctx: Context, project: Policy, cap: Capability, targetReq?: Row, targetTask?: Row) {
+  if (!targetReq) return
+  if (targetReq.version && project.versions.length && !project.versions.includes(targetReq.version)) {
+    deny('目标超出项目自动化版本范围')
   }
-  if (!Object.hasOwn(agentCommands,type) || ctx.actor.kind !== 'agent') deny()
-  const p = parse(agentCommands[type as keyof typeof agentCommands],raw)
-  checkPublicFields(p)
-  if (type === 'agent.heartbeat') {
-    const { agent } = rights(ctx)
-    Object.assign(agent,{clientMode:p.mode,lastSeen:ctx.now})
-    return null
-  }
+  const work: Work = targetTask
+    ? { kind: 'task', item: targetTask, req: targetReq, task: targetTask }
+    : { kind: 'requirement', item: targetReq, req: targetReq }
+  const rules = policyForWork(ctx, project)(work)
+  if (rules.paused) conflict('单项策略已暂停自动化')
+  if (!permits(rules, ctx.actor.id, cap)) deny('目标超出单项授权范围')
+}
+function handleStateless(ctx: Context, type: string, p: Row) {
+  const { rules: project, capabilities } = rights(ctx)
+  const requiredCaps = STATELESS_AGENT_CAPABILITIES[type]
+  const matchedCap = requiredCaps?.find(c => capabilities.includes(c))
+  if (!matchedCap) deny('当前执行端未获得该动作授权')
+  if (project.paused) conflict('项目自动化已暂停')
   if (type === 'automation.reportBug') {
-    const { rules: project, capabilities } = rights(ctx)
-    if (!capabilities.includes('report')) deny('当前执行端未获得报告 Bug 授权')
-    if (project.paused) conflict('项目自动化已暂停')
     const targetTask = p.task ? ctx.data.requirements.flatMap((r: Row) => r.tasks ?? []).find((t: Row) => t.id === p.task) : undefined
     if (p.task && !targetTask) invalid('关联任务不存在')
     const targetReq = p.req
@@ -282,6 +301,102 @@ export function handle(ctx: Context, type: string, raw: any): any {
     })
     return pick(result, 'id req task title state revision')
   }
+  if (type === 'automation.proposalCreate') {
+    const created = dispatch(ctx, 'proposal.create', { ...p })
+    return pick(created, 'id title state period source impact cost priority tag externalId author revision created')
+  }
+  if (type === 'automation.proposalImport') {
+    const content = p.content ?? JSON.stringify({ period: String(p.period), items: p.items })
+    const imported = dispatch(ctx, 'proposal.import', { ...p, content })
+    return {
+      duplicate: imported.duplicate,
+      file: pick(imported.file, 'id name period count revision sourceId author time'),
+      proposals: imported.proposals.map((row: Row) => pick(row, 'id title state period source impact cost priority tag externalId revision')),
+    }
+  }
+  if (type === 'automation.requirementCreate') {
+    const { expectedTestDate, ...rest } = p
+    if (expectedTestDate && !rest.version) invalid('仅已排期需求可设置预计提测日')
+    if ((rest.version || rest.owner || rest.urgent || expectedTestDate) && !capabilities.includes('schedule')) {
+      deny('需同时具备「需求排期」授权才可直接排期、指派、加急或设预计提测日')
+    }
+    if (rest.version && project.versions.length && !project.versions.includes(rest.version)) {
+      deny('目标版本超出项目自动化范围')
+    }
+    const created = dispatch(ctx, 'requirement.create', { ...rest })
+    if (expectedTestDate) {
+      dispatch(ctx, 'requirement.testDate', { id: created.id, revision: created.revision, expectedTestDate })
+    }
+    return pick(created, 'id title desc state stage version owner urgent tag ends criteria expectedTestDate source author revision updated')
+  }
+  if (type === 'automation.requirementEdit') {
+    const targetReq = ctx.data.requirements.find((r: Row) => r.id === p.id)
+    checkStatelessScope(ctx, project, 'request', targetReq)
+    const updated = dispatch(ctx, 'requirement.edit', { ...p })
+    return pick(updated, 'id title desc state stage version owner urgent tag ends criteria expectedTestDate revision scopeRevision updated')
+  }
+  if (type === 'automation.requirementSchedule') {
+    const { expectedTestDate, ...rest } = p
+    if (project.versions.length && !project.versions.includes(rest.version)) {
+      deny('目标版本超出项目自动化范围')
+    }
+    const targetReq = ctx.data.requirements.find((r: Row) => r.id === rest.id)
+    checkStatelessScope(ctx, project, 'schedule', targetReq)
+    const scheduled = dispatch(ctx, 'requirement.schedule', { ...rest })
+    if (expectedTestDate !== undefined) {
+      dispatch(ctx, 'requirement.testDate', { id: scheduled.id, revision: scheduled.revision, expectedTestDate })
+    }
+    return pick(scheduled, 'id title state stage version owner urgent expectedTestDate revision scopeRevision updated')
+  }
+  if (type === 'automation.requirementTestDate') {
+    const targetReq = ctx.data.requirements.find((r: Row) => r.id === p.id)
+    checkStatelessScope(ctx, project, 'schedule', targetReq)
+    const updated = dispatch(ctx, 'requirement.testDate', { ...p })
+    return pick(updated, 'id title version stage expectedTestDate revision updated')
+  }
+  if (type === 'automation.requirementComment') {
+    const targetReq = ctx.data.requirements.find((r: Row) => r.id === p.id)
+    checkStatelessScope(ctx, project, matchedCap, targetReq)
+    const updated = dispatch(ctx, 'requirement.comment', { ...p })
+    return pick(updated, 'id revision')
+  }
+  if (type === 'automation.requirementAccept') {
+    const targetReq = ctx.data.requirements.find((r: Row) => r.id === p.id)
+    checkStatelessScope(ctx, project, 'accept', targetReq)
+    const updated = dispatch(ctx, 'requirement.accept', { ...p })
+    return pick(updated, 'id title version stage acceptance revision updated')
+  }
+  if (type === 'automation.requirementReopenAccept') {
+    const targetReq = ctx.data.requirements.find((r: Row) => r.id === p.id)
+    checkStatelessScope(ctx, project, 'accept', targetReq)
+    const updated = dispatch(ctx, 'requirement.move', { id: p.id, revision: p.revision, stage: '待测试', reason: p.reason })
+    return pick(updated, 'id title version stage revision updated')
+  }
+  if (type === 'automation.taskFeedback') {
+    const targetReq = ctx.data.requirements.find((r: Row) => r.tasks?.some((t: Row) => t.id === p.id))
+    const targetTask = targetReq?.tasks?.find((t: Row) => t.id === p.id)
+    checkStatelessScope(ctx, project, 'accept', targetReq, targetTask)
+    const updated = dispatch(ctx, 'task.feedback', { ...p })
+    return pick(updated, 'id title state revision updated')
+  }
+  deny()
+}
+export function handle(ctx: Context, type: string, raw: any): any {
+  if (Object.hasOwn(management,type)) {
+    if (ctx.actor.kind !== 'human') deny()
+    const p = parse(management[type as keyof typeof management],raw)
+    checkPublicFields(p)
+    return manage(ctx,type,p)
+  }
+  if (!Object.hasOwn(agentCommands,type) || ctx.actor.kind !== 'agent') deny()
+  const p = parse(agentCommands[type as keyof typeof agentCommands],raw)
+  checkPublicFields(p)
+  if (type === 'agent.heartbeat') {
+    const { agent } = rights(ctx)
+    Object.assign(agent,{clientMode:p.mode,lastSeen:ctx.now})
+    return null
+  }
+  if (Object.hasOwn(STATELESS_AGENT_CAPABILITIES, type)) return handleStateless(ctx, type, p)
   if (type === 'automation.claim' || type === 'automation.next') return claim(ctx,p,type === 'automation.next')
   return update(ctx,type,p)
 }

@@ -347,6 +347,12 @@ test('技术协助释放槽位，只有本人可以显式确认收到协助后�
   assert.equal(next.item.state,'进行中')
   assert.equal(f.data.requirements[0].tasks[0].assists.at(-1).result,'接口已确认')
   assert.throws(()=>f.act(a,'automation.renew',lease(t)),code(403))
+  const assistedAgain=f.exec(a,next,'task.assist',{...ref(next.item),helper:dev.name,reason:'补充确认边界'})
+  assert.equal(assistedAgain.run.state,'等待中')
+  f.act(dev,'task.resume',{...ref(f.data.requirements[0].tasks[0]),reason:'已线下说明'})
+  assert.throws(()=>f.act(b,'automation.claim',{...ref(f.data.requirements[0].tasks[0]),kind:'task',resumeReason:'冒领'}),code(403))
+  assert.throws(()=>f.act(a,'automation.claim',{...ref(f.data.requirements[0].tasks[0]),kind:'task',resumeReason:'重复解除'}),
+    e=>e.status===409 && e.message.includes('没有可解除的协助请求'))
 })
 
 test('单轮运行时限不会被续租或放宽策略延长，重新授权需人工核对',()=>{

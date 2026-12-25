@@ -27,7 +27,7 @@ test('排期与池互斥，统计分母含等待分支，区分未拆和 0 完�
   assert.equal(due({...req,tasks:[]}), '未拆任务')
   assert.equal(selectVersion([{name:'旧',state:'已上线'},{name:'新',state:'进行中'}]).name,'新')
 })
-test('待办排除我发起的，未满足前置或等待中不可领取，非研发不加入可领',()=>{
+test('待办排除我发起的，未满足前置或等待中不可领取，公开任务不限制成员角色',()=>{
   const items = queue(data(),me)
   assert.deepEqual(items.filter(x=>inTab(x,0)).map(x=>x.id),['W-2'])
   assert.equal(items.filter(x=>inTab(x,10)).length,1)
@@ -35,7 +35,9 @@ test('待办排除我发起的，未满足前置或等待中不可领取，非�
   for(const patch of [{hold:{from:'进行中'}},{pendingDecisions:['D']},{tasks:[{...req.tasks[0],dependsOn:['W-3']}]}]){
     assert.ok(!queue(data({requirements:[{...rows[0],...patch}]}),me).some(x=>x.tab===1))
   }
-  assert.ok(!queue(data(),{...me,role:'member'}).some(x=>x.tab===1))
+  for(const role of ['qa','member','release','pm','dev','admin']) {
+    assert.deepEqual(queue(data(),{...me,role}).filter(x=>x.tab===1).map(x=>x.id),['W-2'])
+  }
 })
 test('只读当前人能处理的缺陷复测、产品决策与最新运行，禁止自测替代独立复测',()=>{
   const snapshot = data({bugs:[{id:'B-1',state:'待复测',owner:me.name},{id:'B-2',state:'待复测',owner:'小路'}],

@@ -97,6 +97,30 @@ test('外观与音效 · 账号、项目、浏览器和实际输出',{timeout:11
   assert.equal((await appearance(f)).themeColor,'#7747FF')
   assert.equal((await readColor(p)).toUpperCase(),'#7747FF')
   assert.match(await button(p,'保存主题色').evaluate(e=>getComputedStyle(e).backgroundImage),/linear-gradient/)
+  const tokens=await p.evaluate(()=>{
+    const root=getComputedStyle(document.documentElement)
+    const brandBg=getComputedStyle(document.querySelector('.brand img')).backgroundColor
+    const navOn=document.querySelector('.df-ac-nav.on')
+    const personOn=document.querySelector('.person.active')
+    const blueSoft=root.getPropertyValue('--ux-blue-soft').trim()
+    const uxBlue=root.getPropertyValue('--ux-blue').trim()
+    const semBlue=root.getPropertyValue('--blue').trim()
+    const statusBadge=[...document.querySelectorAll('.arc-gradient-preview span')].find(el=>el.textContent?.trim()==='进行中')
+    return {
+      brandBg,
+      navBg:navOn?getComputedStyle(navOn).backgroundColor:'',
+      personBg:personOn?getComputedStyle(personOn).backgroundColor:'',
+      blueSoft,
+      uxBlue,
+      semBlue,
+      statusInk:statusBadge?getComputedStyle(statusBadge).color:''
+    }
+  })
+  assert.equal(tokens.brandBg,'rgb(119, 71, 255)','品牌图标背景应随主题色变化')
+  assert.equal(tokens.semBlue,tokens.uxBlue,'业务状态语义蓝 --blue 不得被主题色覆盖')
+  assert.notEqual(tokens.statusInk,'rgb(119, 71, 255)','预览状态标签「进行中」不得受主题色影响')
+  assert.notEqual(tokens.navBg,'rgb(239, 246, 255)','左侧激活导航背景应随主题色变化而非固定蓝底')
+  assert.notEqual(tokens.personBg,'rgb(239, 246, 255)','顶部个人入口激活底色应随主题色变化而非固定蓝底')
   await p.reload();await panel(p,'theme').waitFor();await button(p,/主题色 #7747FF/i).waitFor()
   await p.locator('html[data-accent-gradient]').waitFor()
   await choose(p,'#ED4E9D')
@@ -106,7 +130,7 @@ test('外观与音效 · 账号、项目、浏览器和实际输出',{timeout:11
   assert.equal((await appearance(f)).themeColor,'#224466')
   await button(p,/主题色 #ED4E9D/i).waitFor();await button(p,'重新读取').click()
   await button(p,/主题色 #224466/i).waitFor()
-  await button(p,'恢复系统色').click();await button(p,'保存主题色').click()
+  await button(p,'恢复默认').click();await button(p,'保存主题色').click()
   await p.locator('html[data-tenant-accent="system"]').waitFor()
   assert.equal((await appearance(f)).themeColor,null)
   await tab(p,'组件圆角').click();await snap(p,'radii')
@@ -134,11 +158,11 @@ test('外观与音效 · 账号、项目、浏览器和实际输出',{timeout:11
   await button(peer,/主题色 #7747FF/i).waitFor()
   assert.equal((await f.call('/session',undefined,await f.login(account.username,account.password))).json.appearance.themeColor,'#7747FF')
   await peer.reload();await panel(peer,'theme').waitFor();await button(peer,/主题色 #7747FF/i).waitFor()
-  await tab(other,'主题与配色').click();await button(other,'恢复系统色').click();await button(other,'保存主题色').click()
+  await tab(other,'主题与配色').click();await button(other,'恢复默认').click();await button(other,'保存主题色').click()
   await button(peer,'主题色 #2563EB').waitFor()
-  await tab(other,'界面动效').click();await button(other,'减少动效').click()
+  await tab(other,'界面动效').click();await named(other,'radio','减少动效').click()
   await peer.locator('html[data-reduced-motion=true]').waitFor()
-  await button(other,'跟随系统').click();await peer.locator('html[data-reduced-motion=false]').waitFor()
+  await named(other,'radio','跟随系统').click();await peer.locator('html[data-reduced-motion=false]').waitFor()
   await tab(other,'界面音效').click();await tab(peer,'界面音效').click()
   await named(other,'switch','交互音效').click()
   await peer.getByRole('switch',{name:'交互音效',checked:false}).waitFor()
@@ -174,12 +198,12 @@ test('外观与音效 · 账号、项目、浏览器和实际输出',{timeout:11
   await slider('容器圆角').press('Home')
   await f.act('project.radii',{expectedRevision:1,button:7,input:9,container:15})
   await button(p,'重新读取').waitFor();assert.equal(await slider('容器圆角').getAttribute('aria-valuenow'),'4')
-  await button(p,'重新读取').click();await button(p,'恢复默认圆角').click();await button(p,'保存圆角设置').click()
+  await button(p,'重新读取').click();await button(p,'恢复默认').click();await button(p,'保存圆角设置').click()
   await radius(p,'container',12);await radius(other,'input',8)
-  await tab(p,'界面动效').click();await button(p,'完整动效').click();await p.locator('html[data-reduced-motion=false]').waitFor()
-  await button(p,'播放预览').click();await p.getByText('界面反馈预览').waitFor();await snap(p,'motion')
-  await button(p,'减少动效').click();await p.locator('html[data-reduced-motion=true]').waitFor()
-  await button(p,'收起预览').click();await button(p,'跟随系统').click()
+  await tab(p,'界面动效').click();await named(p,'radio','完整动效').click();await p.locator('html[data-reduced-motion=false]').waitFor()
+  await button(p,'播放预览').click();await p.getByText('反馈预览').waitFor();await snap(p,'motion')
+  await named(p,'radio','减少动效').click();await p.locator('html[data-reduced-motion=true]').waitFor()
+  await named(p,'radio','跟随系统').click()
   await p.emulateMedia({reducedMotion:'no-preference'});await p.locator('html[data-reduced-motion=false]').waitFor()
   await p.emulateMedia({reducedMotion:'reduce'});await p.locator('html[data-reduced-motion=true]').waitFor()
   t.diagnostic('三档显示模式、主题色草稿和过期保存、跨角色共享圆角、并发重读、恢复默认、三档动效通过')
@@ -211,7 +235,7 @@ test('外观与音效 · 账号、项目、浏览器和实际输出',{timeout:11
   await hear(p,()=>button(p,'保存主题色').click());await button(p,'重新读取').waitFor()
   t.diagnostic('真实跨账号讨论、保存成功及修订冲突均触发输出。首次快照、静音和重复刷新无额外音源')
   await button(p,'重新读取').click();await button(p,/主题色 #003300/i).waitFor()
-  await button(p,'恢复系统色').click();await button(p,'保存主题色').click()
+  await button(p,'恢复默认').click();await button(p,'保存主题色').click()
   await p.locator('html[data-tenant-accent="system"]').waitFor()
   await p.reload();await panel(p,'theme').waitFor()
   await p.setViewportSize({width:390,height:844});await p.emulateMedia({colorScheme:'dark'})

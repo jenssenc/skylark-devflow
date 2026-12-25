@@ -58,7 +58,7 @@ async function setup(t) {
   return {...f,version,create,current,task,read,stored,post,denied}
 }
 
-test('工作项复核 PG · 普通研发降为成员后，旧归属不授予交付和范围修改权，替补可核对接续',local,async t=>{
+test('工作项复核 PG · 普通研发改为成员后，旧回执与范围修改仍受限，交回后不能替新负责人交付',local,async t=>{
   const {act,create,task,read,newUser,view,base,pm,call,command,denied} = await setup(t)
   const dev = await newUser('change-dev','原开发','dev')
   const replacement = await newUser('next-dev','新开发','dev')
@@ -72,19 +72,19 @@ test('工作项复核 PG · 普通研发降为成员后，旧归属不授予交�
   await call(base+'/access',{action:'role',id:user.id,previous:'dev',role:'member'},pm)
   assert.equal((await call(base+'/operations/'+op,undefined,dev,403)).json.code,'RECEIPT_EXPIRED')
   assert.equal((await command('task.claim',claim,dev,403,op)).code,'RECEIPT_EXPIRED')
-  await denied('task.deliver',{...ref(claimed),...proof},dev,403)
   await denied('task.resources',{...ref(claimed),resources:[],reason:'释放占用'},dev,403)
   await denied('task.negotiate',{...ref(claimed),peer:peer.id,peerRevision:peer.revision,state:'已解除',reason:'核对调用方'},dev,403)
   assert.deepEqual(await read(r,target),claimed)
   const released = await act('task.handoff',{...ref(claimed),...handoff})
   const resumed = await act('task.claim',ref(released),replacement)
+  await denied('task.deliver',{...ref(resumed),...proof},dev,403)
   const sent = await act('task.deliver',{...ref(resumed),...proof},replacement)
   assert.equal(sent.id,target.id)
   assert.equal(sent.rounds[0].by,'新开发')
   assert.equal((await view()).data.handoffs.at(-1).fromOwnerId,user.id)
 })
 
-test('工作项复核 PG · 协调人调为测试后不能继续拆分、改依赖或设置暂停，仍可履行测试职责',local,async t=>{
+test('工作项复核 PG · 需求负责人调为测试后能继续拆分，改依赖与设置暂停仍按职责校验',local,async t=>{
   const {act,create,current,task,read,newUser,view,base,pm,call,version,denied} = await setup(t)
   const dev = await newUser('change-plan','原协调人','dev')
   const {user} = await view(dev)
@@ -93,11 +93,14 @@ test('工作项复核 PG · 协调人调为测试后不能继续拆分、改依�
   const b = await task(r,{title:'核对列权限'},dev)
   const before = await current(r)
   await call(base+'/access',{action:'role',id:user.id,previous:'dev',role:'qa'},pm)
-  await denied('task.create',{...parent(before),title:'新增端',end:'网页'},dev,403)
-  await denied('task.create',{...parent(before),items:[{title:'新增端',end:'网页'}],key:'batch'},dev,403)
+  const added = await act('task.create',{...parent(before),title:'新增端',end:'网页'},dev)
+  const batch = await act('task.create',{...parent(await current(r)),items:[{title:'新增端',end:'网页'}],key:'batch'},dev)
+  assert.notEqual(added.id,batch.id)
+  const updated = await current(r)
   await denied('task.dependencies',{...ref(b),dependsOn:[a.id]},dev,403)
-  await denied('requirement.move',{...ref(before),stage:'待讨论',reason:'确认范围'},dev,403)
-  const next = await act('requirement.schedule',{...ref(before),version,owner:''})
+  await denied('requirement.move',{...ref(updated),stage:'待讨论',reason:'确认范围'},dev,403)
+  const next = await act('requirement.schedule',{...ref(updated),version,owner:''})
+  await denied('task.create',{...parent(next),title:'无权新增',end:'网页'},dev,403)
   assert.equal(next.history.at(-1).owner,user.name)
   const started = await act('task.claim',ref(await read(r,a)))
   const delivery = await act('task.deliver',{...ref(started),...proof})
@@ -169,7 +172,7 @@ test('工作项复核 PG · 需求池到签收，同一需求的真人和两个�
   const restored=await act('requirement.restore',ref(received))
   assert.ok(restored.rejections[0].readAt && restored.rejections[0].restoredAt)
   const scheduled=await act('requirement.schedule',{...ref(restored),version,owner:'真人开发'})
-  await denied('requirement.claim',ref(scheduled),qa,403)
+  await denied('requirement.claim',ref(scheduled),qa,409,'CLAIM_CONFLICT')
   const r=await act('requirement.claim',ref(scheduled),dev)
   assert.equal(r.id,pooled.id)
   assert.equal((await act('requirement.list',{scope:'pool'},author)).total,0)
@@ -320,7 +323,7 @@ test('工作项复核 PG · 答复不解除旧执行权待核对，撤权后替�
   assert.equal(delivered.rounds[0].automatic.runId,resumed.run.id)
 })
 
-test('工作项复核 PG · 裁决预报核对当前归属，未开工撤权及在办降权阻塞，已交付可继续验证',local,async t=>{
+test('工作项复核 PG · 裁决预报核对当前归属，受托端撤权阻塞，在办真人换角色可继续，已交付可继续验证',local,async t=>{
   const {act,create,current,task,view,base,call,newUser,pm,grant}=await setup(t)
   const dev=await newUser('line03-preview','原开发者','dev')
   const {user}=await view(dev)
@@ -337,8 +340,8 @@ test('工作项复核 PG · 裁决预报核对当前归属，未开工撤权及�
   await call(base+'/access',{action:'role',id:user.id,previous:'dev',role:'member'},pm)
   const answer=await view()
   const result=await act('decision.resolve',{...ref(ask),answer:'保留'})
-  assert.deepEqual(result.ready,[other.id,delivered.id])
-  assert.deepEqual(result.blocked,[reserved.id,working.id])
+  assert.deepEqual(result.ready,[working.id,other.id,delivered.id])
+  assert.deepEqual(result.blocked,[reserved.id])
   expectPreview(answer,ask,result.ready,result.blocked)
 })
 

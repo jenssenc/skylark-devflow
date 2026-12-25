@@ -26,12 +26,12 @@
 .wh .whCalendar .whHigh{color:var(--orange);font-weight:600}
 .wh .whGrid input,.wh .whBox{width:100%;font:inherit;font-variant-numeric:tabular-nums;text-align:center;padding:7px 3px;border:1px solid transparent;border-radius:var(--control);background:transparent}
 .wh .whGrid input:enabled:hover,.wh .whBox{background:var(--surface);border-color:var(--border-strong)}
-.wh .whGrid input:focus,.wh .whBox:focus{outline:none;border-color:var(--blue);background:var(--surface)}
+.wh .whGrid input:focus,.wh .whBox:focus{outline:none;border-color:var(--accent,var(--blue));background:var(--surface)}
 .wh .whGrid input:disabled{cursor:default}
 .wh .whBox{width:105px}
 .whSubject{max-width:100%;display:block;text-align:left;overflow:hidden;text-overflow:ellipsis}
 .whSubject b{font-size:14px;font-weight:500}
-.whSubject:hover,.whNum:hover{color:var(--blue);text-decoration:underline}
+.whSubject:hover,.whNum:hover{color:var(--accent-strong,var(--blue));text-decoration:underline}
 .whNum{min-width:26px;padding:5px 2px;font-variant-numeric:tabular-nums;color:inherit}
 .whStack{display:flex;flex-direction:column;gap:16px}
 .whPair,.whSplit,.whExport,.whEvents,.whDraft,.whBar,.whMetrics{display:grid;align-items:start;gap:var(--wh-gap)}

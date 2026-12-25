@@ -30,7 +30,7 @@ function mcpConfigText(projectId:string,token:string) {
     mcpServers:{
       devflow:{
         command:'node',
-        args:['/path/to/DevFlow/connector/mcp.ts'],
+        args:['/path/to/skylark-devflow/connector/mcp.ts'],
         env:{DEVFLOW_URL:serviceUrl(),DEVFLOW_PROJECT:projectId,DEVFLOW_TOKEN:token},
       },
     },
@@ -131,12 +131,12 @@ function ConnectGuide({projectId,projectName,mode,canIssue,onIssue}:{projectId:s
     mcp:{
       title:'MCP 客户端 stdio 配置（推荐）',
       code:mcpConfigText(projectId,'<从上方“授权 Agent”复制的一次性令牌>'),
-      note:'在客户端里把 args 替换为本机仓库 connector/mcp.ts 的绝对路径，连接后调用 tools/list 校验。策略变更时服务端会自动通知客户端刷新工具列表。'
+      note:'把 args 换成本机 connector/mcp.ts 的绝对路径。连接后先调用 get_project_context，开发端应询问是否定时检查新需求和 Bug。'
     },
     cli:{
       title:'CLI 单项命令校验',
-      code:`export DEVFLOW_URL="${apiUrl}"\nexport DEVFLOW_PROJECT="${projectId}"\nexport DEVFLOW_TOKEN="<一次性令牌>"\n\nnode connector/cli.ts tools\nprintf '%s\\n' '{"kind":"task","claimable":true,"limit":5}' | node connector/cli.ts list_tasks`,
-      note:'仅确认连接读列表即可；开始作业时再按授权调用 claim_task，临时 lease 保存在进程私有状态。'
+      code:`export DEVFLOW_URL="${apiUrl}"\nexport DEVFLOW_PROJECT="${projectId}"\nexport DEVFLOW_TOKEN="<一次性令牌>"\n\nnode connector/cli.ts tools\nnode connector/cli.ts get_project_context\nprintf '%s\\n' '{"watch":true,"limit":100}' | node connector/cli.ts list_tasks`,
+      note:'先读取基础 Skill，确认是否需要定时提醒。只读检查不会领取任务。'
     },
     worker:{
       title:'常驻或定时 Worker',
@@ -175,7 +175,7 @@ function ConnectGuide({projectId,projectName,mode,canIssue,onIssue}:{projectId:s
     </ol>
     <div className="ex-guide-rules">
       <span><b>单项目与权限上限</b>：令牌只对本项目生效，不能超过授权人当前角色和自定义权限。</span>
-      <span><b>独立验证</b>：交付者及本人签发的验证端不能自行复测，不包含产品签收与发布。</span>
+      <span><b>独立验证与人工审核</b>：交付者及本人签发的验证端不能自行复测；提交提案、提出需求、需求排期与产品验收可在授权时按需勾选，提案审核、产品裁决、发布与部署仍须真人操作。</span>
       <span><b>被动接入</b>：平台不会启动客户端或调用模型，需外部进程主动连接。</span>
       <span><b>即时撤权与轮换</b>：撤权立即冻结执行权；轮换原地失效旧令牌并保留原有工作归属。</span>
     </div>
@@ -217,6 +217,8 @@ function Issue({delegatable,close,status,inspect}:Dismiss & {delegatable:string[
   const [pending,check]=useState<Parameters<typeof issueAgent>[0]>()
   const agents=data.agents as Agent[]
   const allCapCount = Object.keys(capabilities).length
+  const policyCaps = (data.policies[0]?.capabilities ?? defaultPolicy.capabilities) as string[]
+  const disabledByPolicy = delegatable.filter(c=>!policyCaps.includes(c))
   if(pending){
     // Issuance has no command receipt. Match the project snapshot conservatively
     // and require the normal review before any revocation, even after a lost reply.
@@ -237,7 +239,7 @@ function Issue({delegatable,close,status,inspect}:Dismiss & {delegatable:string[
     if (!selected.length) throw new Error('请至少选择一项能力')
     const expiresAt=iso(f.expiresAt)
     if (Date.parse(expiresAt)<=Date.now() || Date.parse(expiresAt)>Date.now()+90*86400000) throw new Error('授权需在未来 90 天内到期')
-    if(f.memory&&!selected.some(k=>['read','plan','develop','fix','verify'].includes(k)))throw new Error('项目记忆需有查阅、拆分、开发、修复或验证能力')
+    if(f.memory&&!selected.some(k=>['read','plan','develop','fix','verify','request','schedule','accept'].includes(k)))throw new Error('项目记忆需有查阅、建子任务、开发、修复、验证或产品管理能力')
     if(data.members.some(member=>member.name===f.name))throw new Error('项目中已有此名称，请使用可区分的执行端名称')
     const request={name:f.name,capabilities:selected,expiresAt,memory:!!f.memory}
     try {
@@ -254,9 +256,10 @@ function Issue({delegatable,close,status,inspect}:Dismiss & {delegatable:string[
     <Input type="datetime-local" label="到期时间（北京时间，90 天内）" name="expiresAt" required/>
     <b>允许执行的动作</b><Capabilities allowed={delegatable} initial={delegatable.length===1?delegatable:[]}/>
     {delegatable.length<allCapCount && <small>受本人当前账号权限范围限制，最高仅可授予以上能力。</small>}
+    {!!disabledByPolicy.length && <small>注：项目「自动化规则」当前未勾选 {capabilityNames(disabledByPolicy)}，授予后需在「自动化规则」中启用才会向客户端开放。</small>}
     <Tick label="允许查阅范围内的项目记忆" name="memory"/>
     <small>单独开放已排期和已上线需求、决定、交付、关联提案与复盘。仍按版本、交付端和单项限制筛选。</small>
-    <Alert title="仅限本项目且不超过本人权限">执行端同时受项目自动化规则和当前工作范围约束。独立验证不可验证本人或本人签发端的变更。此授权不包含产品签收、发布或部署。</Alert>
+    <Alert title="仅限本项目且不超过本人权限">执行端同时受项目自动化规则和当前工作范围约束。独立验证不可验证本人或本人签发端的变更；提案审核、产品裁决、发布与部署仍须真人操作。</Alert>
   </Modal>
 }
 function Grant({agent,delegatable,close,manager,runs,status}:Dismiss & {agent:Agent;delegatable:string[];manager:boolean;runs:()=>void;status:(a:Agent)=>string}) {
@@ -268,6 +271,8 @@ function Grant({agent,delegatable,close,manager,runs,status}:Dismiss & {agent:Ag
   if (!a) return <Missing close={close}/>
   if (rotated) return <IssuedToken title="令牌已轮换" grant={rotated} status={status} close={close}/>
   const valid=agentState(a)==='已授权'
+  const policyCaps=(data.policies[0]?.capabilities ?? defaultPolicy.capabilities) as string[]
+  const blockedCaps=a.capabilities.filter(c=>!policyCaps.includes(c))
   const canManage=manager || a.issuedBy===user!.id
   const canRotate=canManage && !a.revokedAt && delegatable.length>0
   const checking=unknown && valid
@@ -278,7 +283,7 @@ function Grant({agent,delegatable,close,manager,runs,status}:Dismiss & {agent:Ag
       if (!selected.length) throw new Error('请至少选择一项能力')
       const expiresAt=iso(f.expiresAt)
       if (Date.parse(expiresAt)<=Date.now() || Date.parse(expiresAt)>Date.now()+90*86400000) throw new Error('授权需在未来 90 天内到期')
-      if (f.memory && !selected.some(k=>['read','plan','develop','fix','verify'].includes(k))) throw new Error('项目记忆需有查阅、拆分、开发、修复或验证能力')
+      if (f.memory && !selected.some(k=>['read','plan','develop','fix','verify','request','schedule','accept'].includes(k))) throw new Error('项目记忆需有查阅、建子任务、开发、修复、验证或产品管理能力')
       const reply=await rotateAgent(a.id,{expiresAt,capabilities:selected,memory:!!f.memory})
       notify('已轮换 '+a.name+' 的令牌')
       setRotated(reply)
@@ -311,6 +316,7 @@ function Grant({agent,delegatable,close,manager,runs,status}:Dismiss & {agent:Ag
     <Reference id="外部执行端" title={a.name}><Status state={status(a)}/></Reference>
     {status(a)==='已失效' && <Alert title="委托已失效" tone="warning">请核对执行端和授权人的项目成员资格及当前权限范围。</Alert>}
     <Fact label="委托人">{a.issuedByName || '—'}</Fact><Fact label="授权能力">{capabilityNames(a.capabilities)}</Fact>
+    {valid && !!blockedCaps.length && <Alert title="部分能力尚未在项目自动化规则中开放" tone="warning">当前项目「自动化规则」未勾选：{capabilityNames(blockedCaps)}。请在「自动化规则」中勾选对应动作后，该执行端才可调用相关 MCP / CLI 工具。</Alert>}
     <Fact label="项目记忆">{a.memory?'允许查阅授权范围内的历史':'未单独授权'}</Fact>
     <Fact label="客户端">{a.clientMode==='daemon'?'常驻':a.clientMode==='scheduled'?'定时':a.clientMode==='interactive'?'仅交互调用':'尚未报告模式'}</Fact>
     <Fact label="最近联系">{dateTime(a.lastSeen)}<small>最近联系只反映心跳，实际进展以工作记录为准。</small></Fact>

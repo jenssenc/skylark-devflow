@@ -17,11 +17,11 @@ for(const key of Object.keys(modules)){
 for(const id of Object.keys(modules))for(const width of [1280,2560,390])await access(resolve(output,id+'-'+width+'.png'))
 const html=`<!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>DevFlow · 页面核对</title>
+<title>skylark-devflow · 页面核对</title>
 <style>
 *{box-sizing:border-box}body{margin:0;color:#202124;background:#f6f7f9;font:14px/1.55 system-ui,sans-serif}header{border-bottom:1px solid #e0e3ea;background:white;padding:14px 2vw;display:flex;flex-wrap:wrap;align-items:center;gap:8px}h1{font-size:17px;margin:0 auto 0 0}nav{display:flex;flex-wrap:wrap;gap:6px;padding:14px 2vw 0}button,select{font:inherit;border:1px solid #dce0e8;border-radius:7px;background:white;padding:6px 12px;color:inherit;cursor:pointer}button[aria-pressed=true]{background:#235ff0;color:#fff;border-color:#235ff0}main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;padding:12px 2vw}figure{margin:0;min-width:0}figcaption{font-weight:600;margin-bottom:6px}img{display:block;max-width:100%;max-height:74vh;border:1px solid #dce0e8;border-radius:6px;margin-inline:auto}footer{padding:0 2vw 14px;color:#596375;font-size:13px}a{color:#1956dc}main.single{grid-template-columns:1fr}main.single img{max-height:none}@media(max-width:850px){main{grid-template-columns:1fr}}
 </style>
-<header><h1>DevFlow · 01～45 屏核对</h1><select id="screen" aria-label="选择画面"></select><select id="mode" aria-label="对照方式"><option value="light">浅色对照</option><option value="design">设计稿浅深对照</option><option value="dark">深色对照</option><option value="mobile">手机浅深对照</option><option value="responsive">桌面与手机</option><option value="size">桌面基准</option><option value="range">紧凑与大屏</option><option value="app">产品原图</option></select></header>
+<header><h1>云雀 Skylark（skylark-devflow）· 01～45 屏核对</h1><select id="screen" aria-label="选择画面"></select><select id="mode" aria-label="对照方式"><option value="light">浅色对照</option><option value="design">设计稿浅深对照</option><option value="dark">深色对照</option><option value="mobile">手机浅深对照</option><option value="responsive">桌面与手机</option><option value="size">桌面基准</option><option value="range">紧凑与大屏</option><option value="app">产品原图</option></select></header>
 <nav aria-label="模块"></nav><main></main>
 <footer><strong id="tip"></strong><p>本机 Chromium 浏览器截图 · ${build} · 点击截图查看原尺寸。设计稿使用固定样例，产品使用独立测试项目，角色、当前选中项、日期和待办计数会有差异。</p></footer>
 <script>

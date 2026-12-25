@@ -9,7 +9,7 @@ export function planned(ctx: Context, version: Row): Row[] {
 }
 // A prior release is evidence for a shipped requirement only while the same
 // acceptance, tasks and verified submissions are still attached to that release.
-function accepted(req: Row, previous: Row | undefined, archived: Row | undefined) {
+function accepted(ctx: Context, req: Row, previous: Row | undefined, archived: Row | undefined) {
   const sign = req.acceptance
   if (req.state !== '已排期' || req.hold || req.pendingDecisions?.length) return false
   if (archived) {
@@ -21,11 +21,20 @@ function accepted(req: Row, previous: Row | undefined, archived: Row | undefined
   if (!tasks.length || sign.tasks?.length !== tasks.length) return false
   const priorTasks = new Map<string, Row>(archived?.tasks.map((t: Row) => [t.id, t]))
   const signed = new Map<string, Row>(sign.tasks.map((t: Row) => [t.id, t]))
-  return tasks.every(task => {
+  const tasksOk = tasks.every(task => {
     const current = task.rounds?.at(-1)
     const s = signed.get(task.id)
     if (archived && !isDeepStrictEqual(priorTasks.get(task.id)?.delivery, current)) return false
     return current && s && s.code === current.code && s.build === current.build && s.round === current.round && s.tester === current.tester
+  })
+  if (!tasksOk) return false
+  if (!sign.bugs?.length) return true
+  const liveBugs = new Map<string, Row>(ctx.data.bugs.map((b: Row) => [b.id, b]))
+  return sign.bugs.every((sb: Row) => {
+    const live = liveBugs.get(sb.id)
+    const last = live?.rounds?.at(-1)
+    return live?.state === '已关闭' && last?.pass === true &&
+      last.code === sb.code && (last.build || last.code) === sb.build && last.round === sb.round && last.tester === sb.tester
   })
 }
 function verified(req: Row, task: Row) {
@@ -59,7 +68,7 @@ export function gate(ctx: Context, version: Row, scope = planned(ctx, version)) 
   const current = new Set(ids)
   const intact = !version.release || (previous?.build === version.build && previous?.requirements?.length > 0 &&
     previous.requirements.length === archived.size && previous.requirements.every((id: string) => current.has(id) && archived.has(id)))
-  const unresolved = scope.filter(r => !accepted(r, previous, archived.get(r.id)) || waiting.has(r.id))
+  const unresolved = scope.filter(r => !accepted(ctx, r, previous, archived.get(r.id)) || waiting.has(r.id))
   // Keep the complete blocking set, in scope order, for release and older clients.
   // A completed stage alone is not proof of a valid acceptance for this build.
   const pending = unresolved.map(r => r.id)

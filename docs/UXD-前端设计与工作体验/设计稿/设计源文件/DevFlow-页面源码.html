@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>DevFlow · 需求看板</title>
+<link rel="icon" type="image/svg+xml" href="资源/brand/skylark-favicon.svg">
+<title>云雀 Skylark · 需求看板</title>
 <link rel="stylesheet" href="资源/zelo-ui.css">
 <link rel="stylesheet" href="页面规范.css">
 <link rel="stylesheet" href="扩展规范.css">
@@ -22,7 +23,7 @@
 <script>
 'use strict';
 // 每个函数返回可编辑的 HTML 模板，html 标签由 htm 直接解析。只有演示状态保存在页面内存。
-const {React,createRoot,html,theme,icons,t,Button,Select,SearchField,Input,Textarea,Dialog,DialogContent,Segmented,Tabs,TabsList,TabsTrigger,Checkbox,Progress,Avatar,Alert,Toast,DataTableStatus,KanbanBoard}=DevFlowUI;
+const {React,createRoot,html,theme,icons,t,Button,Select,SearchField,Input,Textarea,Dialog,DialogContent,Segmented,Tabs,TabsList,TabsTrigger,Checkbox,Progress,Avatar,Alert,Toast,DataTableStatus,KanbanBoard,FileDropzone,formatFileSize}=DevFlowUI;
 const brand='资源/brand/';
 const params=()=>new URLSearchParams(location.hash.slice(1).split('&').slice(1).join('&'));
 const current=()=>screens.find(v=>v[0]===location.hash.slice(1).split('&')[0])||screens[0];
@@ -38,14 +39,14 @@ const navId=id=>lookup(id)?.[4]||directModal[id]||({none:'board',empty:'board',e
 const refresh=()=>rerender?.(n=>n+1);
 function change(next){if(group==='ideas'&&!('checks' in next)) F.checks=[];if('star' in next) F.priority='';Object.assign(F,next);refresh()}
 function say(text){msg=text;toastKey++;refresh()}
-function reset(){F=clean();refresh()}
+function reset(){F={...clean(),gxExpanded:F.gxExpanded};refresh()}
 function go(id,keep=false){
  if(project!=='协作空间'&& !['project','account','agents','empty','create'].includes(id))project='协作空间';
  const old=page, target=lookup(id), layer=isModal(id);
  if(!target)return;
- if(ganttBack&&id==='wh-gantt'){
-   const saved=ganttBack;version=saved.version;F=saved.filter;ganttPosition=saved;ganttBack=null;keep=true;
- }else if(ganttBack&&!layer&&navId(id)!=='detail')ganttBack=null;
+ if(boardBack&&id===boardBack.view){
+   version=boardBack.version;F=boardBack.filter;boardPosition=boardBack;boardBack=null;keep=true;
+ }else if(boardBack&&!layer&&navId(id)!=='detail')boardBack=null;
  if(!old||(!keep&&!layer&&navId(old)!==navId(id))){F=clean()}
  if(layer&&!isModal(old))origin=old||directModal[id];
  if(!old&&['deliver','assist'].includes(id)){task.owner=members[0];task.state='进行中';F.tab=2;}
@@ -58,19 +59,21 @@ function go(id,keep=false){
  if(id==='mine'&&!keep)F=clean();
  if(id==='list'&&old==='create')F=clean();
  if(id==='newskill')form={type:skillTypes[0],scope:project};
- else if(id==='create')form={version:navId(old)==='pool'?'暂不排期':version.state==='进行中'?version.name:'暂不排期',owner:'未指派',end:'待拆分'};
- else if(id==='edit')form={title:req.title,desc:req.desc};
+ else if(id==='create')form={version:navId(old)==='pool'?'暂不排期':version.state==='进行中'?version.name:'暂不排期',owner:'未指派',ends:[],tag:'无标签',urgent:false,criteria:[''],design:'',baseline:'',attachments:[],attachTitle:'',attachUrl:''};
+ else if(id==='edit')form={title:req.title,desc:req.desc,ends:[...(req.ends||[])],tag:req.tag||'无标签',urgent:!!req.urgent,criteria:req.criteria?.length?[...req.criteria]:[''],design:req.design||'',baseline:req.baseline||'',attachments:[...(req.attachments||[])],attachTitle:'',attachUrl:''};
  else if(id==='schedule')form={owner:item.owner||members[0],version:versions.find(v=>v.state==='进行中')?.name,urgent:!!item.urgent};
  else if(id==='split')form={end:req.ends.length===1?req.ends[0]:'通用',owner:'待领取'};
  else if(id==='adopt')form={title:idea.title,desc:idea.desc};
- else if(id==='report')form={req:req.id,priority:'中',expect:req.criteria?.join('\n')};
+ else if(id==='report')form={req:req.id,priority:'中',expect:req.criteria?.join('\n'),media:[]};
+ else if(id==='bug')form={fixMedia:[]};
+ else if(id==='retest')form={retestMedia:[]};
  else if(id==='assist')form={owner:members[1]};
  else if(id==='lookup')form={code:old?'':exampleFix.code};
  else if(id==='notes')form={desc:version.note??releaseSteps.map(r=>r[0]+'。'+r[1]).join(String.fromCharCode(10,10))};
  else form={};
  previous=old;page=id;group=navId(id);error='';result=id==='lookup'?form.code:'';msg='';
  if(!layer)origin='';pmEnter(id);
- document.title=target[2]+' · '+project+' · DevFlow';
+ document.title=target[2]+' · '+project+' · 云雀 Skylark';
  if(window.parent!==window)window.parent.postMessage({type:'df:page',page:id,dark},'*');
  const hash='#'+id+(dark?'&mode=dark':'');
  if(location.hash!==hash){try{history.pushState(null,'',hash)}catch{location.hash=hash}}
@@ -80,7 +83,11 @@ function go(id,keep=false){
 function close(){go(origin||directModal[page]||'board',true)}
 function finish(id,tip,retain=false){if(!retain)F=clean();go(id,true);say(tip)}
 function mode(value){dark=value;theme(dark);try{history.replaceState(null,'','#'+page+(dark?'&mode=dark':''))}catch{};refresh();if(window.parent!==window)parent.postMessage({type:'df:page',page,dark},'*')}
-function openReq(row){if(row===demoRow){say('新项目示例展示首次建需求，切回协作空间可浏览详情');return}req=row;F=clean();go('detail')}
+function openReq(row){
+ if(row===demoRow){say('新项目示例展示首次建需求，切回协作空间可浏览详情');return}
+ if(page==='wh-gantt'||F.gxExpanded&&['board','list'].includes(page))saveBoardPosition(row);
+ req=row;F=clean();go('detail')
+}
 function openBug(row){bug=row;go('bug')}
 const allTasks=()=>requirements.flatMap(r=>r.tasks.map(task=>({r,task})));
 const mineTasks=()=>allTasks().filter(({task:t})=>!t.owner||t.owner===members[0]&&t.state!=='已完成');
@@ -91,7 +98,7 @@ const hit=(...args)=>args.join(' ').toLowerCase().includes(F.q.trim().toLowerCas
 const initials=a=>Array.from(new Set(a.filter(Boolean)));
 const completed=r=>count(r.tasks,x=>x.state==='已完成');
 const rowsByVer=()=>requirements.filter(r=>r.version===version.name);
-const changeVersion=v=>{version=versions.find(x=>x.name===v)||versions[0];F=clean();refresh()};
+const changeVersion=v=>{version=versions.find(x=>x.name===v)||versions[0];reset()};
 const asIcon=(name,size=16,cl='')=>name?React.createElement(icons[name],{size,strokeWidth:1.75,className:cl,'aria-hidden':true}):null;
 const ic=asIcon;
 const action=x=>typeof x==='string'?()=>go(x):x;
@@ -116,7 +123,7 @@ const titleBar=(name,n,children)=>html`<div className="heading"><h1>${name}${cou
 const right=html`<span className="grow"/>`;
 function header(){const active=navId(origin||page),num=project==='协作空间'&&!['denied','error','loading'].includes(origin||page)?[null,count(ideas,x=>x.state===0),null,null,mineTasks().length+assignedBugs().length]:[];
  const nav=i=>html`<button key=${i} className=${'navitem '+(active===pages[i]?'active':'')} aria-current=${active===pages[i]?'page':undefined} onClick=${()=>{F=clean();go(pages[i])}}>${ic(navIcons[i],17)}${names[i]}${num[i]!=null&&counter(num[i])}</button>`;
- return html`<header className="topbar"><button className="brand" onClick=${()=>go('board')}><img src=${brand+'zelo-icon-white.svg'} alt=""/>DevFlow</button>
+ return html`<header className="topbar"><button className="brand" title="云雀 Skylark" aria-label="云雀 Skylark" onClick=${()=>go('board')}><img src=${brand+'skylark-white.svg'} alt=""/><span>云雀</span></button>
  <button className="project" onClick=${()=>go('project')}>${ic('Folder',16,'blue')}${project}${ic('ChevronDown',14)}</button>
  <nav className="topnav" aria-label="项目导航">${pages.slice(0,7).map((_,i)=>nav(i))}</nav><div className="account"><button className=${'navitem '+(active==='agents'?'active':'')} aria-current=${active==='agents'?'page':undefined} onClick=${()=>{F=clean();go('agents')}}>${ic('Bot',17)}Agent 授权</button>${nav(7)}<i className="divider"/>${tool(dark?'切换浅色':'切换深色',dark?'Sun':'Moon',()=>mode(!dark))}
  <button className=${'person '+(active==='account'?'active':'')} aria-current=${active==='account'?'page':undefined} onClick=${()=>go('account')} aria-label="个人中心"><${Avatar} name="林悦" src=${brand+'profile.svg'} size="sm"/><span>林悦</span>${ic('ChevronDown',14)}</button></div></header>`}
@@ -164,7 +171,7 @@ function demoDateText(r){
 }
 function dateOptions(value,choose){
  return html`<div className="row wrap wh-plan-options">${[planDay,nextDay].map((d,i)=>html`<button type="button" key=${d} aria-pressed=${value===d} onClick=${()=>choose(d)}>${i?'明天':'今天'}</button>`)}
- <input type="date" aria-label="自选提测日期" value=${value} onChange=${e=>choose(e.target.value)}/>
+ <${Input} type="date" label="自选提测日期" value=${value} onChange=${e=>choose(e.target.value)}/>
  ${value&&link('清除',()=>choose(''))}</div>`
 }
 function demoDate(r){
@@ -203,14 +210,33 @@ for(const r of requirements){
  r.expectedTestDate=due||'';
  if(actual){r.testSubmittedAt=actual.replaceAll('-','/')+' 16:30';r.logs=[[r.owner,'整条需求已提测 · 预计 '+due,r.testSubmittedAt],...(r.logs||[])]}
 }
-let ganttBack=null, ganttPosition=null;
-function showGanttReq(r){
- const scroller=document.querySelector('.gx-scroll');
- ganttBack={filter:{...F},version,top:scroller?.scrollTop||0,id:r.id,canvas:document.querySelector('.canvas')?.scrollTop||0};
- openReq(r)
+let boardBack=null,boardPosition=null;
+function boardScroller(view){
+ return document.querySelector(view==='wh-gantt'?'.gx-scroll':view==='list'?'.board>.panel:not(.summary)':'.rental-kanban [class*="kanban-board_scroller"]')
 }
-function backToGantt(){
- go('wh-gantt',true)
+function saveBoardPosition(row){
+ const scroller=boardScroller(page);
+ boardBack={view:page,filter:{...F,editDate:''},version,top:scroller?.scrollTop||0,id:row.id,canvas:document.querySelector('.canvas')?.scrollTop||0,
+  left:(scroller?.querySelector('.tableScroll')||scroller)?.scrollLeft||0}
+}
+function restoreBoardPosition(){
+ if(!boardPosition)return;
+ const saved=boardPosition;boardPosition=null;
+ const scroller=boardScroller(saved.view);
+ if(!scroller)return;
+ scroller.scrollTop=saved.top;
+ const horizontal=scroller.querySelector('.tableScroll')||scroller;
+ horizontal.scrollLeft=saved.left;
+ document.querySelector('.canvas').scrollTop=saved.canvas;
+ const row=[...scroller.querySelectorAll('[data-req],[data-card-id]')].find(element=>(element.dataset.req||element.dataset.cardId)===saved.id);
+ const focus=row?.matches('[data-card-id]')?row:row?.querySelector('button');
+ focus?.focus({preventScroll:true})
+}
+function backToBoard(){go(boardBack?.view||'board')}
+function windowButton(gantt){
+ const expanded=!!F.gxExpanded,label=expanded?'退出放大':'放大窗口';
+ return btn(label,expanded?'Minimize2':'Maximize2',()=>change({gxExpanded:!expanded}),'secondary',(gantt?'gx-expand':'board-expand')+(expanded?' chosen':''),
+  {size:'sm','aria-pressed':expanded,'aria-label':label,title:expanded?'退出放大（Esc）':label})
 }
 const gxDay=86400000;
 const gxKey=s=>s?s.slice(0,10).replaceAll('/','-'):'';
@@ -239,7 +265,7 @@ function GanttRow({entry,first,last,n}){
  const left=Math.max(0,col(from)),right=Math.min(n-1,col(end));
  const outside=end&&(end<first||from>last);
  const describe=[r.id,r.title,r.owner||'未指派',start?'领取 '+start:'无领取记录',target?'预计提测 '+target:'预计提测待确定',actual&&'实际提测 '+actual,tag,release&&'版本发布 '+release].filter(Boolean).join(' · ');
- const jump=()=>showGanttReq(r);
+ const jump=()=>openReq(r);
  const point=d=>({left:pct(col(d)+0.5)});
  const expected=target?gxShort(target):active?'待确定':'—';
  const locate=()=>change({week:Math.floor((gxDiff(end,planDay)+(n===7?3:7))/7)});
@@ -268,18 +294,9 @@ function GanttRow({entry,first,last,n}){
 }
 function Gantt({rows,filtered}){
  const [small,setSmall]=React.useState(()=>window.innerWidth<=940);
- const scroll=React.useRef(null);
  React.useEffect(()=>{
    const m=matchMedia('(max-width:940px)'),onSize=()=>setSmall(m.matches);
    m.addEventListener('change',onSize);return ()=>m.removeEventListener('change',onSize)
- },[]);
- React.useLayoutEffect(()=>{
-   if(!ganttPosition||!scroll.current)return;
-   const pos=ganttPosition;ganttPosition=null;
-   scroll.current.scrollTop=pos.top;
-   document.querySelector('.canvas').scrollTop=pos.canvas;
-   const row=[...scroll.current.querySelectorAll('[data-req]')].find(el=>el.dataset.req===pos.id);
-   row?.querySelector('button')?.focus({preventScroll:true})
  },[]);
  const n=small?7:14;
  const anchor=F.allVersions?'':gxKey(version.date);
@@ -300,14 +317,15 @@ function Gantt({rows,filtered}){
  const dayName=d=>'日一二三四五六'[new Date(d).getUTCDay()];
  const band=d=>d===planDay?'gx-today':d===release?'gx-release':weekend(d)?'gx-weekend':'';
  const step=delta=>change({week:week+delta});
- return html`<section className="panel gx" aria-label="需求甘特表" style=${{'--gx-cols':n}}>
+ const expanded=!!F.gxExpanded;
+ return html`<section className=${'panel gx'+(expanded?' gx-expanded':'')} aria-label="需求甘特表" data-expanded=${expanded?'true':undefined} style=${{'--gx-cols':n}}>
   <div className="gx-tools row wrap">
-    <div className="row gx-move">${tool('上一周','ChevronLeft',()=>step(-1))}<b aria-live="polite">${monthLabel}</b>${tool('下一周','ChevronRight',()=>step(1))}${btn('今天','',()=>change({week:0}),'secondary','',{size:'sm'})}</div>
+    <div className="row gx-move">${expanded&&pill(F.allVersions?'全部版本':version.name,'gray')}${tool('上一周','ChevronLeft',()=>step(-1))}<b aria-live="polite">${monthLabel}</b>${tool('下一周','ChevronRight',()=>step(1))}${btn('今天','',()=>change({week:0}),'secondary','',{size:'sm'})}</div>
     <div className="gx-key row"><span><i/>开发中</span><span><i/>已提测</span><span><i/>逾期</span><span><i/>晚于发版</span></div>
-    ${right}${toggle('risks','只看风险 '+riskCount,'TriangleAlert')}
+    ${right}<div className="row gx-actions">${toggle('risks','只看风险 '+riskCount,'TriangleAlert')}${windowButton(true)}</div>
   </div>
   ${!rows.length?empty('没有符合条件的风险需求','关闭风险筛选后可查看其他需求。','显示全部需求',()=>change({risks:false})):
-   html`<div className="gx-scroll" role="table" ref=${scroll} aria-label="按需求查看提测日期">
+   html`<div className="gx-scroll" role="table" aria-label="按需求查看提测日期">
     <div className="gx-row gx-head" role="row">
      <div className="gx-info" role="columnheader"><span>需求 ${counter(rows.length)}</span><span className="gx-who">负责人</span><span className="gx-target">预计提测</span></div>
      <div className="gx-days">${days.map(d=>html`<div role="columnheader" className=${band(d)} key=${d} title=${d+' 周'+dayName(d)}>
@@ -327,15 +345,19 @@ let demoRow;
 function board(view){if(['denied','error','loading'].includes(view))return html`<main className="workspace board"><div className="heading"><h1>需求看板</h1></div><div className="panel blank">${blankState(view)}</div></main>`;const gantt=view==='wh-gantt',all=gantt&&F.allVersions,rows=project==='协作空间'?(all?requirements:rowsByVer()):demoRow?[demoRow]:[],filtered=matched(rows),out=gantt&&F.risks?filtered.filter(r=>ganttFacts(r).risk):filtered,list=view==='list';if(view==='empty'&&demoRow)view='board';
  if(list&&F.dateSort)out.sort((a,b)=>!a.expectedTestDate-!b.expectedTestDate||F.dateSort*(a.expectedTestDate||'').localeCompare(b.expectedTestDate||''));
  const blank=()=>blankState(view);
- function blankState(view){switch(view){case 'denied':return empty('当前项目不可访问','请切换到你已加入的项目。','切换项目','project','LockKeyhole');case 'error':return empty('需求暂时无法加载','筛选条件已保留，请检查网络后重试。','重新加载',()=>go('board'),'CloudOff');case 'loading':return html`<div className="skeleton" aria-busy="true">${ic('LoaderCircle',20)}正在读取需求…</div>`;case 'empty':return empty('这个项目还没有需求','创建第一条需求，安排到版本或留在需求池。','新建需求','create','Inbox');default:return empty(undefined,undefined,undefined,()=>{reset();go('board')})}};
- return html`<main className=${'workspace board'+(gantt?' gantt-board':'')} data-wh=${gantt?'wh-gantt':undefined}>${titleBar('需求看板',out.length,primary('新建需求','create'))}${summary(rows,all)}
- <div className=${'toolbar'+(gantt&&F.showFilters?' gx-show':'')}>${toolsFor('board',gantt)}
- ${gantt&&btn('筛选','SlidersHorizontal',()=>change({showFilters:!F.showFilters}),'secondary','gx-filter-toggle'+([F.q,F.owner,F.hot,F.unread,F.end,F.tag].some(Boolean)?' chosen':''),{'aria-expanded':!!F.showFilters})}${right}<div className="row tools-end">${!list&&!gantt&&html`<div className="locator">${tool('向左移动','ChevronLeft',()=>shiftBoard(-1))}${btn('定位列','ScanLine','locate','ghost')}${tool('向右移动','ChevronRight',()=>shiftBoard(1))}</div>`}
+ function blankState(view){switch(view){case 'denied':return empty('当前项目不可访问','请切换到你已加入的项目。','切换项目','project','LockKeyhole');case 'error':return empty('需求暂时无法加载','筛选条件已保留，请检查网络后重试。','重新加载',()=>go('board'),'CloudOff');case 'loading':return html`<div className="skeleton" aria-busy="true">${ic('LoaderCircle',20)}正在读取需求…</div>`;case 'empty':return empty('这个项目还没有需求','创建第一条需求，安排到版本或留在需求池。','新建需求','create','Inbox');default:return empty(undefined,undefined,undefined,()=>{reset();go(gantt?'wh-gantt':list?'list':'board')})}};
+ const expanded=!!F.gxExpanded&&(!gantt||filtered.length>0);
+ const filterToggle=btn('筛选','SlidersHorizontal',()=>change({showFilters:!F.showFilters}),'secondary','gx-filter-toggle'+([F.q,F.owner,F.hot,F.unread,F.end,F.tag].some(Boolean)?' chosen':''),{'aria-label':'筛选',title:'筛选','aria-expanded':!!F.showFilters});
+ return html`${expanded&&html`<div className="gx-backdrop" aria-hidden="true" onClick=${()=>change({gxExpanded:false})}/>`}
+ <main className=${'workspace board'+(gantt?' gantt-board':expanded?' board-expanded':'')} aria-label="需求看板" data-wh=${gantt?'wh-gantt':undefined}>${titleBar('需求看板',out.length,primary('新建需求','create'))}${summary(rows,all)}
+ <div className=${'toolbar'+(F.showFilters?' gx-show':'')}>${toolsFor('board',gantt)}
+ ${gantt&&filterToggle}${right}<div className="row tools-end">${!gantt&&expanded&&filterToggle}${!list&&!gantt&&html`<div className="locator">${tool('向左移动','ChevronLeft',()=>shiftBoard(-1))}${btn('定位列','ScanLine','locate','ghost','',{'aria-label':'定位列',title:'定位列'})}${tool('向右移动','ChevronRight',()=>shiftBoard(1))}</div>`}
  ${seg(['看板','列表','甘特表'],gantt?'甘特表':list?'列表':'看板',v=>{
    if(v!=='甘特表'){F.allVersions=false;F.risks=false;F.week=undefined}
+   F.showFilters=false;if(gantt||v==='甘特表')F.gxExpanded=false;
    F.editDate='';go(v==='甘特表'?'wh-gantt':v==='列表'?'list':'board',true)
- },'显示方式')}</div></div>
- ${gantt&&filtered.length?html`<${Gantt} rows=${out} filtered=${filtered}/>`:['empty','error','loading','denied','none'].includes(view)||!out.length?html`<div className="panel blank">${blank()}</div>`:list?html`<div className="panel">${table(['编号','需求','状态','负责人',html`<button className="wh-plan-link" onClick=${()=>change({dateSort:F.dateSort===1?-1:F.dateSort===-1?0:1})}>预计提测 ${F.dateSort===1?'↑':F.dateSort===-1?'↓':'↕'}</button>`,'方向','子任务','更新'],out.map(r=>html`<tr key=${r.id} onClick=${()=>openReq(r)}><td>${r.id} ${unread(r.unread)}</td><td>${link(r.title,()=>openReq(r))}</td><td>${status(stages[r.stage])}</td><td>${who(r.owner)}</td><td>${demoDate(r)}</td><td>${r.ends.join('、')||'待拆分'}</td><td>${due(r)}</td><td>${r.updated}</td></tr>`),'wh-plan-list')}</div>`:kanban(out)}
+ },'显示方式')}${!gantt&&windowButton(false)}</div></div>
+ ${gantt&&filtered.length?html`<${Gantt} rows=${out} filtered=${filtered}/>`:['empty','error','loading','denied','none'].includes(view)||!out.length?html`<div className="panel blank">${blank()}</div>`:list?html`<div className="panel">${table(['编号','需求','状态','负责人',html`<button className="wh-plan-link" onClick=${()=>change({dateSort:F.dateSort===1?-1:F.dateSort===-1?0:1})}>预计提测 ${F.dateSort===1?'↑':F.dateSort===-1?'↓':'↕'}</button>`,'方向','子任务','更新'],out.map(r=>html`<tr key=${r.id} data-req=${r.id} onClick=${()=>openReq(r)}><td>${r.id} ${unread(r.unread)}</td><td>${link(r.title,()=>openReq(r))}</td><td>${status(stages[r.stage])}</td><td>${who(r.owner)}</td><td>${demoDate(r)}</td><td>${r.ends.join('、')||'待拆分'}</td><td>${due(r)}</td><td>${r.updated}</td></tr>`),'wh-plan-list')}</div>`:kanban(out)}
  </main>`}
 // 02 · 提案证据与期次
 function priorityName(i){return i.priority===3?'待评估':priorities[i.priority]+'优先级'}
@@ -364,7 +386,7 @@ function proposals(view){const files=view==='files',setState=state=>{F={...clean
  <div className="estimate"><b>${priorityName(i)}</b><small>${ratings(i)}</small></div>${status(ideaStates[i.state])}</div>`):empty()}</div></section></div>`}</main>`}
 // 03 · 需求池
 function poolView(){return html`<main className="workspace"><section className="panel inset"><div className="toolbar">${toolsFor('pool')}${right}${primary('新建需求','create')}</div>
- ${table(['编号','需求','来源','状态','操作','提出人','子任务上线','更新'],matched(pool).map(r=>{const open=()=>{item=r;go('poolitem')};return html`<tr key=${r.id}><td>${r.id} ${unread(r.unread)}</td><td className="summaryCol"><button className="textbtn" onClick=${open}>${r.title}</button><small>${r.desc}</small></td><td>${r.source.startsWith('P-')?'AI 提案':'人工提交'}</td><td>${status(r.state)}</td><td>${tool('处理 '+r.id,'Ellipsis',open,'secondary')}</td><td>${who(r.author)}</td><td>暂无子任务</td><td>${r.updated}</td></tr>`}),'poolTable')}</section></main>`}
+ ${table(['编号','需求','来源','状态','操作','提出人','子任务上线','更新'],matched(pool).map(r=>{const open=()=>{item=r;go('poolitem')};return html`<tr key=${r.id}><td>${r.id} ${unread(r.unread)}</td><td className="summaryCol"><button className="textbtn" onClick=${open}>${r.title}</button><small>${stripMarkdown(r.desc)}</small></td><td>${r.source.startsWith('P-')?'AI 提案':'人工提交'}</td><td>${status(r.state)}</td><td>${tool('处理 '+r.id,'Ellipsis',open,'secondary')}</td><td>${who(r.author)}</td><td>暂无子任务</td><td>${r.updated}</td></tr>`}),'poolTable')}</section></main>`}
 
 // 04 · 迭代工作区
 function openTask(r,t){parentReq=r;task=t;go(t.owner===members[0]?'deliver':'claim')}
@@ -373,20 +395,42 @@ function taskLink(r,id){
  return t?link(t.id,()=>openTask(r,t),'ArrowUpRight'):'关联内容不可用'
 }
 function quoteInto(r,page,values){req=r;go(page);Object.assign(form,values);refresh()}
-function documentView(r){const g=r.guide,cases=g?.cases||[['正常路径','使用有效的项目数据','提示操作成功','关联记录同步更新'],['取消','关闭正在编辑的弹窗','保留原记录','无新增记录'],['异常恢复','模拟服务连接中断','可重新尝试','保留原有输入']];return html`<article className="prose">
- <div className="progressnote">${r.tasks.length?r.tasks.length+' 个任务已完成 '+completed(r)+' 个，'+count(r.tasks,t=>!t.owner)+' 个待领取。':'需求尚未拆分。'} ${r.owner?'负责人为 '+r.owner+'。':'暂无负责人。'}<div className="row wrap">预计提测 ${demoDate(r)}${r.testSubmittedAt&&html`<span>实际提测 ${r.testSubmittedAt}</span>`}
- ${r.stage===0&&btn('领取需求','',()=>change({claimDate:r.expectedTestDate}),'primary','',{size:'sm'})}
- ${r.stage===0&&F.claimDate!=null&&demoClaim(r)}</div></div>
- <blockquote>来源　${r.source.startsWith('P-')?link('AI 提案 '+r.source,()=>{idea=ideas.find(i=>i.id===r.source);go('review')},'ExternalLink'):r.source}　·　${r.source.startsWith('P-')?(ideas.find(i=>i.id===r.source)?.author||r.author)+' 提案 · '+r.author+' 创建需求':r.author+' 提出'}</blockquote>
- <p>${r.desc}</p><p><b>涉及范围</b>　${r.ends.join('、')||'等待确认'}</p>
- <div className="row tags">${btn('验收清单.md','ArrowDownToLine',()=>download(r.id+'-验收清单.md',[r.title,g?.why||r.desc,...cases.map(c=>c.join(' / '))].join(String.fromCharCode(10))),'secondary','filebtn')}${r.id==='PM-84'&&link('查看关联 BUG-03',()=>openBug(bugs.find(b=>b.id==='BUG-03')),'Bug')}</div>
- <h2>为什么做</h2><p>${g?.why||'根据原始反馈核对使用场景和预期结果。'}</p>
+function demoTaskSummary(r){
+ if(!r.tasks.length)return '需求尚未拆分，'+(r.owner?'负责人：'+r.owner+'。':'暂未指定负责人。');
+ const total=r.tasks.length,done=completed(r);
+ if(done===total)return total+' 个任务已全部做完'+(r.stage===10?'，已上线。':r.stage===9?'，已验收。':'，等待产品验收。');
+ const doing=r.tasks.filter(t=>t.state!=='已完成'&&t.state!=='待领取'&&t.owner);
+ const unclaimed=r.tasks.filter(t=>t.state==='待领取'||!t.owner);
+ const parts=[total+' 个任务做完 '+done+' 个'];
+ if(doing.length)parts.push('正在做：'+doing.map(t=>(t.end||t.title)+(t.owner?'（'+t.owner+'）':'')).join('、'));
+ if(unclaimed.length)parts.push('还没人领：'+unclaimed.map(t=>t.end||t.title).join('、'));
+ return parts.join('，')+'。';
+}
+function documentView(r){const g=r.guide,hasMdHeadings=/^#{1,3}\s/m.test(r.desc||''),cases=g?.cases||[['正常路径','使用有效的项目数据','提示操作成功','关联记录同步更新'],['取消','关闭正在编辑的弹窗','保留原记录','无新增记录'],['异常恢复','模拟服务连接中断','可重新尝试','保留原有输入']];return html`<article className="prose">
+ <div className="progressnote">${demoTaskSummary(r)}</div>
+ <div className="work-detail-meta">
+  <div className="row wrap work-detail-meta-row">
+   <span>来源：${r.source.startsWith('P-')?link('AI 提案 '+r.source,()=>{idea=ideas.find(i=>i.id===r.source);go('review')},'ExternalLink'):r.source} · ${r.source.startsWith('P-')?(ideas.find(i=>i.id===r.source)?.author||r.author)+' 提案 · '+r.author+' 创建需求':r.author+' 提出'}</span>
+   ${r.design&&html`<span>设计稿：${link('查看原页',()=>say('打开设计稿 · '+r.design),'ExternalLink')}</span>`}
+   ${r.baseline&&html`<span>线上基线：${link('查看原页',()=>say('打开线上基线 · '+r.baseline),'ExternalLink')}</span>`}
+  </div>
+  <div className="row wrap wh-detail-plan">
+   <span><b>涉及范围</b>　${r.ends.join('、')||'等待确认'}</span>
+   <span className="wh-detail-plan-item"><b>预计提测</b> ${demoDate(r)}</span>
+   ${r.testSubmittedAt&&html`<span className="wh-detail-plan-item"><b>实际提测</b> ${r.testSubmittedAt}</span>`}
+   ${r.stage===0&&btn('领取需求','',()=>change({claimDate:r.expectedTestDate}),'primary','',{size:'sm'})}
+   ${r.stage===0&&F.claimDate!=null&&demoClaim(r)}
+  </div>
+ </div>
+ <${DemoMarkdown} content=${r.desc}/>
+ <div className="row tags wrap work-detail-files">${btn('导出验收清单','ArrowDownToLine',()=>{const lines=[r.title,g?.why||r.desc,...(r.criteria?.length?r.criteria:cases.map(c=>c.join(' / ')))];download(r.id+'-验收清单.md',lines.join(String.fromCharCode(10)))},'secondary','filebtn')}${(r.attachments||[]).map(a=>html`<span key=${a.id} className=${'work-file-chip'+(a.kind==='file'?' is-local':'')}>${ic(a.kind==='file'?'ArrowDownToLine':'Paperclip',13)}<span>${a.title}</span>${a.size!=null&&html`<small>${formatSize(a.size)}</small>`}</span>`)}${r.id==='PM-84'&&link('查看关联 BUG-03',()=>openBug(bugs.find(b=>b.id==='BUG-03')),'Bug')}</div>
+ ${(!hasMdHeadings||g)&&html`<h2>为什么做</h2><p>${g?.why||'根据原始反馈核对使用场景和预期结果。'}</p>
  ${!!g?.points.length&&html`<ul>${g.points.map(point=>html`<li key=${point}>${point}</li>`)}</ul>`}
  <h2>改什么</h2><h3>1. ${g?.heading||'核对主要操作路径'}</h3>
  <p>${g?.change||'在以下三种情形中检查页面反馈与关联数据。'}</p>
  <div className="tableScroll">${table(['场景','操作条件','界面反馈','预期结果'],cases.map(c=>html`<tr key=${c[0]}>${c.map(v=>html`<td key=${v}>${v}</td>`)}</tr>`),'rules')}</div>
- ${!!g?.cases?.length&&html`<details><summary>操作场景 · ${cases.length}</summary>${cases.map(([name,step,feedback,expect])=>html`<div className="ref" key=${name}><b>${name}</b><small>${step} · ${feedback}</small><p>${expect}</p><div className="row wrap">${link('用此场景报 Bug',()=>quoteInto(r,'report',{desc:step,expect}))}${link('用于新需求',()=>quoteInto(r,'create',{title:name,desc:[step,expect].join('\n')}))}</div></div>`)}</details>`}
- <h3>2. 验收条件</h3><p>${g?.acceptance||'完成主操作后，核对关联记录，返回页面时保留原来的筛选条件。'}</p></article>`}
+ ${!!g?.cases?.length&&html`<details><summary>操作场景 · ${cases.length}</summary>${cases.map(([name,step,feedback,expect])=>html`<div className="ref" key=${name}><b>${name}</b><small>${step} · ${feedback}</small><p>${expect}</p><div className="row wrap">${link('用此场景报 Bug',()=>quoteInto(r,'report',{desc:step,expect}))}${link('用于新需求',()=>quoteInto(r,'create',{title:name,desc:[step,expect].join('\n')}))}</div></div>`)}</details>`}`}
+ <h3>${(!hasMdHeadings||g)?'2. 验收条件':'验收条件'}</h3>${r.criteria?.length?html`<ol>${r.criteria.map((c,i)=>html`<li key=${i}>${c}</li>`)}</ol>`:html`<p>${g?.acceptance||'完成主操作后，核对关联记录，返回页面时保留原来的筛选条件。'}</p>`}</article>`}
 function discussion(r){const comments=r.comments||[{by:'前端助手',body:r.discussion||'已梳理需求范围，下一步核对验收条件。',time:'今天 10:32'}];return html`<article className="prose"><h2>讨论 · ${comments.length}</h2>${comments.map((c,i)=>html`<div className="comment" key=${i}><div className="row">${who(c.by,true)}<small>${c.time}</small></div><p>${c.body}</p><details><summary>引用讨论</summary><div className="row wrap">${link('转为子任务',()=>quoteInto(r,'split',{title:c.body}))}${link('提交 Bug',()=>quoteInto(r,'report',{desc:c.body}))}</div></details></div>`)}<form className="reply" onSubmit=${e=>{e.preventDefault();const body=form.reply?.trim();if(!body)return;r.comments=[...comments,{body,by:members[0],time:'刚刚'}];form.reply='';say('已添加评论')}}>${field('reply','添加讨论','写下进展或需要确认的问题…','area')}<div className="row">${right}${btn('发布评论','Send',undefined,'primary','',{type:'submit',disabled:!form.reply?.trim()})}</div></form></article>`}
 function historyView(r){return html`<article className="prose"><h2>操作记录</h2>${[...(r.logs||[]),[r.owner||'林悦','更新需求状态为「'+stages[r.stage]+'」','今天 10:24'],['宋知夏','将需求排入 '+r.version,'昨天 16:40'],[r.author,'创建需求 · '+r.id,'昨天 14:30']].map(([by,line,time],i)=>html`<div className="history row" key=${i}>${ic('History',17,'blue')}<b>${by}</b>${line}${right}<small>${time}</small></div>`)}</article>`}
 function iteration(view){let list=matched(rowsByVer());const selected=list.includes(req)?req:list[0];const focus=view==='focus',tab=['detail','discussion','history'].indexOf(view),r=selected;
@@ -395,7 +439,7 @@ function iteration(view){let list=matched(rowsByVer());const selected=list.inclu
  <div className="iterGrid"><aside className="panel reqrail"><h3 className="row">${ic('Files')}需求列表 ${counter(list.length)}${right}${tool('加急优先','ArrowUpDown',()=>change({urgentFirst:!F.urgentFirst}))}</h3>
  <b className="row versionline">${ic('Layers',16,'blue')}${version.name}<small>${list.length} 条需求</small></b><small className="railmetrics">已上线 ${count(list,r=>r.stage===10)}　 已验收 ${count(list,r=>r.stage===9)}</small>
  <div className="reqscroll">${(F.urgentFirst?list.toSorted((a,b)=>+b.urgent-+a.urgent):list).map(x=>html`<button key=${x.id} onClick=${()=>{req=x;go('detail',true)}} className=${x===r?'selected':''} title=${x.title}><span>${x.title}</span>${x.urgent&&ic('Zap',13,'orange')}${status(stages[x.stage])}</button>`)}</div></aside>
- ${!r?html`<section className="panel">${empty()}</section>`:html`<section key=${r.id} className="detail panel"><div className="row detailTools"><b>${r.id}</b>${status(stages[r.stage])}${r.urgent&&pill('加急','orange','Zap')}${right}${tool('编辑需求','Pencil',()=>{req=r;go('edit')})}${btn('排期与加急','CalendarClock',()=>{item=r;go('schedule')},'secondary','',{size:'sm'})}${tool('提交关联 Bug','Bug',()=>{req=r;go('report')})}${tool(focus?'退出专注':'专注阅读',focus?'Minimize2':'Maximize2',()=>{req=r;go(focus?'detail':'focus',true)})}${ganttBack?tool('返回甘特表','X',backToGantt):tool('返回看板','X','board')}</div>
+ ${!r?html`<section className="panel">${empty()}</section>`:html`<section key=${r.id} className="detail panel"><div className="row detailTools"><b>${r.id}</b>${status(stages[r.stage])}${r.urgent&&pill('加急','orange','Zap')}${right}${tool('编辑需求','Pencil',()=>{req=r;go('edit')})}${btn('排期与加急','CalendarClock',()=>{item=r;go('schedule')},'secondary','',{size:'sm'})}${tool('提交关联 Bug','Bug',()=>{req=r;go('report')})}${tool(focus?'退出专注':'专注阅读',focus?'Minimize2':'Maximize2',()=>{req=r;go(focus?'detail':'focus',true)})}${tool(boardBack?.view==='wh-gantt'?'返回甘特表':boardBack?.view==='list'?'返回需求列表':'返回看板','X',backToBoard)}</div>
  <div className="row detailTitle"><h2>${r.title}</h2>${right}${who(r.author)}${link('投入',()=>{whFind(r,r);whGo('wh-detail',{selected:r.id,allTime:true,month:12})},'Clock3')}${strip(['详情','讨论','记录'],[null,r.comments?.length??1],Math.max(tab,0),i=>{req=r;go(['detail','discussion','history'][i],true)})}</div>
  <div className="reading"><section className="bodyScroll" key=${view}>${tab===1?discussion(r):tab===2?historyView(r):documentView(r)}</section><aside className="tasksAside"><div className="row"><h3>子任务</h3>${counter(r.tasks.length)}${right}${tool('拆分子任务','Plus',()=>{req=r;go('split')})}</div>
  ${r.tasks.map(t=>html`<button className="subtask" key=${t.id} onClick=${()=>openTask(r,t)}><div className="row"><span className=${'tile '+(t.end==='后端'?'jade':'blue')}>${ic(endIcons[ends.indexOf(t.end)]||'SquareCheck')}</span><div><b>${t.title}</b><small>${t.id}　/　${t.end}</small></div></div><div className="row">${who(t.owner)}${right}${status(t.state)}</div></button>`)}${!r.tasks.length&&btn('拆分子任务','Plus',()=>{req=r;go('split')})}</aside></div>
@@ -414,21 +458,253 @@ function myWork(){const queue=mineTasks().map(({r,task:t})=>({title:t.title,type
   ${strip(visible.map(i=>taskTabs[i]),visible.map(i=>count(filtered,x=>category(x,i))),visible.indexOf(tab),i=>change({tab:visible[i]}))}
   <button type="button" role="switch" className="mine-tab-switch" aria-label="精简显示待办分类" aria-checked=${compactMine} onClick=${()=>{compactMine=!compactMine;change({tab:!compactMine||tab===10||queue.some(x=>x.tab===tab)?tab:0})}}>精简显示<span aria-hidden="true"/></button>
  </div>
- <div className="toolbar">${search('搜索待办')}${filter('owner','负责人',['未指派',...members],120)}${filter('version','全部版本',versions.map(v=>v.name))}${filter('end','全部方向',ends,108)}${toggle('hot','只看加急','Zap')}${right}${btn('我的工时','Clock3','wh-week')}${primary('新建需求','create')}</div>
+ <div className="toolbar">${search('搜索待办')}${filter('owner','负责人',['未指派',...members],120)}${filter('version','全部版本',versions.map(v=>v.name))}${filter('end','全部方向',ends,108)}${toggle('hot','只看加急','Zap')}${right}${tool('Agent 授权与运行','Bot','agents','secondary')}${btn('我的工时','Clock3','wh-week')}${primary('新建需求','create')}</div>
  ${table(['类型','事项','状态','负责人','更新',''],filtered.filter(x=>category(x,tab)).map(x=>html`<tr key=${x.sub} onClick=${x.open}><td><span className="row">${ic(x.tab===8?'Bug':'SquareCheck',16,'blue')}${x.type}</span></td><td className="subject"><button className="textbtn">${x.title}</button><small>${x.sub}${(x.r.expectedTestDate||x.r.claimedAt)&&x.r.stage<8&&html`<span>　预计提测 ${demoDateText(x.r)}</span>`}</small></td><td>${status(x.state)}</td><td>${who(x.owner)}</td><td>${x.r.updated}</td><td>${ic('ChevronRight',15)}</td></tr>`),'taskTable',filtered.length?empty('该分组暂无事项','可以切换到其他责任分组。','查看全部待办',reset,'Inbox'):undefined)}</section></main>`}
 function issues(){const category=(b,i)=>i===0||i===1&&assignedBugs().includes(b)||b.state===bugStates[i];const rows=bugs.filter(b=>hit(b.id,b.title,b.req,b.task,b.author,b.owner,requirements.find(r=>r.id===b.req)?.version)&&(!F.priority||F.priority===b.priority)&&(!F.owner||F.owner===b.owner)&&(!F.block||b.block));
  return html`<main className="workspace"><section className="panel inset">${strip(bugStates,bugStates.map((_,i)=>count(rows,b=>category(b,i))),F.tab,tab=>change({tab}))}
  <div className="toolbar">${search('搜索 Bug、任务、版本或成员')}${filter('priority','优先级',['高','中','低'])}${filter('owner','修复人员',initials(bugs.map(b=>b.owner)),130)}${toggle('block','只看阻塞','ShieldAlert')}${right}${primary('提交 Bug','report')}</div>
- ${table(['编号','问题','关联需求或任务','优先级','状态','修复人员','提报人','更新'],rows.filter(b=>category(b,F.tab)).map(b=>{const r=requirements.find(r=>r.id===b.req);return html`<tr key=${b.id}><td>${b.id}</td><td className="subject"><button className="textbtn" onClick=${()=>openBug(b)}>${b.title}</button><small>${b.block&&pill('阻塞','red','ShieldAlert')} ${b.state==='已关闭'?'已修复 · ':''}${r?.version}</small></td><td>${link(b.req,()=>openReq(r),'ArrowUpRight')}${b.task&&html`<small>${taskLink(r,b.task)}</small>`}</td><td><span className="row">${ic('ChartNoAxesColumn',16,b.priority==='高'?'red':'orange')}${b.priority}</span></td><td>${status(b.state)}</td><td>${who(b.owner)}</td><td>${who(b.author,true)}</td><td>${b.updated}</td></tr>`}),'bugTable')}</section></main>`}
+ ${table(['编号','问题','关联需求或任务','优先级','状态','修复人员','提报人','更新'],rows.filter(b=>category(b,F.tab)).map(b=>{const r=requirements.find(r=>r.id===b.req);const mc=bugMediaTotal(b);return html`<tr key=${b.id}><td>${b.id}</td><td className="subject"><button className="textbtn" onClick=${()=>openBug(b)}>${b.title}</button><small>${b.block&&pill('阻塞','red','ShieldAlert')} ${b.state==='已关闭'?'已修复 · ':''}${r?.version}${mc>0&&html`<span className="bug-media-count" title=${'共 '+mc+' 个图片/视频附件'}>${ic('Paperclip',11)}${mc}</span>`}</small></td><td>${link(b.req,()=>openReq(r),'ArrowUpRight')}${b.task&&html`<small>${taskLink(r,b.task)}</small>`}</td><td><span className="row">${ic('ChartNoAxesColumn',16,b.priority==='高'?'red':'orange')}${b.priority}</span></td><td>${status(b.state)}</td><td>${who(b.owner)}</td><td>${who(b.author,true)}</td><td>${b.updated}</td></tr>`}),'bugTable')}</section></main>`}
 // 07、08 · 发布文档与团队技能
 function releases(){const isCurrent=version.name==='1.7.0';return html`<main className="workspace"><div className="toolbar">${pick('版本',versions.map(v=>({label:v.name+' · '+v.state,value:v.name})),version.name,changeVersion,160)}${right}${btn('版本投入','Clock3',()=>{whReset();whGo('wh-versions',{version:version.name})})}${btn('代码反查','Search','lookup')}${primary('新建版本','newver')}${tool('刷新','RefreshCw',()=>say('已更新版本视图'),'secondary')}</div>
  <section className="notice panel"><div className="row wrap">${ic('TriangleAlert',22,'orange')}<h1>发布须知</h1>${pill(version.state==='已上线'?'已归档':'上线前必须完成','orange')}${right}${btn('发布检查','ClipboardCheck','gate')}${version.state!=='已上线'&&btn('编辑发布须知','Pencil','notes')}</div>
  ${version.note?html`<p className="noteText">${version.note}</p>`:isCurrent?html`<p><b>本次更新涉及列表导出、批量导入和权限校验。请按以下顺序核对，确认阻塞缺陷已关闭后再登记上线。</b></p>${releaseSteps.map(([name,desc,code],i)=>html`<section key=${i}><h3>第 ${i+1} 步　${name}</h3><p>${desc}</p>${code&&html`<pre><code>${code}</code></pre>`}</section>`)}`:html`<p>${version.state==='已上线'?'任务详情已更新。已核对常见文件类型、空附件和只读状态。':'该版本还没有发布须知，请记录部署顺序、验收方法和回退步骤。'}</p>`}</section></main>`}
 const skillIcon=x=>html`<span className=${'tile '+x.hue}>${ic(x.icon,21)}</span>`;
 function directory(){let rows=skills.filter(s=>hit(s.name,s.desc,s.slug,s.author)&&(!F.type||F.type===s.type)&&(!F.source||s.scope===F.source));return html`<main className="workspace">${titleBar('Skill 管理',rows.length,[btn('类型管理','Tags','types'),primary('创建 Skill','newskill')])}
- <section className="panel intro row wrap"><span className="tile blue">${ic('Package',24)}</span><div><h3>DevFlow 通用 Skill</h3><small>外部 Agent 可在授权范围内读取需求和任务。安装前核对权限，可在个人中心管理授权。</small></div>${right}${btn('安装通用 Skill','PackagePlus',()=>{skill=commonSkill;go('install')})}</section>
+ <section className="panel intro row wrap"><span className="tile blue">${ic('Package',24)}</span><div><h3>云雀通用 Skill</h3><small>外部 Agent 可在授权范围内读取需求和任务。安装前核对权限，可在个人中心管理授权。</small></div>${right}${btn('安装通用 Skill','PackagePlus',()=>{skill=commonSkill;go('install')})}</section>
  <div className="toolbar">${search('搜索名称、说明、维护人或仓库')}${filter('type','全部类型',skillTypes)}${filter('source','全部来源',['全局','协作空间'])}${right}<small>全局与本项目</small>${tool('刷新','RefreshCw',()=>say('已更新技能目录'),'secondary')}</div>
  <div className="skillgrid">${rows.map(s=>html`<section key=${s.slug} className="panel skillcard"><button className="skillinfo" onClick=${()=>{skill=s;go('skill')}}><div className="row">${skillIcon(s)}<div className="skilltitle"><b>${s.name}</b><small>${s.scope} · ${s.slug}</small></div>${right}${pill(s.type,s.hue)}</div><p>${s.desc}</p></button><div className="row">${who(s.author)}${right}${btn(s.installed?'已预览':'安装','PackagePlus',()=>{skill=s;go('install')},'secondary','installBtn',{size:'sm'})}</div></section>`)}</div>${!rows.length&&empty()}</main>`}
+
+// 09 · 需求 Markdown 编辑器与 Bug 截图/录屏（纯离线预览，不发外部请求）
+const REQUIREMENT_MD_TEMPLATE=[
+ '## 为什么做',
+ '',
+ '说明业务背景、当前痛点以及要解决的核心问题。',
+ '',
+ '- 核心目标 1',
+ '- 核心目标 2',
+ '',
+ '## 改什么',
+ '',
+ '### 1. 核心变更',
+ '',
+ '描述主要流程、权限边界或数据规则。',
+ '',
+ '| 场景 | 操作条件 | 界面反馈 | 预期结果 |',
+ '| --- | --- | --- | --- |',
+ '| 正常路径 | 按预期输入并提交 | 提示操作成功 | 数据与关联记录同步更新 |',
+ '| 异常边界 | 缺项或无权限操作 | 展示明确原因提示 | 阻止写入并保留原输入 |',
+ '',
+ '### 2. 边界与兼容',
+ '',
+ '补充历史数据兼容、降级处理或注意事项。',
+].join('\n');
+const demoSvgUri=(title,sub,accent='#2563eb')=>'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 420"><rect width="640" height="420" rx="16" fill="#f8fafc"/><rect x="24" y="24" width="592" height="44" rx="10" fill="#ffffff" stroke="#e2e8f0"/><circle cx="48" cy="46" r="6" fill="#cbd5e1"/><circle cx="68" cy="46" r="6" fill="#cbd5e1"/><circle cx="88" cy="46" r="6" fill="#cbd5e1"/><rect x="116" y="37" width="190" height="18" rx="6" fill="#eff6ff"/><rect x="24" y="84" width="592" height="312" rx="12" fill="#ffffff" stroke="#e2e8f0"/><rect x="44" y="106" width="160" height="22" rx="6" fill="${accent}" opacity=".14"/><text x="54" y="122" font-family="system-ui,sans-serif" font-size="13" font-weight="600" fill="${accent}">${title}</text><text x="44" y="152" font-family="system-ui,sans-serif" font-size="12" fill="#64748b">${sub}</text><rect x="44" y="176" width="552" height="34" rx="8" fill="#f1f5f9"/><rect x="44" y="222" width="552" height="28" rx="6" fill="#f8fafc" stroke="#e2e8f0"/><rect x="44" y="262" width="552" height="28" rx="6" fill="#f8fafc" stroke="#e2e8f0"/><rect x="44" y="302" width="420" height="28" rx="6" fill="#f8fafc" stroke="#e2e8f0"/></svg>`);
+const demoBugMediaStore=new Map([
+ ['BUG-03',{
+  report:[{id:'dm-1',name:'导出表头顺序异常.png',kind:'image',size:148200,src:demoSvgUri('表头顺序异常对照','导出文件列顺序与当前可见列不一致','#dc2626')}],
+  fix:[{id:'dm-2',name:'修复后列顺序验证.png',kind:'image',size:132600,src:demoSvgUri('修复后列顺序验证','按当前可见列顺序导出，无隐藏字段','#16a34a')}],
+  retest:[],
+ }],
+ ['BUG-01',{
+  report:[{id:'dm-3',name:'筛选切换空态复现.png',kind:'image',size:118400,src:demoSvgUri('筛选切换复现截图','切换版本后未保留原状态提示','#2563eb')}],
+  fix:[],
+  retest:[],
+ }],
+]);
+function getBugMediaBucket(id){
+ if(!demoBugMediaStore.has(id))demoBugMediaStore.set(id,{report:[],fix:[],retest:[]});
+ return demoBugMediaStore.get(id);
+}
+function bugMediaTotal(b){
+ const bucket=demoBugMediaStore.get(b.id);
+ return bucket?(bucket.report.length+bucket.fix.length+bucket.retest.length):0;
+}
+function stripMarkdown(raw=''){
+ return raw.replace(/!\[([^\]]*)\]\([^)]+\)/g,(_,alt)=>alt?`[图片：${alt}]`:'[图片]').replace(/\[([^\]]+)\]\([^)]+\)/g,'$1').replace(/```[\s\S]*?```/g,' ').replace(/`([^`]+)`/g,'$1').replace(/^#{1,6}\s+/gm,'').replace(/^>\s?/gm,'').replace(/^[-*+]\s+(\[[ xX]\]\s+)?/gm,'').replace(/^\d+\.\s+/gm,'').replace(/[*_~|]/g,' ').replace(/\s+/g,' ').trim();
+}
+function renderMdInline(text,onImage){
+ const out=[],re=/!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\(([^)\s]+)\)|`([^`]+)`|\*\*([^*]+)\*\*|~~([^~]+)~~|\*([^*]+)\*/g;
+ let last=0,m,k=0;
+ while((m=re.exec(text))!==null){
+  if(m.index>last)out.push(text.slice(last,m.index));
+  if(m[0].startsWith('![')){
+   const alt=m[1]||'需求配图',src=m[2];
+   if(/^(data:image\/|blob:)/.test(src))out.push(html`<button key=${'i'+k++} type="button" className="work-md-img-btn" onClick=${()=>onImage({src,alt})} aria-label=${'查看大图 '+alt}><img src=${src} alt=${alt}/></button>`);
+   else out.push(html`<span key=${'ib'+k++} className="work-md-img-blocked">[图片：${alt}]</span>`);
+  }else if(m[3]!=null){
+   const href=m[4]||'';
+   if(/^(blob:|\/api\/projects\/)/.test(href)||/\.(html?|txt|md|pdf|zip|csv|json|docx?|xlsx?|pptx?)$/i.test(href)){
+    out.push(html`<span key=${'lf'+k++} className="work-md-file-chip">${ic('ArrowDownToLine',13)}<span>${m[3]}</span></span>`);
+   }else{
+    out.push(html`<span key=${'l'+k++} className="link">${m[3]}</span>`);
+   }
+  }else if(m[5]!=null){
+   out.push(html`<code key=${'c'+k++}>${m[5]}</code>`);
+  }else if(m[6]!=null){
+   out.push(html`<strong key=${'b'+k++}>${m[6]}</strong>`);
+  }else if(m[7]!=null){
+   out.push(html`<del key=${'d'+k++}>${m[7]}</del>`);
+  }else if(m[8]!=null){
+   out.push(html`<em key=${'e'+k++}>${m[8]}</em>`);
+  }
+  last=m.index+m[0].length;
+ }
+ if(last<text.length)out.push(text.slice(last));
+ return out;
+}
+function DemoMarkdown({content,compact=false}){
+ const [lightbox,setLightbox]=React.useState(null);
+ const lines=(content||'').replace(/\r\n/g,'\n').split('\n');
+ const blocks=[];
+ let i=0,k=0;
+ const isTableSep=l=>/^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?$/.test(l.trim());
+ const splitCells=l=>l.trim().replace(/^\|/,'').replace(/\|$/,'').split('|').map(c=>c.trim());
+ while(i<lines.length){
+  const line=lines[i];
+  if(!line.trim()){i++;continue}
+  if(line.trim().startsWith('```')){
+   const code=[];i++;
+   while(i<lines.length&&!lines[i].trim().startsWith('```'))code.push(lines[i++]);
+   if(i<lines.length)i++;
+   blocks.push(html`<pre key=${k++}><code>${code.join('\n')}</code></pre>`);continue;
+  }
+  const hm=line.match(/^(#{1,4})\s+(.+)$/);
+  if(hm){
+   const Tag='h'+Math.min(4,Math.max(2,hm[1].length));
+   blocks.push(React.createElement(Tag,{key:k++},renderMdInline(hm[2],setLightbox)));i++;continue;
+  }
+  if(/^(-{3,}|\*{3,})$/.test(line.trim())){blocks.push(html`<hr key=${k++}/>`);i++;continue}
+  if(line.includes('|')&&i+1<lines.length&&isTableSep(lines[i+1])){
+   const head=splitCells(line),rows=[];i+=2;
+   while(i<lines.length&&lines[i].includes('|')&&lines[i].trim())rows.push(splitCells(lines[i++]));
+   blocks.push(html`<div key=${k++} className="tableScroll work-md-table"><table className="data rules"><thead><tr>${head.map((h,j)=>html`<th key=${j}>${renderMdInline(h,setLightbox)}</th>`)}</tr></thead><tbody>${rows.map((row,ri)=>html`<tr key=${ri}>${head.map((_,j)=>html`<td key=${j}>${renderMdInline(row[j]||'',setLightbox)}</td>`)}</tr>`)}</tbody></table></div>`);continue;
+  }
+  if(line.startsWith('>')){
+   const q=[];while(i<lines.length&&lines[i].startsWith('>'))q.push(lines[i++].replace(/^>\s?/,''));
+   blocks.push(html`<blockquote key=${k++}><p>${renderMdInline(q.join('\n'),setLightbox)}</p></blockquote>`);continue;
+  }
+  if(/^\s*[-*+]\s+/.test(line)){
+   const items=[];
+   while(i<lines.length&&/^\s*[-*+]\s+/.test(lines[i])){
+    const raw=lines[i++].replace(/^\s*[-*+]\s+/,'');
+    const tm=raw.match(/^\[([ xX])\]\s+(.*)$/);
+    items.push(tm?{task:tm[1].toLowerCase()==='x'?'done':'todo',text:tm[2]}:{text:raw});
+   }
+   blocks.push(html`<ul key=${k++}>${items.map((it,j)=>html`<li key=${j} data-task=${it.task||undefined}>${renderMdInline(it.text,setLightbox)}</li>`)}</ul>`);continue;
+  }
+  if(/^\s*\d+\.\s+/.test(line)){
+   const items=[];
+   while(i<lines.length&&/^\s*\d+\.\s+/.test(lines[i]))items.push(lines[i++].replace(/^\s*\d+\.\s+/,''));
+   blocks.push(html`<ol key=${k++}>${items.map((t,j)=>html`<li key=${j}>${renderMdInline(t,setLightbox)}</li>`)}</ol>`);continue;
+  }
+  const para=[];
+  while(i<lines.length&&lines[i].trim()&&!/^(#{1,4}\s|```|>|\s*[-*+]\s+|\s*\d+\.\s+)/.test(lines[i])&&!(lines[i].includes('|')&&i+1<lines.length&&isTableSep(lines[i+1])))para.push(lines[i++]);
+  blocks.push(html`<p key=${k++}>${renderMdInline(para.join('\n'),setLightbox)}</p>`);
+ }
+ return html`<div className=${'work-md'+(compact?' is-compact':'')}>${blocks}${lightbox&&html`<${Dialog} open=${true} onOpenChange=${v=>{if(!v)setLightbox(null)}}><${DialogContent} title=${lightbox.alt||'预览图片'} className="modal work-md-lightbox" aria-describedby=${undefined}><div className="work-md-lightbox-stage"><img src=${lightbox.src} alt=${lightbox.alt||'需求配图'}/></div><//><//>`}</div>`;
+}
+function DemoMarkdownEditor({value,onChange}){
+ const [view,setView]=React.useState('编辑');
+ const [dragging,setDragging]=React.useState(false);
+ const imgRef=React.useRef(null),fileRef=React.useRef(null),areaRef=React.useRef(null);
+ function insertText(snippet){
+  const el=areaRef.current,cur=value||'';
+  if(el&&view==='编辑'){
+   const start=el.selectionStart??cur.length,end=el.selectionEnd??cur.length;
+   const prefix=start>0&&cur[start-1]!=='\n'?'\n':'',suffix=end<cur.length&&cur[end]!=='\n'?'\n':'';
+   onChange(cur.slice(0,start)+prefix+snippet+suffix+cur.slice(end));
+  }else{
+   onChange((cur?(cur.endsWith('\n')?cur:cur+'\n\n'):'')+snippet);
+  }
+ }
+ function addFiles(files){
+  const list=Array.from(files||[]);
+  const lines=[];
+  for(const f of list){
+   if(f.type.startsWith('image/')||/\.(png|jpe?g|webp|gif|avif)$/i.test(f.name)){
+    lines.push(`![${(f.name||'截图').replace(/\.[^.]+$/,'')}](${URL.createObjectURL(f)})`);
+   }else if(/\.(html?|md|markdown|txt|csv|json|pdf|docx?|xlsx?|pptx?|zip)$/i.test(f.name)){
+    lines.push(`[${f.name}](${URL.createObjectURL(f)})`);
+   }
+  }
+  if(!lines.length)return;
+  insertText(lines.join('\n'));say('已插入 '+lines.length+' 个本地预览文件');
+ }
+ function fillTemplate(){
+  if(!(value||'').trim())onChange(REQUIREMENT_MD_TEMPLATE);
+  else onChange(value.trimEnd()+'\n\n'+REQUIREMENT_MD_TEMPLATE);
+  setView('编辑');
+ }
+ return html`<div className="work-md-editor">
+  <div className="work-md-bar">
+   <div className="row"><span className="work-md-label">需求说明</span>${seg(['编辑','预览'],view,setView,'正文视图模式')}</div>
+   <div className="row work-md-tools">${btn('一键填入模板','FileText',fillTemplate,'secondary','',{size:'sm'})}${btn('插入图片','Image',()=>imgRef.current?.click(),'secondary','',{size:'sm'})}${btn('插入文件','Paperclip',()=>fileRef.current?.click(),'secondary','',{size:'sm'})}
+    <input ref=${imgRef} type="file" accept="image/*" multiple className="work-sr-input" onChange=${e=>{addFiles(e.target.files);e.target.value=''}}/>
+    <input ref=${fileRef} type="file" accept=".html,.htm,.md,.markdown,.txt,.csv,.json,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip" multiple className="work-sr-input" onChange=${e=>{addFiles(e.target.files);e.target.value=''}}/>
+   </div>
+  </div>
+  <div className=${'work-md-surface'+(dragging?' dragging':'')}
+   onDragOver=${e=>{if(Array.from(e.dataTransfer?.types||[]).includes('Files')){e.preventDefault();setDragging(true)}}}
+   onDragLeave=${()=>setDragging(false)}
+   onDrop=${e=>{e.preventDefault();setDragging(false);addFiles(e.dataTransfer?.files)}}>
+   ${view==='编辑'?html`<textarea ref=${areaRef} className="work-md-textarea" aria-label="需求说明" placeholder="支持 Markdown 格式（## 标题、列表、表格、代码块），也可直接粘贴或拖拽图片、HTML 原型与文档插入正文…" value=${value||''} onChange=${e=>onChange(e.target.value)} onPaste=${e=>{const fs=Array.from(e.clipboardData?.files||[]);if(fs.length){e.preventDefault();addFiles(fs)}}}/>`:html`<div className="work-md-preview">${(value||'').trim()?html`<${DemoMarkdown} content=${value} compact=${true}/>`:html`<small className="muted">还没有填写需求说明，可以切回编辑或点击「一键填入模板」。</small>`}</div>`}
+   ${dragging&&html`<div className="work-md-drop-hint">松开鼠标即可插入文件到正文</div>`}
+  </div>
+  <div className="work-md-foot"><small className="muted">支持 Markdown（标题、列表、表格、代码块），粘贴或拖拽图片、HTML 原型、TXT 等文件自动插入下载标签。</small></div>
+ </div>`;
+}
+function DemoBugMediaLightbox({items,index,onChange,onClose}){
+ const current=items[index];if(!current)return null;
+ return html`<${Dialog} open=${true} onOpenChange=${v=>{if(!v)onClose()}}><${DialogContent} title=${current.name} className="modal bug-lightbox" aria-describedby=${undefined}>
+  <div className="row wrap bug-lightbox-meta">${pill(current.kind==='video'?'视频':'图片','gray',current.kind==='video'?'Film':'Image')}<small className="muted">${formatFileSize(current.size||0)}</small>${right}${items.length>1&&html`<small className="muted">${index+1} / ${items.length}</small>`}</div>
+  <div className="bug-lightbox-stage">${current.kind==='video'?html`<video className="bug-lightbox-media" src=${current.src} controls playsInline/>`:html`<img className="bug-lightbox-media" src=${current.src} alt=${current.name}/>`}</div>
+  ${items.length>1&&html`<div className="row bug-lightbox-nav">${btn('上一张','ChevronLeft',()=>onChange((index-1+items.length)%items.length),'secondary','',{size:'sm'})}${btn('下一张','ChevronRight',()=>onChange((index+1)%items.length),'secondary','',{size:'sm'})}</div>`}
+ <//><//>`;
+}
+function DemoBugMediaGallery({items,compact=false}){
+ const [active,setActive]=React.useState(null);
+ if(!items?.length)return null;
+ return html`<div className=${'bug-media-grid'+(compact?' is-compact':'')}>${items.map((m,i)=>html`<button key=${m.id||i} type="button" className="bug-media-card" onClick=${()=>setActive(i)}>
+  <span className="bug-media-thumb">${m.kind==='video'?html`<video src=${m.src} muted playsInline preload="metadata"/><span className="bug-media-play">${ic('Play',14)}</span>`:html`<img src=${m.src} alt=${m.name}/>`}<span className="bug-media-tag">${ic(m.kind==='video'?'Film':'Image',11)}${m.kind==='video'?'视频':'图片'}</span></span>
+  <span className="bug-media-caption"><span className="bug-media-name">${m.name}</span><small>${formatFileSize(m.size||0)}</small></span>
+ </button>`)}${active!=null&&html`<${DemoBugMediaLightbox} items=${items} index=${active} onChange=${setActive} onClose=${()=>setActive(null)}/>`}</div>`;
+}
+function DemoBugMediaField({label='截图或录屏',compact=false,items,onChange}){
+ const [preview,setPreview]=React.useState(null);
+ const uploadedMap=React.useRef(new Map());
+ const list=items||[];
+ const onUpload=async (item,{onProgress})=>{
+  onProgress(100);
+  const file=item.file;
+  const mime=item.mime||file?.type||'';
+  const kind=mime.startsWith('video/')||/\.(mp4|webm|mov|ogv)$/i.test(item.name||'')?'video':'image';
+  const entry={id:'m-'+(seed++),name:item.name||(kind==='video'?'录屏.mp4':'截图.png'),kind,size:item.size||12000,src:item.preview||(file?URL.createObjectURL(file):'')};
+  uploadedMap.current.set(item.id,entry);
+  onChange([...list,entry]);
+ };
+ const onItemRemove=item=>{
+  const saved=uploadedMap.current.get(item.id);
+  if(saved){uploadedMap.current.delete(item.id);onChange(list.filter(x=>x.id!==saved.id))}
+ };
+ const onItemPreview=item=>{
+  const saved=uploadedMap.current.get(item.id);
+  const mime=item.mime||item.file?.type||'';
+  const src=saved?.src||item.preview;
+  if(src)setPreview({name:saved?.name||item.name,kind:saved?.kind||(mime.startsWith('video/')?'video':'image'),size:saved?.size||item.size,src});
+ };
+ return html`<div className=${'bug-media-field'+(compact?' is-compact':'')}>
+  <div className="bug-media-head"><span className="bug-media-label">${label}</span><small>${list.length?'已上传 '+list.length+' / 10':'可选 · 支持粘贴与拖拽'}</small></div>
+  <${FileDropzone}
+   accept="image/png,image/jpeg,image/webp,image/gif,image/avif,video/mp4,video/webm,video/quicktime,video/ogg,.png,.jpg,.jpeg,.webp,.gif,.avif,.mp4,.webm,.mov,.ogv"
+   multiple=${true} maxFiles=${10} maxSize=${50*1024*1024} pasteScope="dialog" compactAt=${compact?0:1}
+   label=${compact?'添加截图或录屏':'拖拽、点击选择或直接粘贴截图 / 录屏'}
+   description=${compact?'支持拖拽图片/视频至此，或按 Ctrl/⌘ + V 粘贴':'在弹窗内任意位置按 Ctrl/⌘ + V 可直接粘贴剪贴板截图'}
+   note="图片 ≤ 15 MB（PNG/JPG/WebP/GIF/AVIF），视频 ≤ 50 MB（MP4/WebM/MOV/OGG），最多 10 个"
+   dropLabel="松开鼠标开始上传"
+   onUpload=${onUpload} onItemRemove=${onItemRemove} onItemPreview=${onItemPreview}/>
+  ${preview&&html`<${DemoBugMediaLightbox} items=${[preview]} index=${0} onChange=${()=>{}} onClose=${()=>setPreview(null)}/>`}
+ </div>`;
+}
 
 // 09 · 表单与状态画面。所有动作仅改当前内存，刷新还原。
 function download(name,body){const a=document.createElement('a');a.download=name;a.href=URL.createObjectURL(new Blob([body],{type:'text/plain'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
@@ -442,7 +718,48 @@ function fail(s){error=s;refresh()}
 const reference=(r,x)=>html`<section className="ref"><div className="row"><b>${r.id||r.slug}</b>${x}</div><strong>${r.title||r.name}</strong></section>`;
 const relevant=()=>[...requirements,...pool].find(r=>r.id===idea.req);
 function log(r,action){r.logs=[[members[0],action,'刚刚'],...(r.logs||[])];r.updated='刚刚'}
-function makeReq(source='人工提交'){return {id:'PM-'+seed++,title:form.title.trim(),desc:form.desc?.trim()||'待补充说明',source,state:'待评估',stage:0,ends:form.end&&form.end!=='待拆分'?[form.end]:[],author:members[0],owner:form.owner==='未指派'?'':form.owner||'',tasks:[],urgent:!!form.urgent,unread:0,updated:'刚刚',tag:tags[0]}}
+function formatSize(bytes){if(bytes<1024)return bytes+' B';if(bytes<1024*1024)return (bytes/1024).toFixed(1)+' KB';return (bytes/(1024*1024)).toFixed(1)+' MB'}
+function reqExtraFields(){
+ const curEnds=form.ends||[];
+ const curCriteria=form.criteria?.length?form.criteria:[''];
+ const curAttachments=form.attachments||[];
+ const toggleEnd=e=>{const next=curEnds.includes(e)?curEnds.filter(x=>x!==e):[...curEnds,e];update('ends',next)};
+ const setCriterion=(i,v)=>{const next=[...curCriteria];next[i]=v;update('criteria',next)};
+ const addCriterion=()=>update('criteria',[...curCriteria,'']);
+ const removeCriterion=i=>{const next=curCriteria.filter((_,idx)=>idx!==i);update('criteria',next.length?next:[''])};
+ const addLocalFiles=files=>{const added=[...files].map((f,i)=>({id:'att-'+Date.now()+'-'+i,title:f.name,kind:'file',size:f.size||0}));if(added.length)update('attachments',[...curAttachments,...added])};
+ const addLink=()=>{const title=(form.attachTitle||'').trim(),url=(form.attachUrl||'').trim();if(!title||!url)return fail('请填写外链名称和地址');update('attachments',[...curAttachments,{id:'att-'+Date.now(),title,kind:'link',url}]);form.attachTitle='';form.attachUrl='';refresh()};
+ const removeAttachment=id=>update('attachments',curAttachments.filter(a=>a.id!==id));
+ return html`
+  <div className="reqSection">
+   <div className="reqSectionHead"><b>涉及范围与标签</b><small>可多选，与需求详情展示对齐</small></div>
+   <div className="reqEndGrid">${ends.map(e=>html`<${Checkbox} key=${e} label=${e} checked=${curEnds.includes(e)} onCheckedChange=${()=>toggleEnd(e)}/>`)}</div>
+   <div className="pair">${choice('tag','需求标签',['无标签',...tags])}<div className="reqCheckAlign">${check('urgent','标记为加急')}</div></div>
+  </div>
+  <div className="reqSection">
+   <div className="reqSectionHead"><b>验收条款</b>${right}${btn('添加条款','Plus',addCriterion,'secondary','',{size:'sm'})}</div>
+   <div className="reqCriteriaList">${curCriteria.map((line,i)=>html`<div key=${i} className="reqCriteriaRow"><span className="reqCriteriaIdx">${i+1}.</span><${Input} aria-label=${'验收条款 '+(i+1)} value=${line} placeholder="输入一条可核验的验收条件，回车继续新增" onChange=${e=>setCriterion(i,e.target.value)} onKeyDown=${e=>{if(e.key==='Enter'){e.preventDefault();addCriterion()}}}/>${tool('删除条款 '+(i+1),'Trash2',()=>removeCriterion(i))}</div>`)}</div>
+  </div>
+  <div className="reqSection">
+   <div className="reqSectionHead"><b>参考资料</b><small>可选</small></div>
+   <div className="pair">${field('design','设计稿链接','https://... 或画册页码')}${field('baseline','线上基线','当前线上对照地址或版本号')}</div>
+  </div>
+  <div className="reqSection">
+   <div className="reqSectionHead"><b>需求附件</b><small>支持本地上传或登记外部链接</small></div>
+   <label className="reqAttachDrop" onDragOver=${e=>e.preventDefault()} onDrop=${e=>{e.preventDefault();if(e.dataTransfer?.files?.length)addLocalFiles(e.dataTransfer.files)}}>
+    <input type="file" multiple onChange=${e=>{if(e.target.files?.length)addLocalFiles(e.target.files);e.target.value=''}}/>
+    <span className="row">${ic('Paperclip',15,'blue')}<b>点击上传本地文件或拖拽到此处</b></span>
+    <small>支持 HTML 原型、Markdown、TXT、表格、图片等附件，单个不超过 20 MB（设计稿内本地内存预览）</small>
+   </label>
+   <div className="reqAttachLinkRow">
+    <${Input} aria-label="附件名称" placeholder="外链名称（如：接口契约）" value=${form.attachTitle||''} onChange=${e=>update('attachTitle',e.target.value)}/>
+    <${Input} aria-label="附件地址" placeholder="https://..." value=${form.attachUrl||''} onChange=${e=>update('attachUrl',e.target.value)}/>
+    ${btn('添加外链','Link2',addLink,'secondary','',{size:'sm'})}
+   </div>
+   ${!!curAttachments.length&&html`<div className="reqAttachList">${curAttachments.map(a=>html`<div key=${a.id} className="reqAttachItem">${ic(a.kind==='file'?'FileText':'Link2',15,'blue')}<span className="reqAttachName">${a.title}</span><small>${a.kind==='file'?formatSize(a.size):a.url}</small>${right}${tool('移除附件 '+a.title,'Trash2',()=>removeAttachment(a.id))}</div>`)}</div>`}
+  </div>`;
+}
+function makeReq(source='人工提交'){const criteria=(form.criteria||[]).map(x=>x.trim()).filter(Boolean);return {id:'PM-'+seed++,title:form.title.trim(),desc:form.desc?.trim()||'待补充说明',source,state:'待评估',stage:0,ends:[...(form.ends||[])],author:members[0],owner:form.owner==='未指派'?'':form.owner||'',tasks:[],urgent:!!form.urgent,unread:0,updated:'刚刚',tag:form.tag&&form.tag!=='无标签'?form.tag:tags[0],criteria,design:(form.design||'').trim(),baseline:(form.baseline||'').trim(),attachments:[...(form.attachments||[])]}}
 // 同一笔演示修复只计一次，任务和需求是它的关联对象。
 const exampleFix={bug:'BUG-03',code:'e84a93c',build:'example-1.7.0',round:1};
 function codeLookup(){
@@ -468,22 +785,22 @@ function modalContent(){const x=idea,r=req,b=bug,s=skill;const openVersions=vers
  const readIdea=()=>{const row=relevant();if(!row)return fail('未找到关联需求');if(pool.includes(row)){item=row;go('poolitem')}else openReq(row)};
  const available=[...members,...agents];
  switch(page){
- case 'create':return [html`${field('title','需求标题','简要描述需要解决的问题','text',true)}${field('desc','需求说明','补充场景或预期结果（可选）','area')}<div className="pair">${choice('version','计划版本',['暂不排期',...openVersions])}${choice('owner','负责人',['未指派',...available])}</div><details><summary>涉及端与加急</summary><div className="fields">${choice('end','涉及端',['待拆分',...ends])}${check('urgent','标记为加急')}</div></details>`,'创建需求',()=>{
+ case 'create':return [html`<div className="work-req-form">${field('title','需求标题','简要描述需要解决的问题','text',true)}<${DemoMarkdownEditor} value=${form.desc||''} onChange=${v=>update('desc',v)}/><div className="pair">${choice('version','计划版本',['暂不排期',...openVersions])}${choice('owner','负责人',['未指派',...available])}</div>${reqExtraFields()}</div>`,'创建需求',()=>{
  if(!form.title?.trim())return fail('请输入需求标题');const row=makeReq();if(project!=='协作空间'){demoRow=row;row.id='NEW-1';row.version=version.name;finish('empty','已添加第一条样例需求');return}if(form.version==='暂不排期'){pool.unshift(row);finish('pool','需求已加入需求池')}else{row.version=form.version;row.state='已排期';requirements.unshift(row);changeVersion(row.version);finish('board','已创建 '+row.id)}}];
  case 'locate':return [html`<div className="locateGrid">${stages.map((name,i)=>html`<button key=${i} className="row" type="button" onClick=${()=>{close();requestAnimationFrame(()=>moveTo(i))}}>${ic(stageIcons[i],17,hues[i])}${name}${right}${counter(count(matched(rowsByVer()),r=>r.stage===i))}</button>`)}</div>`];
  case 'review':return [html`${reference(x,status(ideaStates[x.state]))}<div className="row tags">${ideaTags(x)}</div>${info('提出人',x.author+' · '+x.time)}${info('评估',ratings(x))}${info('优先级',priorities[x.priority])}<p>${x.desc}</p>${x.reason&&info('处理原因',x.reason)}${x.state<2&&reason()}`,x.req?'查看关联需求':x.state<2?'采纳入池':'返回提案池',x.req?readIdea:()=>go(x.state<2?'adopt':'ideas'),x.state<2?html`${btn('未采纳','',()=>{if(!form.reason?.trim())return fail('请先填写未采纳的原因');x.reason=form.reason;x.state=5;finish('ideas','已记录未采纳原因')},'danger')}${x.state===0&&btn('转待调研','',()=>{x.reason=form.reason?.trim()||'';x.state=1;finish('ideas','已转为待调研')})}`:null];
  case 'adopt':return [html`${info('原提案',x.id+' · 第 '+x.period+' 期')}${field('title','需求标题','','text',true)}${field('desc','需求说明','','area')}${rule('保留原提案和提出人，之后可以从需求池安排版本。','将创建一条未排期需求')}`,'确认入池',()=>{if(x.req)return readIdea();if(!form.title?.trim())return fail('请填写标题');const row=makeReq(x.id);row.author=x.author;pool.unshift(row);x.state=2;x.req=row.id;finish('pool',row.id+' 已加入需求池')}];
- case 'poolitem':return [html`${reference(item,status(item.state))}${info('提出人',who(item.author))}${info('来源',item.source.startsWith('P-')?link(item.source,()=>{idea=ideas.find(i=>i.id===item.source);go('review')}):item.source)}<p>${item.desc}</p>${link('历史估时参考','wh-estimate','History')}${item.state==='已否决'&&rule(item.reason||'保留按需展开，避免过长的历史评论影响首屏阅读。','否决原因','warning')}`,item.state==='已否决'?'恢复评估':'排期与加急',()=>{if(item.state==='已否决'){item.state='待评估';finish('pool','已恢复评估')}else go('schedule')},item.state!=='已否决'&&btn('否决','', 'reject','danger')];
+ case 'poolitem':return [html`${reference(item,status(item.state))}${info('提出人',who(item.author))}${info('来源',item.source.startsWith('P-')?link(item.source,()=>{idea=ideas.find(i=>i.id===item.source);go('review')}):item.source)}<${DemoMarkdown} content=${item.desc} compact=${true}/>${!!item.criteria?.length&&info('验收条款',item.criteria.join('；'))}${!!item.attachments?.length&&info('需求附件',item.attachments.map(a=>a.title).join('、'))}${link('历史估时参考','wh-estimate','History')}${item.state==='已否决'&&rule(item.reason||'保留按需展开，避免过长的历史评论影响首屏阅读。','否决原因','warning')}`,item.state==='已否决'?'恢复评估':'排期与加急',()=>{if(item.state==='已否决'){item.state='待评估';finish('pool','已恢复评估')}else go('schedule')},item.state!=='已否决'&&btn('否决','', 'reject','danger')];
  case 'schedule':return [html`${reference(item)}${choice('version','目标版本',openVersions)}${choice('owner','负责人',available)}${check('urgent','在看板优先标记为加急')}${info('计划发布',versions.find(v=>v.name===form.version)?.date)}`,'确认排期',()=>{if(!form.version)return fail('请选择可用版本');if(pool.includes(item)){pool.splice(pool.indexOf(item),1);requirements.unshift(item)}Object.assign(item,form,{state:'已排期'});log(item,'调整排期至 '+form.version);changeVersion(form.version);finish('board',item.id+' 已安排到 '+form.version)}];
  case 'reject':return [html`${reference(item)}${reason()}${rule('原需求仍可查阅，后续可以恢复评估。','将通知提出人','warning')}`,'确认否决',()=>{if(!form.reason?.trim())return fail('请填写原因');item.state='已否决';item.reason=form.reason;finish('pool','已保留否决原因')}];
- case 'edit':return [html`${info('需求编号',r.id)}${field('title','需求标题','','text',true)}${field('desc','需求说明','','area')}`,'保存修改',()=>{if(!form.title?.trim())return fail('标题不能为空');Object.assign(r,form);log(r,'修改了需求说明');finish('detail','已更新需求')}];
+ case 'edit':return [html`<div className="work-req-form">${info('需求编号',r.id)}${field('title','需求标题','','text',true)}<${DemoMarkdownEditor} value=${form.desc||''} onChange=${v=>update('desc',v)}/>${reqExtraFields()}</div>`,'保存修改',()=>{if(!form.title?.trim())return fail('标题不能为空');const criteria=(form.criteria||[]).map(x=>x.trim()).filter(Boolean);Object.assign(r,{title:form.title.trim(),desc:form.desc?.trim()||'',ends:[...(form.ends||[])],tag:form.tag&&form.tag!=='无标签'?form.tag:tags[0],urgent:!!form.urgent,criteria,design:(form.design||'').trim(),baseline:(form.baseline||'').trim(),attachments:[...(form.attachments||[])]});log(r,'修改了需求信息');finish('detail','已更新需求')}];
  case 'split':return [html`${reference(r)}<${Textarea} key="title" label="子任务名称" required rows=${3} style=${{minHeight:'84px'}} value=${form.title||''} onChange=${e=>update('title',e.target.value)} placeholder="每行一项，可用前端、后端、测试等开头自动识别方向"/><div className="pair">${choice('end','默认方向',['通用',...ends,'测试'])}${choice('owner','指派给',['待领取',...available])}</div><${Textarea} key="desc" label="补充说明（可选）" rows=${2} style=${{minHeight:'64px'}} value=${form.desc||''} onChange=${e=>update('desc',e.target.value)} placeholder="可不填，默认沿用需求说明与验收条件"/>${r.criteria?.length>0&&html`<small className="muted">默认沿用需求验收 · ${r.criteria.join('、')}</small>`}`,'添加子任务',()=>{if(!form.title?.trim())return fail('请填写名称');let o=form.owner==='待领取'?'':form.owner;for(const title of form.title.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)){const end=title.match(/^(前端|后端|数据层|移动端|设计|测试|数据(?=[:：\s]))/)?.[1].replace('数据层','数据')||form.end;r.tasks.push({...makeTask(seed++,title,end,o,o?'进行中':'待领取'),desc:form.desc});r.ends=initials([...r.ends,end])}log(r,'拆分子任务 · '+form.title);finish('detail','已添加子任务')}];
  case 'claim':return [html`${reference(task,status(task.state))}${info('所属需求',link(parentReq.id+' · '+parentReq.title,()=>openReq(parentReq)))}${info('版本与方向',parentReq.version+' · '+task.end)}${info('负责人',who(task.owner))}${rule(task.desc||'完成主流程与异常场景验证，提交关联变更和自测结果。','交付要求')}`,task.owner?'查看需求':'确认领取',()=>{if(task.owner)return openReq(parentReq);task.owner=members[0];task.state='进行中';log(parentReq,'领取了 '+task.id);if(parentReq.stage===0)parentReq.stage=2;finish('mine','已领取 '+task.id);change({tab:2})}];
  case 'deliver':return [html`${reference(task,status(task.state))}<details><summary>交接摘要与开发记录</summary>${info('所属需求',link(parentReq.id+' · '+parentReq.title,()=>openReq(parentReq)))}${info('当前状态',task.state)}${task.code&&info('提交标识',task.code)}${task.evidence&&info('最近验证',task.evidence)}${info('下一步','核对提交和自测结果后提交联调')}</details>${field('code','提交标识','例如 e84a93c','text',true)}${field('desc','自测说明','说明测试环境、过程与结果','area',true)}${whInline()}`,'提交联调',()=>{if(!whSubmit(task,parentReq,0,form.desc))return;Object.assign(task,{state:'待联调',code:form.code,evidence:form.desc});log(parentReq,'提交联调 · '+task.id);finish('mine','已转为待联调')},btn('请求协助','HandHelping','assist')];
  case 'assist':return [html`${reference(task)}${choice('owner','协作人',available.filter(n=>n!==members[0]))}${field('desc','需要对方做什么','描述阻塞原因和需要的帮助','area',true)}`,'发送协助请求',()=>{task.state='待协助';log(parentReq,'向 '+form.owner+' 请求协助');finish('mine','已预览协助请求')}];
- case 'report':return [html`${field('desc','复现步骤与实际结果','描述异常，首行自动作为标题','area',true)}${field('title','问题标题',form.desc?.trim().split('\n')[0]||'自动使用首行，可另填')}${choice('req','关联需求',requirements.map(v=>({value:v.id,label:v.id+' · '+v.title})))}${field('expect','预期结果','正确时应该看到什么','area',true)}<div className="pair">${choice('priority','优先级',['高','中','低'])}${check('block','阻塞上线')}</div>`,'提交 Bug',()=>{bugs.unshift({...form,title:form.title?.trim()||form.desc.trim().split('\n')[0],id:'BUG-'+String(bugs.length+1).padStart(2,'0'),author:members[0],state:'待领取',updated:'刚刚'});finish('bugs','已添加问题')}];
- case 'bug':return [html`${reference(b,status(b.state))}${info('关联需求',link(b.req,()=>openReq(requirements.find(r=>r.id===b.req)),'ArrowUpRight'))}${b.task&&info('关联任务',taskLink(requirements.find(r=>r.id===b.req),b.task))}${info('修复人员',who(b.owner))}${info('优先级',b.priority+(b.block?' · 阻塞上线':''))}${link('登记工时',()=>whOpenEntry(whFind(b,requirements.find(x=>x.id===b.req),3)),'Clock3')}${info('实际表现',b.desc)}${info('预期结果',b.expect)}${b.state==='待复测'&&rule(b.fix||'e84a93c · 改用可见字段生成表头，已核对桌面端列顺序。','修复记录')}${b.verdict&&info('复测记录',b.verdict)}${['修复中','复测驳回'].includes(b.state)&&field('fix','修复说明','填写变更和验证步骤','area',true)}`,({'待复测':'开始复测','待领取':'领取修复','修复中':'提交复测','复测驳回':'重新提交复测'})[b.state]||'返回列表',()=>{if(b.state==='待复测')go('retest');else if(b.state==='已关闭')go('bugs');else{if(b.state==='待领取'){b.owner=members[0];b.state='修复中'}else{b.state='待复测';b.fix=form.fix}finish('bugs','已更新缺陷状态')}}];
- case 'retest':{const conclude=pass=>{if(!form.desc?.trim())return fail('请填写复测结果与依据');b.verdict=form.desc;b.state=pass?'已关闭':'复测驳回';b.updated='刚刚';finish('bugs',pass?'复测通过，问题已关闭':'已退回修复人')};return [html`${reference(b)}${info('预期结果',b.expect)}${field('desc','复测结果与依据','测试版本、设备、结果和证据位置','area',true)}`,'通过并关闭',()=>conclude(true),btn('退回修复','',()=>conclude(false),'danger')]}
+ case 'report':return [html`${field('desc','复现步骤与实际结果','描述异常，首行自动作为标题','area',true)}${field('title','问题标题',form.desc?.trim().split('\n')[0]||'自动使用首行，可另填')}${choice('req','关联需求',requirements.map(v=>({value:v.id,label:v.id+' · '+v.title})))}${field('expect','预期结果','正确时应该看到什么','area',true)}<${DemoBugMediaField} label="截图或录屏" items=${form.media||[]} onChange=${v=>update('media',v)}/><div className="pair">${choice('priority','优先级',['高','中','低'])}${check('block','阻塞上线')}</div>`,'提交 Bug',()=>{const newId='BUG-'+String(bugs.length+1).padStart(2,'0');if(form.media?.length)getBugMediaBucket(newId).report.push(...form.media);bugs.unshift({...form,title:form.title?.trim()||form.desc.trim().split('\n')[0],id:newId,author:members[0],state:'待领取',updated:'刚刚'});finish('bugs','已添加问题')}];
+ case 'bug':{const mb=demoBugMediaStore.get(b.id);return [html`${reference(b,status(b.state))}${info('关联需求',link(b.req,()=>openReq(requirements.find(r=>r.id===b.req)),'ArrowUpRight'))}${b.task&&info('关联任务',taskLink(requirements.find(r=>r.id===b.req),b.task))}${info('修复人员',who(b.owner))}${info('优先级',b.priority+(b.block?' · 阻塞上线':''))}${link('登记工时',()=>whOpenEntry(whFind(b,requirements.find(x=>x.id===b.req),3)),'Clock3')}${info('实际表现',b.desc)}${info('预期结果',b.expect)}${!!mb?.report?.length&&info('截图与录屏',html`<${DemoBugMediaGallery} items=${mb.report}/>`)}${b.state==='待复测'&&rule(b.fix||'e84a93c · 改用可见字段生成表头，已核对桌面端列顺序。','修复记录')}${!!mb?.fix?.length&&info('修复附件',html`<${DemoBugMediaGallery} items=${mb.fix} compact=${true}/>`)}${b.verdict&&info('复测记录',b.verdict)}${!!mb?.retest?.length&&info('复测附件',html`<${DemoBugMediaGallery} items=${mb.retest} compact=${true}/>`)}${['修复中','复测驳回'].includes(b.state)&&html`${field('fix','修复说明','填写变更和验证步骤','area',true)}<${DemoBugMediaField} label="修复截图或录屏" compact=${true} items=${form.fixMedia||[]} onChange=${v=>update('fixMedia',v)}/>`}`,({'待复测':'开始复测','待领取':'领取修复','修复中':'提交复测','复测驳回':'重新提交复测'})[b.state]||'返回列表',()=>{if(b.state==='待复测')go('retest');else if(b.state==='已关闭')go('bugs');else{if(b.state==='待领取'){b.owner=members[0];b.state='修复中'}else{b.state='待复测';b.fix=form.fix;if(form.fixMedia?.length)getBugMediaBucket(b.id).fix.push(...form.fixMedia)}finish('bugs','已更新缺陷状态')}}]}
+ case 'retest':{const mb=demoBugMediaStore.get(b.id);const conclude=pass=>{if(!form.desc?.trim())return fail('请填写复测结果与依据');b.verdict=form.desc;if(form.retestMedia?.length)getBugMediaBucket(b.id).retest.push(...form.retestMedia);b.state=pass?'已关闭':'复测驳回';b.updated='刚刚';finish('bugs',pass?'复测通过，问题已关闭':'已退回修复人')};return [html`${reference(b)}${info('预期结果',b.expect)}${!!mb?.fix?.length&&info('修复附件',html`<${DemoBugMediaGallery} items=${mb.fix} compact=${true}/>`)}${field('desc','复测结果与依据','测试版本、设备、结果和证据位置','area',true)}<${DemoBugMediaField} label="复测截图或录屏" compact=${true} items=${form.retestMedia||[]} onChange=${v=>update('retestMedia',v)}/>`,'通过并关闭',()=>conclude(true),btn('退回修复','',()=>conclude(false),'danger')]}
  case 'newver':return [html`${field('name','版本号','例如 1.8.0','text',true)}${field('date','计划发布时间','','datetime-local',true)}${field('note','版本目标','本次迭代希望解决的主要问题','area')}`,'新建版本',()=>{let name=form.name.trim();if(!/^[0-9]+[.][0-9]+[.][0-9]+$/.test(name)||versions.some(v=>v.name===name))return fail('请填写未使用的三段数字版本号');version={name,state:'进行中',date:form.date.replace('T',' '),goal:form.note};versions.unshift(version);finish('versions','已新建 '+name)}];
  case 'notes':return [html`${info('当前版本',version.name)}${field('desc','发布须知','按执行顺序列出检查与回退步骤','area',true)}${rule('保存后需重新核对发布检查表。','须知将生成新修订','warning')}`,'保存须知',()=>{version.note=form.desc;finish('versions','须知已更新')}];
  case 'lookup':return codeLookup();
@@ -501,10 +818,23 @@ function overlay(){const [body,label,submit,other]=modalContent();return html`<$
  ${label&&html`<div className="footer row wrap">${other}${right}${btn(page==='lookup'?'完成':'取消','',close)}${btn(label,'',undefined,page==='reject'?'danger':'primary','',{type:'submit'})}</div>`}</form><//><//>`}
 function design(){const [tick,setTick]=React.useState(0);rerender=setTick;
  const view=isModal(page)?(origin||directModal[page]):page, currentGroup=navId(view);
+ React.useLayoutEffect(restoreBoardPosition,[view]);
+ React.useLayoutEffect(()=>{
+   if(!F.gxExpanded||currentGroup!=='board')return;
+   const background=document.querySelectorAll('#app>.topbar:not([inert]),.gantt-board>:is(.heading,.summary,.toolbar):not([inert])');
+   background.forEach(element=>{element.inert=true});
+   return ()=>background.forEach(element=>{element.inert=false})
+ },[view,F.gxExpanded]);
  const render=({board,ideas:proposals,pool:poolView,detail:iteration,mine:myWork,bugs:issues,versions:releases,skills:directory})[currentGroup];
  return html`${header()}<div key=${acViews[view]||pmViews[view]||whViews[view]?view:currentGroup} className="canvas">${acViews[view]?acContent(view):whViews[view]?whContent(view):pmViews[view]?pmContent(view):render(view)}</div>${isModal(page)&&html`<${overlay} key=${page}/>`}${msg&&html`<div className="toast"><${Toast} title=${msg} key=${toastKey} duration=${2200} onOpenChange=${v=>{if(!v){msg='';refresh()}}}/></div>`}`}
 window.addEventListener('hashchange',()=>{const id=current()[0];if(page!==id){F=clean();origin='';go(id)}mode(params().get('mode')==='dark')});
-window.addEventListener('keydown',e=>{if(e.key==='/'&&!e.ctrlKey&&!e.metaKey&&!isModal(page)&&!e.target.closest('input,textarea,[contenteditable]')){const input=document.querySelector('input[type=search]');if(input){e.preventDefault();input.focus()}}});
+window.addEventListener('keydown',e=>{
+ if(e.key==='/'&&!e.ctrlKey&&!e.metaKey&&!isModal(page)&&!e.target.closest('input,textarea,[contenteditable]')){const input=document.querySelector('input[type=search]');if(input){e.preventDefault();input.focus()};return}
+ if(e.key==='Escape'&&F.gxExpanded&&group==='board'&&!isModal(page)&&!e.defaultPrevented&&!e.isComposing&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!document.querySelector('[role="dialog"],[role="alertdialog"],[role="listbox"],[role="menu"],[data-dragging],[data-card-id][data-lifted]')){
+   e.preventDefault();change(F.editDate?{editDate:''}:{gxExpanded:false});return
+ }
+ if(e.key==='Escape'&&!e.defaultPrevented&&!e.isComposing&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&['detail','discussion','history','focus'].includes(page)&&!isModal(page)&&!document.querySelector('[role="dialog"],[role="alertdialog"],[role="listbox"],[role="menu"]')&&!(e.target instanceof Element&&e.target.closest('input,textarea,select,[contenteditable]'))){e.preventDefault();backToBoard()}
+});
 // ── 46～75 · 共用交互 ──
 
 // 46～75 共用的演示状态。仅在当前文档内存在，切换专题保留，刷新后复位。
@@ -1970,10 +2300,12 @@ function whContent(id){
 }
 
 // ── 39 个人中心 · 88 外部 Agent 与接入说明（精简高效版） ──
-const acSwatches=[['系统蓝','#2563EB'],['石墨灰','#353535'],['电光紫','#7747FF'],['翡翠绿','#0DB879'],['琥珀黄','#F3AD20'],['珊瑚红','#F15F55'],['玫粉','#ED4E9D']];
+const acSwatches=[['蓝色','#2563EB'],['紫色','#6D5BD0'],['玫红','#C43E78'],['暖橙','#C86419'],['翡翠绿','#0D8A5B'],['青蓝','#0E7C94'],['石墨黑','#353535']];
+const acWaveBars=[18,28,22,42,30,56,36,26,68,48,86,60,44,76,92,54,38,62,74,46,34,82,96,52,36,48,64,42,28,34,24,18];
 const acSoundInteraction=[['press','按钮'],['tick','勾选 / 开关'],['release','关闭 / 删除'],['page','链接跳转'],['pulse','保存 / 提交']];
 const acSoundNotice=[['notification','新通知'],['success','操作成功'],['error','操作失败'],['attention','需要关注']];
-const acCapLabels={plan:'拆分需求',develop:'执行开发',fix:'修复 Bug',verify:'独立验证',maintain:'维护任务'};
+const acCapLabels={read:'查阅项目',plan:'拆分需求',develop:'开发任务',fix:'修复 Bug',report:'报告 Bug',verify:'独立验证',maintain:'执行维护'};
+const acRoleCaps={'平台管理员':['read','plan','develop','fix','report','verify','maintain'],'项目管理员':['read','plan','develop','fix','report','verify','maintain'],'研发成员':['read','develop','fix','report']};
 const acModes={
  manual:{label:'纯人工',detail:'停止新取活'},
  mixed:{label:'混合协作',detail:'按编号领取'},
@@ -1989,8 +2321,9 @@ const AC={
  gradient:true,
  radii:{container:12,button:8,input:8},
  motion:'跟随系统',
- motionPreview:false,
+ motionStep:1,
  soundPack:'音效一',
+ soundSelected:'notification',
  soundClick:true,
  soundNotice:true,
  soundVolume:60,
@@ -2028,13 +2361,14 @@ const AC={
  issueMem:true,
  issueErr:'',
  issuedToken:'',
+ issuedTitle:'Agent 已授权',
  inspectGrant:'',
  policyOpen:false,
  grants:[
-  {id:'AG-01',name:'前端助手',capabilities:['develop','fix'],issuedBy:'林悦',state:'已授权',expiresAt:'2027-01-20 18:00',clientMode:'常驻',lastSeen:'今天 14:32',memory:true},
-  {id:'AG-02',name:'后端助手',capabilities:['plan','develop','fix','maintain'],issuedBy:'林悦',state:'已授权',expiresAt:'2027-02-01 18:00',clientMode:'定时',lastSeen:'今天 14:15',memory:true},
-  {id:'AG-03',name:'测试助手',capabilities:['verify'],issuedBy:'林悦',state:'已授权',expiresAt:'2027-01-15 18:00',clientMode:'仅交互调用',lastSeen:'今天 13:40',memory:false},
-  {id:'AG-04',name:'旧版巡检端',capabilities:['maintain'],issuedBy:'林悦',state:'已撤销',expiresAt:'2026-12-30 18:00',clientMode:'定时',lastSeen:'昨天 22:10',memory:false}
+  {id:'AG-01',name:'前端助手',capabilities:['read','develop','fix','report'],issuedBy:'林悦',state:'已授权',expiresAt:'2027-01-20 18:00',clientMode:'常驻',lastSeen:'今天 14:32',memory:true},
+  {id:'AG-02',name:'后端助手',capabilities:['read','plan','develop','fix','maintain'],issuedBy:'宋知夏',state:'已授权',expiresAt:'2027-02-01 18:00',clientMode:'定时',lastSeen:'今天 14:15',memory:true},
+  {id:'AG-03',name:'测试助手',capabilities:['read','report','verify'],issuedBy:'林悦',state:'已授权',expiresAt:'2027-01-15 18:00',clientMode:'仅交互调用',lastSeen:'今天 13:40',memory:false},
+  {id:'AG-04',name:'旧版巡检端',capabilities:['read','maintain'],issuedBy:'林悦',state:'已过期',expiresAt:'2026-12-20 18:00',clientMode:'定时',lastSeen:'昨天 22:10',memory:false}
  ],
  runs:[
   {id:'RUN-104',workId:'T-142',title:'导出 Excel 列映射与汇总行',round:2,agent:'前端助手',action:'develop',state:'运行中',progress:'已完成表头与合计行渲染，正在补 390px 表格滚动回归',next:'运行导出测试并提交产物',heartbeat:'今天 14:32',expiresAt:'今天 14:57'},
@@ -2074,12 +2408,283 @@ function acCopy(text,tip){
  try{navigator.clipboard?.writeText(text)?.catch?.(()=>{})}catch{}
  say(tip);
 }
+function acGuideDefs(prefix){
+ return html`<defs>
+  <marker id=${prefix+'-arrow'} viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--text-muted)"/></marker>
+  <marker id=${prefix+'-arrow-blue'} viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--blue)"/></marker>
+  <marker id=${prefix+'-arrow-orange'} viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--orange)"/></marker>
+  <marker id=${prefix+'-arrow-red'} viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--red)"/></marker>
+ </defs>`;
+}
+function acGuideDoc(){
+ const jumpTo=sel=>document.querySelector(sel)?.scrollIntoView({behavior:'smooth',block:'start'});
+ const anchors=[
+  ['#ac-guide-flow','1. 业务闭环图'],
+  ['#ac-guide-dev','2. 研发交付与看板联动'],
+  ['#ac-guide-release','3. Bug 与发布门禁'],
+  ['#ac-guide-agent','4. Agent 与配套能力'],
+  ['#ac-guide-roles','角色与硬规则']
+ ];
+ const compareThree=[
+  ['AI 提案','未立项想法、反馈与调研（P-xxx）','单条新建，或按期导入 JSON','采纳 → 需求池；上线后自动回「待复盘」'],
+  ['需求池','已立项但未排进版本的需求','提案采纳（必经），或成员直接新建','PM 排期选版本 → 进入需求看板'],
+  ['需求看板','已排进具体版本、推进研发交付的需求','需求池排期，或 PM 指定版本直接新建','PM 验收 → 版本登记上线 → 已上线']
+ ];
+ const devRoutine=[
+  ['1','先看「我的任务」','自动汇总你的跨版本待办（阻塞缺陷、协助、返工优先）；点「精简显示」隐藏空分组。'],
+  ['2','在需求详情拆任务','从看板、列表或甘特表打开需求，按端拆任务并设置依赖。关闭详情会回到原位置。领取时可选提测日，多人共用一个日期，在列表改期会通知 PM。'],
+  ['3','领任务并带证据提交','提交联调时填写提交号、构建号和验证说明，便于代码反查与发布核验。'],
+  ['4','卡点走协助或决策','缺开发配合点「请求协助」，缺产品口径点「请求决策」，看板会自动标出卡点。']
+ ];
+ const roleMatrix=[
+  ['产品负责人 (PM)','评审/采纳提案、排期加急、答复决策、产品验收、上线复盘','不可自审提案'],
+  ['研发 (Dev)','拆任务、领活开发、请求协助/决策、提交联调、修复 Bug','不可自测自己交付'],
+  ['测试 (QA)','独立验证子任务、提交缺陷、独立复测关闭或驳回 Bug','不可验证自己提交'],
+  ['发布负责人 (Release)','维护发布须知、核对发布检查、登记已发生的上线事实','阻塞未清不能登记'],
+  ['成员 / 管理员','成员可提需求（进池）和讨论；管理员管成员角色与平台治理','平台与项目权分离']
+ ];
+ const hardRules=[
+  ['独立验证不可自测','提交代码或修复 Bug 的人（含 Agent）不能自己点验证通过/复测关闭。'],
+  ['改需求要重核签收','修改需求正文、验收条件或涉及端后，旧验收会自动标为「需复核签收」。'],
+  ['登记上线不触发部署','「登记上线」只记录真实已发生的上线事实，生成不可变快照。'],
+  ['防撞单与幂等保护','写入带 revision + operationId，同时抢单仅一人成功，重试不重复写入。']
+ ];
+ return html`<div className="acStack acGuideDoc">
+  <section className="panel inset">
+   <div className="acHero">
+    <span className="tile blue">${ic('BookOpen',20)}</span>
+    <div className="acIdentity">
+     <div className="row wrap"><h2>云雀 Skylark 平台使用手册</h2>${pill('业务逻辑说明','blue')}${pill('开发协作指南','gray')}</div>
+     <div className="acSub"><span>4 张流程图快速看懂云雀（Skylark）全链路业务：从想法提案、研发交付、测试拦截到版本上线与 Agent 协同。</span></div>
+    </div>
+    <div className="row wrap">${link('我的任务','mine','ArrowUpRight')}${link('需求看板','board','ArrowUpRight')}${link('迭代记录','detail','ArrowUpRight')}</div>
+   </div>
+   <div className="acGuideToc" aria-label="手册章节导航">
+    ${anchors.map(([href,label])=>html`<button key=${href} type="button" className="acGuideChip" onClick=${()=>jumpTo(href)}>${label}</button>`)}
+   </div>
+  </section>
+
+  <section id="ac-guide-flow" className="panel">
+   <div className="acHead"><h3>1. 核心闭环：AI 提案 → 需求池 → 需求看板 → 上线复盘</h3>${right}<div className="row wrap">${link('AI 提案','ideas','ArrowUpRight')}${link('需求池','pool','ArrowUpRight')}${link('需求看板','board','ArrowUpRight')}</div></div>
+   <div className="acPad acStack">
+    <div className="acGuideCanvas">
+     <svg viewBox="0 0 920 278" role="img" aria-label="AI 提案、需求池、需求看板与版本发布闭环流程图">
+      ${acGuideDefs('lc')}
+      <rect x="20" y="66" width="176" height="82" rx="12" className="dg-node dg-violet"/>
+      <text x="108" y="96" textAnchor="middle" className="dg-title">AI 提案 (P-xxx)</text>
+      <text x="108" y="116" textAnchor="middle" className="dg-sub">想法收集 · 影响×成本筛选</text>
+      <text x="108" y="134" textAnchor="middle" className="dg-meta">待审核 / 待调研</text>
+      <rect x="260" y="66" width="176" height="82" rx="12" className="dg-node dg-neutral"/>
+      <text x="348" y="96" textAnchor="middle" className="dg-title">需求池 (未排期)</text>
+      <text x="348" y="116" textAnchor="middle" className="dg-sub">已立项 · 等待安排版本</text>
+      <text x="348" y="134" textAnchor="middle" className="dg-meta">待评估 / 已否决</text>
+      <rect x="500" y="66" width="184" height="82" rx="12" className="dg-node dg-blue"/>
+      <text x="592" y="96" textAnchor="middle" className="dg-title">需求看板 &amp; 迭代记录</text>
+      <text x="592" y="116" textAnchor="middle" className="dg-sub">已排期 · 拆任务开发验证</text>
+      <text x="592" y="134" textAnchor="middle" className="dg-meta">待领取 → 进行中 → 已验收</text>
+      <rect x="742" y="66" width="158" height="82" rx="12" className="dg-node dg-jade"/>
+      <text x="821" y="96" textAnchor="middle" className="dg-title">版本管理上线</text>
+      <text x="821" y="116" textAnchor="middle" className="dg-sub">发布检查 · 登记上线</text>
+      <text x="821" y="134" textAnchor="middle" className="dg-meta">需求批量置为「已上线」</text>
+      <line x1="196" y1="107" x2="254" y2="107" className="dg-line dg-line-blue" markerEnd="url(#lc-arrow-blue)"/>
+      <text x="225" y="98" textAnchor="middle" className="dg-edge dg-edge-blue">采纳</text>
+      <line x1="436" y1="107" x2="494" y2="107" className="dg-line dg-line-blue" markerEnd="url(#lc-arrow-blue)"/>
+      <text x="465" y="98" textAnchor="middle" className="dg-edge dg-edge-blue">排期</text>
+      <line x1="684" y1="107" x2="736" y2="107" className="dg-line dg-line-blue" markerEnd="url(#lc-arrow-blue)"/>
+      <text x="710" y="98" textAnchor="middle" className="dg-edge dg-edge-blue">发版</text>
+      <rect x="276" y="12" width="144" height="28" rx="14" className="dg-pill"/>
+      <text x="348" y="30" textAnchor="middle" className="dg-meta">成员新建需求（无版本）</text>
+      <line x1="348" y1="40" x2="348" y2="61" className="dg-line" markerEnd="url(#lc-arrow)"/>
+      <rect x="506" y="12" width="172" height="28" rx="14" className="dg-pill"/>
+      <text x="592" y="30" textAnchor="middle" className="dg-meta">PM 新建并直接选版本</text>
+      <line x1="592" y1="40" x2="592" y2="61" className="dg-line" markerEnd="url(#lc-arrow)"/>
+      <path d="M 821 148 L 821 218 L 108 218 L 108 154" className="dg-line dg-line-blue dg-dash" markerEnd="url(#lc-arrow-blue)"/>
+      <rect x="250" y="203" width="420" height="28" rx="14" className="dg-pill dg-pill-blue"/>
+      <text x="460" y="221" textAnchor="middle" className="dg-edge dg-edge-blue">关联需求正式上线后，原提案自动回到「待复盘」→「已结案 / 继续观察」</text>
+      <text x="108" y="258" textAnchor="middle" className="dg-footnote">不采纳 →「未采纳」（保留原因）</text>
+      <text x="348" y="258" textAnchor="middle" className="dg-footnote">否决 →「已否决」（通知提出人，可恢复）</text>
+      <text x="706" y="258" textAnchor="middle" className="dg-footnote">提案采纳强制先入需求池，不可跳过池子直接排期</text>
+     </svg>
+    </div>
+    ${table(['模块','里面放什么','怎么进来','流向哪里'],compareThree.map(([name,scope,entry,next])=>html`<tr key=${name}><td className="acNowrap"><b>${name}</b></td><td>${scope}</td><td>${entry}</td><td>${next}</td></tr>`))}
+   </div>
+  </section>
+
+  <section id="ac-guide-dev" className="panel">
+   <div className="acHead"><h3>2. 研发日常流转 &amp; 看板自动联动</h3>${right}<div className="row wrap">${link('我的任务','mine','ArrowUpRight')}${link('迭代记录','detail','ArrowUpRight')}</div></div>
+   <div className="acPad acStack">
+    <div className="acGuideCanvas">
+     <svg viewBox="0 0 920 302" role="img" aria-label="子任务流转与需求看板自动联动流程图">
+      ${acGuideDefs('dt')}
+      <text x="20" y="24" className="dg-lane-label">子任务流转（开发 &amp; 测试日常主线）</text>
+      <rect x="20" y="40" width="124" height="54" rx="10" className="dg-node dg-neutral"/>
+      <text x="82" y="64" textAnchor="middle" className="dg-title">待领取</text>
+      <text x="82" y="81" textAnchor="middle" className="dg-meta">已拆分 · 校验前置依赖</text>
+      <rect x="188" y="40" width="136" height="54" rx="10" className="dg-node dg-blue"/>
+      <text x="256" y="64" textAnchor="middle" className="dg-title">进行中</text>
+      <text x="256" y="81" textAnchor="middle" className="dg-meta">研发实现 &amp; 自测</text>
+      <rect x="374" y="40" width="132" height="54" rx="10" className="dg-node dg-blue"/>
+      <text x="440" y="64" textAnchor="middle" className="dg-title">待联调</text>
+      <text x="440" y="81" textAnchor="middle" className="dg-meta">填提交号 / 构建 / 证据</text>
+      <rect x="556" y="40" width="136" height="54" rx="10" className="dg-node dg-violet"/>
+      <text x="624" y="64" textAnchor="middle" className="dg-title">待测试</text>
+      <text x="624" y="81" textAnchor="middle" className="dg-meta">独立身份验证（防自测）</text>
+      <rect x="742" y="40" width="158" height="54" rx="10" className="dg-node dg-jade"/>
+      <text x="821" y="64" textAnchor="middle" className="dg-title">已完成</text>
+      <text x="821" y="81" textAnchor="middle" className="dg-meta">全部完成后等 PM 验收</text>
+      <line x1="144" y1="67" x2="182" y2="67" className="dg-line dg-line-blue" markerEnd="url(#dt-arrow-blue)"/>
+      <text x="163" y="58" textAnchor="middle" className="dg-edge">领取</text>
+      <line x1="324" y1="67" x2="368" y2="67" className="dg-line dg-line-blue" markerEnd="url(#dt-arrow-blue)"/>
+      <text x="346" y="58" textAnchor="middle" className="dg-edge">提交</text>
+      <line x1="506" y1="67" x2="550" y2="67" className="dg-line dg-line-blue" markerEnd="url(#dt-arrow-blue)"/>
+      <text x="528" y="58" textAnchor="middle" className="dg-edge">联调</text>
+      <line x1="692" y1="67" x2="736" y2="67" className="dg-line dg-line-blue" markerEnd="url(#dt-arrow-blue)"/>
+      <text x="714" y="58" textAnchor="middle" className="dg-edge">通过</text>
+      <path d="M 624 94 L 624 140 L 256 140 L 256 100" className="dg-line dg-line-orange dg-dash" markerEnd="url(#dt-arrow-orange)"/>
+      <rect x="352" y="126" width="196" height="26" rx="13" className="dg-pill dg-pill-orange"/>
+      <text x="450" y="143" textAnchor="middle" className="dg-edge dg-edge-orange">验证驳回 / 预览退回 → 待返工</text>
+      <path d="M 218 94 L 218 178" className="dg-line" markerEnd="url(#dt-arrow)"/>
+      <rect x="20" y="182" width="268" height="44" rx="10" className="dg-node dg-orange"/>
+      <text x="154" y="201" textAnchor="middle" className="dg-title">卡点分支 · 求助 / 决策</text>
+      <text x="154" y="218" textAnchor="middle" className="dg-meta">请求协助→待协作 ｜ 请求决策→待发起人确认</text>
+      <line x1="20" y1="244" x2="900" y2="244" className="dg-divider"/>
+      <text x="20" y="264" className="dg-lane-label">需求看板列自动计算（从左到右按最高优先级命中）</text>
+      <rect x="20" y="274" width="114" height="24" rx="6" className="dg-pill"/><text x="77" y="290" textAnchor="middle" className="dg-meta">1. 人工暂停 hold</text>
+      <line x1="134" y1="286" x2="148" y2="286" className="dg-line" markerEnd="url(#dt-arrow)"/>
+      <rect x="150" y="274" width="118" height="24" rx="6" className="dg-pill dg-pill-orange"/><text x="209" y="290" textAnchor="middle" className="dg-meta">2. 待发起人确认</text>
+      <line x1="268" y1="286" x2="282" y2="286" className="dg-line" markerEnd="url(#dt-arrow)"/>
+      <rect x="284" y="274" width="84" height="24" rx="6" className="dg-pill dg-pill-orange"/><text x="326" y="290" textAnchor="middle" className="dg-meta">3. 待协作</text>
+      <line x1="368" y1="286" x2="382" y2="286" className="dg-line" markerEnd="url(#dt-arrow)"/>
+      <rect x="384" y="274" width="110" height="24" rx="6" className="dg-pill dg-pill-blue"/><text x="439" y="290" textAnchor="middle" className="dg-meta">4. 进行中/返工</text>
+      <line x1="494" y1="286" x2="508" y2="286" className="dg-line" markerEnd="url(#dt-arrow)"/>
+      <rect x="510" y="274" width="84" height="24" rx="6" className="dg-pill dg-pill-blue"/><text x="552" y="290" textAnchor="middle" className="dg-meta">5. 联调中</text>
+      <line x1="594" y1="286" x2="608" y2="286" className="dg-line" markerEnd="url(#dt-arrow)"/>
+      <rect x="610" y="274" width="84" height="24" rx="6" className="dg-pill"/><text x="652" y="290" textAnchor="middle" className="dg-meta">6. 待测试</text>
+      <line x1="694" y1="286" x2="708" y2="286" className="dg-line" markerEnd="url(#dt-arrow)"/>
+      <rect x="710" y="274" width="190" height="24" rx="6" className="dg-pill dg-pill-jade"/><text x="805" y="290" textAnchor="middle" className="dg-meta">7. PM 验收→已验收→已上线</text>
+     </svg>
+    </div>
+    <ol className="acGuideRoutine">
+     ${devRoutine.map(([step,title,body])=>html`<li key=${step} className="acGuideRoutineItem"><span className="acGuideNum">${step}</span><div><b>${title}</b><p>${body}</p></div></li>`)}
+    </ol>
+   </div>
+  </section>
+
+  <section id="ac-guide-release" className="panel">
+   <div className="acHead"><h3>3. Bug 闭环、代码反查与版本发布门禁</h3>${right}<div className="row wrap">${link('Bug 管理','bugs','ArrowUpRight')}${link('版本管理','versions','ArrowUpRight')}</div></div>
+   <div className="acPad">
+    <div className="acGuideCanvas">
+     <svg viewBox="0 0 920 250" role="img" aria-label="Bug 修复与版本发布检查门禁流程图">
+      ${acGuideDefs('rg')}
+      <text x="20" y="24" className="dg-lane-label">Bug 修复与独立复测</text>
+      <rect x="20" y="40" width="96" height="50" rx="10" className="dg-node dg-neutral"/><text x="68" y="62" textAnchor="middle" className="dg-title">提交 Bug</text><text x="68" y="79" textAnchor="middle" className="dg-meta">关联需求/任务</text>
+      <rect x="144" y="40" width="96" height="50" rx="10" className="dg-node dg-blue"/><text x="192" y="62" textAnchor="middle" className="dg-title">修复中</text><text x="192" y="79" textAnchor="middle" className="dg-meta">提交修复构建</text>
+      <rect x="268" y="40" width="102" height="50" rx="10" className="dg-node dg-violet"/><text x="319" y="62" textAnchor="middle" className="dg-title">待复测</text><text x="319" y="79" textAnchor="middle" className="dg-meta">独立身份验证</text>
+      <rect x="398" y="40" width="84" height="50" rx="10" className="dg-node dg-jade"/><text x="440" y="62" textAnchor="middle" className="dg-title">已关闭</text><text x="440" y="79" textAnchor="middle" className="dg-meta">解除阻塞</text>
+      <line x1="116" y1="65" x2="138" y2="65" className="dg-line" markerEnd="url(#rg-arrow)"/>
+      <line x1="240" y1="65" x2="262" y2="65" className="dg-line" markerEnd="url(#rg-arrow)"/>
+      <line x1="370" y1="65" x2="392" y2="65" className="dg-line" markerEnd="url(#rg-arrow)"/>
+      <path d="M 319 90 L 319 126 L 192 126 L 192 96" className="dg-line dg-line-orange dg-dash" markerEnd="url(#rg-arrow-orange)"/>
+      <text x="256" y="120" textAnchor="middle" className="dg-edge dg-edge-orange">复测驳回</text>
+      <rect x="20" y="152" width="462" height="72" rx="10" className="dg-node dg-red"/>
+      <text x="38" y="177" className="dg-title">阻塞拦截规则 &amp; 代码反查</text>
+      <text x="38" y="197" className="dg-sub">• 勾选「阻塞」且未关闭的缺陷，会直接阻止版本登记上线</text>
+      <text x="38" y="214" className="dg-sub">• 在版本管理点「代码反查」，输入 commit 可一对多反查任务、需求、缺陷和构建</text>
+      <line x1="504" y1="20" x2="504" y2="232" className="dg-divider"/>
+      <text x="526" y="24" className="dg-lane-label">版本发布检查（全部通过才可登记上线）</text>
+      <rect x="526" y="40" width="184" height="184" rx="12" className="dg-node dg-neutral"/>
+      <text x="542" y="64" className="dg-title">5 项整版门禁</text>
+      <text x="542" y="88" className="dg-sub">1. 发布范围完整</text>
+      <text x="542" y="112" className="dg-sub">2. 需求全部已验收</text>
+      <text x="542" y="136" className="dg-sub">3. 交付与独立验证有效</text>
+      <text x="542" y="160" className="dg-sub">4. 阻塞缺陷清零</text>
+      <text x="542" y="184" className="dg-sub">5. 发布须知已签收</text>
+      <text x="542" y="210" className="dg-meta">任一项失败 → 拦截发布</text>
+      <line x1="710" y1="128" x2="736" y2="128" className="dg-line dg-line-blue" markerEnd="url(#rg-arrow-blue)"/>
+      <path d="M 482 188 L 520 188" className="dg-line dg-line-red dg-dash" markerEnd="url(#rg-arrow-red)"/>
+      <rect x="742" y="46" width="158" height="172" rx="12" className="dg-node dg-jade"/>
+      <text x="821" y="76" textAnchor="middle" className="dg-title">登记上线</text>
+      <text x="821" y="96" textAnchor="middle" className="dg-meta">只记录事实，不触发部署</text>
+      <line x1="758" y1="110" x2="884" y2="110" className="dg-divider"/>
+      <text x="821" y="134" textAnchor="middle" className="dg-sub">生成不可变发布快照</text>
+      <text x="821" y="158" textAnchor="middle" className="dg-sub">本版需求 → 已上线</text>
+      <text x="821" y="182" textAnchor="middle" className="dg-sub">关联提案 → 待复盘</text>
+      <text x="821" y="204" textAnchor="middle" className="dg-meta">支持同版多构建归档</text>
+     </svg>
+    </div>
+   </div>
+  </section>
+
+  <section id="ac-guide-agent" className="panel">
+   <div className="acHead"><h3>4. 人与外部 Agent 协同，以及配套模块</h3>${right}${link('Agent 授权','agents','ArrowUpRight')}</div>
+   <div className="acPad acStack">
+    <div className="acGuideCanvas">
+     <svg viewBox="0 0 920 182" role="img" aria-label="人与外部 Agent 协同与接管流程图">
+      ${acGuideDefs('ag')}
+      <rect x="20" y="34" width="174" height="72" rx="12" className="dg-node dg-violet"/>
+      <text x="107" y="62" textAnchor="middle" className="dg-title">1. 项目内授权</text>
+      <text x="107" y="81" textAnchor="middle" className="dg-sub">签发令牌 · 能力集 · 有效期</text>
+      <text x="107" y="97" textAnchor="middle" className="dg-meta">支持人工 / 混合 / 全自动</text>
+      <rect x="248" y="34" width="186" height="72" rx="12" className="dg-node dg-blue"/>
+      <text x="341" y="62" textAnchor="middle" className="dg-title">2. 外部端领活</text>
+      <text x="341" y="81" textAnchor="middle" className="dg-sub">MCP / CLI / Worker 取活</text>
+      <text x="341" y="97" textAnchor="middle" className="dg-meta">颁发 lease 租约 + snapshotId</text>
+      <rect x="488" y="34" width="186" height="72" rx="12" className="dg-node dg-blue"/>
+      <text x="581" y="62" textAnchor="middle" className="dg-title">3. 执行并回写</text>
+      <text x="581" y="81" textAnchor="middle" className="dg-sub">心跳续租 · 上报进度与费用</text>
+      <text x="581" y="97" textAnchor="middle" className="dg-meta">复用同一任务/Bug 业务命令</text>
+      <rect x="728" y="34" width="172" height="72" rx="12" className="dg-node dg-jade"/>
+      <text x="814" y="62" textAnchor="middle" className="dg-title">4. 独立验收交付</text>
+      <text x="814" y="81" textAnchor="middle" className="dg-sub">释放租约 · 等待独立测试</text>
+      <text x="814" y="97" textAnchor="middle" className="dg-meta">不能自审自测</text>
+      <line x1="194" y1="70" x2="242" y2="70" className="dg-line dg-line-blue" markerEnd="url(#ag-arrow-blue)"/>
+      <line x1="434" y1="70" x2="482" y2="70" className="dg-line dg-line-blue" markerEnd="url(#ag-arrow-blue)"/>
+      <line x1="674" y1="70" x2="722" y2="70" className="dg-line dg-line-blue" markerEnd="url(#ag-arrow-blue)"/>
+      <line x1="560" y1="106" x2="560" y2="125" className="dg-line dg-line-orange dg-dash" markerEnd="url(#ag-arrow-orange)"/>
+      <rect x="260" y="130" width="352" height="32" rx="10" className="dg-pill dg-pill-orange"/>
+      <text x="436" y="150" textAnchor="middle" className="dg-edge dg-edge-orange">需求变更(快照过期) / 超限 / 撤权 → 自动暂停</text>
+      <line x1="612" y1="146" x2="686" y2="146" className="dg-line dg-line-orange dg-dash" markerEnd="url(#ag-arrow-orange)"/>
+      <rect x="692" y="130" width="208" height="32" rx="10" className="dg-node dg-orange"/>
+      <text x="796" y="150" textAnchor="middle" className="dg-title">转「我的任务 → 待接管」</text>
+     </svg>
+    </div>
+    <div className="acGuideExtras">
+     <div className="acGuideExtra">
+      <div className="row wrap"><span className="tile jade">${ic('Blocks',16)}</span><b>Skill 管理</b>${right}${link('前往','skills','ArrowUpRight')}</div>
+      <p>维护全局与项目技能规范，开发任务中可登记实际使用的受托技能。</p>
+     </div>
+     <div className="acGuideExtra">
+      <div className="row wrap"><span className="tile blue">${ic('Clock3',16)}</span><b>工时与投入</b>${right}${link('前往','wh-week','ArrowUpRight')}</div>
+      <p>独立按周登记/核对工时、统计需求与版本投入、按月封存并导出 Excel。</p>
+     </div>
+     <div className="acGuideExtra">
+      <div className="row wrap"><span className="tile gray">${ic('Users',16)}</span><b>项目记忆</b>${right}${link('查询','history','ArrowUpRight')}</div>
+      <p>按关键词回查原始提案、产品决策、交付记录、发布快照与复盘结论。</p>
+     </div>
+    </div>
+   </div>
+  </section>
+
+  <section id="ac-guide-roles" className="panel">
+   <div className="acHead"><h3>5. 角色职责与 4 条必知硬规则</h3>${right}<small>由服务端逐次校验，遇到 403 / 409 通常命中下列规则</small></div>
+   <div className="acPad acStack">
+    ${table(['角色','核心动作','边界限制'],roleMatrix.map(([role,can,limit])=>html`<tr key=${role}><td className="acNowrap"><b>${role}</b></td><td>${can}</td><td>${limit}</td></tr>`))}
+    <div className="acGuideRuleGrid">
+     ${hardRules.map(([title,detail])=>html`<div key=${title} className="acGuideRule"><div className="row">${ic('ShieldAlert',16,'blue')}<b>${title}</b></div><p>${detail}</p></div>`)}
+    </div>
+    <${Alert} tone="info" title="快捷键与通知入口">在任意工作区按 <kbd>/</kbd> 可快速聚焦搜索框；顶栏铃铛集中提示未读讨论、待确认决策和需求否决通知。<//>
+    <div className="acGuideFoot">${ic('CircleCheck',15,'blue')}<span>平台不内置大模型，外部 Agent 仅在项目授权范围内通过 MCP / CLI / Worker 协作。</span></div>
+   </div>
+  </section>
+ </div>`;
+}
 function acAccount(){
  const unreadTotal=requirements.reduce((n,r)=>n+r.unread,0);
  const installedSkills=skills.filter(s=>s.installed);
  const sections=[
   {group:'个人',items:[
    ['overview','概览与资料','UserRound',null],
+   ['guide','使用手册','BookOpen',null],
    ['appearance','外观与音效','SlidersHorizontal',null],
    ['security','账号与安全','LockKeyhole',null]
   ]},
@@ -2131,139 +2736,191 @@ function acAccount(){
   say('已预览密码更新');
  };
  const mainBody=()=>{
+  if(AC.section==='guide')return acGuideDoc();
   if(AC.section==='appearance'){
    const canRadii=acCanManage();
    const prefTabs=[
-    ['theme','主题与配色','账号与浏览器'],
-    ...(canRadii?[['radius','组件圆角','项目共用']]:[]),
-    ['motion','界面动效','当前浏览器'],
-    ['sound','界面音效','当前浏览器'],
-    ['habits','工作习惯','当前浏览器']
+    ['theme','主题与配色','当前账号','User'],
+    ...(canRadii?[['radius','组件圆角','项目共用','Layers']]:[]),
+    ['motion','界面动效','当前浏览器','Monitor'],
+    ['sound','界面音效','当前浏览器','Monitor'],
+    ['habits','工作习惯','当前浏览器','SlidersHorizontal']
    ];
    const activePref=prefTabs.some(x=>x[0]===AC.prefTab)?AC.prefTab:'theme';
+   const activeTabMeta=prefTabs.find(x=>x[0]===activePref)||prefTabs[0];
    const setThemeChoice=v=>{
     acSet({themeChoice:v});
     if(v==='light')mode(false);
     else if(v==='dark')mode(true);
     else say('已设为跟随系统外观（样例预览）');
    };
+   const colorName=acSwatches.find(([,hex])=>hex===AC.accent)?.[0]||AC.accent;
+   const modeName=AC.themeChoice==='system'?'跟随系统':AC.themeChoice==='dark'?'深色':'浅色';
+   const miniThumb=scene=>html`<div className="acModeThumb" data-scene=${scene} aria-hidden="true">
+    <div className="acModeRail"><span><i data-dot="accent"/><b/></span><span><i data-dot="violet"/><b/></span><span><i data-dot="jade"/><b/></span><span><i/><b/></span></div>
+    <div className="acModeCanvas"><div className="acModeTop"><b/><i/></div><div className="acModeRow"><i data-dot="accent"/><b/><em/></div><div className="acModeRow"><i data-dot="jade"/><b/><em/></div><div className="acModeRow"><i data-dot="violet"/><b/><em/></div></div>
+   </div>`;
    const radiiMeta=[
-    ['container','容器圆角','卡片、弹窗、抽屉、表格外框等大面','容器卡片'],
-    ['button','按钮圆角','按钮、分段控件、页签、选中菜单项','按钮'],
-    ['input','输入框圆角','输入框、选择器、日期、数字等录入控件','输入框示例']
+    ['container','容器圆角','表格外框、卡片、弹窗和抽屉','LayoutGrid'],
+    ['button','按钮圆角','操作按钮、选中菜单和分段选择','MousePointerClick'],
+    ['input','输入框圆角','文本框、日期和选择器','SquarePen']
    ];
-   return html`<div className="acStack">
-    <div className="acSubnav" role="tablist" aria-label="外观与音效分组">
-     ${prefTabs.map(([k,label,scope])=>html`<button key=${k} type="button" role="tab" aria-selected=${activePref===k} className=${activePref===k?'on':''} onClick=${()=>acSet({prefTab:k})}>${label}<small>${scope}</small></button>`)}
+   const allSounds=[...acSoundInteraction,...acSoundNotice];
+   const selSound=allSounds.find(([k])=>k===AC.soundSelected)||acSoundNotice[0];
+   const isNoticeSound=acSoundNotice.some(([k])=>k===selSound[0]);
+   return html`<section className="panel acPrefPanel">
+    <div className="acSubnavHead">
+     <div className="acSubnav" role="tablist" aria-label="外观与音效分组">
+      ${prefTabs.map(([k,label])=>html`<button key=${k} type="button" role="tab" aria-selected=${activePref===k} className=${activePref===k?'on':''} onClick=${()=>acSet({prefTab:k})}>${label}</button>`)}
+     </div>
+     <span className="acTabScope">${ic(activeTabMeta[3],14)}${activeTabMeta[2]}</span>
     </div>
-    ${activePref==='theme'&&html`<div className="acStack">
-     <section className="panel">
-      <div className="acHead"><h3>显示模式</h3>${right}${pill('当前浏览器','gray')}</div>
-      <div className="acPad acStack">
-       <div className="acModeCards" role="radiogroup" aria-label="显示模式">
-        ${[['light','浅色','清晰明亮的工作界面','Sun'],['dark','深色','适合低光环境','Moon'],['system','跟随系统','自动跟随设备外观','Monitor']].map(([v,label,desc,iconName])=>html`<button key=${v} type="button" role="radio" aria-checked=${AC.themeChoice===v} className=${'acModeCard '+(AC.themeChoice===v?'on':'')} onClick=${()=>setThemeChoice(v)}><span className="tile blue">${ic(iconName,18)}</span><div><b>${label}</b><small>${desc}</small></div></button>`)}
-       </div>
-       <small>显示模式只保存在当前浏览器，选择后立即生效。</small>
+
+    ${activePref==='theme'&&html`<div className="acSplit">
+     <div className="acSplitLeft">
+      <h2 className="acSecTitle">显示模式</h2>
+      <p className="acSecDesc">在当前浏览器中立即生效。</p>
+      <div className="acModeCards" role="radiogroup" aria-label="显示模式">
+       ${[['light','浅色','Sun'],['dark','深色','Moon'],['system','跟随系统','Monitor']].map(([v,label,iconName])=>html`<button key=${v} type="button" role="radio" aria-checked=${AC.themeChoice===v} className=${'acModeCard '+(AC.themeChoice===v?'on':'')} onClick=${()=>setThemeChoice(v)}>
+        ${v==='system'?html`<div className="acModeSys" aria-hidden="true"><div className="acModeHalf">${miniThumb('light')}</div><div className="acModeHalf acModeHalfDark">${miniThumb('dark')}</div></div>`:miniThumb(v==='dark'?'dark':'light')}
+        <div className="acModeFoot"><span className="row">${ic(iconName,15)}<span>${label}</span></span><span className=${'acRadioDot '+(AC.themeChoice===v?'on':'')} aria-hidden="true"/></div>
+       </button>`)}
       </div>
-     </section>
-     <section className="panel">
-      <div className="acHead"><h3>工作台主题色</h3>${right}${pill('保存后同步账号','blue')}</div>
-      <div className="acPad acStack">
-       <small>先在下方预览，保存后同步到你的账号。其他成员的配色不变。</small>
-       <div className="acLine">
-        <div className="acLineLabel"><b>主题色 ${AC.accent}</b><small>支持自由取色或输入 Hex 色值，颜色不使用透明度</small></div>
-        <div className="acColorCtrl">
-         <label className="acColorPick" title="自由选择任意主题色">
-          <input type="color" aria-label="自由选色" value=${AC.accent} onChange=${e=>applyHex(e.target.value)}/>
-          <span>自由选色</span>
-         </label>
-         <input className="acColorHex" aria-label="主题色色值" value=${AC.accentInput} maxLength=${7} onChange=${e=>applyHex(e.target.value)} onBlur=${()=>acSet({accentInput:AC.accent})}/>
-         <div className="acSwatches">${acSwatches.map(([label,hex])=>html`<button key=${hex} type="button" className=${'acSwatch '+(AC.accent===hex?'on':'')} style=${{background:hex}} aria-label=${label+' '+hex} title=${label+' '+hex} onClick=${()=>applyHex(hex)}>${AC.accent===hex&&ic('Check',14)}</button>`)}</div>
-         ${AC.accent!=='#2563EB'&&btn('恢复系统色','',()=>applyHex('#2563EB'))}
-        </div>
-       </div>
-       <div className="acLine">
-        <div className="acLineLabel"><b>主题色渐变质感</b><small>开启后，主按钮、开关、复选框与进度条按主题色呈现光泽渐变。默认勾选开启，仅保存在当前浏览器，立即生效。</small></div>
-        <div className="acLineVal"><${Checkbox} label="开启主题色渐变质感" checked=${AC.gradient} onCheckedChange=${v=>acSet({gradient:v===true})}/></div>
-       </div>
-       <div className="acGradPreview" data-accent-gradient=${AC.gradient?'':undefined}>
-        <span className="acGradBtn" style=${{backgroundColor:AC.accent}}>主按钮效果</span>
-        <span className="row" style=${{gap:6}}><span style=${{width:16,height:16,borderRadius:4,backgroundColor:AC.accent,color:'#fff',display:'inline-flex',alignItems:'center',justifyContent:'center'}}>${ic('Check',12)}</span><small>已勾选</small></span>
-        <span className="acGradBar" aria-label="进度预览"><i style=${{backgroundColor:AC.accent}}></i></span>
-        ${right}${btn('保存主题色','Save',()=>say('主题色已保存 · '+AC.accent),'primary')}
+
+      <div className="acSecDiv"/>
+      <h2 className="acSecTitle">工作台主题色</h2>
+      <p className="acSecDesc">跟随你的账号。作用于主按钮、选中态与交互控件，业务状态色保持不变。</p>
+      <div className="acSwatchBar">
+       <div className="acSwatches" role="radiogroup" aria-label="预设主题色">${acSwatches.map(([label,hex])=>html`<button key=${hex} type="button" role="radio" aria-checked=${AC.accent===hex} className=${'acSwatch '+(AC.accent===hex?'on':'')} style=${{background:hex,color:hex}} aria-label=${label+' '+hex} title=${label+' ('+hex+')'} onClick=${()=>applyHex(hex)}>${AC.accent===hex&&html`<span style=${{color:'#fff',display:'grid',placeItems:'center'}}>${ic('Check',14)}</span>`}</button>`)}</div>
+       <div className="acColorPill">
+        <label className="acColorPick" title="自由选择任意主题色"><input type="color" aria-label="自由选色" value=${AC.accent} onChange=${e=>applyHex(e.target.value)}/></label>
+        <div className="acColorMeta"><span>主题色</span><input className="acColorHex" aria-label="主题色色值" value=${AC.accentInput} maxLength=${7} onChange=${e=>applyHex(e.target.value)} onBlur=${()=>acSet({accentInput:AC.accent})}/></div>
        </div>
       </div>
-     </section>
+
+      <div className="acGradRow">
+       <div><b>主题色渐变质感</b><small>应用于主按钮、开关与进度条，保存在当前浏览器。</small></div>
+       <${Checkbox} label="开启主题色渐变质感" checked=${AC.gradient} onCheckedChange=${v=>acSet({gradient:v===true})}/>
+      </div>
+      <div className="acActionFoot">
+       ${btn('恢复默认','RotateCcw',()=>applyHex('#2563EB'))}
+       ${btn('保存主题色','Save',()=>say('主题色已保存 · '+AC.accent),'primary')}
+      </div>
+     </div>
+
+     <aside className="acSplitRight" aria-label="效果预览">
+      <div className="acPrevHead"><h3>${ic('Eye',16)}效果预览</h3></div>
+      <div className="acLiveList acGradPreview" data-accent-gradient=${AC.gradient?'':undefined}>
+       <div className="acLiveTop"><span>${ic('FileText',15)}需求列表</span><span className="acLiveBtn" style=${{backgroundColor:AC.accent}}>+ 新建</span></div>
+       <div className="acLiveSearch"><span>${ic('Search',13)}输入需求编号或标题</span>${ic('SlidersHorizontal',14)}</div>
+       <div className="acLiveRow"><span className="acLiveChk" style=${{borderColor:AC.accent,backgroundColor:AC.accent}}>${ic('Check',11)}</span><div className="grow"><b>列表导出保留当前筛选条件</b><small>前端 · 1.7.0</small></div>${pill('进行中','blue')}</div>
+       <div className="acLiveRow"><span className="acLiveChk"/><div className="grow"><b>补齐登录时的设备变更提醒</b><small>后端 · 1.7.0</small></div>${pill('已验收','green')}</div>
+       <div className="acLiveFoot"><span>共 2 条</span><span>‹ 1 ›</span></div>
+      </div>
+      <div className="acScheme"><b>当前方案</b><small>${modeName} · ${colorName}</small></div>
+      <div>
+       ${canRadii&&html`<button type="button" className="acShortcut" onClick=${()=>acSet({prefTab:'radius'})}><span className="tile violet">${ic('CircleDot',17)}</span><div className="grow"><b>组件圆角</b><small>项目共用的容器和控件形状</small></div>${ic('ChevronRight',15)}</button>`}
+       <button type="button" className="acShortcut" onClick=${()=>acSet({prefTab:'sound'})}><span className="tile jade">${ic('Radio',17)}</span><div className="grow"><b>界面音效</b><small>交互反馈与通知提示音</small></div>${ic('ChevronRight',15)}</button>
+      </div>
+     </aside>
     </div>`}
-    ${activePref==='radius'&&canRadii&&html`<section className="panel">
-     <div className="acHead"><h3>工作台圆角（分组）</h3>${right}${pill('项目共用','blue')}</div>
-     <div className="acPad acStack">
-      <small>默认容器 12px，按钮和输入框 8px。头像、圆形图标和开关保留原形。保存后对当前项目全体成员生效。</small>
-      <div className="acRadiiGrid">
-       ${radiiMeta.map(([k,label,tip,sample])=>html`<div key=${k} className="acRadiiBox">
-        <div className="row"><b>${label}</b>${right}<code>${AC.radii[k]}px</code></div>
-        <input type="range" min="4" max="20" step="1" aria-label=${label} value=${AC.radii[k]} onChange=${e=>acSet({radii:{...AC.radii,[k]:Number(e.target.value)}})}/>
+
+    ${activePref==='radius'&&canRadii&&html`<div>
+     <div className="acRadHead">
+      <div><h2 className="acSecTitle">组件圆角</h2><p className="acSecDesc" style=${{marginBottom:0}}>统一调整本项目工作台的形状。头像、圆形图标和开关保持原形。</p></div>
+      <div className="row wrap">${btn('恢复默认','RotateCcw',()=>acSet({radii:{container:12,button:8,input:8}}))}${btn('保存圆角设置','Save',()=>say('圆角设置已保存（项目共用样例）'),'primary')}</div>
+     </div>
+     <div className="acSplit">
+      <div className="acSplitLeft">
+       ${radiiMeta.map(([k,label,tip,iconName])=>html`<div key=${k} className="acRadBlock">
+        <div className="row">${ic(iconName,16)}<b>${label}</b></div>
         <small>${tip}</small>
-        <div className="acRadiiDemo" style=${{borderRadius:AC.radii[k]+'px'}}>${sample}</div>
+        <div className="acRadRow">
+         <div><input type="range" min="4" max="20" step="1" aria-label=${label} value=${AC.radii[k]} onChange=${e=>acSet({radii:{...AC.radii,[k]:Number(e.target.value)}})}/><div className="row" style=${{justifyContent:'space-between'}}><small>4 px</small><small>20 px</small></div></div>
+         <span className="acValBadge">${AC.radii[k]} px</span>
+        </div>
        </div>`)}
       </div>
-      <div className="row wrap">${btn('恢复默认圆角','',()=>acSet({radii:{container:12,button:8,input:8}}))}${right}${btn('保存圆角设置','Save',()=>say('圆角设置已保存（项目共用样例）'),'primary')}</div>
+      <aside className="acSplitRight" aria-label="实际尺寸预览">
+       <div className="acPrevHead"><h3>${ic('Eye',16)}实际尺寸预览</h3></div>
+       <p className="acSecDesc">编辑表单会随左侧设置同步变化。</p>
+       <div className="acDlgPrev" style=${{borderRadius:AC.radii.container+'px'}}>
+        <div className="acDlgPrevHead"><b>编辑需求</b>${ic('X',15)}</div>
+        <div className="acDlgPrevBody"><small>需求标题</small><div className="acDlgPrevInput" style=${{borderRadius:AC.radii.input+'px'}}>列表导出时保留当前筛选条件</div></div>
+        <div className="acDlgPrevFoot"><span className="acDlgBtn" style=${{borderRadius:AC.radii.button+'px'}}>取消</span><span className="acDlgBtn" style=${{borderRadius:AC.radii.button+'px',background:AC.accent,borderColor:AC.accent,color:'#fff'}}>保存</span></div>
+       </div>
+       <div className="row wrap" style=${{gap:16,marginTop:14}}><small>容器 ${AC.radii.container} px</small><small>按钮 ${AC.radii.button} px</small><small>输入框 ${AC.radii.input} px</small></div>
+      </aside>
      </div>
-    </section>`}
-    ${activePref==='motion'&&html`<section className="panel">
-     <div className="acHead"><h3>界面动效</h3>${right}${pill('当前浏览器','gray')}</div>
-     <div className="acPad acStack">
-      <div className="acLine">
-       <div className="acLineLabel"><b>动效偏好</b><small>仅保存在当前浏览器，立即生效。减少动效时关闭平滑滚动与弹性过渡。</small></div>
-       <div className="acLineVal">${seg(['跟随系统','完整动效','减少动效'],AC.motion,motion=>acSet({motion}),'动效偏好')}</div>
+    </div>`}
+
+    ${activePref==='motion'&&html`<div className="acSplit">
+     <div className="acSplitLeft">
+      <h2 className="acSecTitle">动效偏好</h2>
+      <p className="acSecDesc">控制切换页面、展开菜单和确认操作时的过渡效果。</p>
+      <div className="acStack" role="radiogroup" aria-label="动效偏好">
+       ${[['跟随系统','沿用设备的动态效果偏好。','Monitor','blue'],['完整动效','保留展开、移动和切换过程。','Sparkles','violet'],['减少动效','减少位移和缩放，保留状态变化。','Zap','jade']].map(([label,desc,iconName,hue])=>html`<button key=${label} type="button" role="radio" aria-checked=${AC.motion===label} className=${'acMotionCard '+(AC.motion===label?'on':'')} onClick=${()=>acSet({motion:label})}>
+        <span className=${'tile '+hue}>${ic(iconName,18)}</span>
+        <div className="grow"><b>${label}</b><small>${desc}</small></div>
+        <span className=${'acRadioDot '+(AC.motion===label?'on':'')} aria-hidden="true"/>
+       </button>`)}
       </div>
-      <div className="row wrap">
-       ${btn(AC.motionPreview?'收起预览':'播放预览','Play',()=>acSet({motionPreview:!AC.motionPreview}))}
-       ${AC.motionPreview&&html`<span className="acMotionSample">${ic('Check',15,'blue')}界面反馈预览（当前：${AC.motion}）</span>`}
-      </div>
+      <small style=${{marginTop:14}}>仅在当前浏览器生效，无需保存。</small>
      </div>
-    </section>`}
-    ${activePref==='sound'&&html`<section className="panel">
-     <div className="acHead"><h3>界面音效</h3>${right}${pill('当前浏览器','gray')}</div>
-     <div className="acPad acStack">
-      <div className="acLine">
-       <div className="acLineLabel"><b>音效方案</b><small>切换整套交互与通知音色，设置仅保存在当前浏览器</small></div>
-       <div className="acLineVal">${pick('音效方案',['音效一'],AC.soundPack,soundPack=>acSet({soundPack}),140)}</div>
+     <aside className="acSplitRight" aria-label="反馈预览">
+      <div className="acPrevHead"><h3>${ic('LayoutGrid',16)}反馈预览</h3>${btn('播放预览','Play',()=>acSet({motionStep:AC.motionStep===3?1:AC.motionStep+1}),'secondary','',{size:'sm'})}</div>
+      <div className="acMotionStage">
+       <div className="acMotionMock">
+        <div className="row" style=${{gap:16,borderBottom:'1px solid var(--border-subtle)',paddingBottom:8}}><small>全部任务</small><b style=${{color:AC.motionStep<3?'var(--foreground)':'var(--text-muted)'}}>进行中</b><b style=${{color:AC.motionStep===3?'var(--foreground)':'var(--text-muted)'}}>待确认</b></div>
+        <div className="row"><span className="tile violet" style=${{width:30,height:30}}>${ic('Sparkles',15)}</span><div className="grow"><b>列表导出保留当前筛选与列顺序</b><small>前端助手正在核对 2 个验证场景</small></div>${ic('ChevronDown',15)}</div>
+        ${AC.motionStep>=2&&html`<div style=${{padding:'8px 10px',borderRadius:8,background:'var(--surface-muted)',fontSize:12}}>场景 A（跨页导出）：保留筛选与可见列 · 场景 B（隐藏列）：不导出无权限字段</div>`}
+        <div className="acMotionBar"><i style=${{width:(AC.motionStep===1?52:AC.motionStep===2?64:84)+'%',background:AC.accent}}/></div>
+        <div className="row"><small>${ic('Clock',13)} 刚刚更新</small>${right}${btn('查看进度','',()=>acSet({motionStep:AC.motionStep===3?1:AC.motionStep+1}),'secondary','',{size:'sm'})}</div>
+       </div>
       </div>
-      <div className="acLine">
-       <div className="acLineLabel"><b>交互音效</b><small>按钮、勾选、开关与页面跳转的轻微反馈</small></div>
-       <div className="acLineVal"><${Checkbox} label="开启交互音效" checked=${AC.soundClick} onCheckedChange=${v=>acSet({soundClick:v===true})}/></div>
-      </div>
-      <div className="acLine">
-       <div className="acLineLabel"><b>通知与结果音</b><small>收到新讨论、需要确认的事项，或保存成功、失败时提醒</small></div>
-       <div className="acLineVal"><${Checkbox} label="开启通知与结果音" checked=${AC.soundNotice} onCheckedChange=${v=>acSet({soundNotice:v===true})}/></div>
-      </div>
-      <div className="acVolRow">
-       <b>音量</b>
-       <input type="range" min="0" max="100" step="1" aria-label="音量" value=${AC.soundVolume} onChange=${e=>acSet({soundVolume:Number(e.target.value)})}/>
-       <code>${AC.soundVolume}%</code>
-      </div>
-      <div className="acStack">
-       <div><small>交互音试听</small><div className="acSoundGrid" style=${{marginTop:6}}>${acSoundInteraction.map(([k,label])=>btn(label,'Play',()=>say(AC.soundVolume===0?'当前音量为 0，请先调高音量再试听。':'试听交互音 · '+label)))}</div></div>
-       <div><small>通知音试听</small><div className="acSoundGrid" style=${{marginTop:6}}>${acSoundNotice.map(([k,label])=>btn(label,'Play',()=>say(AC.soundVolume===0?'当前音量为 0，请先调高音量再试听。':'试听通知音 · '+label)))}</div></div>
-      </div>
-      <small>设置仅保存在当前浏览器，无需点击保存。试听不改变开关。音量为 0 时静音，且跨标签页去重。</small>
+      <div className="row wrap" style=${{gap:12,marginTop:14}}>${[[1,'页签切换'],[2,'展开详情'],[3,'进度变化']].map(([n,label])=>btn(n+' '+label,'',()=>acSet({motionStep:n}),AC.motionStep===n?'primary':'secondary','',{size:'sm'}))}</div>
+     </aside>
+    </div>`}
+
+    ${activePref==='sound'&&html`<div className="acSplit">
+     <div className="acSplitLeft">
+      <h2 className="acSecTitle">界面音效</h2>
+      <p className="acSecDesc">所有调整在此浏览器立即生效。</p>
+      <div className="acLine"><div className="acLineLabel"><b>音效方案</b></div><div className="acLineVal">${pick('音效方案',['音效一'],AC.soundPack,soundPack=>acSet({soundPack}),150)}</div></div>
+      <div className="acLine"><div className="acLineLabel"><b>音量</b></div><div className="acVolRow" style=${{minWidth:'min(280px,100%)'}}><small>音量</small><input type="range" min="0" max="100" step="1" aria-label="音量" value=${AC.soundVolume} onChange=${e=>acSet({soundVolume:Number(e.target.value)})}/><span className="acValBadge">${AC.soundVolume}%</span></div></div>
+      <div className="acLine"><span className="tile blue">${ic('MousePointerClick',17)}</span><div className="acLineLabel"><b>交互音效</b><small>按钮、勾选、开关与页面跳转的轻微反馈。</small></div><div className="acLineVal"><${Checkbox} label="开启交互音效" checked=${AC.soundClick} onCheckedChange=${v=>acSet({soundClick:v===true})}/></div></div>
+      <div className="acLine"><span className="tile orange">${ic('MessageCircle',17)}</span><div className="acLineLabel"><b>通知与结果音</b><small>收到新讨论、需要确认的事项或保存结果后播放。</small></div><div className="acLineVal"><${Checkbox} label="开启通知与结果音" checked=${AC.soundNotice} onCheckedChange=${v=>acSet({soundNotice:v===true})}/></div></div>
+      <small style=${{marginTop:12}}>音量为 0 时静音。</small>
      </div>
-    </section>`}
-    ${activePref==='habits'&&html`<section className="panel">
-     <div className="acHead"><h3>工作习惯</h3>${right}${pill('仅当前浏览器','gray')}</div>
-     <div className="acPad">
-      <div className="acLine">
-       <div className="acLineLabel"><b>「我的任务」默认精简空分类</b><small>关闭时保留当前角色可见的全部分类，开启后仅收起计数为 0 的分类</small></div>
-       <div className="acLineVal"><${Checkbox} label="启用精简显示" checked=${compactMine} onCheckedChange=${v=>{compactMine=v===true;refresh();say(compactMine?'已开启待办精简显示':'已恢复显示全部分类')}}/></div>
+     <aside className="acSplitRight" aria-label="试听">
+      <div className="acPrevHead"><h3>${ic('Radio',16)}试听</h3><small>不会改变开关</small></div>
+      <div className="acSoundPlayer">
+       <button type="button" className="acSoundPlayBtn" style=${{background:AC.accent}} aria-label=${'试听 '+selSound[1]} onClick=${()=>say(AC.soundVolume===0?'当前音量为 0，请先调高音量再试听。':'试听 · '+selSound[1])}>${ic('Play',17)}</button>
+       <div><b>${selSound[1]}</b><small>${isNoticeSound?'通知与结果音':'交互音'}</small></div>
+       <div className="acWave" aria-hidden="true">${acWaveBars.map((h,i)=>html`<span key=${i} className=${i<14?'on':''} style=${{height:Math.round(h*0.4)+'px',background:i<14?AC.accent:undefined}}/>`)}</div>
       </div>
-      <div className="acLine">
-       <div className="acLineLabel"><b>记住上次版本筛选</b><small>切换项目后恢复各自上次查看的版本上下文</small></div>
-       <div className="acLineVal"><${Checkbox} label="保留版本筛选" checked=${AC.rememberVersion} onCheckedChange=${v=>acSet({rememberVersion:v===true})}/></div>
-      </div>
+      <b style=${{display:'block',marginBottom:8,fontSize:13.5}}>交互音</b>
+      <div className="acSoundGrid">${acSoundInteraction.map(([k,label])=>btn(label,'Play',()=>{acSet({soundSelected:k});say(AC.soundVolume===0?'当前音量为 0，请先调高音量再试听。':'试听交互音 · '+label)},AC.soundSelected===k?'primary':'secondary','',{size:'sm'}))}</div>
+      <div className="acSecDiv"/>
+      <b style=${{display:'block',marginBottom:8,fontSize:13.5}}>通知与结果音</b>
+      <div className="acSoundGrid">${acSoundNotice.map(([k,label])=>btn(label,'Play',()=>{acSet({soundSelected:k});say(AC.soundVolume===0?'当前音量为 0，请先调高音量再试听。':'试听通知音 · '+label)},AC.soundSelected===k?'primary':'secondary','',{size:'sm'}))}</div>
+      <small style=${{marginTop:14}}>每次只播放一种声音。</small>
+     </aside>
+    </div>`}
+
+    ${activePref==='habits'&&html`<div>
+     <h2 className="acSecTitle">工作习惯</h2>
+     <p className="acSecDesc">仅保存在当前浏览器。</p>
+     <div className="acLine">
+      <div className="acLineLabel"><b>「我的任务」默认精简空分类</b><small>关闭时保留当前角色可见的全部分类，开启后仅收起计数为 0 的分类</small></div>
+      <div className="acLineVal"><${Checkbox} label="启用精简显示" checked=${compactMine} onCheckedChange=${v=>{compactMine=v===true;refresh();say(compactMine?'已开启待办精简显示':'已恢复显示全部分类')}}/></div>
      </div>
-    </section>`}
-   </div>`;
+     <div className="acLine">
+      <div className="acLineLabel"><b>记住上次版本筛选</b><small>切换项目后恢复各自上次查看的版本上下文</small></div>
+      <div className="acLineVal"><${Checkbox} label="保留版本筛选" checked=${AC.rememberVersion} onCheckedChange=${v=>acSet({rememberVersion:v===true})}/></div>
+     </div>
+    </div>`}
+   </section>`;
   }
 
   if(AC.section==='security')return html`<div className="acStack">
@@ -2352,6 +3009,7 @@ function acAccount(){
     <section className="panel">
      <div className="acHead"><h3>个人与界面</h3></div>
      <div className="acPad acStack">
+      <button type="button" className="acCardBtn" onClick=${()=>acSet({section:'guide'})}><span className="tile violet">${ic('BookOpen',18)}</span><div><b>平台使用手册</b><small>一页看懂提案、需求池、看板联动、研发交付、发布检查与 Agent 协作逻辑</small></div></button>
       <button type="button" className="acCardBtn" onClick=${()=>acSet({section:'appearance'})}><span className="tile blue">${ic('SlidersHorizontal',18)}</span><div><b>外观与音效</b><small>保留完整显示模式、自由主题色与渐变（默认开启）、项目圆角、界面动效及 9 项音效试听</small></div></button>
       <button type="button" className="acCardBtn" onClick=${()=>acSet({section:'security'})}><span className="tile gray">${ic('LockKeyhole',18)}</span><div><b>账号密码与会话</b><small>修改登录密码并核对 ${AC.sessions.length} 台已登录设备，支持退出其他会话</small></div></button>
      </div>
@@ -2407,29 +3065,40 @@ function acAccount(){
 }
 
 function acAgents(){
- const tabs=['Agent 授权','运行记录','维护任务','周期维护','执行队列','接入说明'];
+ const manager=acCanManage();
+ const allowedCaps=acRoleCaps[AC.role]||acRoleCaps['研发成员'];
+ const allTabs=[
+  {id:'grants',label:'Agent 授权'},
+  {id:'runs',label:'运行记录'},
+  {id:'maintenance',label:'维护任务'},
+  ...(manager?[{id:'rules',label:'周期维护'},{id:'queue',label:'执行队列'}]:[]),
+  {id:'guide',label:'接入说明'}
+ ];
+ const activeTab=allTabs[AC.agentTab]?allTabs[AC.agentTab].id:'grants';
+ const visibleGrants=manager?AC.grants:AC.grants.filter(g=>g.issuedBy==='林悦');
  const modeInfo=acModes[AC.agentMode]||acModes.mixed;
  const q=AC.agentQ.trim().toLowerCase();
  const hitText=(...vals)=>!q||vals.filter(Boolean).join(' ').toLowerCase().includes(q);
- const grants=AC.grants.filter(a=>hitText(a.name,a.issuedBy,acCapText(a.capabilities))&&(!AC.agentState||a.state===AC.agentState));
+ const grants=visibleGrants.filter(a=>hitText(a.name,a.issuedBy,acCapText(a.capabilities))&&(!AC.agentState||a.state===AC.agentState));
  const runs=AC.runs.filter(r=>hitText(r.id,r.workId,r.title,r.agent,r.progress)&&(!AC.agentState||r.state===AC.agentState));
  const maintenance=AC.maintenance.filter(m=>hitText(m.id,m.title,m.source,m.key,m.owner)&&(!AC.agentState||m.state===AC.agentState));
  const rules=AC.rules.filter(r=>hitText(r.id,r.title,r.source,r.cadence)&&(!AC.agentState||r.state===AC.agentState));
  const queue=AC.queue.filter(r=>hitText(r.id,r.title,r.reason,acCapLabels[r.action])&&(!AC.agentState||r.state===AC.agentState));
- const stateOpts=[['已授权','已撤销','已过期'],['运行中','已完成'],['进行中','已完成'],['已启用','已停用'],['排队中','待领取']][AC.agentTab]||[];
+ const stateOpts={grants:['已授权','已撤销','已过期'],runs:['运行中','已完成'],maintenance:['进行中','已完成'],rules:['已启用','已停用'],queue:['排队中','待领取']}[activeTab]||[];
+ const mcpConfigFor=token=>JSON.stringify({
+  mcpServers:{
+   devflow:{
+    command:'node',
+    args:['/path/to/skylark-devflow/connector/mcp.ts'],
+    env:{DEVFLOW_URL:'http://127.0.0.1:5197',DEVFLOW_PROJECT:'proj_coop_01',DEVFLOW_TOKEN:token}
+   }
+  }
+ },null,2);
  const snippets={
   mcp:{
    title:'MCP 客户端 stdio 配置（推荐）',
    note:'在客户端里把 args 替换为本机仓库 connector/mcp.ts 的绝对路径，连接后调用 tools/list 校验。',
-   code:JSON.stringify({
-    mcpServers:{
-     devflow:{
-      command:'node',
-      args:['/path/to/DevFlow/connector/mcp.ts'],
-      env:{DEVFLOW_URL:'http://127.0.0.1:5197',DEVFLOW_PROJECT:'proj_coop_01',DEVFLOW_TOKEN:'<从上方“授权 Agent”复制的一次性令牌>'}
-     }
-    }
-   },null,2)
+   code:mcpConfigFor('<从上方“授权 Agent”复制的一次性令牌>')
   },
   cli:{
    title:'CLI 单项命令校验',
@@ -2445,12 +3114,13 @@ function acAgents(){
   },
   worker:{
    title:'常驻或定时 Worker',
-   note:'自动取活需在「自动化规则」切到全自动模式；每个 worker 串行处理，受项目并发上限约束。',
+   note:'自动取活需在「自动化规则」切到全自动模式；外部适配器需显式声明信任模式，每个 worker 串行处理并受并发上限约束。',
    code:[
     'export DEVFLOW_URL="http://127.0.0.1:5197"',
     'export DEVFLOW_PROJECT="proj_coop_01"',
     'export DEVFLOW_TOKEN="<一次性令牌>"',
     'export DEVFLOW_ADAPTER="/path/to/your-adapter.mjs"',
+    'export DEVFLOW_ADAPTER_MODE="trusted"',
     'export DEVFLOW_WORK_ROOT="/path/to/work-root"',
     '',
     'node connector/worker.ts --once   # 单轮执行；去掉 --once 常驻轮询'
@@ -2459,57 +3129,77 @@ function acAgents(){
  };
  const guide=snippets[AC.guideMode]||snippets.mcp;
  const toggleCap=k=>{
+  if(!allowedCaps.includes(k))return;
   const has=AC.issueCaps.includes(k);
   acSet({issueCaps:has?AC.issueCaps.filter(x=>x!==k):[...AC.issueCaps,k],issueErr:''});
+ };
+ const openIssue=()=>{
+  const caps=AC.issueCaps.filter(k=>allowedCaps.includes(k));
+  acSet({issueOpen:true,issueErr:'',issuedToken:'',issuedTitle:'Agent 已授权',issueCaps:caps.length?caps:allowedCaps.slice(0,2)});
  };
  const submitIssue=e=>{
   e.preventDefault();
   const name=AC.issueName.trim();
+  const caps=AC.issueCaps.filter(k=>allowedCaps.includes(k));
   if(!name)return acSet({issueErr:'请输入执行端名称'});
-  if(!AC.issueCaps.length)return acSet({issueErr:'请至少选择一项能力'});
+  if(!caps.length)return acSet({issueErr:'请至少选择一项当前账号允许的能力'});
   const id='AG-'+String(AC.grants.length+1).padStart(2,'0');
   const token='df_ag_preview_'+id.toLowerCase()+'_9x2k7m';
-  AC.grants=[{id,name,capabilities:[...AC.issueCaps],issuedBy:'林悦',state:'已授权',expiresAt:'2027-01-23 18:00',clientMode:'尚未报告模式',lastSeen:'—',memory:AC.issueMem},...AC.grants];
-  acSet({issuedToken:token,issueErr:'',issueName:''});
+  AC.grants=[{id,name,capabilities:[...caps],issuedBy:'林悦',state:'已授权',expiresAt:'2027-01-23 18:00',clientMode:'尚未报告模式',lastSeen:'—',memory:AC.issueMem},...AC.grants];
+  acSet({issuedToken:token,issuedTitle:'Agent 已授权',issueCaps:caps,issueErr:'',issueName:''});
  };
  const inspected=AC.grants.find(g=>g.id===AC.inspectGrant);
+ const rotateInspected=()=>{
+  if(!inspected)return;
+  inspected.state='已授权';
+  inspected.expiresAt='2027-01-23 18:00';
+  inspected.rotatedAt='刚刚';
+  const token='df_ag_preview_'+inspected.id.toLowerCase()+'_rot4x9';
+  acSet({inspectGrant:'',issueOpen:true,issuedToken:token,issuedTitle:'令牌已轮换（原令牌已失效）',issueCaps:[...inspected.capabilities],issueErr:''});
+  say('已为 '+inspected.name+' 轮换一次性令牌（预览）');
+ };
  const revokeInspected=()=>{
   if(!inspected)return;
   inspected.state='已撤销';
   acSet({inspectGrant:''});
   say('已撤销 '+inspected.name+' 的授权（预览）');
  };
+ const tabCounts={grants:visibleGrants.length,runs:AC.runs.length,maintenance:AC.maintenance.length,rules:AC.rules.length,queue:AC.queue.length,guide:null};
+ const guideTabIdx=allTabs.findIndex(t=>t.id==='guide');
  return html`<div className="acStack">
   <div className="heading">
-   <h1>外部 Agent ${counter(AC.grants.length)}</h1>
+   <h1>外部 Agent ${counter(visibleGrants.length)}</h1>
    <div className="row wrap">
-    ${btn('自动化规则','Settings2',()=>acSet({policyOpen:true}))}
-    ${btn('授权 Agent','KeyRound',()=>acSet({issueOpen:true,issueErr:'',issuedToken:''}),'primary')}
+    ${acRolePicker()}
+    ${manager&&btn('自动化规则','Settings2',()=>acSet({policyOpen:true}))}
+    ${btn('授权 Agent','KeyRound',openIssue,'primary')}
    </div>
   </div>
 
   <section className="panel intro row wrap">
    <span className="tile violet">${ic('Bot',24)}</span>
    <div>
-    <h3>${modeInfo.label} · ${modeInfo.detail}</h3>
+    ${manager?html`<h3>${modeInfo.label} · ${modeInfo.detail}</h3>
     <small>项目并发 2 · 单轮 25 分钟 · 重试 2 次 · 运行中 ${AC.runs.filter(r=>r.state==='运行中').length}</small>
-    <small>自动取活需要常驻或定时运行的外部客户端。授权不会启动客户端。</small>
+    <small>所有项目成员均可按本人账号权限上限签发并管理自己的外部 Agent；授权不会启动客户端。</small>`:html`<h3>个人账号范围授权 · 外部 Agent</h3>
+    <small>当前角色（研发成员）仅可签发并管理自己的外部 Agent，权限上限自动收敛在本人账号范围内。</small>
+    <small>支持能力：${acCapText(allowedCaps)}；无权授予拆分、独立验证或项目维护权限。</small>`}
    </div>
    ${right}
-   ${btn(AC.agentTab===3?'新建周期维护':'新建维护任务','Plus',()=>say('已打开维护任务表单（预览）'))}
+   ${btn(manager&&activeTab==='rules'?'新建周期维护':'新建维护任务','Plus',()=>say('已打开维护任务表单（预览）'))}
   </section>
 
   <section className="panel inset">
-   ${strip(tabs,[AC.grants.length,AC.runs.length,AC.maintenance.length,AC.rules.length,AC.queue.length,null],AC.agentTab,agentTab=>acSet({agentTab,agentQ:'',agentState:''}))}
-   ${AC.agentTab!==5&&html`<div className="toolbar">
-    <div className="search compact"><${SearchField} label="搜索" placeholder=${AC.agentTab===0?'搜索名称、授权人或能力':'搜索编号、标题或执行者'} value=${AC.agentQ} onValueChange=${agentQ=>acSet({agentQ})}/></div>
+   ${strip(allTabs.map(t=>t.label),allTabs.map(t=>tabCounts[t.id]),Math.max(0,allTabs.findIndex(t=>t.id===activeTab)),agentTab=>acSet({agentTab,agentQ:'',agentState:''}))}
+   ${activeTab!=='guide'&&html`<div className="toolbar">
+    <div className="search compact"><${SearchField} label="搜索" placeholder=${activeTab==='grants'?'搜索名称、授权人或能力':'搜索编号、标题或执行者'} value=${AC.agentQ} onValueChange=${agentQ=>acSet({agentQ})}/></div>
     ${pick('全部状态',['全部状态',...stateOpts],AC.agentState||'全部状态',v=>acSet({agentState:v==='全部状态'?'':v}),130)}
     ${right}
-    ${AC.agentTab===4&&btn('设置单项限制','Settings2',()=>say('可针对单条需求或任务收紧 Agent 权限（预览）'))}
+    ${activeTab==='queue'&&btn('设置单项限制','Settings2',()=>say('可针对单条需求或任务收紧 Agent 权限（预览）'))}
     ${tool('刷新','RefreshCw',()=>say('已刷新外部 Agent 状态（预览）'))}
    </div>`}
 
-   ${AC.agentTab===0&&table(['Agent','授权能力','授权人','状态','到期时间','操作'],grants.map(a=>html`<tr key=${a.id}>
+   ${activeTab==='grants'&&table(['Agent','授权能力','授权人','状态','到期时间','操作'],grants.map(a=>html`<tr key=${a.id}>
     <td>${who(a.name)}</td>
     <td className="subject">${acCapText(a.capabilities)}</td>
     <td>${a.issuedBy}</td>
@@ -2518,7 +3208,7 @@ function acAgents(){
     <td>${link('查看授权',()=>acSet({inspectGrant:a.id}))}</td>
    </tr>`),'',empty('没有符合条件的授权记录','调整关键词或状态筛选后再试。','清除筛选',()=>acSet({agentQ:'',agentState:''}),'Bot'))}
 
-   ${AC.agentTab===1&&table(['工作项','执行端','操作','状态','进展与下一步','上次心跳','执行权到期'],runs.map(r=>html`<tr key=${r.id}>
+   ${activeTab==='runs'&&table(['工作项','执行端','操作','状态','进展与下一步','上次心跳','执行权到期'],runs.map(r=>html`<tr key=${r.id}>
     <td className="summaryCol"><button type="button" className="textbtn" onClick=${()=>say('查看运行详情 · '+r.id)}>${r.title}</button><small>${r.id} · ${r.workId} · 第 ${r.round} 轮</small></td>
     <td>${who(r.agent)}</td>
     <td>${acCapLabels[r.action]||r.action}</td>
@@ -2528,7 +3218,7 @@ function acAgents(){
     <td>${r.expiresAt}</td>
    </tr>`),'',empty('没有符合条件的运行记录','可按 RUN 编号、工作项或执行端筛选。','清除筛选',()=>acSet({agentQ:'',agentState:''}),'Bot'))}
 
-   ${AC.agentTab===2&&table(['编号','维护任务','来源','计划时间','状态','执行者','更新'],maintenance.map(t=>html`<tr key=${t.id}>
+   ${activeTab==='maintenance'&&table(['编号','维护任务','来源','计划时间','状态','执行者','更新'],maintenance.map(t=>html`<tr key=${t.id}>
     <td>${t.id}</td>
     <td className="subject"><button type="button" className="textbtn" onClick=${()=>say('查看维护任务 · '+t.id)}>${t.title}</button><small>${t.meta}</small></td>
     <td>${t.source}<small>${t.key}</small></td>
@@ -2538,7 +3228,7 @@ function acAgents(){
     <td>${t.updated}</td>
    </tr>`),'',empty('没有符合条件的维护任务','调整筛选条件或新建维护任务。','清除筛选',()=>acSet({agentQ:'',agentState:''}),'Wrench'))}
 
-   ${AC.agentTab===3&&table(['周期规则','来源与范围','触发周期','状态','最近一期','操作'],rules.map(r=>html`<tr key=${r.id}>
+   ${activeTab==='rules'&&table(['周期规则','来源与范围','触发周期','状态','最近一期','操作'],rules.map(r=>html`<tr key=${r.id}>
     <td className="subject"><b>${r.title}</b><small>${r.id}</small></td>
     <td>${r.source}</td>
     <td>${r.cadence}</td>
@@ -2547,7 +3237,7 @@ function acAgents(){
     <td>${link('查看规则',()=>say('查看周期维护规则 · '+r.id))}</td>
    </tr>`),'',empty('没有符合条件的周期规则','调整筛选条件后再试。','清除筛选',()=>acSet({agentQ:'',agentState:''}),'Wrench'))}
 
-   ${AC.agentTab===4&&table(['工作项','类型','动作','状态','排队说明','操作'],queue.map(r=>html`<tr key=${r.id}>
+   ${activeTab==='queue'&&table(['工作项','类型','动作','状态','排队说明','操作'],queue.map(r=>html`<tr key=${r.id}>
     <td className="subject"><b>${r.title}</b><small>${r.id}</small></td>
     <td>${r.kind}</td>
     <td>${acCapLabels[r.action]||r.action}</td>
@@ -2556,7 +3246,7 @@ function acAgents(){
     <td>${link('单项限制',()=>say('查看单项限制 · '+r.id))}</td>
    </tr>`),'',empty('当前没有排队工作','需要自动推进的任务会在此排队。','清除筛选',()=>acSet({agentQ:'',agentState:''}),'Bot'))}
 
-   ${AC.agentTab===5&&html`<div className="acGuide">
+   ${activeTab==='guide'&&html`<div className="acGuide">
     <div className="acGuideHead">
      <div>
       <strong>三步接入外部执行端 · ${project}</strong>
@@ -2567,9 +3257,9 @@ function acAgents(){
     </div>
     <ol className="acGuideSteps">
      <li>
-      <b>1. 签发一次性令牌并开放模式</b>
-      <span>点击右上角「授权 Agent」按需勾选能力与有效期（90 天内）；按编号领取需「混合协作」，自动取活需「全自动」。</span>
-      <div>${link('立即授权 Agent',()=>acSet({issueOpen:true,issueErr:'',issuedToken:''}))}</div>
+      <b>1. 签发一次性令牌并核对权限上限</b>
+      <span>所有项目成员均可点击右上角「授权 Agent」按本人账号权限上限签发并管理自己的外部 Agent（有效期 90 天内）；令牌过期或需更换时可直接在详情原地「轮换令牌」。</span>
+      <div>${link('立即授权 Agent',openIssue)}</div>
      </li>
      <li>
       <b>2. 写入客户端配置</b>
@@ -2580,49 +3270,50 @@ function acAgents(){
       </div>
      </li>
      <li>
-      <b>3. 校验连通与权限边界</b>
-      <span>仅接受本机回环地址（127.0.0.1 / localhost / [::1]）。令牌通过进程环境变量注入，不写入仓库、日志或工作项。</span>
+      <b>3. 校验连通与安全边界</b>
+      <span>支持本机回环地址（127.0.0.1 / localhost / [::1]）及受信任的 HTTPS 服务端地址；非本机明文 HTTP 会被拒绝。令牌通过进程环境变量注入，不写入仓库、日志或工作项。</span>
      </li>
     </ol>
     <div className="acGuideRules">
-     <span><b>单项目隔离</b>：令牌只对本项目生效，项目记忆需单独勾选。</span>
-     <span><b>独立验证</b>：交付者不能自行复测，不包含产品签收与发布。</span>
+     <span><b>权限上限</b>：外部 Agent 权限严格受委托人实时账号权限约束，角色降级或移出项目时同步受限或撤权。</span>
+     <span><b>独立验证</b>：交付者及同委托人签发的验证端不能自行复测，不包含产品签收与发布。</span>
      <span><b>被动接入</b>：平台不会启动客户端或调用模型，需外部进程主动连接。</span>
-     <span><b>即时撤权</b>：撤权立即冻结执行权并拒绝新写入，在途作业请到「运行记录」核对交回。</span>
+     <span><b>轮换与撤权</b>：轮换令牌保留原编号并立即作废旧令牌；撤权冻结执行权并拒绝新写入。</span>
     </div>
    </div>`}
   </section>
 
-  ${AC.issueOpen&&html`<${Dialog} open=${true} onOpenChange=${v=>{if(!v)acSet({issueOpen:false,issuedToken:'',issueErr:''})}}><${DialogContent} title=${AC.issuedToken?'Agent 已授权':'授权 Agent'} className="modal" aria-describedby=${undefined}>
+  ${AC.issueOpen&&html`<${Dialog} open=${true} onOpenChange=${v=>{if(!v)acSet({issueOpen:false,issuedToken:'',issueErr:''})}}><${DialogContent} title=${AC.issuedToken?AC.issuedTitle:'授权 Agent'} className="modal" aria-describedby=${undefined}>
    ${AC.issuedToken?html`<div className="fields">
     <div className="fact"><small>项目编号</small><div><code>proj_coop_01</code></div></div>
     <div className="fact"><small>已授权能力</small><div>${acCapText(AC.issueCaps)}</div></div>
     <${Alert} title="令牌仅本次可见" tone="warning">仅交给受托执行端，关闭后无法再查看。请勿写入工作项、聊天或公开日志。<//>
     <pre className="acCode">${AC.issuedToken}</pre>
-    <div className="row wrap footer">${btn('复制令牌','Copy',()=>acCopy(AC.issuedToken,'已复制一次性令牌（预览）'))}${right}${btn('去接入说明','',()=>acSet({issueOpen:false,issuedToken:'',agentTab:5}))}${btn('完成','',()=>acSet({issueOpen:false,issuedToken:'',agentTab:0}),'primary')}</div>
+    <div className="row wrap footer">${btn('复制令牌','Copy',()=>acCopy(AC.issuedToken,'已复制一次性令牌（预览）'))}${btn('复制 MCP 配置','Copy',()=>acCopy(mcpConfigFor(AC.issuedToken),'已复制含当前令牌的 MCP 配置（预览）'))}${right}${btn('去接入说明','',()=>acSet({issueOpen:false,issuedToken:'',agentTab:guideTabIdx}))}${btn('完成','',()=>acSet({issueOpen:false,issuedToken:'',agentTab:0}),'primary')}</div>
    </div>`:html`<form onSubmit=${submitIssue}><div className="fields">
     <div className="fact"><small>授权项目</small><div>${project}</div></div>
     <${Input} label="执行端名称" value=${AC.issueName} placeholder="如：构建助手（不与成员重名）" onChange=${e=>acSet({issueName:e.target.value,issueErr:''})}/>
     <div className="fact"><small>有效期</small><div>${seg([{value:'7',label:'7 天'},{value:'30',label:'30 天'},{value:'90',label:'90 天'}],AC.issueDays,issueDays=>acSet({issueDays}),'有效期')}</div></div>
-    <b>允许执行的动作</b>
-    <div className="acCapGrid">${Object.entries(acCapLabels).map(([k,label])=>html`<${Checkbox} key=${k} label=${label} checked=${AC.issueCaps.includes(k)} onCheckedChange=${()=>toggleCap(k)}/>`)}</div>
+    <b>允许执行的动作（受当前角色「${AC.role}」权限上限约束）</b>
+    <div className="acCapGrid">${Object.entries(acCapLabels).map(([k,label])=>{const ok=allowedCaps.includes(k);return html`<${Checkbox} key=${k} label=${label+(ok?'':'（超出权限）')} disabled=${!ok} checked=${ok&&AC.issueCaps.includes(k)} onCheckedChange=${()=>toggleCap(k)}/>`})}</div>
     <${Checkbox} label="允许查阅范围内的项目记忆" checked=${AC.issueMem} onCheckedChange=${v=>acSet({issueMem:v===true})}/>
     ${AC.issueErr&&html`<div role="alert" className="red">${AC.issueErr}</div>`}
-    <${Alert} title="仅限本项目">独立验证不可验证本人变更，不包含产品签收与发布。<//>
+    <${Alert} title="仅限本项目且不超过本人权限">外部 Agent 实时继承委托人的权限上限；独立验证不可验证本人变更，不包含产品签收与发布。<//>
    </div><div className="row wrap footer">${right}${btn('取消','',()=>acSet({issueOpen:false,issueErr:''}))}${btn('确认授权','KeyRound',null,'primary','',{type:'submit'})}</div></form>`}
   <//><//>`}
 
   ${inspected&&html`<${Dialog} open=${true} onOpenChange=${v=>{if(!v)acSet({inspectGrant:''})}}><${DialogContent} title="Agent 授权" className="modal" aria-describedby=${undefined}>
    <div className="fields">
-    <div className="ref"><div className="row"><span>外部执行端</span>${right}${acBadge(inspected.state)}</div><strong>${inspected.name}</strong></div>
+    <div className="ref"><div className="row"><span>外部执行端 · ${inspected.id}</span>${right}${acBadge(inspected.state)}</div><strong>${inspected.name}</strong></div>
     <div className="fact"><small>委托人</small><div>${inspected.issuedBy}</div></div>
     <div className="fact"><small>授权能力</small><div>${acCapText(inspected.capabilities)}</div></div>
     <div className="fact"><small>项目记忆</small><div>${inspected.memory?'允许查阅授权范围内的历史':'未单独授权'}</div></div>
     <div className="fact"><small>客户端</small><div>${inspected.clientMode}</div></div>
     <div className="fact"><small>最近联系</small><div>${inspected.lastSeen}</div></div>
     <div className="fact"><small>到期时间</small><div>${inspected.expiresAt}</div></div>
+    ${inspected.rotatedAt&&html`<div className="fact"><small>上次轮换</small><div>${inspected.rotatedAt}</div></div>`}
    </div>
-   <div className="row wrap footer">${link('查看运行记录',()=>acSet({inspectGrant:'',agentTab:1,agentQ:inspected.name}))}${right}${btn('关闭','',()=>acSet({inspectGrant:''}))}${inspected.state==='已授权'&&btn('撤销授权','',revokeInspected,'secondary')}</div>
+   <div className="row wrap footer">${link('查看运行记录',()=>acSet({inspectGrant:'',agentTab:1,agentQ:inspected.name}))}${right}${btn('关闭','',()=>acSet({inspectGrant:''}))}${inspected.state!=='已撤销'&&btn('轮换令牌','RefreshCw',rotateInspected,'secondary')}${inspected.state==='已授权'&&btn('撤销授权','',revokeInspected,'secondary')}</div>
   <//><//>`}
 
   ${AC.policyOpen&&html`<${Dialog} open=${true} onOpenChange=${v=>{if(!v)acSet({policyOpen:false})}}><${DialogContent} title="自动化规则" className="modal" aria-describedby=${undefined}>

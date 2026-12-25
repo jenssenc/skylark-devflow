@@ -6,7 +6,7 @@ import {formatBytes, isLocalAttachmentUrl, previewURL, type Attachment} from './
 
 const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
 const MAX_ATTACHMENTS = 32
-const ACCEPT_ATTR = '.md,.markdown,.txt,.csv,.json,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip,.png,.jpg,.jpeg,.gif,.webp,.avif'
+const ACCEPT_ATTR = '.html,.htm,.md,.markdown,.txt,.csv,.json,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip,.png,.jpg,.jpeg,.gif,.webp,.avif'
 
 type UploadingItem = { key: string; name: string; size: number; progress: number; error?: string }
 
@@ -253,7 +253,7 @@ export function AttachmentEditor({
     >
       <Upload size={15} aria-hidden/>
       <span>拖拽文件到此处，或点击「上传文件」</span>
-      <small>支持 Markdown、PDF、Word/Excel/PPT、图片、ZIP，单个最大 20 MB</small>
+      <small>支持 HTML 原型、Markdown、TXT、PDF、Word/Excel/PPT、图片、ZIP，单个最大 20 MB</small>
     </div>
 
     {addingLink && <div className="work-link-editor">

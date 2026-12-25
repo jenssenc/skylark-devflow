@@ -1,7 +1,7 @@
 import { useId, useRef, useState, type ClipboardEvent, type DragEvent } from 'react'
 import Markdown from 'react-markdown'
 import type { Parent, PhrasingContent, Root, RootContent } from 'mdast'
-import { Download, ExternalLink, FileText, Image as ImageIcon, LoaderCircle } from 'lucide-react'
+import { ArrowDownToLine, Download, ExternalLink, FileText, Image as ImageIcon, LoaderCircle, Paperclip } from 'lucide-react'
 import { Dialog, DialogContent, Segmented } from '../ui'
 import { Btn } from './controls'
 import { previewURL } from './model'
@@ -32,8 +32,13 @@ export const REQUIREMENT_MD_TEMPLATE = [
 
 const ALLOWED_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif'])
 const ALLOWED_IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif'])
-const MAX_INLINE_IMAGE_BYTES = 20 * 1024 * 1024
+const ALLOWED_FILE_EXTS = new Set([
+  'html', 'htm', 'md', 'markdown', 'txt', 'csv', 'json', 'pdf',
+  'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'zip',
+])
+const MAX_INLINE_FILE_BYTES = 20 * 1024 * 1024
 const IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,image/avif,.png,.jpg,.jpeg,.webp,.gif,.avif'
+const FILE_ACCEPT = '.html,.htm,.md,.markdown,.txt,.csv,.json,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip'
 const ALLOWED_ELEMENTS = [
   'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
   'p', 'pre', 'code', 'strong', 'em', 'blockquote',
@@ -41,7 +46,7 @@ const ALLOWED_ELEMENTS = [
   'a', 'img', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
 ]
 
-function isProjectAttachmentImage(src: string | undefined, projectId: string): boolean {
+function isProjectAttachmentUrl(src: string | undefined, projectId: string): boolean {
   if (!src || !projectId) return false
   const expectedPrefix = `/api/projects/${projectId.toLowerCase()}/attachments/`
   const lower = src.toLowerCase()
@@ -288,13 +293,24 @@ export function RequirementMarkdown({
           h6: 'h4',
           table: ({ children }) => <div className="tableScroll work-md-table"><table className="data rules">{children}</table></div>,
           a: ({ href, children }) => {
+            if (isProjectAttachmentUrl(href, projectId)) {
+              return <a
+                className="work-md-file-chip"
+                href={`${href}?download=1`}
+                download
+                title="点击下载文件"
+              >
+                <ArrowDownToLine size={13} aria-hidden />
+                <span>{children}</span>
+              </a>
+            }
             const safe = href ? previewURL(href) : ''
             if (!safe) return <span>{children}</span>
             return <a className="link" href={safe} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{children}</a>
           },
           img: ({ src, alt }) => {
             const label = alt?.trim() || '图片'
-            if (!isProjectAttachmentImage(src, projectId)) {
+            if (!isProjectAttachmentUrl(src, projectId)) {
               return <span className="work-md-img-blocked">[{label}]</span>
             }
             return <button
@@ -335,35 +351,43 @@ function normalizeImageFile(file: File, seq: number): File {
   return new File([file], `截图-${stamp}-${seq}.${ext}`, { type: file.type || 'image/png', lastModified: Date.now() + seq })
 }
 
-function validateInlineImage(file: File): string | undefined {
+function isImageFile(file: File): boolean {
   const mime = file.type.split(';')[0].trim().toLowerCase()
   const ext = file.name.toLowerCase().split('.').pop() ?? ''
-  if (mime === 'image/svg+xml' || ext === 'svg') return '暂不支持 SVG，请使用 PNG/JPG/WebP/GIF/AVIF 图片'
-  const ok = ALLOWED_IMAGE_MIMES.has(mime) || (!mime && ALLOWED_IMAGE_EXTS.has(ext))
-  if (!ok) return '正文仅支持插入图片（PNG/JPG/WebP/GIF/AVIF），其他文件请使用下方「需求附件」上传'
-  if (!file.size) return '图片文件为空'
-  if (file.size > MAX_INLINE_IMAGE_BYTES) return '单张图片大小不能超过 20 MB'
-  return undefined
+  return ALLOWED_IMAGE_MIMES.has(mime) || (!mime && ALLOWED_IMAGE_EXTS.has(ext))
 }
 
-async function uploadInlineImage(projectId: string, file: File): Promise<{ name: string; url: string }> {
+function validateInlineUpload(file: File): { kind: 'image' | 'file' } | { error: string } {
+  const mime = file.type.split(';')[0].trim().toLowerCase()
+  const ext = file.name.toLowerCase().split('.').pop() ?? ''
+  if (mime === 'image/svg+xml' || ext === 'svg' || mime.includes('javascript') || ext === 'js' || ext === 'mjs') {
+    return { error: '为保障安全，暂不支持 SVG 或脚本文件' }
+  }
+  if (!file.size) return { error: '上传文件为空' }
+  if (file.size > MAX_INLINE_FILE_BYTES) return { error: '单个文件大小不能超过 20 MB' }
+  if (isImageFile(file)) return { kind: 'image' }
+  if (ALLOWED_FILE_EXTS.has(ext)) return { kind: 'file' }
+  return { error: '不支持该文件类型，正文可插入常见图片或 HTML 原型 / TXT / MD / PDF / Office / ZIP 文件' }
+}
+
+async function uploadInlineAttachment(projectId: string, file: File): Promise<{ name: string; url: string }> {
   const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/attachments`, {
     method: 'POST',
     credentials: 'same-origin',
     headers: {
       'Content-Type': 'application/octet-stream',
-      'X-File-Name': encodeURIComponent(file.name || 'image.png'),
+      'X-File-Name': encodeURIComponent(file.name || 'attachment'),
       ...(file.type ? { 'X-File-Type': file.type } : {}),
     },
     body: file,
   })
   const data = await res.json().catch(() => null)
-  if (!res.ok || !data?.url) throw new Error(data?.error || '图片上传失败，请重试')
+  if (!res.ok || !data?.url) throw new Error(data?.error || '文件上传失败，请重试')
   return { name: data.name || file.name, url: data.url }
 }
 
 function escapeAlt(name: string) {
-  return name.replace(/[\[\]\r\n]/g, ' ').trim() || '图片'
+  return name.replace(/[\[\]\r\n]/g, ' ').trim() || '文件'
 }
 
 export function RequirementMarkdownEditor({
@@ -379,6 +403,7 @@ export function RequirementMarkdownEditor({
 }) {
   const inputId = useId()
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const imageInputRef = useRef<HTMLInputElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const latestValue = useRef(value)
   latestValue.current = value
@@ -432,27 +457,28 @@ export function RequirementMarkdownEditor({
     requestAnimationFrame(() => textareaRef.current?.focus())
   }
 
-  async function uploadAndInsertImages(rawFiles: File[]) {
+  async function uploadAndInsertFiles(rawFiles: File[]) {
     if (!projectId || !rawFiles.length) return
     setHint(null)
-    const valid: File[] = []
+    const valid: { file: File; kind: 'image' | 'file' }[] = []
     let lastError = ''
     for (const raw of rawFiles) {
-      const file = normalizeImageFile(raw, seqRef.current++)
-      const err = validateInlineImage(file)
-      if (err) {
-        lastError = err
+      const checked = validateInlineUpload(raw)
+      if ('error' in checked) {
+        lastError = checked.error
         continue
       }
-      valid.push(file)
+      const file = checked.kind === 'image' ? normalizeImageFile(raw, seqRef.current++) : raw
+      valid.push({ file, kind: checked.kind })
     }
     if (lastError) setHint({ tone: 'error', text: lastError })
     if (!valid.length) return
 
     setMode('edit')
-    const jobs = valid.map(file => {
-      const token = `![正在上传 ${escapeAlt(file.name)}…](#uploading-${seqRef.current++})`
-      return { file, token }
+    const jobs = valid.map(({ file, kind }) => {
+      const prefix = kind === 'image' ? '!' : ''
+      const token = `${prefix}[正在上传 ${escapeAlt(file.name)}…](#uploading-${seqRef.current++})`
+      return { file, kind, token }
     })
     insertAtCursor(jobs.map(j => j.token).join('\n'))
 
@@ -460,14 +486,16 @@ export function RequirementMarkdownEditor({
     setUploading(true)
     onUploadingChange?.(true)
     try {
-      await Promise.all(jobs.map(async ({ file, token }) => {
+      await Promise.all(jobs.map(async ({ file, kind, token }) => {
         try {
-          const saved = await uploadInlineImage(projectId, file)
-          const markdown = `![${escapeAlt(saved.name)}](${saved.url})`
+          const saved = await uploadInlineAttachment(projectId, file)
+          const markdown = kind === 'image'
+            ? `![${escapeAlt(saved.name)}](${saved.url})`
+            : `[${escapeAlt(saved.name)}](${saved.url})`
           setLatest(latestValue.current.replace(token, markdown))
         } catch (err: any) {
           setLatest(latestValue.current.replace(token + '\n', '').replace('\n' + token, '').replace(token, ''))
-          setHint({ tone: 'error', text: err?.message || '图片上传失败，请重试' })
+          setHint({ tone: 'error', text: err?.message || '文件上传失败，请重试' })
         } finally {
           uploadCount.current = Math.max(0, uploadCount.current - 1)
           const busy = uploadCount.current > 0
@@ -496,7 +524,7 @@ export function RequirementMarkdownEditor({
     if (!files.length && dt.files?.length) files.push(...Array.from(dt.files))
     if (!files.length) return
     event.preventDefault()
-    void uploadAndInsertImages(files)
+    void uploadAndInsertFiles(files)
   }
 
   const carriesFiles = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes('Files')
@@ -527,7 +555,7 @@ export function RequirementMarkdownEditor({
     dragDepth.current = 0
     setDragging(false)
     const files = Array.from(event.dataTransfer?.files ?? [])
-    if (files.length) void uploadAndInsertImages(files)
+    if (files.length) void uploadAndInsertFiles(files)
   }
 
   return <div className="work-md-editor">
@@ -544,12 +572,13 @@ export function RequirementMarkdownEditor({
       </div>
       <div className="row work-md-tools">
         <Btn size="sm" icon={FileText} onClick={applyTemplate}>一键填入模板</Btn>
-        {projectId && <Btn size="sm" icon={ImageIcon} disabled={uploading} onClick={() => fileInputRef.current?.click()}>插入图片</Btn>}
+        {projectId && <Btn size="sm" icon={ImageIcon} disabled={uploading} onClick={() => imageInputRef.current?.click()}>插入图片</Btn>}
+        {projectId && <Btn size="sm" icon={Paperclip} disabled={uploading} onClick={() => fileInputRef.current?.click()}>插入文件</Btn>}
       </div>
     </div>
 
     <input
-      ref={fileInputRef}
+      ref={imageInputRef}
       type="file"
       className="work-sr-input"
       accept={IMAGE_ACCEPT}
@@ -557,7 +586,21 @@ export function RequirementMarkdownEditor({
       tabIndex={-1}
       aria-hidden="true"
       onChange={e => {
-        if (e.target.files?.length) void uploadAndInsertImages(Array.from(e.target.files))
+        if (e.target.files?.length) void uploadAndInsertFiles(Array.from(e.target.files))
+        e.target.value = ''
+      }}
+    />
+
+    <input
+      ref={fileInputRef}
+      type="file"
+      className="work-sr-input"
+      accept={FILE_ACCEPT}
+      multiple
+      tabIndex={-1}
+      aria-label="正文插入文件"
+      onChange={e => {
+        if (e.target.files?.length) void uploadAndInsertFiles(Array.from(e.target.files))
         e.target.value = ''
       }}
     />
@@ -575,7 +618,7 @@ export function RequirementMarkdownEditor({
             id={inputId}
             className="work-md-textarea"
             rows={7}
-            placeholder="支持 Markdown（标题、列表、表格、代码）。可直接粘贴（Ctrl/⌘ + V）或拖入图片，也可点击「一键填入模板」。"
+            placeholder="支持 Markdown（标题、列表、表格、代码）。可直接粘贴（Ctrl/⌘ + V）或拖入图片、HTML 原型与文档，也可点击「一键填入模板」。"
             value={value}
             onChange={e => setLatest(e.target.value)}
             onPaste={handlePaste}
@@ -585,15 +628,15 @@ export function RequirementMarkdownEditor({
               ? <RequirementMarkdown text={value} projectId={projectId} />
               : <span className="muted">尚未填写需求说明，可切换到「编辑」输入 Markdown 或点击「一键填入模板」。</span>}
           </div>}
-      {dragging && <div className="work-md-drop-hint" aria-hidden="true">松开鼠标上传并插入图片</div>}
+      {dragging && <div className="work-md-drop-hint" aria-hidden="true">松开鼠标上传并插入正文</div>}
     </div>
 
     <div className="work-md-foot">
       {uploading
-        ? <small className="work-md-uploading"><LoaderCircle size={13} className="work-spin" aria-hidden />正在上传图片并插入正文…</small>
+        ? <small className="work-md-uploading"><LoaderCircle size={13} className="work-spin" aria-hidden />正在上传文件并插入正文…</small>
         : hint
           ? <small className={hint.tone === 'error' ? 'red' : 'muted'} role={hint.tone === 'error' ? 'alert' : 'status'}>{hint.text}</small>
-          : <small>支持 Markdown 排版 · 粘贴或拖入图片自动上传并插入</small>}
+          : <small>支持 Markdown 排版 · 粘贴或拖入图片、HTML 原型、TXT 等文件自动插入下载标签</small>}
     </div>
   </div>
 }

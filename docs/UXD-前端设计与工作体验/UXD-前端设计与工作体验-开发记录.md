@@ -3,9 +3,48 @@
 [文档导航](../文档导航.md) · [需求](UXD-前端设计与工作体验-需求.md) · [开发任务](UXD-前端设计与工作体验-开发任务.md) · [协作接续](UXD-前端设计与工作体验-协作接续.md) · [设计总览](设计稿/DevFlow-设计总览.html)
 
 [WH-10 开发排期](../WH-研发工时与投入分析/WH-研发工时与投入分析-开发任务.md#test-date)　沿用既有画面与需求对象，实施结果和未验项见[WH 记录](../WH-研发工时与投入分析/WH-研发工时与投入分析-开发记录.md#test-date)。
+[WH-11 需求甘特表](../WH-研发工时与投入分析/WH-研发工时与投入分析-开发任务.md#gantt)　在同一画册顺接第 [89 屏](设计稿/DevFlow-设计总览.html#wh-gantt)（独立样式[需求甘特表.css](设计稿/设计源文件/需求甘特表.css)已复用于产品实页），实施结果与未验项见[WH 记录](../WH-研发工时与投入分析/WH-研发工时与投入分析-开发记录.md#gantt)。
 
 [本次归并](#album) · [样例复核](#general-results) · [工作台](#line-1) · [扩展界面](#line-2) · [待核对事项](#pending)
 
+
+<a id="skylark-logo-v7-20261225"></a>
+## 2026-12-25 · 云雀品牌标志升级为第七版负空间翘尾灵雀（双版保留，方案 A 实装）
+
+- **原创设计定稿与双版留档**　按用户确认的「黑白负空间、书法收放感、活泼灵动小云雀」方向原创并精修两套纯矢量 SVG 品牌素材包，同步保存于 `品牌素材/`：
+  - **方案 A · 翘尾极简圆眼版（`品牌素材/skylark-07-perky/`，当前平台主标）**：灵巧冠羽、三羽翘尾、圆润留白胸腹与纯圆灵眸，实装替换 `public/brand/skylark-white.svg`、`skylark-favicon.svg`、`skylark-mark.svg` 与 `设计稿/设计源文件/资源/brand/` 同名文件，并同步生成全套 SVG / PNG（16～2048px）/ 多分辨率 `favicon.ico` 与中英双语组合标。
+  - **眉羽灵雀版（`品牌素材/skylark-07-brow/`，同步保留）**：带云雀标志性眉纹、瞳孔高光与喙部留白，输出完整 SVG / PNG / ICO 与双语组合标留档备用。
+  - 原第六版飞跃版归档至 `品牌素材/skylark-06-leap-archive/`；第二版彩色小胖雀（`skylark-02-chubby-archive/`）与原 ZELO 白标继续保留兼容。
+- **验证与边界**　已执行 `npm run design`、`npm run check:source`、`npm run docs:check`、`npm run check`、`npm run build`、`npm run test:sites` 及本机浏览器实页核对（含顶栏 32px 反白、动态主题色底与 16px Favicon 呈现）。未执行 Git 提交、推送或线上部署。
+
+<a id="appearance-theme-isolation-20261224"></a>
+## 2026-12-24 · 最新版 ZELO 外观与音效同步、主题色与状态色隔离及甘特表放大窗口
+
+- **外观与音效同步至最新 ZELO 布局（实页 + 第 39 屏）**　参照 ZELO `zelo-uxd-wave-one` 最新版 `SettingsWorkspace`、`AppearancePage` 与 `SoundSettingCard`，将个人中心「外观与音效」重构为顶部横向下划线页签（主题与配色 / 组件圆角 / 界面动效 / 界面音效，右侧展示作用域标记）+ 左右分栏双列结构：左侧为三张可视化微缩显示模式卡、7 色预设圆点与 UIArc `ColorPicker`、渐变开关与操作底栏；右侧为实时需求列表预览、当前方案摘要与组件圆角/界面音效快捷入口；组件圆角、界面动效与界面音效均配独立右侧实时预览面板（真实圆角弹窗、三段动效演示、圆形播放钮与 32 柱声波）。同步更新第 39 屏设计源码与[账号与接入.css](设计稿/设计源文件/账号与接入.css)。
+- **主题色与业务状态色严格隔离**　移除 `src/work/appearance/appearance.css` 中将 `--blue` 全局覆盖为 `--accent-strong` 的规则，保持 `--blue` / `--ux-blue` / `--ux-blue-soft` 与 `--rental-status-*` 专用于业务状态语义（如预览区「进行中」标签、列表与看板状态徽标、甘特表状态条与工时图例不受主题色影响）；在[页面规范.css](设计稿/设计源文件/页面规范.css)、`src/work/work.css`、`src/extra/extra.css`、[需求甘特表.css](设计稿/设计源文件/需求甘特表.css)、[工时.css](设计稿/设计源文件/工时.css)及[账号与接入.css](设计稿/设计源文件/账号与接入.css)中新增 `--accent-soft` 并将品牌图标底色（`.brand img`）、激活导航与个人入口（`.navitem.active` / `.person.active` / `.df-ac-nav.on` / `.acNavBtn.on`）、按钮、开关、选中行、焦点框与滑块统一接入 `--accent-solid` / `--accent-strong` / `--accent-soft`。同步修复 `preferences.ts` 中重复选择当前显示模式触发无效 `ViewTransition` 遮挡键盘焦点的问题。
+- **需求甘特表放大窗口（实页 + 第 89 屏）**　在 `src/wh/Gantt.tsx`、`src/work/Board.tsx`、[需求甘特表.css](设计稿/设计源文件/需求甘特表.css)及第 89 屏新增「放大窗口 / 退出放大」切换按钮（支持 `Escape` 退出与窄屏适配），放大态收起顶部摘要栏以扩展甘特表可视行高。
+- **需求详情着重排布与 HTML 原型文件内嵌（实页 + 第 03/14/17 屏）**　对照原版需求详情结构优化 [Iteration.tsx](../../src/work/Iteration.tsx)、[RequirementMarkdown.tsx](../../src/work/RequirementMarkdown.tsx)、[RequirementAttachments.tsx](../../src/work/RequirementAttachments.tsx)、[controls.tsx](../../src/work/controls.tsx)、[server/attachments.ts](../../server/attachments.ts) 与单一设计源：顶部任务进度条改为大字粗体着重展示具体拆分进展（如「3 个任务做完 0 个，正在做：前端（陈一舟），还没人领：后端。」）；紧随其下展示来源、设计稿/线上基线直达链接与涉及范围/提测日；Markdown 编辑器新增「插入文件」并支持粘贴/拖拽上传 `.html/.htm` 原型及 `.txt/.md/.pdf/.zip` 等文档，正文内本项目的本地文件链接统一渲染为柔和主题色下载胶囊（`↓ 文件名`），服务端对 `.html/.htm` 强制返回 `Content-Disposition: attachment` + `nosniff` + `CSP: default-src 'none'; sandbox` 防止同源执行。
+- **验证与边界**　`npm run design`、`npm run check:source`、`npm run docs:check`、`npm run check`、`CI=true npm run build`、`npm run test:sites`（4/4）均通过；真实 PG + Chrome 回归 `tests/appearance-input.e2e.mjs`、`src/work/appearance.e2e.mjs`（含品牌图标、激活导航、语义蓝 `--blue` 与「进行中」状态隔离断言）、`src/work/appearance-access.e2e.mjs`、`src/work/return-path.e2e.mjs`、`tests/wh-gantt.e2e.mjs`（17/17）、`tests/requirement-attachments.test.mjs`、`tests/requirement-markdown.test.mjs`、`tests/requirement-attachments.e2e.mjs`、`tests/requirement-markdown.e2e.mjs`（含 HTML 原型上传下载与粗体大字顶部进度校验）以及 `tests/design.e2e.mjs` 相关用例均通过。未执行 Git 提交、推送或线上部署。
+
+<a id="design-sync-20261224"></a>
+## 2026-12-24 · 实页改版同步回单一设计源（03、11、14、17、20、25～27、39、88）
+
+按 `AGENTS.md` 单一设计源约定，将近期产品实页改动完整同步回[页面源码](设计稿/设计源文件/DevFlow-页面源码.html)、[页面规范.css](设计稿/设计源文件/页面规范.css)、[账号与接入.css](设计稿/设计源文件/账号与接入.css)及[画面目录.js](设计稿/设计源文件/画面目录.js)，保留原有 89 屏编号、顺序、深链与画册外框（SHA-256 不变）：
+
+- **03 新建需求 / 17 编辑需求 / 11 需求评估 / 14 需求详情**　对齐 `src/work/requirements.tsx`、`RequirementMarkdown.tsx` 与 `RequirementAttachments.tsx`：新建与编辑需求统一采用结构化录入（Markdown 编辑/预览、一键模板、插图预览、涉及范围多选、标签与加急、逐条验收条款录入与删除、设计稿/线上基线及本地上传/外链附件）；需求详情与评估同步渲染 Markdown 正文、附件芯片，并将下载按钮文案由「验收清单.md」对齐为「导出验收清单」。
+- **20 我的任务**　在工具栏补齐「Agent 授权与运行」快捷入口，与实页 `src/work/Mine.tsx` 对齐。
+- **25 提交 Bug / 26 缺陷详情 / 27 复测结论**　对齐 `src/extra/bugs.tsx` 与 `BugMedia.tsx`：在缺陷列表行展示图片/视频附件计数徽标，在提交、修复与复测弹层内集成 UIArc `FileDropzone` 媒体上传预览区，在详情与复测展示缩略图画廊与灯箱查看大图。
+- **39 个人中心**　对齐 `src/work/AccountPage.tsx` 与 `UserGuide.tsx`：左侧个人导航与概览「个人与界面」卡片补齐「使用手册」分区，完整还原 4 张业务流程图（业务闭环、研发交付与看板联动、Bug 与发布门禁、Agent 与配套能力）及角色职责与 4 条硬规则，并补齐窄屏响应样式。
+- **88 外部 Agent 与接入说明**　对齐 `src/extra/agents.tsx` 全角色委托能力：支持 7 项能力（查阅项目、拆分需求、开发任务、修复 Bug、报告 Bug、独立验证、执行维护），按角色视角（平台管理员／项目管理员／研发成员）收敛可授能力与可见页签（研发成员保留「维护任务」并收敛在本人权限上限内），补齐原地「轮换令牌」与「复制 MCP 配置」及安全边界说明。
+
+<a id="req-agent-sync"></a>
+## 2026-12-24 · 需求录入对齐与外部 Agent 全角色授权同步（03、11、14、17、88）
+
+沿用同一本[设计总览](设计稿/DevFlow-设计总览.html)与原画册外框（SHA-256 不变、89 屏顺序不变），将近期实页变更同步回[页面源码](设计稿/设计源文件/DevFlow-页面源码.html)、[页面规范.css](设计稿/设计源文件/页面规范.css)与[画面目录.js](设计稿/设计源文件/画面目录.js)：
+
+- **03 新建需求 / 17 编辑需求 / 11 需求评估 / 14 需求详情**　在 03、17 弹窗展开结构化录入区：多选涉及范围、标签与加急、逐行增删验收条款、设计稿与线上基线链接，以及支持拖拽/点选本地文件内存预览和外链登记的「需求附件」区；14 详情将 `验收清单.md` 同步为「导出验收清单」，补齐设计稿/线上基线入口、需求附件标签与结构化验收条款列表；11 需求评估补充验收条款与附件展示。
+- **88 外部 Agent 与接入说明**　补齐 7 项能力标签（含 `查阅项目`、`报告 Bug`）与角色视角切换（管理员视角 vs 研发成员个人账号范围授权，能力勾选实时受当前角色上限约束）；授权详情补充原地「轮换令牌」入口，令牌展示弹窗补充「复制 MCP 配置」按钮；接入说明更新为支持本机回环及受信任 HTTPS、Worker 适配器显式信任声明与权限上限/独立验证边界说明。
+- **验证**　`npm run design`、`npm run check:source` 与 `npm run test:design`（6/6，含 89 × 2 主题 + 89 源码渲染及窄屏校验）均通过。
 
 <a id="agent-connect-design"></a>
 ## 2026-12-24 · 个人中心重设计与外部 Agent 与接入说明（39、88）

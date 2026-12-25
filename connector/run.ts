@@ -185,7 +185,7 @@ export function filters(env = process.env) {
 }
 export async function runOnce(session:Session, local:Local, requested:string[], signal:AbortSignal) {
   signal.throwIfAborted()
-  const {policy,agent,decisions} = await session.call('get_project_context',{includeRuns:false,decisionActions:requested})
+  const {policy,agent,decisions} = await session.call('get_project_context',{includeRuns:false,includeBaseSkills:false,decisionActions:requested})
   if (policy.mode !== 'auto' || policy.paused) return null
   const allowed = requested.filter(a=>agent.capabilities.includes(a))
   if (!allowed.length) return null
