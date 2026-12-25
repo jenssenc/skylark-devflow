@@ -1,3 +1,4 @@
+import { appUrl } from '../basePath'
 import { rememberReceipt } from '../pendingReceipts'
 import { withResultSound } from '../work/appearance/soundService'
 
@@ -349,7 +350,7 @@ function ambiguous(err: unknown) {
 }
 
 async function rawJson<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-  const res = await fetch('/api' + path, {
+  const res = await fetch(appUrl('/api' + path), {
     method: body === undefined ? 'GET' : 'POST',
     body: body === undefined ? undefined : JSON.stringify(body),
     headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
@@ -424,7 +425,7 @@ export const whGetSettings = (params: { projectId: string; month: string }, sign
   rawJson<WhSettingsResponse>('/wh/settings' + qs(params), undefined, signal)
 
 export async function whDownloadExcel(body: Record<string, unknown>): Promise<string> {
-  const res = await fetch('/api/wh/export', {
+  const res = await fetch(appUrl('/api/wh/export'), {
     method: 'POST',
     body: JSON.stringify(body),
     headers: { 'Content-Type': 'application/json' },

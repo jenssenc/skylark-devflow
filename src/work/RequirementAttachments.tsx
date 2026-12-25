@@ -1,5 +1,6 @@
 import {useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent} from 'react'
 import {FileText, Link2, LoaderCircle, Plus, Trash2, Upload, X} from 'lucide-react'
+import {appUrl} from '../basePath'
 import {Alert, Input} from '../ui'
 import {Btn} from './controls'
 import {formatBytes, isLocalAttachmentUrl, previewURL, type Attachment} from './model'
@@ -13,7 +14,7 @@ type UploadingItem = { key: string; name: string; size: number; progress: number
 function uploadFile(projectId: string, file: File, onProgress: (pct: number) => void): Promise<Attachment> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
-    xhr.open('POST', `/api/projects/${encodeURIComponent(projectId)}/attachments`, true)
+    xhr.open('POST', appUrl(`/api/projects/${encodeURIComponent(projectId)}/attachments`), true)
     xhr.withCredentials = true
     xhr.setRequestHeader('Content-Type', 'application/octet-stream')
     xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name || 'attachment'))
@@ -36,7 +37,7 @@ function uploadFile(projectId: string, file: File, onProgress: (pct: number) => 
 }
 
 function removeDraftAttachment(projectId: string, attachmentId: string) {
-  void fetch(`/api/projects/${encodeURIComponent(projectId)}/attachments/${encodeURIComponent(attachmentId)}`, {
+  void fetch(appUrl(`/api/projects/${encodeURIComponent(projectId)}/attachments/${encodeURIComponent(attachmentId)}`), {
     method: 'DELETE',
     credentials: 'same-origin',
   }).catch(() => {})
@@ -293,7 +294,7 @@ export function AttachmentEditor({
           {local ? <FileText size={15} className="work-attach-icon" aria-hidden/> : <Link2 size={15} className="work-attach-icon" aria-hidden/>}
           <div className="work-attach-meta">
             {local
-              ? <a href={item.url} download={item.name}>{item.name}</a>
+              ? <a href={appUrl(item.url)} download={item.name}>{item.name}</a>
               : <a href={previewURL(item.url) || '#'} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{item.name}</a>}
             <small>{local ? (size ? '本地文件 · ' + size : '本地文件') : item.url}</small>
           </div>

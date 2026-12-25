@@ -1,5 +1,6 @@
 import {createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode} from 'react'
 import {QueryClient, QueryClientProvider, useQuery, useQueryClient} from '@tanstack/react-query'
+import {appUrl} from './basePath'
 import {emptyData,type Actor,type Project,type Role,type ProjectData} from './types'
 import {Toast} from './ui'
 import {rememberReceipt} from './pendingReceipts'
@@ -31,7 +32,7 @@ export function command(type:string,payload:Record<string,unknown>,done:(result:
 }
 export type PendingCommand=ReturnType<typeof command>
 async function request<T>(path:string,body?:unknown,signal?:AbortSignal,method=body===undefined?'GET':'POST'):Promise<T>{
-  const response=await fetch('/api'+path,{method,body:body===undefined?undefined:JSON.stringify(body),headers:body===undefined?{}:{'Content-Type':'application/json'},credentials:'same-origin',signal})
+  const response=await fetch(appUrl('/api'+path),{method,body:body===undefined?undefined:JSON.stringify(body),headers:body===undefined?{}:{'Content-Type':'application/json'},credentials:'same-origin',signal})
   const data=await response.json().catch(()=>null)
   if(!response.ok||!data)throw new ApiError(response.status,data?.code??'SERVICE_ERROR',data?.error??'服务暂时不可用，请重试')
   return data
@@ -102,7 +103,7 @@ function useService(){
   },[client,view.data,project?.role])
   useEffect(()=>{
     if(!projectId)return
-    const es=new EventSource('/api'+base+'/events')
+    const es=new EventSource(appUrl('/api'+base+'/events'))
     es.onmessage=e=>{
       const update=JSON.parse(e.data)
       if(update.revision>revision.current||update.catalogRevision>catalog.current)void client.invalidateQueries({queryKey:['project',userId,projectId]})

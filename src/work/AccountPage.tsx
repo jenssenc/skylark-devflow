@@ -2,6 +2,7 @@ import {useState,type FormEvent} from 'react'
 import {ArrowLeft,ArrowUpRight,Bell,Blocks,BookOpen,Clock3,Files,Folder,History,LockKeyhole,LogOut,Plus,ShieldCheck,SlidersHorizontal,UserPlus,UserRound,Users} from 'lucide-react'
 import {PendingReceipts} from '../ReceiptStatus'
 import {useDevflow} from '../client'
+import {appUrl} from '../basePath'
 import {Alert,Avatar,Input} from '../ui'
 import {AppearanceSettings} from './appearance/AppearancePage'
 import {Btn,Count,Link,Who} from './controls'
@@ -101,7 +102,7 @@ export function AccountPage(){
         {section==='overview'&&<div className="df-ac-stack">
           <section className="panel inset">
             <div className="df-ac-hero">
-              <Avatar name={user.name} size="lg" src="/brand/profile.svg"/>
+              <Avatar name={user.name} size="lg" src={appUrl('/brand/profile.svg')}/>
               <div className="df-ac-identity">
                 <div className="row wrap">
                   <h2>{user.name}</h2>

@@ -2,6 +2,7 @@ import { useId, useRef, useState, type ClipboardEvent, type DragEvent } from 're
 import Markdown from 'react-markdown'
 import type { Parent, PhrasingContent, Root, RootContent } from 'mdast'
 import { ArrowDownToLine, Download, ExternalLink, FileText, Image as ImageIcon, LoaderCircle, Paperclip } from 'lucide-react'
+import { appUrl } from '../basePath'
 import { Dialog, DialogContent, Segmented } from '../ui'
 import { Btn } from './controls'
 import { previewURL } from './model'
@@ -296,7 +297,7 @@ export function RequirementMarkdown({
             if (isProjectAttachmentUrl(href, projectId)) {
               return <a
                 className="work-md-file-chip"
-                href={`${href}?download=1`}
+                href={`${appUrl(href!)}?download=1`}
                 download
                 title="点击下载文件"
               >
@@ -313,13 +314,14 @@ export function RequirementMarkdown({
             if (!isProjectAttachmentUrl(src, projectId)) {
               return <span className="work-md-img-blocked">[{label}]</span>
             }
+            const resolvedSrc = appUrl(src!)
             return <button
               type="button"
               className="work-md-img-btn"
-              onClick={() => setPreviewImg({ src: src!, alt: label })}
+              onClick={() => setPreviewImg({ src: resolvedSrc, alt: label })}
               aria-label={`查看大图 ${label}`}
             >
-              <img src={src} alt={label} loading="lazy" />
+              <img src={resolvedSrc} alt={label} loading="lazy" />
             </button>
           },
         }}
@@ -371,7 +373,7 @@ function validateInlineUpload(file: File): { kind: 'image' | 'file' } | { error:
 }
 
 async function uploadInlineAttachment(projectId: string, file: File): Promise<{ name: string; url: string }> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/attachments`, {
+  const res = await fetch(appUrl(`/api/projects/${encodeURIComponent(projectId)}/attachments`), {
     method: 'POST',
     credentials: 'same-origin',
     headers: {

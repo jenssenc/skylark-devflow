@@ -14,6 +14,10 @@ const localDemo=!team&&!production&&!process.env.DEVFLOW_DATABASE_URL&&(review||
 if(production&&!process.env.DEVFLOW_DATABASE_URL)throw Error('正式模式需要独立 DEVFLOW_DATABASE_URL')
 const origins=process.env.DEVFLOW_ORIGIN?.split(',').map(s=>new URL(s.trim()).origin)??[]
 if(production&&(!origins.length||origins.some(origin=>!origin.startsWith('https://'))))throw Error('正式模式需要 HTTPS 的 DEVFLOW_ORIGIN')
+const rawBasePath=(process.env.DEVFLOW_BASE_PATH??'').trim().replace(/\/+$/,'')
+const basePath=rawBasePath&&rawBasePath!=='/'?rawBasePath:''
+if(basePath&&!/^\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(basePath))throw Error('DEVFLOW_BASE_PATH 必须是以 / 开头的合法路径前缀')
+const host=process.env.DEVFLOW_HOST?.trim()||'127.0.0.1'
 const client=process.argv.includes('--web')?fileURLToPath(new URL('../dist/client/',import.meta.url)):undefined
 if(client)await access(client+'index.html')
 localDatabase()
@@ -26,8 +30,8 @@ await migrate(db)
 const port=Number(team?process.env.DEVFLOW_TEAM_PORT??5200:review?process.env.DEVFLOW_REVIEW_PORT??5198:process.env.DEVFLOW_API_PORT??5197)
 if(team)await initializeLocalTeam(db,port)
 else await initialize(db,localDemo)
-const api=createApi(db,{localDemo,secure:production,allowedOrigins:origins,client,team})
-const endpoint=await api.listen({host:'127.0.0.1',port})
+const api=createApi(db,{localDemo,secure:production,allowedOrigins:origins,client,team,basePath})
+const endpoint=await api.listen({host,port})
 // Use a different hostname from the dev server so their cookies stay independent.
 console.log((client?'DevFlow Web + API ':'DevFlow API ')+(review?endpoint.replace('127.0.0.1','localhost'):endpoint)+(localDemo?' · 本机样例工作区':''))
 for(const signal of ['SIGTERM','SIGINT'] as const)process.once(signal,async()=>{await api.close();await db.end()})

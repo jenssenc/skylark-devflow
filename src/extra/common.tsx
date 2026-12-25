@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from 'react'
 import { ArrowUpRight, CircleCheck, CircleDashed, CircleDot, CirclePlay, CircleX, Clock3, RefreshCw, Search, UserRound, type LucideIcon } from 'lucide-react'
 import { Alert, Button, Checkbox, DataTableStatus, Dialog, DialogContent, SearchField, Segmented, Select, Tabs, TabsList, TabsTrigger } from '../ui'
+import { appUrl } from '../basePath'
 import { command, useDevflow, type PendingCommand } from '../client'
 import { OperationNumber } from '../ReceiptStatus'
 import { useWork } from '../work/context'
@@ -32,7 +33,7 @@ export function Pill({children,hue='gray',icon:Icon}: {children:ReactNode; hue?:
 export function Who({name}: {name?:string}) {
   const {data} = useDevflow()
   const i = data.members.filter(m=>m.kind==='agent').findIndex(m=>m.name===name)
-  return <span className="who">{i>=0 ? <img alt="" src={'/brand/assistant-'+['blue','jade','orange','violet'][i%4]+'.svg'}/> : <UserRound size={14}/>}{name || '未指派'}</span>
+  return <span className="who">{i>=0 ? <img alt="" src={appUrl('/brand/assistant-'+['blue','jade','orange','violet'][i%4]+'.svg')}/> : <UserRound size={14}/>}{name || '未指派'}</span>
 }
 export function Status({state}: {state:string}) {
   const tone = /已关闭|已验收|已上线|已完成|已采纳|已结案|已安装|已授权|已通过/.test(state)?'success':

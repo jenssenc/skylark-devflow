@@ -1,6 +1,7 @@
 import {useId, useRef, useState, type ComponentProps, type ReactNode} from 'react'
 import {ArrowDownToLine, CirclePlay, CircleCheck, CircleX, Clock3, CircleDot, CircleDashed, UserRound, Inbox, Search, Plus, Zap, MessageCircle, RotateCcw, Paperclip, ExternalLink, type LucideIcon} from 'lucide-react'
 import {Alert, Avatar, Button, Checkbox, DataTableStatus, Dialog, DialogContent, Input, SearchField, Select, Tabs, TabsList, TabsTrigger, Textarea} from '../ui'
+import {appUrl} from '../basePath'
 import {useDevflow,type PendingCommand} from '../client'
 import {OperationNumber} from '../ReceiptStatus'
 import {ends, formatBytes, isLocalAttachmentUrl, previewURL, stages, tags, unique, type Attachment, type Filters, type Requirement} from './model'
@@ -27,7 +28,7 @@ export function AttachmentLink({attachment}:{attachment:Attachment}) {
     const size = formatBytes(attachment.size)
     const isHtml = /\.html?$/i.test(attachment.name)
     const tip = attachment.name + (size ? ' · ' + size : '') + (isHtml ? ' · 下载后用浏览器打开' : '')
-    return <a className="work-file-chip is-local" href={`${attachment.url}?download=1`} download={attachment.name} title={tip}>
+    return <a className="work-file-chip is-local" href={`${appUrl(attachment.url)}?download=1`} download={attachment.name} title={tip}>
       <ArrowDownToLine size={13} aria-hidden/><span>{attachment.name}</span>{size && <small>{size}</small>}
     </a>
   }
@@ -43,7 +44,7 @@ export function Urgent(){return <span className="pill orange"><Zap size={13}/>�
 export function Who({name,avatar=false}:{name?:string,avatar?:boolean}) {
   const {data,user} = useDevflow()
   const i = data.members.filter(m=>m.kind==='agent').findIndex(m=>m.name===name)
-  return <span className="who" title={name}>{i>=0 ? <img src={'/brand/assistant-'+['blue','jade','orange','violet'][i%4]+'.svg'} alt="Agent"/> : avatar && name && name===user?.name ? <Avatar name={name} size="sm" src="/brand/profile.svg"/> : <UserRound size={14}/>}{name||'未指派'}</span>
+  return <span className="who" title={name}>{i>=0 ? <img src={appUrl('/brand/assistant-'+['blue','jade','orange','violet'][i%4]+'.svg')} alt="Agent"/> : avatar && name && name===user?.name ? <Avatar name={name} size="sm" src={appUrl('/brand/profile.svg')}/> : <UserRound size={14}/>}{name||'未指派'}</span>
 }
 const statusIcons = {active:CirclePlay,success:CircleCheck,error:CircleX,warning:Clock3,info:CircleDot,neutral:CircleDashed}
 export function Status({s}:{s:string}) {

@@ -36,7 +36,10 @@ const motionPreference={
     return 'import {usePrefersReducedMotion as useReducedMotion} from "@admin/lib/usePrefersReducedMotion";\n'+code.replace(', useReducedMotion','')
   }
 }
+const rawBase=(process.env.DEVFLOW_BASE_PATH??'').trim().replace(/\/+$/,'')
+const base=rawBase&&rawBase!=='/'?(rawBase.startsWith('/')?rawBase:'/'+rawBase)+'/':'/'
 export default defineConfig({
+  base,
   optimizeDeps:{entries:["index.html"]},plugins:[designPreview,motionPreference,...ui.plugins],resolve:ui.resolve,
   build:{outDir:'dist/client',rollupOptions:{output:{manualChunks(id){
     if(id.includes('/node_modules/framer-motion/')||id.includes('/node_modules/motion-'))return 'motion'

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, Download, ExternalLink, Film, Image as ImageIcon, Play } from 'lucide-react'
+import { appUrl } from '../basePath'
 import { Dialog, DialogContent, FileDropzone, formatFileSize, type FileDropzoneItem } from '../ui'
 import { useDevflow } from '../client'
 import { Btn } from './common'
@@ -16,7 +17,7 @@ const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif'])
 const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'ogv'])
 
 export function mediaUrl(projectId: string, mediaId: string, download = false) {
-  return `/api/projects/${encodeURIComponent(projectId)}/media/${encodeURIComponent(mediaId)}${download ? '?download=1' : ''}`
+  return appUrl(`/api/projects/${encodeURIComponent(projectId)}/media/${encodeURIComponent(mediaId)}${download ? '?download=1' : ''}`)
 }
 
 export function validateBugMediaFile(file: File): string | undefined {
@@ -52,7 +53,7 @@ function uploadBugMedia(
       return
     }
     options.signal.addEventListener('abort', abort, { once: true })
-    xhr.open('POST', `/api/projects/${encodeURIComponent(projectId)}/media`, true)
+    xhr.open('POST', appUrl(`/api/projects/${encodeURIComponent(projectId)}/media`), true)
     xhr.withCredentials = true
     xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream')
     xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name || 'media'))

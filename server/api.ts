@@ -1,3 +1,5 @@
+import {readFile} from 'node:fs/promises'
+import {join} from 'node:path'
 import send from '@fastify/send'
 import {directory,administer} from './admin.ts'
 import {accountAppearance,saveAccountAppearance} from './appearance.ts'
@@ -11,13 +13,25 @@ import {uploadMedia,readMedia,deleteMedia,MAX_VIDEO_BYTES} from './media.ts'
 import {uploadAttachment,readAttachment,deleteAttachment,MAX_ATTACHMENT_BYTES} from './attachments.ts'
 import {getWhWeek,getWhEntries,getWhOperation,mutateWhEntry,getWhReport,getWhSettings,saveWhRule,mutateWhMonth,saveWhEstimate,exportWhExcel} from './wh/index.ts'
 
-export function createApi(db:Database,{localDemo=false,secure=false,allowedOrigins=[],client,team=false}:{localDemo?:boolean;secure?:boolean;allowedOrigins?:string[];client?:string;team?:boolean}={}){
-  const api=Fastify({bodyLimit:2*1024*1024,logger:false,forceCloseConnections:true})
+export function createApi(db:Database,{localDemo=false,secure=false,allowedOrigins=[],client,team=false,basePath=''}:{localDemo?:boolean;secure?:boolean;allowedOrigins?:string[];client?:string;team?:boolean;basePath?:string}={}){
+  const prefix=basePath.trim().replace(/\/+$/,'')
+  if(prefix&&!/^\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(prefix))throw Error('basePath 必须是以 / 开头的合法路径前缀')
+  const api=Fastify({
+    bodyLimit:2*1024*1024,logger:false,forceCloseConnections:true,
+    // Support both prefix-stripped proxies (Nginx `proxy_pass http://host:port/;`) and direct prefixed paths.
+    rewriteUrl:prefix?(req=>{
+      const raw=req.url||'/'
+      if(raw===prefix)return '/'
+      if(raw.startsWith(prefix+'/'))return raw.slice(prefix.length)
+      if(raw.startsWith(prefix+'?'))return '/'+raw.slice(prefix.length)
+      return raw
+    }):undefined,
+  })
   const dummy=hashPassword(secret())
   const attempts=new Map<string,{reset:number;count:number}>()
   const cookieName=team?'df_team_session':'df_session'
   api.decorate('devflowCookie',cookieName)
-  const cookie=(token:string,seconds:number)=>cookieName+'='+token+'; HttpOnly; SameSite=Strict; Path=/api; Max-Age='+seconds+(secure?'; Secure':'')
+  const cookie=(token:string,seconds:number)=>cookieName+'='+token+`; HttpOnly; SameSite=Strict; Path=${prefix}/api; Max-Age=`+seconds+(secure?'; Secure':'')
   const timers=new Set<ReturnType<typeof setInterval>>()
   api.addHook('onClose',async()=>{for(const timer of timers)clearInterval(timer);timers.clear()})
   api.addHook('onRequest',async (req,reply)=>{
@@ -55,6 +69,13 @@ export function createApi(db:Database,{localDemo=false,secure=false,allowedOrigi
     }
     for(const path of ['/','/index.html'])api.get(path,async(req,reply)=>{
       reply.header('Referrer-Policy','no-referrer').header('X-Frame-Options','DENY')
+      if(prefix){
+        let html=await readFile(join(client,'index.html'),'utf8')
+        const meta=`<meta name="df-base" content="${prefix}"/>`
+        if(!html.includes('name="df-base"'))html=html.replace('</head>',`  ${meta}\n</head>`)
+        html=html.replace(/(href|src)="\/(assets|brand)\//g,`$1="${prefix}/$2/`)
+        return reply.type('text/html; charset=utf-8').send(html)
+      }
       return productFile(req,reply,'index.html')
     })
     for(const folder of ['assets','brand'])api.get('/'+folder+'/:file',async(req,reply)=>{
