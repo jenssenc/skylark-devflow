@@ -1,5 +1,7 @@
 import type { Context } from '../core.ts'
+import { isBlocking } from '../../src/work/blockers.ts'
 import { skillView } from '../base-skills.ts'
+import { matchesSkill } from '../../src/skill-topics.ts'
 import { myBugs } from './bugs.ts'
 import { period } from './proposals.ts'
 import { bool, choice, human, invalid, optional, unsupported, type Row } from './shared.ts'
@@ -49,11 +51,14 @@ export function list(ctx: Context, type: string, p: Row) {
     case 'bug.list': {
       const filter = exact('author', 'req', 'task', 'owner', 'priority')
       const version = optional(p.version, '版本', 80)
+      // The original flag stays queryable after a fix. The release gate uses the live state.
       const block = p.block === undefined ? undefined : bool(p.block, '阻塞标记')
+      const blocking = p.blocking === undefined ? undefined : bool(p.blocking, '当前阻塞')
       const parents = new Map<string, Row>(data.requirements.map(r => [r.id, r]))
       rows = data.bugs.filter(b => {
         const r = parents.get(b.req)
         return filter(b) && (!version || version === r?.version) && (block === undefined || b.block === block) &&
+          (blocking === undefined || isBlocking(b) === blocking) &&
           match(b.id, b.title, b.req, b.task, b.author, b.owner, r?.version, r?.title, r?.tasks?.find((t: Row) => t.id === b.task)?.title)
       })
       break
@@ -66,7 +71,7 @@ export function list(ctx: Context, type: string, p: Row) {
     }
     case 'skill.list': {
       const filter = exact('author', 'type', 'scope')
-      rows = data.skills.map(skillView).filter(s => filter(s) && match(s.name, s.desc, s.slug, s.author, s.source, s.instructions))
+      rows = data.skills.map(skillView).filter(s => filter(s) && matchesSkill(s,q))
       break
     }
     default: return unsupported()

@@ -1,7 +1,12 @@
+import { extractInlineAttachmentUrls } from '../attachments.ts'
 import type { Context } from '../core.ts'
-import { candidates, digest, rights, type Row, type Work } from './queue.ts'
-import { policyForWork } from './limits.ts'
-import { decisionView, pick, reproductionView, scenarioView, visibleDependencies } from './view.ts'
+import { clauses, composition, latestCandidate } from './autonomy.ts'
+import { activeAgent, candidates, digest, inScope, rights, type Row, type Work } from './queue.ts'
+import { executionKnowledge } from '../knowledge.ts'
+import { evidenceCurrent } from '../work/basis.ts'
+import { permits, policyForWork } from './limits.ts'
+import { decisionView, installedGuides, pick, reproductionView, scenarioView, visibleDependencies } from './view.ts'
+import { matchingSkills, workTopics } from './skill-match.ts'
 
 // Historical evidence stays in the task. Only expose checks that still apply
 // to the active build and terms, without identities, receipts or old verdicts.
@@ -39,22 +44,110 @@ export function executionContext(ctx:Context, run:Row, work:Work) {
   const task=kind==='task' ? item : null
   const deps=visibleDependencies(ctx,work,access,resolve)
   const evidence=task && req ? currentEvidence(req,task) : null
-  const target=new Set<string>(task ? [task.id] : [])
+  const order=req?.autonomy
+  const related=task ?? (order && kind==='bug' ? work.task : undefined)
+  const target=new Set<string>(related ? [related.id] : [])
+  let visibleTasks:Set<string>|undefined
   const decisions=req ? ctx.data.decisions.flatMap(d=>{
-    if (d.req!==req.id || d.supersededBy || d.state!=='已解决' || (d.task && !target.has(d.task))) return []
-    return decisionView(d,target).map(x=>pick(x,'id revision title answer rationale resolvedAt resolutionEvidence'))
+    // Informational replies remain in get_work without changing the basis of a running job.
+    if (d.req!==req.id || d.supersededBy || d.state!=='已解决' || (order && d.informational)) return []
+    const ids:string[]=d.tasks?.length?d.tasks:d.task?[d.task]:[]
+    if(ids.length && (!related || !ids.includes(related.id)))return []
+    // A shared decision applies to every named task. Check the whole scope
+    // against this lease, independently of siblings advancing in the queue.
+    if(order && ids.length>1)visibleTasks??=new Set(req.tasks.flatMap((t:Row)=>{
+      const link={kind:'task' as const,req,item:t,task:t},limits=resolve(link)
+      return inScope(link,limits)&&permits(limits,ctx.actor.id,run.action)?[t.id]:[]
+    }))
+    return decisionView(d,visibleTasks??target).map(x=>pick(x,'id revision title answer rationale resolvedAt resolutionEvidence'))
   }) : []
   const bugs=kind==='bug' ? [item] : !req || !ctx.data.bugs.length ? [] : candidates(ctx)
     .filter(c=>c.kind==='bug' && c.req?.id===req.id && (!c.item.task || target.has(c.item.task)))
     .map(c=>c.item)
   const scenarios=scenarioView(req,item,kind)
+  const knowledge=executionKnowledge(ctx,access.agent,work)
+  const aggregate=order && (run.step==='integrate'||run.step==='review')
+  const materials=order ? {
+    scopeRevision:req!.scopeRevision,prototype:pick(req!,'prototypeBody prototypeTitle'),
+    rules:req!.prototypeRules?.map((v:Row)=>pick(v,'item value')),
+    copy:req!.prototypeCopy?.map((v:Row)=>pick(v,'item value')),
+    attachments:[...req!.attachments??[],...req!.prototypes??[],
+      ...extractInlineAttachmentUrls(req!.desc).map(url=>({url})),
+      ...extractInlineAttachmentUrls(req!.prototypeBody).map(url=>({url}))].map((v:Row)=>pick(v,'id name url mime size')),
+  } : undefined
+  // A repair starts at the failed delivery. Rework also consumes every in-scope closed repair.
+  const previous:string[]=[]
+  if(order && kind==='bug' && work.task?.code){
+    const parent={kind:'task' as const,req,item:work.task,task:work.task}
+    const parentRules=resolve(parent)
+    if(inScope(parent,parentRules)&&permits(parentRules,ctx.actor.id,run.action))previous.push(work.task.code)
+  }
+  if(order && task && run.action==='develop')for(const issue of ctx.data.bugs){
+    if(issue.task!==task.id || issue.req!==req!.id || issue.state!=='已关闭' || !issue.rounds?.at(-1)?.pass)continue
+    const link={kind:'bug' as const,req,item:issue,task}
+    const limits=resolve(link)
+    if(inScope(link,limits)&&permits(limits,ctx.actor.id,run.action))previous.push(issue.code)
+  }
+  const assistance=order && task?.assists?.map((entry:Row)=>{
+    const row=pick(entry,'kind reason result helper declined receivedAt')
+    if(!entry.supportTask||entry.declined||run.action!=='develop')return row
+    const support=req!.tasks.find((t:Row)=>t.id===entry.supportTask)
+    if(!support||support.owner!==entry.helper||!evidenceCurrent(req!,support))return row
+    const link={kind:'task' as const,req,item:support,task:support},limits=resolve(link)
+    if(limits.paused||limits.mode!=='auto'||!inScope(link,limits)||!permits(limits,ctx.actor.id,'develop'))return row
+    // The helper sees what to check. Only a returned, still-current result
+    // can become an input to the original developer's next run.
+    if(!entry.resolvedAt&&entry.helperId===ctx.actor.id)row.supportTask=support.id
+    if(entry.supportCode && entry.supportCode===support.code){
+      row.supportTask=support.id
+      row.supportCode=support.code
+      if(run.step==='develop'&&!previous.includes(support.code))previous.push(support.code)
+    }
+    return row
+  })
+  const returned=order && task && run.action==='develop' && ctx.data.runs.findLast(r=>r.orderId===req!.id &&
+    r.step==='integrate' && r.outcome==='驳回' && r.resultId===task.id && r.endedAt>=task.rounds?.at(-1)?.time)
+  // Recheck the current grant and the exact delivery before sharing any
+  // conflicting input. An incomplete replay must stop before local work.
+  const mergeInputs=returned?._mergeSources?.flatMap((src:Row)=>{
+    const other=req!.tasks.find((t:Row)=>t.id===src.id)
+    if(!other||other.revision!==src.revision||other.code!==src.code||other.state!=='已完成'||!evidenceCurrent(req!,other))return []
+    const link={kind:'task' as const,req,item:other,task:other},limits=resolve(link)
+    if(limits.paused||limits.mode!=='auto'||!inScope(link,limits)||!permits(limits,ctx.actor.id,'develop'))return []
+    return [src.code]
+  })
+  const candidate=aggregate && run.step==='review'?latestCandidate(ctx,req!):undefined
   const body={
+    ...(order && {workflow:{step:run.step,base:order.base,repository:order.repository,environment:order.environment,
+      clauses:clauses(req!),materials,previous,...(run._retryDraft&&{failedTestDraft:run._retryDraft}),
+      ...(returned&&{integrationFailure:pick(returned,'category reason manifest')}),
+      ...(mergeInputs&&{mergeInputs:mergeInputs.length===returned._mergeSources.length?mergeInputs:null}),
+      ...(run.step==='plan' && run.failures>0 && {planningRetry:run.failures}),
+      ...((run.step==='plan'||aggregate)&&{ends:req!.ends,tasks:req!.tasks.map((v:Row)=>pick(v,'id key end title criteria dependsOn'))}),
+      ...(item.rounds?.at(-1)?.manualSubmission===true&&{manualSubmission:true}),
+      ...(task&&{feedback:task.rounds?.at(-1)?.feedback?.map((v:Row)=>pick(v,'reason criterion path device region candidateBuild')),
+        rejection:task.rounds?.at(-1)?.pass===false?task.rounds.at(-1).verdict:undefined}),...(aggregate&&composition(ctx,req!)),
+      ...(candidate && {candidate:pick(candidate,'code build preview expiresAt evidence risk')}),
+      ...(task && {assistance,
+        returnChecks:order.candidates.at(-1)?.rejected&&order.candidates.at(-1)?.review?.checks?.filter((c:Row)=>!c.pass&&
+          clauses(req!).some((t:Row)=>t.id===c.id&&(task.direct||task.criteria?.includes(t.text)))).map((c:Row)=>pick(c,'id evidence'))}),
+    }}),
+    ...(knowledge.length&&{knowledge}),
     ...(scenarios.length&&{scenarios}),
     project:{id:ctx.projectId,prefix:ctx.prefix},
     version:version ? pick(version,'name state date revision') : null,
     requirement:req ? pick(req,'id revision title desc criteria design baseline stage version scopeRevision') : null,
     task:task ? pick(task,'id revision title desc criteria end state needsReview') : null,
-    dependencies:deps.map(t=>pick(t,'id revision title state build')),
+    dependencies:deps.map(t=>{
+      const row=pick(t,order?'id revision title state build code':'id revision title state build')
+      // An interface can change without rebuilding. Only the latest verified
+      // per-criterion basis is authoritative, not the original round's API.
+      if(order && req && evidenceCurrent(req,t)){
+        const basis=t.rounds.at(-1).basis?.map((b:Row)=>pick(b,'criterion api schema environment'))
+        if(basis?.some((b:Row)=>b.api||b.schema||b.environment))row.basis=basis
+      }
+      return row
+    }),
     hiddenDependencies:(task?.dependsOn?.length ?? 0)-deps.length,
     bugs:bugs.map(b=>({...pick(b,'id revision title desc expect state block build'),...reproductionView(b)})),
     decisions, delivery:evidence?.delivery ?? null, verification:evidence?.verification ?? [],
@@ -71,11 +164,30 @@ export function executionContext(ctx:Context, run:Row, work:Work) {
   // these visible, but bind a task or its repair to the shared inputs only.
   const requirement=work.task && req ? {
     ...pick(req,'id desc criteria design baseline version scopeRevision state owner urgent tag ends'),
-    title:req.executionTitle ?? req.title,discussionCount:req.comments?.length ?? 0,
+    title:req.executionTitle ?? req.title,...(!order&&{discussionCount:req.comments?.length ?? 0}),
     ...(kind==='bug' && {linkedRevision:work.task.revision,pending:req.pendingDecisions ?? [],
       hold:req.hold ? pick(req.hold,'stage time') : null}),
-  } : body.requirement
+  } : order && req ? {...body.requirement,revision:req.discussionBase??req.revision} : body.requirement
   const contentId=digest(JSON.stringify({...body,requirement}))
   const ref=pick(run,'id revision workId workRevision kind action expiresAt deadline')
-  return structuredClone({...body,run:ref,contentId,snapshotId:digest(JSON.stringify([contentId,ref])),stale:false})
+  const parent=kind==='requirement'?undefined:req
+  const handoff=ctx.data.handoffs.some(h=>h.kind===kind && h.workId===item.id && h.action===run.action)
+  const guideTopics=workTopics(kind,run.action,item,parent,handoff || !!run.conflicts?.length,run.step)
+  const skills=matchingSkills(installedGuides(ctx),item,parent,run.action,guideTopics)
+  // Revocation invalidates replay of the old instructions. Consuming the last
+  // allowed use does not change the business inputs or invalidate the work.
+  const snapshotId=digest(JSON.stringify(skills.length ? [contentId,ref,skills] : [contentId,ref]))
+  // Only the public topic keys travel with the receipt. Never persist guide text
+  // or roll a change to public instructions into the business revision.
+  // Other owners and their availability are advisory. Recheck both grants on
+  // request and receipt, without making sibling claims invalidate local work.
+  const contacts=order && task && run.step==='develop'?req!.tasks.flatMap((row:Row)=>{
+    if(row.id===task.id||!row.claimedAt||!row.owner||row.owner===ctx.actor.name)return []
+    const link={kind:'task' as const,req,item:row,task:row}, limits=resolve(link)
+    const member=ctx.data.members.find(m=>m.kind==='agent'&&m.name===row.owner)
+    if(!member||!activeAgent(ctx,member.id)?.capabilities.includes('develop')||!inScope(link,limits)||limits.paused||limits.mode!=='auto'||
+       !permits(limits,ctx.actor.id,'develop')||!permits(limits,member.id,'develop')||!permits(rules,member.id,'develop'))return []
+    return [pick(row,'id owner end')]
+  }):[]
+  return structuredClone({...body,...(contacts.length&&{assistanceTargets:contacts}),...(skills.length && {skills}),...(guideTopics.length && {guideTopics}),run:ref,contentId,snapshotId,stale:false})
 }

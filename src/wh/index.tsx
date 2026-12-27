@@ -1,8 +1,7 @@
-import { useEffect, useState } from 'react'
-import { useDevflow } from '../client'
+import { useDevflow, usePageState } from '../client'
 import { useWork } from '../work/context'
 import '../../docs/UXD-前端设计与工作体验/设计稿/设计源文件/工时.css'
-import { currentMonthStr } from './api'
+import { currentMonthStr, monthLabel, nextMonths, shiftDate } from './api'
 import { WhWeek } from './Week'
 import { WhEntry, WhDraft } from './Entry'
 import { WhReports, type WhReportFilters } from './Reports'
@@ -40,49 +39,39 @@ export const WH_TITLES: Record<string, string> = {
 }
 
 export default function WorkHours({ page }: { page: string }) {
-  const { id, project, navigate } = useDevflow()
+  const { id, project, navigate, origin, back } = useDevflow()
   const { go } = useWork()
 
-  const [weekParam, setWeekParam] = useState('')
-  const [detailProjectId, setDetailProjectId] = useState('')
-  const [filters, setFilterState] = useState<WhReportFilters>(() => ({
+  const [weekParam, setWeekParam] = usePageState<string | undefined>('wh.week', undefined)
+  const selectedWeek = weekParam ?? (/^\d{4}-\d{2}-\d{2}$/.test(id) ? id : '')
+  const target = /^([a-f0-9-]{36}):(.*)$/i.exec(id)
+  const detailProjectId = target?.[1] || project?.id
+  const reqId = target?.[2] ?? id
+  const [filters, setFilterState] = usePageState<WhReportFilters>('wh.filters', () => ({
     month: currentMonthStr(),
     projectId: project?.id || 'all',
-    version: '',
+    version: page === 'wh-versions' ? id : '',
     personId: '',
     direction: '',
     workKind: '',
   }))
 
-  // Keep project filter aligned when switching top-bar project (never retain a revoked/old project!)
-  useEffect(() => {
-    if (project?.id) {
-      setDetailProjectId('')
-      setFilterState(cur => (cur.projectId === 'all' ? cur : { ...cur, projectId: project.id, version: '', personId: '' }))
-    }
-  }, [project?.id])
-
-  // Honor direct version links such as #wh-versions/1.7.0 from the Versions page
-  useEffect(() => {
-    if (page === 'wh-versions' && id) {
-      setFilterState(cur => ({ ...cur, version: id }))
-    }
-  }, [page, id])
-
   const setFilters = (patch: Partial<WhReportFilters>) =>
     setFilterState(cur => ({ ...cur, ...patch }))
 
   const resetFilters = () =>
-    setFilterState(cur => ({
-      month: cur.month,
-      projectId: 'all',
+    setFilters({
       version: '',
       personId: '',
       direction: '',
       workKind: '',
-    }))
+    })
 
   const goWh = (next: string, arg?: string, targetProjectId?: string) => {
+    if (origin && next === origin.page && !targetProjectId) {
+      if (next === 'wh-week' && arg) origin.values.set('wh.week', arg)
+      if ((!arg || next === 'wh-week') && back()) return
+    }
     if (next === 'mine') {
       go('mine')
       return
@@ -93,7 +82,8 @@ export default function WorkHours({ page }: { page: string }) {
       return
     }
     if (next === 'wh-detail' || next === 'wh-estimate') {
-      setDetailProjectId(targetProjectId || '')
+      const source = targetProjectId || (!arg && filters.projectId !== 'all' ? filters.projectId : project?.id)
+      if (source && source !== project?.id) return navigate(next, source + ':' + (arg ?? ''))
     }
     navigate(next, arg)
   }
@@ -102,14 +92,27 @@ export default function WorkHours({ page }: { page: string }) {
     case 'wh-week':
       return (
         <WhWeek
-          weekStartParam={weekParam || (/^\d{4}-\d{2}-\d{2}$/.test(id) ? id : undefined)}
+          key={selectedWeek}
+          weekStartParam={selectedWeek || undefined}
           onSetWeek={w => setWeekParam(w)}
           onGoWh={goWh}
-          onBackMine={() => go('mine')}
+          onBackMine={() => { if (!back()) go('mine', undefined, true) }}
         />
       )
-    case 'wh-entry':
-      return <WhEntry preset={id || undefined} onGoWh={goWh} />
+    case 'wh-entry': {
+      const month = /^month:([1-9][0-9]{3}-(?:0[1-9]|1[0-2]))$/.exec(id)?.[1]
+      const week = /^week:([1-9][0-9]{3}-[0-9]{2}-[0-9]{2}):(.*)$/.exec(id)
+      const day = /^day:([1-9][0-9]{3}-[0-9]{2}-[0-9]{2})$/.exec(id)?.[1]
+      const initialDate = day && shiftDate(day, 0) === day ? day : undefined
+      const start = week?.[1]
+      const period = month
+        ? { start: month + '-01', end: shiftDate(nextMonths(month, 1)[0] + '-01', -1), label: monthLabel(month) }
+        : start && shiftDate(start, 0) === start
+          ? { start, end: shiftDate(start, 6), label: start + ' 至 ' + shiftDate(start, 6) }
+          : undefined
+      const preset = period || initialDate ? week?.[2] : id
+      return <WhEntry key={id} preset={preset || undefined} initialDate={initialDate} period={period} onGoWh={goWh} />
+    }
     case 'wh-draft':
       return <WhDraft onGoWh={goWh} />
     case 'wh-people':
@@ -129,8 +132,9 @@ export default function WorkHours({ page }: { page: string }) {
     case 'wh-detail':
       return (
         <WhDetail
-          reqId={id}
-          detailProjectId={detailProjectId || undefined}
+          key={id}
+          reqId={reqId}
+          detailProjectId={detailProjectId}
           filters={filters}
           resetFilters={resetFilters}
           onGoWh={goWh}
@@ -140,8 +144,9 @@ export default function WorkHours({ page }: { page: string }) {
     case 'wh-estimate':
       return (
         <WhEstimate
-          targetReqParam={id || undefined}
-          detailProjectId={detailProjectId || undefined}
+          key={id}
+          targetReqParam={reqId || undefined}
+          detailProjectId={detailProjectId}
           filters={filters}
           onGoWh={goWh}
         />

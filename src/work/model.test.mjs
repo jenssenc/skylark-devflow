@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {emptyData} from '../types.ts'
+import {blockerIndex} from './blockers.ts'
 import {normalize, matched, totals, due, queue, filterQueue, inTab, selectItem, selectVersion, blockers, overlaps, previewURL, stamp, scheduled, ref} from './model.ts'
 
 const me = {id:'human-1',name:'小林',role:'admin',kind:'human'}
@@ -18,6 +19,34 @@ test('同一条需求按任务、组合条件、当前身份未读过滤，计�
   assert.deepEqual(ref(selectItem(rows,'W-2').task),{id:'W-2',revision:2})
   assert.equal(selectItem(rows,'W-99').req,undefined)
 })
+test('工作台搜索缓存按快照区分同编号任务，默认筛选不修改原排序',()=>{
+  const index=new WeakMap()
+  const changed=normalize([{...req,tasks:[{...req.tasks[0],title:'切换列顺序',owner:'小张'}]}],me)
+  const other=normalize([{...req,title:'套餐查询',tasks:[]}],me)
+  for(const source of [rows,changed,other,rows]){
+    for(const q of [' w-2 ', '导出列', '列顺序 小张', '套餐查询', 'W-1 列表', '']){
+      assert.deepEqual(matched(source,{q},index),matched(source,{q}))
+    }
+  }
+  const ordered=[...rows,...other]
+  matched(ordered,{},index).reverse()
+  assert.equal(ordered[0],rows[0])
+})
+
+test('项目、需求、任务阻塞取并集，保持原始顺序并忽略无效或已解除的阻塞',()=>{
+  const bugs=[{task:'A',req:'R'},{},{req:'R'},{req:'R',task:'B'},{req:'S'},{state:'已关闭'},
+    {state:'已撤销',task:'A'},{block:false,req:'R'},{task:'A'},{}].map((bug,index)=>({id:'BUG-'+index,block:true,...bug}))
+  for(const list of [bugs,bugs.slice(0,1),[],bugs.slice(2,8)]){
+    const index=blockerIndex(list)
+    for(const [parent,child] of [['R','A'],['R','B'],['S','C'],['T','D']]){
+      const expected=list.filter(bug=>bug.block&&!['已关闭','已撤销'].includes(bug.state)&&
+        (bug.task?bug.task===child:!bug.req||bug.req===parent))
+      assert.equal(index.has(parent,child),expected.length>0)
+      assert.deepEqual(index.forTask(parent,child),expected)
+    }
+  }
+})
+
 test('排期与池互斥，统计分母含等待分支，区分未拆和 0 完成',()=>{
   const list = ['待领取','待讨论','待协作','受阻','待完善','联调中','待测试','已验收','已上线'].map(stage=>({...req,stage}))
   list.push({...req,version:'',state:'待评估'})

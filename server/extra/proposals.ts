@@ -1,7 +1,51 @@
 import { createHash } from 'node:crypto'
 import { nextId, uid, type Context } from '../core.ts'
+import { readResolvedAttachment } from '../attachments.ts'
 import { activeAgent } from '../automation/queue.ts'
 import { change, choice, conflict, denied, entity, event, expected, human, invalid, isSelf, optional, record, required, state, strings, unsupported, type Row } from './shared.ts'
+
+function safeUrl(value: unknown, label: string): string {
+  const s = optional(value, label, 2048)
+  if (!s) return ''
+  try {
+    const parsed = new URL(s)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') invalid(label + '仅支持 http/https 链接')
+    return parsed.toString()
+  } catch {
+    invalid(label + '链接格式不正确')
+  }
+}
+
+function rawAttachments(value: unknown): { name: string; url: string }[] {
+  if (value == null) return []
+  if (!Array.isArray(value) || value.length > 32) invalid('附件列表格式或数量有误')
+  return value.map(item => {
+    const rec = record(item)
+    const url = optional(rec.url, '附件地址', 2048)
+    if (!url) invalid('请提供附件地址')
+    if (url.startsWith('/api/projects/')) {
+      return { name: optional(rec.name, '附件名称', 256), url }
+    }
+    return { name: required(rec.name, '附件名称', 256), url: safeUrl(url, '附件') }
+  })
+}
+
+function resolveAttachments(ctx: Context, list: { name: string; url: string }[]) {
+  return list.map(item => {
+    if (item.url.startsWith('/api/projects/')) {
+      const resolved = readResolvedAttachment(ctx, item.url)
+      if (!resolved) invalid('附件不存在或不属于当前项目，请重新上传')
+      return { id: resolved.id, name: item.name || resolved.name, url: resolved.url, size: resolved.size, mime: resolved.mime }
+    }
+    return { name: item.name, url: item.url }
+  })
+}
+
+function criteriaList(value: unknown): string[] {
+  if (value == null) return []
+  if (!Array.isArray(value) || value.length > 32) invalid('验收条款需为列表且不超过 32 项')
+  return [...new Set(value.map(item => required(item, '验收条款', 500)))]
+}
 
 export function period(value: unknown): string {
   return Number.isSafeInteger(value) ? String(value) : optional(value, '期次', 80)
@@ -14,11 +58,18 @@ function ratings(p: Row) {
   }
 }
 function fields(p: Row) {
+  const criteria = criteriaList(p.criteria)
+  const design = safeUrl(p.design, '设计稿')
+  const attachments = rawAttachments(p.attachments)
   return {
-    title: required(p.title, '提案标题', 200), desc: required(p.desc, '提案说明'),
+    title: required(p.title, '提案标题', 200), desc: required(p.desc, '提案说明', 64000),
     externalId: optional(p.externalId, '外部编号', 200), tag: optional(p.tag, '标签', 60),
-    source: optional(p.source, '提案来源', 120) || '团队建议', evidence: optional(p.evidence, '依据'),
-    observation: optional(p.observation, '观察'), suggestion: optional(p.suggestion, '建议'), ...ratings(p),
+    source: optional(p.source, '提案来源', 120) || '团队建议', evidence: optional(p.evidence, '依据', 16000),
+    observation: optional(p.observation, '观察', 16000), suggestion: optional(p.suggestion, '建议', 16000),
+    ...(criteria.length ? { criteria } : {}),
+    ...(design ? { design } : {}),
+    ...(attachments.length ? { attachments } : {}),
+    ...ratings(p),
   }
 }
 type Fields = ReturnType<typeof fields>
@@ -28,8 +79,11 @@ function create(ctx: Context, input: Fields, issue: string, file = '') {
     const existing = data.proposals.find(x => x.externalId === input.externalId)
     if (existing) return existing
   }
+  const attachments = input.attachments ? resolveAttachments(ctx, input.attachments) : undefined
   const row = {
-    ...input, id: nextId(data, 'P'), author: actor.name, authorId: actor.id, state: '待审核', period: issue,
+    ...input,
+    ...(attachments?.length ? { attachments } : {}),
+    id: nextId(data, 'P'), author: actor.name, authorId: actor.id, state: '待审核', period: issue,
     revision: 1, req: '', reason: '', file, created: now, updated: now, reviews: [],
   }
   data.proposals.unshift(row)
@@ -160,8 +214,11 @@ function prepare(ctx: Context, type: string, p: Row): () => Row {
   if (type !== 'proposal.adopt') return unsupported()
   const input = {
     [Symbol.for('devflow.proposal')]: row,
-    title: required(p.title ?? row.title, '需求标题', 200), desc: required(p.desc ?? row.desc, '需求说明'),
+    title: required(p.title ?? row.title, '需求标题', 200), desc: required(p.desc ?? row.desc, '需求说明', 64000),
     source: row.id, tag: optional(p.tag ?? row.tag, '标签', 60), ends: strings(p.ends, '需求端', 32),
+    criteria: p.criteria !== undefined ? criteriaList(p.criteria) : (row.criteria ?? []),
+    design: safeUrl(p.design ?? row.design, '设计稿'),
+    attachments: p.attachments !== undefined ? rawAttachments(p.attachments) : (row.attachments ?? []).map((a: { name: string; url: string }) => ({ name: a.name, url: a.url })),
   }
   const assessment = ratings({ ...row, ...p })
   const history = [...(row.history ?? []), { ...stamp, before: ratings(row), after: assessment }]

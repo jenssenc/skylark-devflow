@@ -1,12 +1,15 @@
-import {createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode} from 'react'
+import {permitted} from './roles'
+import {createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode} from 'react'
 import {QueryClient, QueryClientProvider, useQuery, useQueryClient} from '@tanstack/react-query'
 import {appUrl} from './basePath'
+import {useNavigation,useVisitState} from './navigation'
 import {emptyData,type Actor,type Project,type Role,type ProjectData} from './types'
 import {Toast} from './ui'
 import {rememberReceipt} from './pendingReceipts'
 import {GlobalInteractionSounds} from './work/appearance/GlobalInteractionSounds'
 import {withResultSound} from './work/appearance/soundService'
 import {useAppearance} from './work/appearance/preferences'
+import type {KnowledgePhase} from './knowledge'
 import type {AccountAppearance} from './types'
 
 interface Session {user:Actor;projects:Project[];appearance?:AccountAppearance}
@@ -38,30 +41,22 @@ async function request<T>(path:string,body?:unknown,signal?:AbortSignal,method=b
   return data
 }
 const projectInUrl=()=>new URL(location.href).searchParams.get('project')
+const selectedProject=()=>projectInUrl()??sessionStorage.getItem('devflow.project')??''
 function rememberProject(id:string,reset=false){
   const url=new URL(location.href)
   if(id){url.searchParams.set('project',id);sessionStorage.setItem('devflow.project',id)}
   else {url.searchParams.delete('project');sessionStorage.removeItem('devflow.project')}
   if(reset)url.hash='board'
   if(reset&&id)history.pushState(null,'',url)
-  else history.replaceState(null,'',url)
-}
-const route=()=>{
-  const [page,id]=window.location.hash.slice(1).split('/')
-  try{return {page:page||'board',id:id?decodeURIComponent(id):''}}catch{return {page:'board',id:''}}
+  else history.replaceState(reset?null:history.state,'',url)
 }
 function useService(){
   const client=useQueryClient()
-  const [address,setAddress]=useState(route)
   const [message,setMessage]=useState({text:'',idx:0})
-  const [chosen,setChosen]=useState(()=>projectInUrl()??sessionStorage.getItem('devflow.project')??'')
+  const [chosen,setChosen]=useState(selectedProject)
+  const restoreProject=useCallback(()=>setChosen(selectedProject()),[])
   const notify=useCallback((text:string)=>setMessage(m=>({text,idx:m.idx+1})),[])
   const closeToast=useCallback((open:boolean)=>{if(!open)setMessage(m=>({...m,text:''}))},[])
-  const navigate=useCallback((page:string,id?:string)=>{
-    window.location.hash=page+(id?'/'+encodeURIComponent(id):'')
-    setAddress(route())
-  },[])
-  useEffect(()=>{const change=()=>setAddress(route());window.addEventListener('hashchange',change);return ()=>window.removeEventListener('hashchange',change)},[])
   const session=useQuery<Session|null>({queryKey:['session'],refetchInterval:q=>{
     const s=q.state.data
     // Without an accessible project there is no event stream to announce a new grant.
@@ -74,7 +69,6 @@ function useService(){
   const project=projects.find(p=>p.id===chosen)??(unavailable?null:projects[0]??null)
   const projectId=project?.id??''
   useEffect(()=>{if(projectId)rememberProject(projectId)},[projectId])
-  useEffect(()=>{const back=()=>{setAddress(route());setChosen(projectInUrl()??sessionStorage.getItem('devflow.project')??'')};window.addEventListener('popstate',back);return ()=>window.removeEventListener('popstate',back)},[])
   const base='/projects/'+projectId
   const key=['project',session.data?.user.id,projectId]
   const view=useQuery({queryKey:key,enabled:!!projectId,queryFn:({signal})=>request<View>(base,undefined,signal),refetchInterval:45000})
@@ -99,10 +93,13 @@ function useService(){
   }
   async function reloadTheme(){return (await session.refetch({throwOnError:true})).data?.appearance}
   useEffect(()=>{
-    if(view.data&&view.data.project.role!==project?.role)void client.invalidateQueries({queryKey:['session']})
-  },[client,view.data,project?.role])
+    if(view.data&&(view.data.project.role!==project?.role||JSON.stringify(view.data.project.roles?.map(entry=>entry.profileId??entry.role))!==JSON.stringify(project?.roles?.map(entry=>entry.profileId??entry.role))))void client.invalidateQueries({queryKey:['session']})
+  },[client,view.data,project])
+  // Open the stream after the first snapshot. Its initial revision must not
+  // replace the retry screen with a second request after a failed first load.
+  const hasSnapshot=!!view.data
   useEffect(()=>{
-    if(!projectId)return
+    if(!projectId||!hasSnapshot)return
     const es=new EventSource(appUrl('/api'+base+'/events'))
     es.onmessage=e=>{
       const update=JSON.parse(e.data)
@@ -110,7 +107,7 @@ function useService(){
     }
     es.onerror=()=>{void client.invalidateQueries({queryKey:['session']})}
     return ()=>es.close()
-  },[base,client,projectId,userId])
+  },[base,client,projectId,userId,hasSnapshot])
   useEffect(()=>{
     if(view.error instanceof ApiError&&[403,404].includes(view.error.status)){void client.invalidateQueries({queryKey:['session']})}
     if(view.error instanceof ApiError&&view.error.status===401){client.setQueryData(['session'],null);client.removeQueries({queryKey:['project']});client.removeQueries({queryKey:['wh']})}
@@ -124,11 +121,11 @@ function useService(){
   async function logout(){
     await request('/logout',{})
     await client.cancelQueries();client.setQueryData(['session'],null);client.removeQueries({queryKey:['project']});client.removeQueries({queryKey:['wh']})
-    setChosen('');rememberProject('',true);setAddress(route())
+    setChosen('');rememberProject('',true);navigation.syncRoute()
   }
   async function switchProject(id:string){
     await client.cancelQueries({queryKey:['project']});await client.cancelQueries({queryKey:['wh']})
-    client.removeQueries({queryKey:['project']});client.removeQueries({queryKey:['wh']});setChosen(id);rememberProject(id,true);setAddress(route())
+    client.removeQueries({queryKey:['project']});client.removeQueries({queryKey:['wh']});setChosen(id);rememberProject(id,true);navigation.syncRoute()
   }
   async function createProject(name:string,prefix:string){
     const created=await request<Project>('/projects',{name,prefix})
@@ -143,22 +140,27 @@ function useService(){
     await view.refetch({throwOnError:true})
   }
   const changed=async()=>{await client.invalidateQueries({queryKey:key})}
-  async function createMember(input:{username:string;password:string;name:string;role:Role|string}){
+  async function createMember(input:{username:string;password:string;name:string;role:Role|string;roles?:string[]}){
     const member=await request<Actor>(base+'/members',input);await changed();return member
   }
   async function changePassword(current:string,replacement:string){
     await request('/password',{current,replacement});await session.refetch()
   }
-  async function changeAccess(input:Record<string,string>){
+  async function changeAccess(input:Record<string,unknown>){
     await request(base+'/access',input);await changed()
   }
-  async function issueAgent(input:{name:string;capabilities:string[];expiresAt:string;memory?:boolean}){
+  async function issueAgent(input:{name:string;capabilities:string[];expiresAt:string;memory?:boolean;knowledge?:KnowledgePhase[]}){
     const issued=await request<{token:string;agent:Actor&{capabilities:string[];expiresAt:string}}>(base+'/agents',input);await changed();return issued
   }
-  async function rotateAgent(id:string,input:{expiresAt:string;capabilities?:string[];memory?:boolean}){
+  async function rotateAgent(id:string,input:{expiresAt:string;capabilities?:string[];memory?:boolean;knowledge?:KnowledgePhase[]}){
     const rotated=await request<{token:string;agent:Actor&{capabilities:string[];expiresAt:string}}>(base+'/agents/'+encodeURIComponent(id)+'/rotate',input);await changed();return rotated
   }
   async function revokeAgent(id:string){await request(base+'/agents/'+encodeURIComponent(id),undefined,undefined,'DELETE');await changed()}
+  async function agentListeners(id:string,signal:AbortSignal){
+    const current=await request<{agentId:string,mcp:number,cli:number}>(base+'/agents/'+encodeURIComponent(id)+'/listeners',undefined,signal)
+    if(current.agentId!==id||![current.mcp,current.cli].every(n=>Number.isSafeInteger(n)&&n>=0))throw new Error('未能核对收件连接')
+    return current
+  }
   async function receipt(operationId:string){
     const reply=checkedReply(await request<Reply>(base+'/operations/'+encodeURIComponent(operationId)))
     rememberReceipt(userId,projectId,operationId,false)
@@ -185,7 +187,7 @@ function useService(){
           throw e
         }
       }
-      const quiet=/[.](list|read|readRejection|readTestDate|ack|lookup|check|preview|stats|search|context)$/.test(type)
+      const quiet=/[.](list|targets|read|readNotices|readRejection|readTestDate|ack|lookup|check|preview|stats|search|context)$/.test(type)
       const reply=await (quiet?send():withResultSound(send,operationId))
       if(!quiet)rememberReceipt(userId,projectId,operationId,false)
       if(reply.revision>revision.current)await changed()
@@ -198,10 +200,14 @@ function useService(){
       throw e
     }
   }
+  const failure=session.error??view.error
+  const failureKind=unavailable||failure instanceof ApiError&&[403,404].includes(failure.status)?'denied':failure instanceof TypeError?'network':'service'
   const currentProject=view.data?.project??project
-  const user=view.data?.user?{...view.data.user,localDemo:session.data?.user.localDemo,platformAdmin:session.data?.user.platformAdmin}:session.data?.user??null
-  const can=(key:string)=>!user?.profileId||user.permissions?.includes(key)===true
-  return {user,can,project:currentProject,projects,data:view.data?.data??fresh,loading:session.isLoading||view.isLoading,error:unavailable?'当前项目不可用':session.error?.message??view.error?.message??'',login,logout,changeAccess,changePassword,switchProject,createProject,createMember,issueAgent,rotateAgent,revokeAgent,act,receipt,refresh,notify,navigate,...address,...preferences,appearance,saveTheme,reloadTheme,message,closeToast}
+  const member=view.data?.user,account=session.data?.user
+  const user=useMemo(()=>member?{...member,localDemo:account?.localDemo,platformAdmin:account?.platformAdmin}:account??null,[member,account])
+  const navigation=useNavigation([userId,projectId,currentProject?.role,JSON.stringify(user?.roles),user?.profileId,user?.permissions?.join(',')].join('/'),restoreProject)
+  const can=(key:string)=>!!user&&permitted(user,key)
+  return {user,can,failureKind,project:currentProject,projects,data:view.data?.data??fresh,loading:session.isLoading||view.isLoading,error:unavailable?'当前项目不可用':session.error?.message??view.error?.message??'',login,logout,changeAccess,changePassword,switchProject,createProject,createMember,issueAgent,rotateAgent,revokeAgent,agentListeners,act,receipt,refresh,notify,...navigation,...preferences,appearance,saveTheme,reloadTheme,message,closeToast}
 }
 const Client=createContext<ReturnType<typeof useService>|null>(null)
 function State({children}:{children:ReactNode}){
@@ -211,3 +217,6 @@ function State({children}:{children:ReactNode}){
 }
 export function ClientProvider({children}:{children:ReactNode}){return <QueryClientProvider client={cache}><State>{children}</State></QueryClientProvider>}
 export function useDevflow(){const state=useContext(Client);if(!state)throw Error('缺少项目上下文');return state}
+export function usePageState<Value>(key:string,initial:Value|(()=>Value)){
+  return useVisitState(useDevflow().visit,key,initial)
+}

@@ -1,13 +1,14 @@
+import {isAutomationManager} from '../roles'
 import {useState} from 'react'
 import {useDevflow} from '../client'
 import {Alert, Input, Textarea} from '../ui'
 import {Choice, command, Fact, Link, Modal, Reference, Status, Table, type Dismiss} from './common'
-import {can,dateTime,ref} from './model'
+import {dateTime,ref} from './model'
 import {cadence,frequencies,maintenanceRequest,type Rule} from './automation-model'
 
 export function NewMaintenance({close,done,recurring}:Dismiss & {done:(repeat:boolean)=>void;recurring:boolean}) {
-  const {data,notify,project}=useDevflow()
-  const manager=can(project!.role,'pm')
+  const {data,notify,user}=useDevflow()
+  const manager=isAutomationManager(user!)
   const [frequency,change]=useState(manager && recurring?'daily':'once')
   const repeat=frequency!=='once'
   return <Modal title={repeat?'新建周期维护':'新建维护任务'} close={close} submit={repeat?'创建维护规则':'提交维护任务'} onSubmit={f=>{
@@ -29,19 +30,19 @@ export function NewMaintenance({close,done,recurring}:Dismiss & {done:(repeat:bo
   </Modal>
 }
 export function RuleTable({rows,open,empty}:{rows:Rule[];open:(id:string)=>void;empty:React.ReactNode}) {
-  return <Table cols={['编号','维护规则','来源','重复频率','下次到期','状态','排队原因']} empty={empty}>
+  return <Table className="ruleRows" cols={['编号','维护规则','来源','重复频率','下次到期','状态','排队原因']} empty={empty}>
     {rows.map(r=><tr key={r.id}><td>{r.id}</td><td className="summaryCol"><button className="textbtn" onClick={()=>open(r.id)}>{r.title}</button><small>{[r.end,r.version].filter(Boolean).join(' · ')}</small></td>
       <td>{r.source}<small>{r.key}</small></td><td>{cadence(r.intervalMinutes)}</td><td>{r.enabled?dateTime(r.nextDueAt):'—'}</td><td><Status state={r.enabled?'已启用':'已停用'}/></td>
       <td className="subject">{r.queueReason || '未记录'}</td></tr>)}
   </Table>
 }
 export function RuleDetail({current,close}:Dismiss & {current:Rule}) {
-  const {data,project,notify,navigate}=useDevflow()
+  const {data,user,notify,navigate}=useDevflow()
   const [selected,select]=useState<Rule>()
   const r=selected ?? current
   const label=r.enabled?'停用规则':'恢复规则'
   const jobs=data.maintenance.filter(m=>m.ruleId===r.id).reverse()
-  return <Modal title={selected?label:'周期维护'} close={selected?()=>select(undefined):close} submit={can(project!.role,'pm')?(selected?'确认'+label:label):''} danger={r.enabled}
+  return <Modal title={selected?label:'周期维护'} close={selected?()=>select(undefined):close} submit={isAutomationManager(user!)?(selected?'确认'+label:label):''} danger={r.enabled}
     revision={r.revision} current={current.revision} onReload={()=>select(undefined)} onSubmit={()=>{
       if (!selected) return select(current)
       return command('automation.ruleStatus',{...ref(r),enabled:!r.enabled},next=>{

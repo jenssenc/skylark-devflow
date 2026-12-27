@@ -18,6 +18,9 @@ import {
 } from './ganttModel'
 
 type GanttProps = {
+  filters: string
+  total: number
+  onClearFilters: () => void
   rows: Requirement[]
   filtered: Requirement[]
   versions: Entity[]
@@ -163,6 +166,7 @@ function GanttRow({
 }
 
 export function Gantt({
+  filters, total, onClearFilters,
   rows,
   filtered,
   versions,
@@ -227,6 +231,10 @@ export function Gantt({
               今天
             </Btn>
           </div>
+          {expanded && filters && <div className="gx-filter-summary row">
+            <span title={filters}>匹配 {rows.length} / {total} · {filters}</span>
+            <Link onClick={onClearFilters}>清除筛选</Link>
+          </div>}
           <div className="gx-key row">
             <span>
               <i />

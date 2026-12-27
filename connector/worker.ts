@@ -1,3 +1,4 @@
+import { orderSettings } from './awf/settings.ts'
 import { settings } from './adapter.ts'
 import { ApiError, config, safeError } from './api.ts'
 import { connect } from './session.ts'
@@ -9,7 +10,7 @@ process.once('SIGTERM',()=>controller.abort())
 try {
   const args=process.argv.slice(2)
   if (args.length && (args.length!==1 || args[0]!=='--once')) throw new ApiError(400,'INVALID_INPUT','常驻运行不带参数，单次运行仅传 --once')
-  const local = await settings().catch(error=>{
+  const local = await (process.env.DEVFLOW_AWF_CONFIG?orderSettings():settings()).catch(error=>{
     if (error instanceof ApiError) throw error
     throw new ApiError(400,'LOCAL_CONFIG','请核对本地适配器和工作目录是否存在且可访问')
   })

@@ -4,6 +4,24 @@ import {createHash} from 'node:crypto'
 import type {Pool,PoolClient} from 'pg'
 export type Database = Pool
 export type Connection = PoolClient
+const lastProject=new WeakMap<Database,{id:string,stamp:string,text:string}>()
+export const projectStamp="concat(p.tableoid,'/',p.xmin,'/',p.ctid,'/',p.revision)"
+
+export function projectRead(pool:Database,id:string){
+  const last=lastProject.get(pool)
+  const previous=last?.id===id?last:undefined
+  return {
+    stamp:previous?.stamp??null,
+    decode(row:{id:string,stamp:string,state:string|null}){
+      const text=row.state ?? (row.stamp===previous?.stamp ? previous.text : null)
+      if(row.id!==id||typeof text!=='string')throw Error('项目快照不可用')
+      const data=JSON.parse(text)
+      if(text.length<=4*1024*1024)lastProject.set(pool,{id,stamp:row.stamp,text})
+      else lastProject.delete(pool)
+      return data
+    }
+  }
+}
 export const database=(config:pg.PoolConfig)=>new pg.Pool({...config,application_name:'devflow',max:12,connectionTimeoutMillis:5000,statement_timeout:15000})
 
 export async function transaction<T>(db:Database,fn:(db:Connection)=>Promise<T>):Promise<T>{

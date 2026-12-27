@@ -1,0 +1,33 @@
+/* Product layout for installations with an earlier design bundle. */
+.kbLayout{display:grid;grid-template-columns:minmax(215px,24%) minmax(0,1fr);gap:16px;align-items:start}
+.kbLayout>.panel{min-width:0;padding:20px}
+.kbLayout :is(.kbPaper,.kbIdentity,.kbRail,.kbBlock,.kbRights,.kbReadItem,.kbCompare){display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+.kbRail .search{width:100%}
+.kbJump{display:none}
+.kb :is(.kbNavItem,.kbRuleRow,.kbHead,.kbPath,.kbBottom,.kbMeta,.kbRowLead,.kbReadTitle,.kbEvidence,.kbDoc,.kbRights>div){
+  display:flex;align-items:center;gap:8px;min-width:0
+}
+.kb :is(.kbBottom,.kbReadTitle,.kbEvidence,.kbHead,.kbMeta,.kbPath){flex-wrap:wrap}
+.kb :is(.kbNavItem,.kbRuleRow,.kbGridTable button){text-align:left;color:inherit;padding:10px;overflow-wrap:anywhere}
+.kb :is(.kbNavItem.on,.kbNavItem:hover,.kbRuleRow:hover,.kbGridTable button:hover){background:var(--surface-muted)}
+.kb :is(.kbNavItem>span:first-of-type,.kbRowLead,.kbName){flex:1;min-width:0}
+.kb :is(.kbBottom,.kbReadItem,.kbRuleRow,.kbGridTable button,.kbSourceRow){border-top:1px solid var(--border);padding-block:12px}
+.kb :is(.kbMeta,.kbGridLabels,.kbBottom,.kbPath,.kbHint){font-size:13px;color:var(--text-secondary)}
+.kbText,.kbReadItem p,.kbDiff{white-space:pre-wrap;line-height:1.75;overflow-wrap:anywhere}
+.kbGridTable>*,.kbSourceRow,.kbCases>div,.kbPair{display:grid;align-items:center;gap:12px;min-width:0;width:100%}
+.kbGridTable>*{grid-template-columns:minmax(0,1fr) 90px minmax(0,2fr) 16px}
+.kbSourceRow{grid-template-columns:minmax(0,2fr) 1fr 1fr 96px}
+.kbPair,.kbCases>div{grid-template-columns:repeat(2,minmax(0,1fr))}
+.kbCases>div{padding-block:8px}
+.kb :is(.kbSourceRow,.kbGridTable>*,.kbPair)>*{min-width:0;overflow-wrap:anywhere}
+@media(max-width:800px){
+  .kbLayout{grid-template-columns:minmax(0,1fr);gap:10px}
+  .kbLayout>.panel{padding:12px}
+  .kbMenu,.kbSourceRow.kbGridLabels,.kbGridTable .kbGridLabels{display:none}
+  .kbJump{display:block}
+  .kbSourceRow,.kbPair,.kbCases>div{grid-template-columns:minmax(0,1fr);gap:6px}
+  .kbHead .kbName{flex-basis:180px}
+}
+@media(max-width:600px){
+  .kbGridTable button>span:nth-child(3){grid-column:1/-1;grid-row:2}
+}

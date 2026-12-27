@@ -1,3 +1,4 @@
+import {permitsDuty} from '../../src/roles.ts'
 import type { Actor, ProjectData } from '../core.ts'
 
 export const WH_CORE_KINDS = ['需求开发', '联调测试', '需求变更', '缺陷修复', '验收返工', '技术维护', '其他'] as const
@@ -126,13 +127,17 @@ export function minutesToHours(minutes: number): number {
   return round2(minutes / 60)
 }
 
+function localFormatters(timeZone:string){
+  return {
+    timeZone,
+    date:new Intl.DateTimeFormat('en-CA',{timeZone,year:'numeric',month:'2-digit',day:'2-digit'}),
+    time:new Intl.DateTimeFormat('en-GB',{timeZone,hour:'2-digit',minute:'2-digit',hour12:false}),
+  }
+}
+let formatters=localFormatters('Asia/Shanghai')
 export function todayInTimezone(tz = 'Asia/Shanghai', now = new Date()): string {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: tz,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(now)
+  if(formatters.timeZone!==tz)formatters=localFormatters(tz)
+  const parts = formatters.date.formatToParts(now)
   const get = (type: string) => parts.find(p => p.type === type)?.value ?? ''
   return `${get('year')}-${get('month')}-${get('day')}`
 }
@@ -148,12 +153,8 @@ export function isoToLocalTime(iso: string | undefined | null, tz = 'Asia/Shangh
   if (!iso) return ''
   const parsed = Date.parse(iso)
   if (!Number.isFinite(parsed)) return ''
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: tz,
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).formatToParts(new Date(parsed))
+  if(formatters.timeZone!==tz)formatters=localFormatters(tz)
+  const parts = formatters.time.formatToParts(new Date(parsed))
   const get = (type: string) => parts.find(p => p.type === type)?.value ?? ''
   return `${get('hour')}:${get('minute')}`
 }
@@ -214,15 +215,13 @@ export function effectiveStepMinutes(rule: WorkRule, monthRow?: MonthStatus | nu
 
 export function hasWhPermission(actor: Actor, key: 'wh_log' | 'wh_summary' | 'wh_detail' | 'wh_export' | 'wh_admin'): boolean {
   if (actor.kind !== 'human') return false
-  if (actor.role === 'admin') return true
-  if (actor.profileId) return actor.permissions?.includes(key) === true
-  if (key === 'wh_log') return true
-  return actor.role === 'pm'
+  return permitsDuty(actor,key)
 }
 
 export function buildProjectCatalog(projectId: string, projectName: string, data: ProjectData, allowNonReq: boolean): CatalogItem[] {
   const items: CatalogItem[] = []
   const reqMap = new Map<string, any>()
+  const taskMap = new Map<string,{parent:any,task:any}>()
   for (const r of data.requirements || []) {
     reqMap.set(r.id, r)
     items.push({
@@ -239,6 +238,7 @@ export function buildProjectCatalog(projectId: string, projectName: string, data
       stage: r.version ? (r.stage || '待领取') : (r.state || '待评估'),
     })
     for (const t of r.tasks || []) {
+      taskMap.set(t.id,{parent:r,task:t})
       items.push({
         projectId,
         projectName,
@@ -255,16 +255,9 @@ export function buildProjectCatalog(projectId: string, projectName: string, data
     }
   }
   for (const b of data.bugs || []) {
-    let parent = b.req ? reqMap.get(b.req) : undefined
-    let task: any
-    if (!parent && b.task) {
-      for (const r of data.requirements || []) {
-        const hit = (r.tasks || []).find((t: any) => t.id === b.task)
-        if (hit) { parent = r; task = hit; break }
-      }
-    } else if (parent && b.task) {
-      task = (parent.tasks || []).find((t: any) => t.id === b.task)
-    }
+    const linked = taskMap.get(b.task)
+    const parent = reqMap.get(b.req) ?? linked?.parent
+    const task = linked && linked.parent === parent ? linked.task : undefined
     items.push({
       projectId,
       projectName,
@@ -314,18 +307,6 @@ export function buildProjectCatalog(projectId: string, projectName: string, data
   return items
 }
 
-export function resolveTarget(
-  projectId: string,
-  projectName: string,
-  data: ProjectData,
-  allowNonReq: boolean,
-  targetKind: TargetKind,
-  targetId: string,
-): CatalogItem | null {
-  const catalog = buildProjectCatalog(projectId, projectName, data, allowNonReq)
-  return catalog.find(item => item.targetKind === targetKind && item.targetId === targetId) ?? null
-}
-
 const EVENT_LABEL: Record<string, { label: string; kind: WorkKind }> = {
   'task.claim': { label: '领取任务', kind: '需求开发' },
   'task.deliver': { label: '提交联调', kind: '需求开发' },
@@ -366,10 +347,15 @@ export function buildDailySuggestions(
   dateStr: string,
   entriesForDay: WorkEntry[],
   tz = 'Asia/Shanghai',
+  catalog = buildProjectCatalog(projectId, projectName, data, true),
 ): ActivitySuggestion[] {
-  const catalog = buildProjectCatalog(projectId, projectName, data, true)
   const byId = new Map<string, CatalogItem>()
   for (const item of catalog) byId.set(item.targetId, item)
+  const minutesByTarget=new Map<string,number>()
+  for(const entry of entriesForDay){
+    const key=entry.targetKind+':'+entry.targetId
+    minutesByTarget.set(key,(minutesByTarget.get(key)??0)+entry.minutes)
+  }
 
   const merged = new Map<string, ActivitySuggestion>()
   const push = (
@@ -384,9 +370,7 @@ export function buildDailySuggestions(
     if (isoToLocalDate(iso, tz) !== dateStr) return
     const key = `${item.targetKind}:${item.targetId}`
     const time = isoToLocalTime(iso, tz) || '09:00'
-    const loggedMinutes = entriesForDay
-      .filter(e => e.targetKind === item.targetKind && e.targetId === item.targetId)
-      .reduce((s, e) => s + e.minutes, 0)
+    const loggedMinutes = minutesByTarget.get(key) ?? 0
     const prev = merged.get(key)
     if (!prev || time >= prev.time) {
       merged.set(key, {
@@ -472,7 +456,7 @@ export function aggregateAgentRuns(
   const seen = new Map<string, AgentRunRow & { _interval?: [number, number] }>()
 
   for (const proj of projects) {
-    if (filters.projectId && filters.projectId !== proj.id) continue
+    if (!proj.data.runs?.length || (filters.projectId && filters.projectId !== proj.id)) continue
     const reqByWork = new Map<string, { reqId: string; version: string }>()
     for (const r of proj.data.requirements || []) {
       reqByWork.set(r.id, { reqId: r.id, version: r.version || '未排期' })
@@ -483,7 +467,7 @@ export function aggregateAgentRuns(
       reqByWork.set(b.id, { reqId: parent?.reqId || '', version: parent?.version || '未关联' })
     }
 
-    for (const run of proj.data.runs || []) {
+    for (const run of proj.data.runs) {
       // DevFlow automation runs store `updated` / `checkedAt` (not `updatedAt`).
       const stamp = run.startedAt || run.createdAt || run.updated || run.updatedAt || run.endedAt
       const localDate = isoToLocalDate(stamp, tz)
@@ -587,22 +571,31 @@ export function medianNumber(values: number[]): number | null {
 }
 
 export function personDaysForEntries(
-  entries: WorkEntry[],
+  entries: Pick<WorkEntry, 'projectId' | 'month' | 'minutes'>[],
   rulesByProject: Map<string, WorkRule>,
   monthsByKey: Map<string, MonthStatus>,
 ): number {
-  const grouped = new Map<string, number>()
-  for (const e of entries) {
-    const key = `${e.projectId}|${e.month}`
-    grouped.set(key, (grouped.get(key) ?? 0) + e.minutes)
+  if (!entries.length) return 0
+  const first = entries[0]
+  const standard = (entry: typeof first) => effectiveMinutesPerDay(
+    rulesByProject.get(entry.projectId) ?? defaultRule(entry.projectId),
+    monthsByKey.get(entry.projectId + '|' + entry.month), entry.month,
+  )
+  let minutes = 0
+  let other: Map<string, {minutes: number; standard: number}> | undefined
+  for (const entry of entries) {
+    if (entry.projectId === first.projectId && entry.month === first.month) {
+      minutes += entry.minutes
+      continue
+    }
+    other ??= new Map()
+    const key = entry.projectId + '|' + entry.month
+    const group = other.get(key)
+    if (group) group.minutes += entry.minutes
+    else other.set(key, {minutes: entry.minutes, standard: standard(entry)})
   }
-  let days = 0
-  for (const [key, minutes] of grouped) {
-    const [projectId, month] = key.split('|')
-    const rule = rulesByProject.get(projectId) ?? defaultRule(projectId)
-    const mpd = effectiveMinutesPerDay(rule, monthsByKey.get(key), month)
-    days += minutes / mpd
-  }
+  let days = minutes / standard(first)
+  if (other) for (const group of other.values()) days += group.minutes / group.standard
   return round2(days)
 }
 

@@ -1,4 +1,5 @@
 import {unchecked,withFallback} from './coverage.ts'
+import {blockerIndex,dependencyLookup} from './blockers.ts'
 import type {Entity, Person, Requirement, Task} from './model'
 
 // Edges point from the prerequisite to every consumer. Keep resource matches
@@ -26,9 +27,11 @@ export function relations(tasks: Task[], selected: string) {
   const cycle = after.has(selected)
   after.delete(selected)
   before.delete(selected)
+  const direct=new Set(incoming.get(selected))
+  const children=new Set(outgoing.get(selected))
   return {before, after, missing, cycle,
-    prerequisites: tasks.filter(t => incoming.get(selected)?.includes(t.id)),
-    dependents: tasks.filter(t => outgoing.get(selected)?.includes(t.id)),
+    prerequisites: tasks.filter(t => direct.has(t.id)),
+    dependents: tasks.filter(t => children.has(t.id)),
     // Only an existing submission can need another check. In-progress children
     // wait for their prerequisites but do not gain synthetic evidence.
     recheck: tasks.filter(t => after.has(t.id) && t.rounds?.length &&
@@ -83,8 +86,9 @@ function executionWait(run:Entity|undefined, task:Task, named:boolean, answering
 // Calculate the union *after* all selected requests are answered. Multiple
 // requests on one dependency must neither double count nor block each other.
 export function decisionImpact(reqs: Requirement[], bugs: Entity[], decisions: Entity[],
-  {latest,now=Date.now(),developers}: {latest?:ReadonlyMap<string,Entity>,now?:number,developers?:ReadonlySet<string>}={}) {
+  {latest,now=Date.now(),developers,blocks=blockerIndex(bugs)}: {latest?:ReadonlyMap<string,Entity>,now?:number,developers?:ReadonlySet<string>,blocks?:ReturnType<typeof blockerIndex>}={}) {
   const answering = new Set(decisions.map(d => d.id))
+  const lookup=dependencyLookup()
   const named = new Set(decisions.flatMap(d=>d.tasks??[]))
   const rows = new Map<string, {req: Requirement, task: Task, reasons: string[]}>()
   const byId = new Map(reqs.map(req => [req.id, req]))
@@ -93,8 +97,9 @@ export function decisionImpact(reqs: Requirement[], bugs: Entity[], decisions: E
     const req = byId.get(d.req)
     if (!req) continue
     const answeringParent = !!req.pendingDecisions?.some((id:string)=>answering.has(id))
-    const tasks = d.tasks?.length ? req.tasks.filter(t => d.tasks.includes(t.id)) : req.tasks.filter(t => t.state !== '已完成')
-    for (const task of tasks) {
+    const selected = d.tasks?.length ? new Set<string>(d.tasks) : undefined
+    for (const task of req.tasks) {
+      if (selected ? !selected.has(task.id) : task.state === '已完成') continue
       if (rows.has(task.id)) continue
       const reasons = new Set<string>()
       if (req.hold) reasons.add(req.hold.reason || req.hold.stage)
@@ -110,11 +115,9 @@ export function decisionImpact(reqs: Requirement[], bugs: Entity[], decisions: E
         if (!answering.has(pending)) reasons.add(pending)
       }
       for (const id of task.dependsOn ?? []) {
-        if (!req.tasks.some(t => t.id === id && t.state === '已完成')) reasons.add(id)
+        if (lookup(req.tasks,id)?.state!=='已完成') reasons.add(id)
       }
-      for (const b of bugs) {
-        if (b.block && !['已关闭','已撤销'].includes(b.state) && (b.task ? b.task === task.id : !b.req || b.req === req.id)) reasons.add(b.id)
-      }
+      for (const bug of blocks.forTask(req.id,task.id))reasons.add(bug.id)
       rows.set(task.id, {req, task, reasons:[...reasons]})
     }
   }

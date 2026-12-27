@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState,useSyncExternalStore,type KeyboardEvent,type ReactNode} from 'react'
 import {AnimatePresence,motion} from 'motion/react'
-import {BellRing,ChevronDown,Clock,Feather,Headphones,Info,Monitor,MousePointerClick,Orbit,PanelTop,Play,Sparkles,Volume1,Volume2} from 'lucide-react'
+import {AtSign,BellRing,ChevronDown,Clock,Feather,Headphones,Info,Monitor,MousePointerClick,Orbit,PanelTop,Play,Sparkles,Volume1,Volume2} from 'lucide-react'
 import {Switch} from '@arc/switch/switch'
 import {Slider} from '@arc/slider/slider'
 import {usePrefersReducedMotion} from '@admin/lib/usePrefersReducedMotion'
@@ -237,10 +237,18 @@ export function SoundSettingCard(){
           <span className={styles.symbol} data-tone="orange" aria-hidden="true"><BellRing size={18}/></span>
           <div className={styles.soundToggleCopy}>
             <strong>通知与结果音</strong>
-            <p>收到新讨论、需要确认的事项或保存结果后播放。</p>
+            <p>收到普通讨论、需要确认的事项或保存结果后播放。</p>
           </div>
           <Switch aria-label="通知与结果音" checked={preferences.notificationEnabled}
             onCheckedChange={notificationEnabled=>update({notificationEnabled})}/>
+        </div>
+        <div className={styles.soundToggleRow}>
+          <span className={styles.symbol} aria-hidden="true"><AtSign size={18}/></span>
+          <div className={styles.soundToggleCopy}>
+            <strong>@我的提示音</strong>
+            <p>需求讨论中有人点名你时播放，多个窗口只响一次。</p>
+          </div>
+          <Switch aria-label="@我的提示音" checked={preferences.mentionEnabled} onCheckedChange={mentionEnabled=>update({mentionEnabled})}/>
         </div>
       </div>
 

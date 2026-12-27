@@ -378,8 +378,9 @@ export function AppearanceSettings({layout='auto'}:{layout?:'auto'|'compact'}){
 }
 
 export function AppearancePage(){
+  const {back,returnLabel,navigate}=useDevflow()
   return <main className="workspace df-appearance">
-    <div className="heading"><h1>外观与音效</h1></div>
+    <div className="heading"><h1>外观与音效</h1><Btn onClick={()=>{if(!back())navigate('account','appearance','menu')}}>{returnLabel||'返回个人中心'}</Btn></div>
     <section className="panel df-appearance-surface">
       <AppearanceSettings/>
     </section>

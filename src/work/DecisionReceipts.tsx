@@ -2,13 +2,9 @@ import {useState} from 'react'
 import {Btn,Fact} from './controls'
 import {useWork} from './context'
 import {ref,stamp,type Entity} from './model'
+import {pendingReceipt} from './inbox'
 
 type Person={actorId:string,name:string,kind:string,time:string,revision:number}
-
-export function pendingReceipt(d:Entity,actorId:string){
-  return d.state==='已解决'&&!d.supersededBy&&d.notices?.some((n:Person)=>n.actorId===actorId&&n.revision===d.revision)&&
-    !d.receipts?.some((r:Person)=>r.actorId===actorId&&r.revision===d.revision)
-}
 
 export function DecisionReceipts({decision}:{decision:Entity}){
   const {data,act,user,notify}=useWork()

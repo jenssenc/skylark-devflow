@@ -1,0 +1,117 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {randomUUID} from 'node:crypto'
+import {fixture,ref} from './fixture.mjs'
+
+const action='requirement.prototype'
+const empty={prototypeBody:'',prototypes:[]}
+const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR42mP8z8BQzwAEjDAGACcBA/+7X6I5AAAAAElFTkSuQmCC','base64')
+async function upload(f,user,name='方案.html',body='<!doctype html><p>方案</p>'){
+  const response=await fetch(f.url+'/api'+f.base+'/attachments',{
+    method:'POST',headers:{...user,'content-type':'application/octet-stream','x-file-name':encodeURIComponent(name)},body,
+  })
+  assert.equal(response.status,200)
+  const {url}=await response.json()
+  return {name,url}
+}
+
+test('原型与规则 · 在已排期需求上独立保存、保留范围与验收、核对旧修订与历史引用',async t=>{
+  const f=await fixture(t)
+  const dev=await f.newUser('proto-dev','原型协作者','dev')
+  const other=await f.newUser('proto-pm','另一产品负责人','pm')
+  const {name:version}=await f.act('version.create',{name:'1.6',date:'2031-01-18'})
+  const asset=await upload(f,dev)
+  const pending=await f.act('requirement.create',{title:'调整查询条件',desc:'需求正文',attachments:[asset],criteria:['保留筛选条件']},dev)
+  const link={name:'筛选页',url:'https://example.org/filter'}
+  const draft={prototypeBody:'已选条件保留',prototypes:[asset,link]}
+  await f.command(action,{...ref(pending),...draft},f.pm,409)
+  const row=await f.act('requirement.schedule',{...ref(pending),version})
+  const body=await upload(f,f.pm,'正文配图.png',png)
+  const payload={...ref(row),...draft,prototypeBody:'选择日期\n\n![时间范围]('+body.url+')\n\n更换排序时保留日期。'}
+  await f.command(action,payload,dev,403)
+  await f.act('requirement.comment',{...ref(row),body:'请补充页面规则'},dev)
+  const operationId=randomUUID()
+  const saved=await f.act(action,payload,f.pm,200,operationId)
+  const replay=await f.act(action,payload,f.pm,200,operationId)
+  assert.deepEqual(saved,replay)
+  assert.equal(saved.revision,row.revision+2)
+  assert.equal(saved.comments.at(-1).body,'请补充页面规则')
+  for(const k of ['desc','attachments','tasks','criteria','scopeRevision','owner','version','state','stage'])assert.deepEqual(saved[k],row[k],k)
+  assert.equal(saved.prototypeBody,payload.prototypeBody)
+  assert.match(saved.prototypes[0].mime,/^text\/html/)
+  assert.deepEqual(saved.prototypes[1],link)
+  assert.equal(saved.logs.at(-1).action,'更新了原型与规则')
+  assert.equal((await f.command(action,{...ref(row),...empty},other,409)).code,'REVISION_CONFLICT')
+  const edited=await f.act('requirement.edit',{...ref(saved),desc:'更换需求描述',...empty},other)
+  assert.equal(edited.prototypeBody,saved.prototypeBody)
+  assert.deepEqual(edited.prototypes,saved.prototypes)
+  const revised=await f.act(action,{...ref(edited),...draft,prototypeBody:payload.prototypeBody+'\n\n可重置。'},other)
+  const cleared=await f.act(action,{...ref(revised),...empty})
+  assert.deepEqual(cleared.prototypes,[])
+  assert.equal(cleared.prototypeBody,'')
+  assert.equal(cleared.history.at(-1).prototypeBody,revised.prototypeBody)
+  assert.equal(cleared.logs.at(-1).action,'清空了原型与规则')
+  await f.call(body.url.slice(4),undefined,f.pm,409,'DELETE')
+})
+
+test('原型与规则 · 拒绝跨项目、他人未关联文件、错误类型或链接和重复项，失败保持原修订',async t=>{
+  const f=await fixture(t)
+  const dev=await f.newUser('proto-owner','开发同事','dev')
+  const {name:version}=await f.act('version.create',{name:'1.7',date:'2031-01-28'})
+  const row=await f.act('requirement.create',{title:'表格查询',version})
+  const draft={...ref(row),...empty}
+  const file=await upload(f,f.pm)
+  const image=await upload(f,f.pm,'搜索.png',png)
+  const privateFile=await upload(f,dev)
+  const foreign=file.url.replace(f.project,f.projects[0].id)
+  for(const [patch,code] of [
+    [{prototypes:[privateFile]},403],[{prototypes:[{...file,url:foreign}]},403],
+    [{prototypeBody:'![跨项目]('+foreign+')'},403],[{prototypes:[image]},400],
+    [{prototypes:[file,file]},400],[{prototypes:[{name:'不可用',url:'file:///tmp/p.html'}]},400],
+    [{prototypeBody:null},400],[{prototypes:null},400],[{},400],
+  ])await f.command(action,{...draft,...patch},f.pm,code)
+  assert.deepEqual((await f.view()).data.requirements.find(r=>r.id===row.id),row)
+  const saved=await f.act(action,{...draft,prototypes:[file]})
+  await f.call(file.url.slice(4),undefined,f.pm,409,'DELETE')
+  await f.act(action,{...ref(saved),...empty})
+  await f.call(file.url.slice(4),undefined,f.pm,409,'DELETE')
+})
+
+test('原型流程 · 结构化说明独立修订，旧客户端保留表格，清空留存历史，失败不覆盖',async t=>{
+  const f=await fixture(t)
+  const {name:version}=await f.act('version.create',{name:'1.8',date:'2031-01-28'})
+  const fields={prototypeTitle:'导出列表',prototypeRules:[{item:'跨页',value:'保留筛选'}],prototypeCopy:[{item:'按钮',value:'确认导出'}]}
+  const row=await f.act('requirement.create',{title:'导出',version,desc:'原需求',...fields})
+  assert.equal(row.prototypeTitle,undefined)
+  const draft={...empty,...fields,...ref(row)}
+  const dev=await f.newUser('prototype-writer','研发人员','dev')
+  await f.command(action,draft,dev,403)
+  for(const patch of [
+    {prototypeTitle:123},{prototypeRules:null},{prototypeCopy:'文本'},
+    {prototypeRules:[{item:'',value:'不完整'}]}, {prototypeCopy:[{item:'按钮',value:' '}]},
+    {prototypeCopy:Array(101).fill(fields.prototypeCopy[0])},
+    {prototypeRules:[{item:'筛选',value:'x'.repeat(4001)}]},
+  ])await f.command(action,{...draft,...patch},f.pm,400)
+  assert.deepEqual((await f.view()).data.requirements.find(r=>r.id===row.id),row)
+  const id=randomUUID()
+  const saved=await f.act(action,draft,f.pm,200,id)
+  assert.deepEqual(await f.act(action,draft,f.pm,200,id),saved)
+  await f.command(action,{...draft,...ref(saved)},f.pm,400)
+  await f.command(action,{...draft,prototypeCopy:[]},f.pm,409)
+  const revised=await f.act(action,{...empty,...ref(saved),prototypeBody:'补充说明'})
+  const read=(await f.view(dev)).data.requirements.find(r=>r.id===row.id)
+  for(const [key,value] of Object.entries(fields)){
+    assert.deepEqual(read[key],value)
+    assert.deepEqual(read.history.at(-1)[key],value)
+  }
+  const updated=await f.act(action,{...ref(revised),...empty,prototypeCopy:[{item:'按钮',value:'下载'}]})
+  assert.deepEqual(updated.prototypeRules,fields.prototypeRules)
+  assert.equal(updated.prototypeCopy[0].value,'下载')
+  const cleared=await f.act(action,{...ref(updated),...empty,prototypeTitle:'',prototypeRules:[],prototypeCopy:[]})
+  assert.equal(cleared.history.at(-1).prototypeCopy[0].value,'下载')
+  assert.deepEqual(cleared.prototypeRules,[])
+  assert.deepEqual(cleared.prototypeCopy,[])
+  assert.equal(cleared.logs.at(-1).action,'清空了原型与规则')
+  assert.equal(cleared.scopeRevision,row.scopeRevision)
+  assert.equal(cleared.desc,row.desc)
+})

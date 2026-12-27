@@ -1,9 +1,10 @@
 import { useLayoutEffect, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from 'react'
 import { ArrowUpRight, CircleCheck, CircleDashed, CircleDot, CirclePlay, CircleX, Clock3, RefreshCw, Search, UserRound, type LucideIcon } from 'lucide-react'
-import { Alert, Button, Checkbox, DataTableStatus, Dialog, DialogContent, SearchField, Segmented, Select, Tabs, TabsList, TabsTrigger } from '../ui'
+import { Alert, Button, Checkbox, DataTableStatus, Dialog, DialogContent, Segmented, Select, Tabs, TabsList, TabsTrigger } from '../ui'
 import { appUrl } from '../basePath'
 import { command, useDevflow, type PendingCommand } from '../client'
 import { OperationNumber } from '../ReceiptStatus'
+import { useDiscardGuard } from '../work/controls'
 import { useWork } from '../work/context'
 export {command}
 
@@ -22,8 +23,8 @@ export function Link({children,onClick,arrow=false}: {children:ReactNode;onClick
   return <button type="button" className="link" onClick={onClick}>{arrow && <ArrowUpRight size={14}/>}{children}</button>
 }
 export function ReqLink({id,task,full=false}: {id?:string;task?:string;full?:boolean}) {
-  const {data,go:navigate} = useWork()
-  const r = data.requirements.find(row=>row.id===id)
+  const {execution,go:navigate} = useWork()
+  const r = id && execution.reqs.get(id)
   if (!r) return <span className="muted">{id ? '关联内容不可用' : '项目级'}</span>
   return <Link arrow onClick={()=>navigate(r.version?'detail':'pool', (r.version && task) || r.id)}>{task || r.id}{full && ' · ' + r.title}</Link>
 }
@@ -43,9 +44,7 @@ export function Status({state}: {state:string}) {
   const icons = {active:CirclePlay,success:CircleCheck,error:CircleX,warning:Clock3,info:CircleDot,neutral:CircleDashed}
   return <DataTableStatus tone={tone} variant="soft" icon={icons[tone]}>{state}</DataTableStatus>
 }
-export function SearchBox({label,value,onChange}: {label:string;value:string;onChange:(v:string)=>void}) {
-  return <div className="search compact"><SearchField label={label} placeholder={label} value={value} onValueChange={onChange}/>{!value && <kbd>/</kbd>}</div>
-}
+export {SearchBox} from '../work/controls'
 type Options = (string | {value:string;label:string})[]
 const options = (list:Options) => list.map(x=>typeof x==='string'?{value:x,label:x}:x)
 type PickProps = {label:string;items:Options;value:string;onChange:(v:string)=>void}
@@ -87,7 +86,7 @@ export type Dismiss = {close:()=>void}
 
 type ModalProps = Dismiss & {
   title:string; children:ReactNode; submit?:string; onSubmit?:Submit; extra?:ReactNode; danger?:boolean
-  disabled?:boolean; cancel?:string; revision?:number; current?:number; onReload?:()=>void
+  disabled?:boolean; dirty?:boolean; cancel?:string; revision?:number; current?:number; onReload?:()=>void; size?:'default'|'wide'|'doc'
 }
 // Detail and confirmation steps can replace the portal. Keep their trigger scoped to this page.
 const openers = new WeakMap<HTMLElement,HTMLElement>()
@@ -97,11 +96,11 @@ function focusContent(dialog:HTMLElement) {
   const input=dialog.querySelector<HTMLElement>('input:not([type=hidden],[type=checkbox],[type=radio],[type=file],:disabled), textarea:enabled')
   const scroll=dialog.querySelector('.ex-scroll')
   if(scroll) scroll.scrollTop=0
-  const visible=input && scroll && input.getClientRects().length && input.getBoundingClientRect().bottom<=scroll.getBoundingClientRect().bottom
+  const visible=(!dialog.querySelector('.bug-report-head')||window.innerWidth>760) && input && scroll && input.getClientRects().length && input.getBoundingClientRect().bottom<=scroll.getBoundingClientRect().bottom
   const target=visible ? input : heading ?? dialog
   target.focus({preventScroll:true})
 }
-export function Modal({title,children,submit,onSubmit,extra,danger,disabled,close,cancel,revision,current,onReload}:ModalProps) {
+export function Modal({title,children,submit,onSubmit,extra,danger,disabled,dirty=false,close,cancel,revision,current,onReload,size='default'}:ModalProps) {
   const {act,receipt,refresh} = useDevflow()
   const [error,setError] = useState('')
   const [busy,setBusy] = useState(false)
@@ -146,7 +145,7 @@ export function Modal({title,children,submit,onSubmit,extra,danger,disabled,clos
       if(checking)await refresh()
       if(!form.current)return
       hold(undefined)
-      done(result)
+      await done(result)
     } catch (err) {
       const {status,code}=err as {status?:number;code?:string}
       if(checking){
@@ -164,8 +163,9 @@ export function Modal({title,children,submit,onSubmit,extra,danger,disabled,clos
       if (status===409 || status===403) await refresh().catch(()=>{})
     } finally { setBusy(false); lock.current=false }
   }
-  return <Dialog open onOpenChange={open=>{if(!open && !lock.current) close()}}>
-    <DialogContent aria-describedby={undefined} title={title} className="modal ex-modal"
+  const {dismiss,prompt}=useDiscardGuard(dirty&&!pending,close)
+  return <Dialog open onOpenChange={open=>{if(!open && !lock.current) dismiss()}}>
+    <DialogContent aria-describedby={undefined} title={title} className={'modal ex-modal'+(size==='doc'?' ex-doc':size==='wide'?' ex-wide':'')}
       onOpenAutoFocus={e=>{
         const root=page.current=document.querySelector<HTMLElement>('.ex-page,.work-mine')
         const trigger=document.activeElement
@@ -191,7 +191,7 @@ export function Modal({title,children,submit,onSubmit,extra,danger,disabled,clos
         {pending && <OperationNumber id={pending.operationId}/>}
         </div>
         <fieldset className="ex-fieldset" disabled={busy}>
-          <div className="footer row wrap"><span className="grow"/><Btn onClick={close}>{pending?'关闭':cancel || (submit?'取消':'关闭')}</Btn>
+          <div className="footer row wrap"><span className="grow"/><Btn onClick={dismiss}>{pending?'关闭':cancel || (submit?'取消':'关闭')}</Btn>
             {pending ? <>
               {missing && !stale && !disabled && <Btn onClick={()=>submitAction(undefined,true)}>按原内容重试</Btn>}
               <Btn variant="primary" loading={busy} onClick={()=>submitAction()}>核对原操作回执</Btn>
@@ -202,6 +202,7 @@ export function Modal({title,children,submit,onSubmit,extra,danger,disabled,clos
           </div>
         </fieldset>
       </form>
+      {prompt}
     </DialogContent>
   </Dialog>
 }

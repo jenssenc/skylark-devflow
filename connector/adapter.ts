@@ -3,11 +3,11 @@ import { once } from 'node:events'
 import { isAbsolute, join } from 'node:path'
 import { mkdir, stat, realpath } from 'node:fs/promises'
 import { z } from 'zod'
-import { agentCommands, commands, note } from '../server/automation/contract.ts'
+import { agentCommands, commands, note, type executionProfile } from '../server/automation/contract.ts'
 import { ApiError, type Json } from './api.ts'
 
 export type Local = {
-  adapter: string, root: string, timeoutMs: number,
+  adapter: string, root: string, timeoutMs: number, profile?:z.infer<typeof executionProfile>,
   mode?: 'sandbox' | 'trusted', repo?: string, memoryMb?: number,
   env?: Record<string, string>, stderr?: 'ignore' | 'inherit',
 }
@@ -59,7 +59,7 @@ const events = z.discriminatedUnion('type',[
   agentCommands['automation.progress'].omit({id:true,lease:true,revision:true}).extend({type:z.literal('progress')}),
   agentCommands['automation.signal'].pick({event:true}).extend({type:z.literal('signal')}),
   agentCommands['automation.handoff'].omit({id:true,lease:true,revision:true}).extend({type:z.literal('handoff')}),
-  z.strictObject({type:z.literal('fail'),reason:note,retryable:z.boolean().optional()}),
+  agentCommands['automation.fail'].omit({id:true,lease:true,revision:true}).extend({type:z.literal('fail')}),
   z.strictObject({type:z.literal('release'),reason:note}),
   agentCommands['automation.report'].omit({id:true,lease:true,revision:true,workId:true,workRevision:true,snapshotId:true})
     .extend({type:z.literal('report')}),
@@ -96,12 +96,18 @@ export async function runAdapter(local:Local, workspace:string, input:Json, sign
     if (/^DEVFLOW_/i.test(key) && key !== 'DEVFLOW_REPO') delete childEnv[key]
   }
   const child = spawn(process.execPath, nodeArgs, {
-    cwd, shell:false, env:childEnv, stdio:['pipe','pipe',local.stderr ?? 'ignore'],
+    cwd, detached:process.platform!=='win32',shell:false, env:childEnv, stdio:['pipe','pipe',local.stderr ?? 'ignore'],
   })
-  const stop = () => { if (child.exitCode === null && !child.signalCode) child.kill('SIGKILL') }
+  // A client or a build may outlive its adapter and keep writing after a pause.
+  const stop = () => {
+    if (child.pid && process.platform!=='win32') {
+      try { process.kill(-child.pid,'SIGKILL') } catch (err:any) { if(err.code!=='ESRCH') child.kill('SIGKILL') }
+    } else if (child.exitCode===null && !child.signalCode) child.kill('SIGKILL')
+  }
   const done = once(child,'close').then(([code])=>code === 0,()=>false)
   child.once('spawn',()=>onStart?.())
   signal.addEventListener('abort',stop,{once:true})
+  if(signal.aborted)stop()
   child.stdin.on('error',stop)
   let terminal: Json | undefined, count=0
   async function parse(line: string) {

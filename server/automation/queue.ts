@@ -1,9 +1,11 @@
+import { orderBlock, stepFor } from './autonomy.ts'
 import { singleScope } from '../../src/work/direct.ts'
+import { blockerIndex, dependencyLookup, isBlocking } from '../../src/work/blockers.ts'
 import { createHash } from 'node:crypto'
 import { fail, type Context } from '../core.ts'
 import { delegatableCapabilities, isAutomationManager } from '../permissions.ts'
 import { CAPABILITIES, defaults, type Action, type Kind, type Policy } from './contract.ts'
-import { costLimit, permits, policyForWork, versionOpen, type EffectivePolicy } from './limits.ts'
+import { costLimit, isOpenVersion, permits, policyForWork, versionOpen, type EffectivePolicy } from './limits.ts'
 
 export type Row = Record<string, any>
 export type Work = { kind: Kind, item: Row, req?: Row, task?: Row, rule?: Row }
@@ -85,8 +87,9 @@ export function inScope(w: Work, rules: Policy): boolean {
 // A sibling's progress may change the parent revision without changing this job's
 // objective. Pin the actual target and acceptance inputs, not the activity log.
 export function baseline({ item, req }: Work) {
-  return digest(JSON.stringify([item.revision, item.owner, item.state, item.build,
-    req?.executionTitle ?? req?.title, req?.desc, req?.version, req?.criteria, req?.ends]))
+  const revision=req?.autonomy && item===req ? req.discussionBase??item.revision : item.revision
+  return digest(JSON.stringify([revision, item.owner, item.state, item.build,
+    req?.executionTitle ?? req?.title, req?.desc, req?.version, req?.criteria, req?.ends,...(req?.autonomy?[req.scopeRevision]:[])]))
 }
 // A QA takeover covers the submitted build through integration and partial
 // checks. A new submission or an explicit demand for revalidation is new work.
@@ -94,12 +97,13 @@ export function verificationKey(item: Row) {
   const current = item.rounds?.at(-1)
   return digest(JSON.stringify([current?.round, current?.build, current?.code, current?.invalidations?.length ?? 0]))
 }
-// Each bug transition, including an ownership transfer, appends one log entry
-// and increments revision. The suffix also covers equal timestamps.
+// Old observations advanced revision without a log. Prefer the recorded
+// transition revision and keep the suffix fallback for older snapshots.
 function bugActionSince(run: Row, item: Row, action: 'bug.reopen' | 'bug.fix'): boolean {
   if (run.kind !== 'bug' || !Number.isSafeInteger(run.workRevision) || run.workRevision < 1) return false
   const changes = item.revision - run.workRevision
-  return changes > 0 && !!item.logs?.slice(-changes).some((entry:Row)=>entry.action === action)
+  return changes > 0 && !!item.logs?.slice(-changes).some((entry:Row)=>entry.action === action &&
+    (!Number.isSafeInteger(entry.revision) || entry.revision > run.workRevision))
 }
 function reopenedSince(run: Row, item: Row): boolean {
   return run.state !== running && !frozen.includes(run.state) && bugActionSince(run,item,'bug.reopen')
@@ -143,9 +147,17 @@ export function lostOwner(ctx: Context, item: Row, known?:Work, resolved?:Effect
   const limits=resolved ?? policyForWork(ctx,policy(ctx))(work)
   return !permits(limits,grant.id,action) || !inScope(work,limits)
 }
+// Planning and integration share the plan capability, but a human takeover
+// of planning stops reserving that step once the complete split exists.
+function completedPlan(ctx:Context,run:Row,item:Row) {
+  return run.state==='已接管' && run.kind==='requirement' && run.step==='plan' &&
+    run.orderId===item.id && item.autonomy && item.tasks.length>0 &&
+    stepFor(ctx,{kind:'requirement',req:item,item})!=='plan'
+}
 // Reconcile human decisions with the latest execution record on the detached
 // view and on management commands. Stored history is unchanged until review.
 export function reviewStatus(ctx: Context, r: Row, item: Row) {
+  if(completedPlan(ctx,r,item))return {state:'已交回',reason:'人工拆分已完整，保留原负责人，后续按步骤领取',retryAt:''}
   if (['已失败','已接管'].includes(r.state) && reopenedSince(r,item)) {
     return {state:'已交回',reason:'缺陷已重开，原执行轮次已结束',retryAt:''}
   }
@@ -162,22 +174,38 @@ export function reviewStatus(ctx: Context, r: Row, item: Row) {
   }
   return undefined
 }
-function waiting(ctx: Context, w: Work): string {
+type QueueChecks = {
+  lookup: ReturnType<typeof dependencyLookup>, decisions: Map<string, Row[]>,
+  blocks: ReturnType<typeof blockerIndex>, versions: Set<string>, active: number
+}
+function waiting(ctx: Context, w: Work, checks?: QueueChecks): string {
   const { kind, req, item } = w
   if (kind === 'maintenance') {
     if (item.ruleId && !ctx.data.maintenanceRules?.some((r:Row)=>r.id===item.ruleId && r.enabled)) return '周期维护规则已停用'
-    if (item.version && !versionOpen(ctx,item.version)) return '维护版本不可执行'
+    if (item.version && !(checks?.versions.has(item.version) ?? versionOpen(ctx,item.version))) return '维护版本不可执行'
     return Date.parse(item.dueAt) > now(ctx) ? '尚未到期' : ''
   }
-  if (kind === 'bug') return item.state==='已挂起' ? '缺陷已挂起' : ''
+  if (kind === 'bug' && (item.state==='已挂起'||!req?.autonomy)) return item.state==='已挂起' ? '缺陷已挂起' : ''
   if (!req || req.state !== '已排期' || !req.version || ['已验收','已上线'].includes(req.stage)) return '需求不可执行'
-  if (!versionOpen(ctx,req.version)) return '版本不可执行'
+  if (!(checks?.versions.has(req.version) ?? versionOpen(ctx,req.version))) return '版本不可执行'
+  const decisions=checks ? checks.decisions.get(req.id) : ctx.data.decisions
   if (kind==='task' && item.pendingImpact) return '等待人工核对交付影响范围'
   if (['受阻','待讨论','待完善','待发起人确认'].includes(req.stage) || req.manualHold || req.hold) return '需求已暂停'
-  if (req.pendingDecisions?.length || item.pendingDecisions?.length || ctx.data.decisions.some((d: Row) => d.req === req.id && !d.informational && d.state === '待决策' &&
-      ((!d.task && !d.tasks?.length) || d.task === item.id || d.tasks?.includes(item.id)))) return '等待产品决定'
-  if (item.state === '待协助' || item.helper) return '等待协助'
-  if (item.dependsOn?.some((id: string) => !req.tasks.some((t: Row) => t.id === id && t.state === '已完成'))) return '前置任务未完成'
+  // A fix and its retest consume the decision for the linked task. They
+  // must not wait on a different branch or on the bug they are resolving.
+  const subject=kind==='bug' ? w.task : item
+  if (req.pendingDecisions?.length || subject?.pendingDecisions?.length || decisions?.some((d: Row) => d.req === req.id && !d.informational && d.state === '待决策' &&
+      ((!d.task && !d.tasks?.length) || (subject && (d.task === subject.id || d.tasks?.includes(subject.id)))))) return '等待产品决定'
+  if(kind==='bug')return ''
+  if(stepFor(ctx,w)==='assist'){
+    const help=item.assists.at(-1)
+    if(help.supportTask && !req.tasks.some((t:Row)=>t.id===help.supportTask&&t.state==='已完成'&&t.owner===item.helper))return '等待协助任务独立验证'
+  }
+  if ((item.state === '待协助' || item.helper) && stepFor(ctx,w)!=='assist') return '等待协助'
+  if (item.dependsOn?.length) {
+    const lookup=checks?.lookup ?? dependencyLookup()
+    if(item.dependsOn.some((id:string)=>lookup(req.tasks,id)?.state!=='已完成'))return '前置任务未完成'
+  }
   return ''
 }
 export function liveReason(ctx: Context, run: Row, w: Work, rules=policyForWork(ctx,policy(ctx))(w)): string {
@@ -191,7 +219,8 @@ export function liveReason(ctx: Context, run: Row, w: Work, rules=policyForWork(
   // A bug submission must still refer to the task reviewed at claim time.
   // Older leases predate this field and retain their original checks.
   if (w.kind==='bug' && run._linkedRevision!=null && run._linkedRevision!==w.task?.revision) return '关联任务已变化，须核对成果'
-  return waiting(ctx, w)
+  if(w.req?.autonomy && (run.step!==(stepFor(ctx,w)??run.action) || (run.step==='assist' && w.item.assists.at(-1).helperId!==run.agentId)))return '执行步骤已变化'
+  return orderBlock(ctx,w,run.action)||waiting(ctx, w)
 }
 function actionFor(w: Work): Action | undefined {
   const { kind, item } = w
@@ -222,11 +251,12 @@ function assignment(ctx: Context, item: Row, action: Action, name: string, actor
   if (action === 'verify') return samePersonOrIssuer(ctx, item, actorId, name) ? '需要独立验证人' : ''
   return item.owner && item.owner !== name ? '已有其他负责人' : ''
 }
-export function blockedByBug(ctx:Context,w:Work,action?:Action) {
-  return (w.kind === 'task' || (w.kind === 'requirement' && action === 'develop')) && ctx.data.bugs.some((b:Row) => b.block && !['已关闭','已撤销'].includes(b.state) &&
-    (b.task ? b.task === w.item.id : !b.req || b.req === w.req?.id))
+export function blockedByBug(ctx:Context,w:Work,action?:Action,blocks?:ReturnType<typeof blockerIndex>) {
+  if(w.kind!=='task' && !(w.kind==='requirement' && action==='develop'))return false
+  if(blocks)return blocks.has(w.req!.id,w.item.id)
+  return ctx.data.bugs.some(b => isBlocking(b) && (b.task ? b.task===w.item.id : !b.req || b.req===w.req?.id))
 }
-function blocked(ctx: Context, w: Work, action: Action, last: Row | undefined, rules: EffectivePolicy, count: number) {
+function blocked(ctx: Context, w: Work, action: Action, last: Row | undefined, rules: EffectivePolicy, checks: QueueChecks) {
   if (rules.paused || rules.mode === 'manual') {
     const project=policy(ctx)
     return project.paused || project.mode==='manual' ? '项目自动化已暂停' : '单项策略已暂停自动化'
@@ -236,22 +266,29 @@ function blocked(ctx: Context, w: Work, action: Action, last: Row | undefined, r
   if (last && [running, ...frozen].includes(last.state)) return last.state === running && Date.parse(last.expiresAt) > now(ctx) ? '执行权已占用' : '等待人工核对'
   if (rules.maxCost===0) return '单轮费用上限为 0，暂不领取'
   if (lostOwner(ctx,w.item,w,rules)) return '等待人工核对'
-  if (last?.action === action && takenOver(last,w.item,ctx.data.events)) return '人工已接管'
+  if (last?.action === action && takenOver(last,w.item,ctx.data.events) && !completedPlan(ctx,last,w.item)) return '人工已接管'
   if (last?.state === '已失败' && (!last.retryAt || last.failures > rules.maxRetries)) return '等待人工处理'
   if (last?.retryAt && Date.parse(last.retryAt) > now(ctx)) return '故障退避中'
   const { item } = w
-  if (blockedByBug(ctx,w,action)) return '等待关联阻塞缺陷解除'
-  if (action==='verify' && (!item.build || !item.rounds?.length)) return '缺少候选构建或交付轮次'
+  if (blockedByBug(ctx,w,action,checks.blocks)) return '等待关联阻塞缺陷解除'
+  if (action==='verify' && w.kind!=='requirement' && (!item.build || !item.rounds?.length)) return '缺少候选构建或交付轮次'
+  const orderReason=orderBlock(ctx,w,action)
+  if(orderReason)return orderReason
   if (ctx.actor.kind==='agent') {
-    const reason=assignment(ctx,item,action,ctx.actor.name,ctx.actor.id)
+    const reason=stepFor(ctx,w)==='integrate'?'':stepFor(ctx,w)==='assist' ? item.assists.at(-1).helperId===ctx.actor.id?'':'等待指定协助端' : assignment(ctx,item,action,ctx.actor.name,ctx.actor.id)
     if (reason) return reason
   }
-  if (count >= rules.maxConcurrent) return '项目执行槽位已满'
-  return waiting(ctx, w)
+  if (checks.active >= rules.maxConcurrent) return '项目执行槽位已满'
+  return waiting(ctx, w, checks)
 }
 // The human queue and the command handler evaluate the same limits against
 // the same project revision. A valid grant does not imply an online worker.
 export function candidates(ctx: Context, pending:Work[]=[], preferDevelopment=false): Candidate[] {
+  const work=objects(ctx)
+  return candidatesFor(ctx,pending.length ? [...work,...pending] : work,preferDevelopment)
+}
+
+export function candidatesFor(ctx:Context, work:Iterable<Work>, preferDevelopment=false): Candidate[] {
   const access=ctx.actor.kind==='agent' ? rights(ctx) : undefined
   const grants=access ? [] : ctx.data.agents.filter(a=>activeAgent(ctx,a.id))
   const resolve=policyForWork(ctx,access?.rules ?? policy(ctx))
@@ -270,12 +307,25 @@ export function candidates(ctx: Context, pending:Work[]=[], preferDevelopment=fa
   }
   const active = [...latest.values()].filter(r => r.state === running && Date.parse(r.expiresAt) > now(ctx)).length
   const queue: Candidate[] = []
-  for (const w of [...objects(ctx),...pending]) {
+  const blocks=blockerIndex(ctx.data.bugs)
+  const decisions = new Map<string,Row[]>()
+  for(const decision of ctx.data.decisions){
+    if(decision.informational||decision.state!=='待决策')continue
+    const related=decisions.get(decision.req)
+    if(related)related.push(decision)
+    else decisions.set(decision.req,[decision])
+  }
+  const availableGrants = new Map<Action,Row[]>()
+  const versions=new Set<string>(ctx.data.versions.filter(isOpenVersion).map(version=>version.name))
+  const checks={active,blocks,decisions,versions,lookup:dependencyLookup()}
+  const seenSince=now(ctx)-120000
+  for (const w of work) {
     const { item, kind, req } = w
-    let action = actionFor(w)
+    const step=stepFor(ctx,w)
+    let action:Action|undefined = step==='integrate'||step==='plan'||step==='assist'&&item.assists.at(-1).kind==='conflict'?'plan':step==='review'?'verify':actionFor(w)
     if (!action) continue
     const rules=resolve(w)
-    if (action === 'plan' && singleScope(item.ends, item.tasks)) {
+    if (kind === 'requirement' && action === 'plan' && step!=='integrate' && !item.tasks?.length && singleScope(item.ends, item.tasks)) {
       // Prefer the established planning contract for dual-purpose clients unless
       // they explicitly ask to develop. An assigned developer needs no plan grant.
       const available = (a: 'develop' | 'plan') => access
@@ -300,7 +350,7 @@ export function candidates(ctx: Context, pending:Work[]=[], preferDevelopment=fa
         (action!=='verify' || sameVerification(release,item,ctx.data.events)) ? release.autoAfter : undefined
     }
     let autoAfter=access ? cooldown(ctx.actor.id) : undefined
-    let reason = blocked(ctx, w, action, last, rules, active)
+    let reason = blocked(ctx, w, action, last, rules, checks)
     // A verifier can report the defect before committing the task verdict.
     // Do not lease that new bug against a parent revision about to change.
     if (!reason && kind==='bug' && action==='fix' && item.task && item.state==='待领取') {
@@ -310,8 +360,14 @@ export function candidates(ctx: Context, pending:Work[]=[], preferDevelopment=fa
     }
     let eligibleCount:number|undefined, availability:string|undefined
     if (!access) {
-      const allowed=inScope(w,rules) ? grants.filter(a=>a.capabilities?.includes(action) && permits(rules,a.id,action)) : []
-      const eligible=allowed.filter(a=>!assignment(ctx,item,action,a.name,a.id))
+      let capable=availableGrants.get(action)
+      if(!capable){
+        capable=grants.filter(grant=>grant.capabilities?.includes(action))
+        availableGrants.set(action,capable)
+      }
+      const allowed=!inScope(w,rules)||!rules.capabilities.includes(action) ? [] :
+        rules.agentIds ? capable.filter(grant=>permits(rules,grant.id,action)) : capable
+      const eligible=step==='integrate'?allowed:step==='assist'?allowed.filter(a=>a.id===item.assists.at(-1).helperId):action==='verify'||item.owner ? allowed.filter(a=>!assignment(ctx,item,action,a.name,a.id)) : allowed
       eligibleCount=eligible.length
       if (!reason && !eligibleCount) {
         const assigned=action!=='verify' && item.owner && ctx.data.agents.find(a=>a.name===item.owner)
@@ -321,8 +377,8 @@ export function candidates(ctx: Context, pending:Work[]=[], preferDevelopment=fa
         else reason=action==='verify' ? '需要独立验证人' : '已有其他负责人'
       }
       if (!reason) {
-        const ready=eligible.filter(a=>!cooldown(a.id))
-        const seen=ready.some(a=>['daemon','scheduled'].includes(a.clientMode) && Date.parse(a.lastSeen)>now(ctx)-120000)
+        const ready=yielded.has(key)?eligible.filter(a=>!cooldown(a.id)):eligible
+        const seen=ready.some(a=>['daemon','scheduled'].includes(a.clientMode) && Date.parse(a.lastSeen)>seenSince)
         if (rules.mode==='mixed') availability='仅可按编号领取'
         else if (!ready.length) {
           autoAfter=eligible.map(a=>cooldown(a.id)!).sort()[0]

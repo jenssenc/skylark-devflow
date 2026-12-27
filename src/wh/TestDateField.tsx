@@ -1,4 +1,4 @@
-import {useEffect,useLayoutEffect,useMemo,useRef,useState,type CSSProperties} from 'react'
+import {useEffect,useId,useLayoutEffect,useMemo,useRef,useState,type CSSProperties} from 'react'
 import {createPortal} from 'react-dom'
 import {CalendarClock} from 'lucide-react'
 import {Calendar} from '@arc/calendar/calendar'
@@ -70,6 +70,7 @@ export function TestDateField({req}:{req:Requirement}){
   const [style,setStyle]=useState<CSSProperties>({})
   const root=useRef<HTMLDivElement>(null)
   const button=useRef<HTMLButtonElement>(null)
+  const popoverId=useId()
   const popover=useRef<HTMLElement>(null)
   const parsed=useMemo(()=>parseLocalDate(base?.expectedTestDate??req.expectedTestDate),[base?.expectedTestDate,req.expectedTestDate])
   const fallbackDate=useMemo(()=>parseLocalDate(today)??new Date(),[today])
@@ -103,10 +104,11 @@ export function TestDateField({req}:{req:Requirement}){
     edit(undefined)
     requestAnimationFrame(()=>button.current?.focus({preventScroll:true}))
   }
-  function openPicker(){
+  function openPicker(event:React.MouseEvent<HTMLButtonElement>){
     if(base){close();return}
     setMonth(monthStart(parseLocalDate(req.expectedTestDate)??fallbackDate))
     edit(req)
+    if(event.detail===0)requestAnimationFrame(()=>popover.current?.querySelector<HTMLButtonElement>('.wh-date-quick button')?.focus({preventScroll:true}))
   }
   async function save(day:string){
     if(!base||busy)return
@@ -125,9 +127,9 @@ export function TestDateField({req}:{req:Requirement}){
   const currentValue=base?.expectedTestDate||''
   return <div ref={root} className="wh-plan-wrap" onClick={e=>e.stopPropagation()}>
     <button type="button" ref={button} className="wh-plan-link" aria-label={req.id+' 预计提测 '+label}
-      aria-haspopup="dialog" aria-expanded={!!base} disabled={busy} onClick={openPicker}><CalendarClock size={14}/>{text}</button>
+      aria-controls={base?popoverId:undefined} aria-expanded={!!base} disabled={busy} onClick={openPicker}><CalendarClock size={14}/>{text}</button>
     {base&&typeof document!=='undefined'&&createPortal(
-      <aside ref={popover} className={[dateStyles.popover,'df-dt-popover','wh-date-popover'].join(' ')}
+      <aside id={popoverId} ref={popover} className={[dateStyles.popover,'df-dt-popover','wh-date-popover'].join(' ')}
         role="region" aria-label="预计提测日 日历" style={style} onClick={e=>e.stopPropagation()}>
         <div className="row wrap wh-date-quick" role="group" aria-label="快捷提测日期">
           {[today,tomorrow].map((day,index)=><button key={day} type="button" disabled={busy}
@@ -135,7 +137,7 @@ export function TestDateField({req}:{req:Requirement}){
           <span className="grow"/>
           {currentValue&&<button type="button" className="link" disabled={busy} onClick={()=>save('')}>清除</button>}
         </div>
-        <Calendar value={parsed} onChange={date=>save(date?formatKey(date):'')} month={month} onMonthChange={setMonth} locale="zh-CN" showToday/>
+        <Calendar value={parsed} onChange={date=>save(date?formatKey(date):'')} month={month} onMonthChange={setMonth} locale="zh-CN"/>
       </aside>,
       host(),
     )}

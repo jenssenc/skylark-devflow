@@ -1,0 +1,9 @@
+.ex-modal .ex-grant-box, .ex-modal .ex-grant-scope {
+  display:flex;
+  flex-direction:column;
+  gap:10px;
+  min-width:0;
+}
+.ex-modal .ex-grant-box { padding-block:12px; border-block:1px solid var(--border-subtle) }
+.ex-modal .ex-grant-options { gap:8px 12px }
+.ex-modal .ex-grant-options > * { white-space:nowrap }

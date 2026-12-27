@@ -1,8 +1,10 @@
+import {permitsDuty} from '../roles'
+import {Section} from './Section'
 import {useState} from 'react'
 import {Select,Textarea} from '../ui'
 import {Link,Sheet,options} from './controls'
 import {useWork} from './context'
-import {canDiscussRequirement,canSplit,closed,decisionAssignedTo,ends,isPM,onHold,ownsRequirement,ref,scheduled,schedulingVersions,type Requirement} from './model'
+import {canDiscussRequirement,canSplit,closed,decisionAssignedTo,ends,onHold,ownsRequirement,ref,scheduled,schedulingVersions,type Requirement} from './model'
 
 type Comment=Requirement['comments'][number]
 export function DiscussionActions({r,c}:{r:Requirement,c:Comment}){
@@ -12,9 +14,9 @@ export function DiscussionActions({r,c}:{r:Requirement,c:Comment}){
   const items=[active&&!onHold(r)&&canSplit(user,r)&&'任务',active&&(owner||r.tasks.some(t=>t.owner===user.name&&t.state!=='已完成'))&&'决策',
     can('bug')&&'缺陷',active&&r.tasks.some(t=>t.owner===user.name&&!t.helper&&['进行中','待返工'].includes(t.state))&&'协助',
     active&&can('decide')&&data.decisions.some(d=>d.req===r.id&&d.state==='待决策'&&decisionAssignedTo(d,user))&&'答复',
-    can('request')&&r.stage!=='已上线'&&(isPM(user)||(!r.version&&ownsRequirement(user,r)&&r.state==='待评估'))&&'验收条件',
-    isPM(user)&&can('plan')&&r.state!=='已否决'&&r.stage!=='已上线'&&'排期',
-    r.tasks.some(t=>t.build&&t.rounds?.length&&(t.owner===user.name||isPM(user)))&&'交付依据']
+    can('request')&&r.stage!=='已上线'&&(permitsDuty(user,'request','pm')||(!r.version&&ownsRequirement(user,r)&&r.state==='待评估'))&&'验收条件',
+    permitsDuty(user,'plan','pm')&&r.state!=='已否决'&&r.stage!=='已上线'&&'排期',
+    r.tasks.some(t=>t.build&&t.rounds?.length&&(t.owner===user.name||permitsDuty(user,'discuss','pm')))&&'交付依据']
     .filter((k):k is string=>!!k&&(k!=='任务'&&k!=='验收条件'&&k!=='排期'||!c.links?.some(l=>l.kind===k)))
   return <>
     {!!c.links?.length&&<div className="row wrap">{c.links.map((l,i)=><Link key={i} onClick={()=>{
@@ -24,7 +26,7 @@ export function DiscussionActions({r,c}:{r:Requirement,c:Comment}){
       else if(l.kind==='缺陷')go('bugs',l.id)
       else show(r)
     }}>{l.kind} · {l.id}{l.build?' · '+l.build:l.version?' · '+l.version:''}</Link>)}</div>}
-    {can('discuss')&&!!items.length&&<details className="work-more work-inline"><summary>引用讨论</summary><div className="row wrap">{items.map(k=><Link key={k} onClick={()=>choose(k)}>{k==='任务'?'转为子任务':k==='缺陷'?'提交 Bug':k==='答复'?'答复决策':k==='验收条件'?'加入验收条件':k==='排期'?'调整排期':k==='交付依据'?'关联交付依据':'请求'+k}</Link>)}</div></details>}
+    {can('discuss')&&!!items.length&&<Section className="work-inline" title="引用讨论"><div className="row wrap">{items.map(k=><Link key={k} onClick={()=>choose(k)}>{k==='任务'?'转为子任务':k==='缺陷'?'提交 Bug':k==='答复'?'答复决策':k==='验收条件'?'加入验收条件':k==='排期'?'调整排期':k==='交付依据'?'关联交付依据':'请求'+k}</Link>)}</div></Section>}
     {action&&<Convert initial={r} c={c} kind={action} close={()=>choose('')}/>}
   </>
 }
@@ -33,7 +35,7 @@ function Convert({initial,c,kind,close}:{initial:Requirement,c:Comment,kind:stri
   const [r]=useState(initial)
   const [decisions]=useState(()=>data.decisions.filter(d=>d.req===r.id&&d.state==='待决策'&&decisionAssignedTo(d,user)))
   const rows=kind==='答复'?decisions:r.tasks.filter(t=>kind==='决策'?t.state!=='已完成'&&(canDiscussRequirement(user,r)||t.owner===user.name):
-    kind==='协助'?t.owner===user.name&&!t.helper&&['进行中','待返工'].includes(t.state):kind==='交付依据'?t.build&&t.rounds?.length&&(t.owner===user.name||isPM(user)):kind==='缺陷')
+    kind==='协助'?t.owner===user.name&&!t.helper&&['进行中','待返工'].includes(t.state):kind==='交付依据'?t.build&&t.rounds?.length&&(t.owner===user.name||permitsDuty(user,'discuss','pm')):kind==='缺陷')
   const optional=kind==='缺陷'||kind==='决策'&&canDiscussRequirement(user,r)
   const [id,setId]=useState(optional?'':rows[0]?.id??'')
   const target=rows.find(t=>t.id===id)

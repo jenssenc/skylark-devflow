@@ -1,3 +1,4 @@
+import {Section} from '../work/Section'
 import {useState} from 'react'
 import {useDevflow} from '../client'
 import {useExpiry} from '../work/expiry'
@@ -7,7 +8,7 @@ import {activeGrants, agentState, can, capabilities, capabilityNames, dateTime, 
 import {itemPayload,limited,restrictions,sameTarget,workItems,workLabels,type Kind,type Limits,type QueueRow,type Target,type Work} from './automation-model'
 
 export function QueueTable({rows,open,empty}:{rows:QueueRow[];open:(target:Target)=>void;empty:React.ReactNode}) {
-  return <Table cols={['工作项','操作','阶段','生效模式','符合条件','排队原因','操作入口']} empty={empty}>
+  return <Table className="queueRows" cols={['工作项','操作','阶段','生效模式','符合条件','排队原因','操作入口']} empty={empty}>
     {rows.map(r=><tr key={r.kind+'/'+r.id+'/'+r.action}>
       <td className="summaryCol"><button className="textbtn" onClick={()=>open(r)}>{r.title}</button><small>{r.id} · {workLabels[r.kind]}</small></td>
       <td>{capabilities[r.action] || '—'}</td><td><Status state={r.state}/></td><td>{r.paused?'已暂停':modes[r.mode] || '—'}</td>
@@ -56,7 +57,7 @@ function Editor({item,current,close}:Dismiss & {item:Work;current:Limits}) {
   const [reset,confirm]=useState(false)
   const [agents,selectAgents]=useState(!!policy.agentIds)
   const [actions,selectActions]=useState(!!policy.capabilities)
-  const manager=can(project!.role,'pm') && permit('delegate')
+  const manager=can(project!,'pm') && permit('delegate')
   const defaults={...defaultPolicy,...data.policies[0]}
   const queue:QueueRow[]=(data.automationQueue ?? []).filter((w:QueueRow)=>sameTarget(w,item))
   const parents=(data.itemPolicies ?? []).filter((p:Limits)=>limited(p) && (p.kind==='requirement' && p.id===item.req || p.kind==='task' && p.id===item.task))
@@ -79,24 +80,28 @@ function Editor({item,current,close}:Dismiss & {item:Work;current:Limits}) {
     <Link arrow onClick={()=>navigate(item.kind==='bug'?'bugs':item.kind==='maintenance'?'agents':item.kind==='requirement' && !item.version?'pool':'detail',item.id)}>查看工作项</Link>
     {queue.map(row=><Fact key={row.action} label="当前队列">{row.paused?'已暂停':modes[row.mode]} · {row.reason || (row.claimable?'可领取':'暂不可领')}
       <small>符合条件的委托 {row.eligibleCount} 个。实际在线情况以客户端联系记录为准。</small></Fact>)}
-    <details><summary>项目与上级限制</summary>
+    <Section title="项目与上级限制">
       <Fact label="项目">{defaults.paused?'已暂停':modes[defaults.mode]} · 租约 {defaults.leaseSeconds} 秒 · 单轮 {defaults.maxMinutes} 分钟 · 重试 {defaults.maxRetries} 次</Fact>
       <Fact label="操作">{capabilityNames(defaults.capabilities)}</Fact>
       {parents.map((p:Limits)=><section key={p.kind+p.id}><b>{workLabels[p.kind]} {p.id}</b><LimitsSummary value={p}/></section>)}
-    </details>
+    </Section>
     {reset && <Alert tone="warning" title="移除本项的单独限制">将重新按项目与上级规则判断资格。执行端仍需获得授权，冻结的工作需核对后交回。</Alert>}
     {!manager?<LimitsSummary value={current}/>:<fieldset className="ex-fieldset" disabled={reset} hidden={reset}><div className="fields">
       <small>仅收紧本项和关联工作的执行范围。各级规则取交集，数值取更低上限，留空继承。</small>
       <Tick name="paused" label="暂停本项自动执行" initial={policy.paused}/>
       <Choice name="mode" label="协作模式上限" empty="继承上级" initial={policy.mode} items={Object.entries(modes).map(([value,label])=>({value,label}))}/>
       <Tick name="limitAgents" label="限定执行端" initial={!!policy.agentIds} onChange={selectAgents}/>
-      {agents && <div className="ref"><small>只允许选中的执行端。全不选将禁用全部执行端。</small>
-        {active.map(a=><Tick key={a.id} name="agentIds" value={a.id} label={a.name+(eligible.has(a.id)?'':' · '+agentState(a,now,false))} initial={policy.agentIds?.includes(a.id)}/>)}
-        {!active.length && <small>暂无可选执行端</small>}</div>}
+      <fieldset className="ex-fieldset ex-limits" disabled={!agents} aria-label="可选执行端">
+        <small>{agents?'只允许选中的执行端。全不选将禁用全部执行端。':'沿用上级授权。勾选「限定执行端」后可单独指定。'}</small>
+        <div className="ex-check-grid">{active.map(a=><Tick key={a.id} name="agentIds" value={a.id} label={a.name+(eligible.has(a.id)?'':' · '+agentState(a,now,false))} initial={policy.agentIds?.includes(a.id)}/>)}</div>
+        {!active.length && <small>暂无可选执行端</small>}
+      </fieldset>
       <Tick name="limitActions" label="限定允许的动作" initial={!!policy.capabilities} onChange={selectActions}/>
-      {actions && <div className="ref"><small>只允许选中的动作。全不选将禁用全部自动动作。</small>
-        <div className="pair">{Object.entries(capabilities).map(([key,label])=><Tick key={key} name="capabilities" value={key} label={label} initial={policy.capabilities?.includes(key)}/>)}</div></div>}
-      <div className="pair"><Input label="租约上限（秒）" name="leaseSeconds" type="number" min={5} max={3600} defaultValue={policy.leaseSeconds}/>
+      <fieldset className="ex-fieldset ex-limits" disabled={!actions} aria-label="可选动作">
+        <small>{actions?'只允许选中的动作。全不选将禁用全部自动动作。':'沿用上级授权。勾选「限定允许的动作」后可单独指定。'}</small>
+        <div className="ex-check-grid">{Object.entries(capabilities).map(([key,label])=><Tick key={key} name="capabilities" value={key} label={label} initial={policy.capabilities?.includes(key)}/>)}</div>
+      </fieldset>
+      <div className="df-triple"><Input label="租约上限（秒）" name="leaseSeconds" type="number" min={5} max={3600} defaultValue={policy.leaseSeconds}/>
         <Input label="单轮上限（分钟）" name="maxMinutes" type="number" min={1} max={1440} defaultValue={policy.maxMinutes}/>
         <Input label="重试上限" name="maxRetries" type="number" min={0} max={20} defaultValue={policy.maxRetries}/></div>
       <small>保存后重新核验当前运行，超出范围的执行权会冻结。{policy.by && '上次修改 '+policy.by+' · '+dateTime(policy.updated)}</small>

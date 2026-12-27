@@ -142,7 +142,6 @@ export function AttachmentEditor({
   const uploadedIds = useRef(new Set<string>())
   const [uploads, setUploads] = useState<UploadingItem[]>([])
   const [dragging, setDragging] = useState(false)
-  const [addingLink, setAddingLink] = useState(false)
   const [linkName, setLinkName] = useState('')
   const [linkUrl, setLinkUrl] = useState('')
   const [linkError, setLinkError] = useState('')
@@ -151,12 +150,9 @@ export function AttachmentEditor({
     onUploadingChange(uploads.some(u => !u.error))
   }, [uploads, onUploadingChange])
 
-  function updateLinkOpen(open: boolean) {
-    setAddingLink(open)
-    if (!open) {
-      setLinkName(''); setLinkUrl(''); setLinkError('')
-      onPendingLinkChange?.(false)
-    }
+  function resetLink() {
+    setLinkName(''); setLinkUrl(''); setLinkError('')
+    onPendingLinkChange?.(false)
   }
 
   async function handleFiles(fileList: FileList | File[]) {
@@ -212,7 +208,7 @@ export function AttachmentEditor({
     if (!valid) { setLinkError('请填写有效的 HTTPS 链接'); return }
     if (items.length >= MAX_ATTACHMENTS) { setLinkError('单个需求最多关联 32 个附件'); return }
     onChange([...items, { name, url: valid }])
-    updateLinkOpen(false)
+    resetLink()
   }
 
   function onDrop(e: DragEvent<HTMLDivElement>) {
@@ -227,10 +223,7 @@ export function AttachmentEditor({
         <b>需求附件</b>
         <small>{items.length ? `已添加 ${items.length} / ${MAX_ATTACHMENTS}` : '可选 · 支持上传本地文件或外部链接'}</small>
       </div>
-      <div className="row">
-        <Btn size="sm" icon={Upload} onClick={() => fileInput.current?.click()}>上传文件</Btn>
-        <Btn size="sm" icon={Link2} onClick={() => updateLinkOpen(!addingLink)}>添加外链</Btn>
-      </div>
+      <Btn size="sm" icon={Upload} onClick={() => fileInput.current?.click()}>上传文件</Btn>
     </div>
 
     <input
@@ -257,11 +250,11 @@ export function AttachmentEditor({
       <small>支持 HTML 原型、Markdown、TXT、PDF、Word/Excel/PPT、图片、ZIP，单个最大 20 MB</small>
     </div>
 
-    {addingLink && <div className="work-link-editor">
-      <div className="pair">
+    <div className="work-link-editor" role="group" aria-label="外部链接">
+      <div className="df-columns">
         <Input
           label="附件名称"
-          placeholder="例如：接口文档"
+          placeholder="例如接口文档"
           value={linkName}
           onChange={e => {
             setLinkName(e.target.value); setLinkError('')
@@ -280,11 +273,11 @@ export function AttachmentEditor({
         />
       </div>
       {linkError && <Alert tone="danger" title={linkError}/>}
-      <div className="row">
-        <Btn size="sm" variant="primary" onClick={confirmLink}>确认添加</Btn>
-        <Btn size="sm" onClick={() => updateLinkOpen(false)}>取消</Btn>
+      <div className="row wrap">
+        <Btn size="sm" icon={Link2} onClick={confirmLink}>添加外链</Btn>
+        <Btn size="sm" variant="ghost" disabled={!linkName&&!linkUrl&&!linkError} onClick={resetLink}>清空外链</Btn>
       </div>
-    </div>}
+    </div>
 
     {(items.length > 0 || uploads.length > 0) && <div className="work-attach-list">
       {items.map((item, i) => {

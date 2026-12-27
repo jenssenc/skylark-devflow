@@ -5,7 +5,11 @@ export function useExpiry(deadlines:(string|undefined)[]) {
   const [,setTick]=useState(0)
   const now=Date.now()
   let until=Infinity
-  for(const s of deadlines)if(s&&Date.parse(s)>now)until=Math.min(until,Date.parse(s))
+  for(const value of deadlines){
+    if(!value)continue
+    const deadline=Date.parse(value)
+    if(deadline>now&&deadline<until)until=deadline
+  }
   useEffect(()=>{
     if(!Number.isFinite(until))return
     const refresh=()=>setTick(n=>n+1)

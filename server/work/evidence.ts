@@ -1,4 +1,6 @@
 import type { Context } from '../core.ts'
+import { latestCandidate, requireCandidate } from '../automation/autonomy.ts'
+import { commitId } from '../automation/contract.ts'
 import { liveReason, running, samePersonOrIssuer } from '../automation/queue.ts'
 import { agentCap, allow, blockers, check, checkExecution, decisions, ensure, flag, human, instant, link, list, pm, refreshStage, required,
   stamp, text, touchTask, unblocked, type AutomaticDelivery, type BasisChange, type Delivery, type Input, type Requirement, type Task } from './model.ts'
@@ -40,7 +42,15 @@ export function deliver(ctx: Context, r: Requirement, t: Task, p: Input) {
   ensure(['进行中', '待返工'].includes(t.state), '请先领取任务或核对返工状态')
   const automatic = p.automatic === undefined ? undefined : reportedFacts(ctx, r, t, p.automatic)
   const code = required(p.code, '提交标识', 256)
+  if(r.autonomy){
+    if(ctx.actor.kind!=='human')ensure(automatic?.tests.status==='passed','自主执行须通过本轮回报提交明确通过的自测证据')
+    check(commitId.safeParse(code).success,'请提交完整的 Git 提交标识')
+    if(t.code===code && ctx.data.bugs.some(b=>b.task===t.id&&b.state==='已关闭'&&b.rounds?.at(-1)?.pass&&b.code!==code)){
+      ensure(false,'有已验证的独立修复，请先合入并重测，不能交回原提交')
+    }
+  }
   const build = automatic ? required(p.build, '候选构建', 256) : text(p.build, '候选构建', 256) || code
+  if(r.autonomy)check(code!==build,'请分别提交源码和实际构建标识')
   const terms = criteria(p.criteria)
   const assigned = applicable(r, t)
   check(!terms.length || assigned.every(term => terms.includes(term)), '交付不能遗漏任务的验收条款')
@@ -51,6 +61,9 @@ export function deliver(ctx: Context, r: Requirement, t: Task, p: Input) {
     api: text(p.api, '接口版本'), schema: text(p.schema, '数据结构版本'),
     environment: text(p.environment ?? automatic?.environment, '测试环境'), path: text(p.path, '操作路径'), device: text(p.device, '设备尺寸'),
     risk: text(p.risk ?? automatic?.risk, '遗留风险'), repo: text(p.repo, '仓库', 2048), checks: [] }
+  // Preserve the real submitting identity. A manual handoff is not a passed
+  // automation report, and still needs an independent check of this round.
+  if(r.autonomy && ctx.actor.kind==='human')d.manualSubmission=true
   if (automatic) {
     check(d.environment === (automatic.environment ?? '') && d.risk === (automatic.risk ?? ''), '自动回报与交付的环境或风险不一致')
     d.automatic = automatic
@@ -71,6 +84,7 @@ export function verify(ctx: Context, r: Requirement, t: Task, p: Input) {
   const verdict = required(p.evidence, '验证证据')
   ensure(!t.pendingImpact, '影响范围尚待人工复核', 'IMPACT_PENDING')
   const pending = t.needsReview?.length ? t.needsReview : reviewTerms(r, t, d)
+  if(r.autonomy)check(Array.isArray(p.criteria)&&p.criteria.length>0&&!!p.build&&!!p.round,'自主执行需要明确填写构建、轮次及实测验收条款')
   const covered = p.criteria === undefined ? [...pending] : list(p.criteria, '验收条款', 64, 4000)
   check(covered.length && covered.every(c => pending.includes(c)), '请选择尚待验证的验收条款')
   const remaining = pending.filter(c => !covered.includes(c))
@@ -120,7 +134,7 @@ export function reviewImpact(ctx: Context, r: Requirement, sources: Task[], reas
   }
   return affected
 }
-export function scopeChanged(ctx: Context, r: Requirement, reason: string) {
+export function scopeChanged(ctx: Context, r: Requirement, reason: string, descriptionOnly = false) {
   delete r.acceptance
   r.scopeRevision = (r.scopeRevision ?? 1) + 1
   for (const t of r.tasks) {
@@ -138,7 +152,11 @@ export function scopeChanged(ctx: Context, r: Requirement, reason: string) {
       d.reqRevision = r.revision + 1
     }
   }
-  refreshStage(r)
+  // Imported plans can already contain preassigned tasks before anyone claims
+  // the requirement. Revising the brief alone must not start those tasks.
+  const unclaimed = descriptionOnly && r.stage === '待领取' && !r.claimedAt && !r.hold && !r.pendingDecisions?.length &&
+    r.tasks.every(t => t.state === '待领取' && !t.owner)
+  if (!unclaimed) refreshStage(r)
 }
 export function invalidate(ctx: Context, r: Requirement, t: Task, p: Input) {
   allow(human(ctx, 'pm', 'qa'))
@@ -211,7 +229,14 @@ export function feedback(ctx: Context, r: Requirement, t: Task, p: Input) {
     !applicable(r,t).length && !(d.extraCriteria ?? d.criteria)?.length
   const criterion = legacy ? overall : requested
   check(terms.includes(criterion), '反馈条款不在当前交付范围内')
-  const item = { ...stamp(ctx), build: required(p.build, '构建标识', 256), reason: required(p.reason, '反馈说明'),
+  const candidate=r.autonomy && latestCandidate(ctx,r)
+  if(r.autonomy){
+    allow(pm(ctx),'自主交付须由产品负责人反馈')
+    ensure(candidate?.review?.pass && Date.parse(candidate.expiresAt)>Date.parse(ctx.now) &&
+      candidate.build===p.candidateBuild && candidate.manifest===p.manifest,
+      '组合已过期或变化，请核对当前体验版本','STALE_BUILD')
+  }
+  const item = { ...stamp(ctx), ...(candidate&&{candidateBuild:candidate.build,manifest:candidate.manifest}), build: required(p.build, '构建标识', 256), reason: required(p.reason, '反馈说明'),
     round: d.round, code: d.code, scopeRevision: r.scopeRevision ?? 1, basis: basisFor(d, [criterion])[0],
     criterion, ...(criterion !== requested ? { criterionNote: requested } : {}),
     path: required(p.path, '操作路径'), device: required(p.device, '设备尺寸'),
@@ -253,7 +278,8 @@ export function accept(ctx: Context, r: Requirement, p: Input) {
         block: !!b.block,
       }]
     })
-  const acceptance = { ...stamp(ctx), version: r.version, tasks, ...(bugs.length ? { bugs } : {}), revision: r.revision + 1,
+  const candidate=requireCandidate(ctx,r)
+  const acceptance = { ...stamp(ctx), ...candidate, version: r.version, tasks, ...(bugs.length ? { bugs } : {}), revision: r.revision + 1,
     scopeRevision: r.scopeRevision ?? 1, evidence: text(p.evidence ?? p.note, '验收说明') }
   r.acceptances ??= []
   r.acceptances.push(acceptance)

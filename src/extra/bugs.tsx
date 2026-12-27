@@ -1,16 +1,34 @@
-import { useRef, useState } from 'react'
-import { Bug as BugIcon, ChartNoAxesColumn, Clock3, Paperclip, Plus, ShieldAlert } from 'lucide-react'
+import {permitsDuty} from '../roles'
+import {Section} from '../work/Section'
+import { useMemo, useState } from 'react'
+import { Bug as BugIcon, Clock3, Paperclip, Plus, ShieldAlert } from 'lucide-react'
 import { InlineHoursField, useInlineHours } from '../wh/InlineHours'
 import { canWh } from '../wh/api'
 import { Alert, Input, Textarea } from '../ui'
-import { useDevflow } from '../client'
+import { useDevflow, usePageState } from '../client'
+import { ReturnLink } from '../work/controls'
 import {regressions,similar} from '../work/reuse'
 import {scenarioText,type Scenario} from '../work/scenario-data'
+import { RequirementMarkdown, RequirementMarkdownEditor, markdownFirstPlainLine } from '../work/RequirementMarkdown'
 import { useExpiry } from '../work/expiry'
 import { useWork } from '../work/context'
+import { isBlocking } from '../work/blockers'
 import { Btn, Choice, command, Empty, Fact, Filter, Link, Missing, Modal, Pill, Reference, ReqLink, SearchBox, Status, Strip, Table, Tick, Who, type Dismiss } from './common'
 import { BugMediaField, BugMediaGallery } from './BugMedia'
-import { bugHandoff, mayReturnBug, bugRights, bugStates, can, closed, dateTime, levels, matches, ref, repairCandidates, unique, type Bug } from './model'
+import { bugHandoff, mayReturnBug, bugRights, bugStates, can, closed, dateTime, levels, matches, ref, repairCandidates, unique, type Bug, type BugMedia } from './model'
+
+function BugPriority({ level }: { level?: string }) {
+  const rank = level === '高' ? 3 : level === '中' ? 2 : 1
+  const tone = level === '高' ? 'high' : level === '中' ? 'mid' : 'low'
+  return <span className={`bug-priority is-${tone}`}>
+    <svg className="bug-signal" width="15" height="14" viewBox="0 0 15 14" aria-hidden="true">
+      <rect className={rank >= 1 ? 'is-on' : 'is-off'} x="1" y="8" width="3" height="5" rx="1.2" />
+      <rect className={rank >= 2 ? 'is-on' : 'is-off'} x="6" y="4.5" width="3" height="8.5" rx="1.2" />
+      <rect className={rank >= 3 ? 'is-on' : 'is-off'} x="11" y="1" width="3" height="12" rx="1.2" />
+    </svg>
+    <span>{level || '低'}</span>
+  </span>
+}
 
 function totalMediaCount(b: Bug) {
   return (b.media?.length ?? 0) +
@@ -20,38 +38,53 @@ function totalMediaCount(b: Bug) {
 
 const defaultFilters = {tab:'全部',priority:'',owner:'',q:'',block:false}
 export default function Bugs() {
-  const {data,id,navigate,project,user,can:permit} = useDevflow()
-  const [f,set] = useState(defaultFilters)
+  const {data,id,navigate,user,can:permit} = useDevflow()
+  const [f,set] = usePageState('bugs.filters',defaultFilters)
   const change = (patch:Partial<typeof f>) => set({...f,...patch})
   const all = data.bugs as Bug[]
-  const latest = new Map(data.runs.filter(r=>r.kind==='bug').map(r=>[r.workId,r] as const))
-  const reqs = new Map(data.requirements.map(r=>[r.id,r] as const))
-  const rows = all.filter(b=>{
-    const r = reqs.get(b.req || '')
-    return matches(f.q,b.id,b.title,b.req,b.task,b.author,b.owner,r?.version,r?.title,r?.tasks?.find((t:{id:string})=>t.id===b.task)?.title) &&
-      (!f.priority || b.priority===f.priority) && (!f.block || b.block) && (!f.owner || b.owner===f.owner)
-  })
-  const group = (tab:string) => rows.filter(b=>tab==='全部' || (tab==='待我处理'?bugRights(b,project!.role,user!.name,latest.get(b.id),user!.id,permit).mine:b.state===tab))
+  const {execution:{reqs,tasks},backFromRecord}=useWork()
+  const latest=useMemo(()=>new Map(data.runs.filter(run=>run.kind==='bug').map(run=>[run.workId,run] as const)),[data.runs])
+  const rows = useMemo(()=>all.filter(b=>{
+    if(f.priority&&b.priority!==f.priority || f.block&&!isBlocking(b) || f.owner&&b.owner!==f.owner)return false
+    if(!f.q.trim())return true
+    const req=reqs.get(b.req||'')
+    const linked=tasks.get(b.task||'')
+    return matches(f.q,b.id,b.title,b.req,b.task,b.author,b.owner,req?.version,req?.title,linked&&linked.req===req?linked.task.title:'')
+  }),[all,f.priority,f.block,f.owner,f.q,reqs,tasks])
+  const counts=new Map<string,number>()
+  const group:Bug[]=[]
+  for(const bug of rows){
+    const mine=bugRights(bug,user!,user!.name,latest.get(bug.id),user!.id,permit).mine
+    counts.set(bug.state,(counts.get(bug.state)??0)+1)
+    if(mine)counts.set('待我处理',(counts.get('待我处理')??0)+1)
+    if(f.tab==='全部'||f.tab===bug.state||f.tab==='待我处理'&&mine)group.push(bug)
+  }
+  counts.set('全部',rows.length)
   const create = permit('bug')?()=>navigate('bugs','new'):undefined
-  const close = ()=>navigate('bugs')
+  const filtered=!!(f.q.trim()||f.priority||f.owner||f.block)
+  const empty=!all.length?<Empty icon={BugIcon} title="尚无 Bug" detail={create?'记录复现步骤、实际表现与预期结果。':'当前角色无权提交 Bug。其他成员提交后可在这里查看。'} action="提交 Bug" onClick={create}/>:
+    filtered?<Empty onClick={()=>set({...defaultFilters,tab:f.tab})}/>:
+    <Empty icon={BugIcon} title={'「'+f.tab+'」暂无 Bug'} detail="" action="查看全部 Bug" onClick={()=>set(defaultFilters)}/>
+  const close = ()=>{if(!backFromRecord())navigate('bugs')}
   const current = all.find(b=>b.id===id)
   const report = id==='new' || id.startsWith('new-')
   const scene=id.startsWith('new-case-')?data.requirements.flatMap(r=>r.scenarios??[]).find(s=>s.id===id.slice('new-case-'.length)):undefined
   const preset = scene?.task??(report?id.slice(4):'')
   const parent = preset && data.requirements.find(r=>r.id===preset || r.tasks?.some((t:{id:string})=>t.id===preset))
   return <main className="workspace ex-page"><section className="panel inset">
-    <Strip items={bugStates} value={f.tab} counts={bugStates.map(s=>group(s).length)} onChange={tab=>change({tab})}/>
+    <Strip items={bugStates} value={f.tab} counts={bugStates.map(s=>counts.get(s)??0)} onChange={tab=>change({tab})}/>
     <div className="toolbar">
+      <ReturnLink/>
       <SearchBox label="搜索 Bug、任务、版本或成员" value={f.q} onChange={q=>change({q})}/>
       <Filter label="优先级" items={levels} value={f.priority} onChange={priority=>change({priority})}/>
       <Filter label="修复人员" items={unique(all.map(b=>b.owner))} width={130} value={f.owner} onChange={owner=>change({owner})}/>
       <Btn icon={ShieldAlert} aria-pressed={f.block} className={f.block?'chosen':''} onClick={()=>change({block:!f.block})}>只看阻塞</Btn>
       <span className="grow"/>{create&&<Btn icon={Plus} variant="primary" onClick={create}>提交 Bug</Btn>}
     </div>
-    <Table className="bugTable" cols={['编号','问题','关联需求或任务','优先级','状态','修复人员','提报人','更新']} empty={all.length?<Empty onClick={()=>set(defaultFilters)}/>:<Empty icon={BugIcon} title="尚无 Bug" detail={create?'记录复现步骤、实际表现与预期结果。':'当前角色无权提交 Bug。其他成员提交后可在这里查看。'} action="提交 Bug" onClick={create}/>}>
-      {group(f.tab).map(b=>{const mediaCount=totalMediaCount(b);return <tr key={b.id}><td>{b.id}</td><td className="subject"><button className="textbtn" onClick={()=>navigate('bugs',b.id)}>{b.title}</button>
+    <Table className="bugTable" cols={['编号','问题','关联需求或任务','优先级','状态','修复人员','提报人','更新']} empty={empty}>
+      {group.map(b=>{const mediaCount=totalMediaCount(b);return <tr key={b.id}><td>{b.id}</td><td className="subject"><button className="textbtn" onClick={()=>navigate('bugs',b.id)}>{b.title}</button>
         <small>{b.block && <Pill hue={closed(b.state)?'gray':'red'} icon={ShieldAlert}>{closed(b.state)?'阻塞已解除':'阻塞'}</Pill>} {reqs.get(b.req || '')?.version}{mediaCount>0 && <span className="bug-media-count" title={`共 ${mediaCount} 个图片/视频附件`}><Paperclip size={11} aria-hidden />{mediaCount}</span>}</small></td>
-        <td><ReqLink id={b.req}/>{b.task && <small><ReqLink id={b.req} task={b.task}/></small>}</td><td><span className="row"><ChartNoAxesColumn size={16} className={b.priority==='高'?'red':'orange'}/>{b.priority}</span></td>
+        <td><ReqLink id={b.req}/>{b.task && <small><ReqLink id={b.req} task={b.task}/></small>}</td><td><BugPriority level={b.priority}/></td>
         <td><Status state={b.state}/></td><td><Who name={b.owner}/>{b.state==='待领取' && b.owner && <small>已预指派</small>}</td><td><Who name={b.author}/></td><td>{dateTime(b.updated)}</td></tr>})}
     </Table>
   </section>
@@ -61,11 +94,11 @@ export default function Bugs() {
 }
 
 function Report({close,reset,req,task,scenario}:Dismiss & {reset:()=>void;req:string;task:string;scenario?:Scenario}) {
-  const {data,notify,project,navigate} = useDevflow()
+  const {data,notify,user,project,navigate} = useDevflow()
   const [parent,setParent] = useState(req)
   const [ownerId,assign]=useState('')
   const now=useExpiry(data.agents.map(a=>a.expiresAt))
-  const manager=can(project!.role,'pm')
+  const manager=permitsDuty(user!,'bug','pm')
   const choices=manager?repairCandidates(data.members,data.agents,now):[]
   const owner=choices.find(m=>m.id===ownerId)
   const unavailable=!!ownerId && !owner
@@ -76,8 +109,13 @@ function Report({close,reset,req,task,scenario}:Dismiss & {reset:()=>void;req:st
   const [reportTitle,setReportTitle]=useState(scenario?'复现 · '+scenario.criterion.slice(0,234):'')
   const [scene,linkScenario]=useState(scenario)
   const [observed,markObserved]=useState('')
-  const [mediaIds,setMediaIds]=useState<string[]>([])
+  const [priority,setPriority]=useState('中')
+  const [block,setBlock]=useState(false)
+  const [evidence,setEvidence]=useState('')
+  const [media,setMedia]=useState<BugMedia[]>([])
   const [uploadingMedia,setUploadingMedia]=useState(false)
+  const [uploadingDesc,setUploadingDesc]=useState(false)
+  const busyUpload=uploadingMedia||uploadingDesc
   const requirement=data.requirements.find(r=>r.id===parent)
   const tasks = requirement?.tasks || []
   const target=tasks.find((t:{id:string})=>t.id===selected)
@@ -93,86 +131,146 @@ function Report({close,reset,req,task,scenario}:Dismiss & {reset:()=>void;req:st
     linkScenario(undefined)
     setBuild(undefined)
   }
+  const autoTitle=markdownFirstPlainLine(description).slice(0,240)
   const candidates=data.bugs.filter(b=>(b.req||'')===parent&&(!selected||!b.task||b.task===selected)) as Bug[]
-  const twins=similar(reportTitle||description.split('\n')[0],candidates)
+  const twins=similar(reportTitle||autoTitle,candidates)
   const prior=scene?candidates.filter(b=>b.scenario===scene.id||b.observations?.some(x=>x.scenario===scene.id)):[]
   const related=[...new Map([...prior,...twins].map(b=>[b.id,b])).values()].slice(0,3)
-  return <Modal title={scene?'沿用场景报告缺陷':'提交 Bug'} submit="提交 Bug" close={close} disabled={unavailable||!!observed||uploadingMedia} onSubmit={({assignee,...f},intent)=>{
+  const dirty=!observed&&!!(busyUpload||media.length||evidence||ownerId||block||priority!=='中'||parent!==req||selected!==task||
+    description!==(scenario?scenarioText(scenario):'')||reportTitle!==(scenario?'复现 · '+scenario.criterion.slice(0,234):'')||
+    expected!==scenario?.criterion||build!==scenario?.build)
+  return <Modal size="doc" title={scene?'沿用场景报告缺陷':'提交 Bug'} submit="提交 Bug" close={close} dirty={dirty} disabled={unavailable||!!observed||busyUpload} onSubmit={({assignee,...f},intent)=>{
     if(observed)return
-    if(uploadingMedia)throw new Error('附件仍在上传中，请稍候完成后再提交')
+    if(busyUpload)throw new Error('附件仍在上传中，请稍候完成后再提交')
+    if(!description.trim())throw new Error('请填写复现步骤与实际结果')
     if(intent){
       const b=related.find(item=>item.id===intent)
       if(!b || !description.trim())throw new Error('请核对原缺陷和复现内容')
       const same=scene&&scene.req===b.req&&scene.task===b.task&&scene.build===build
-      return command('bug.observe',{...ref(b),build:build??target?.build,detail:description,...(same&&{scenario:scene.id}),...(mediaIds.length&&{mediaIds})},result=>{
+      return command('bug.observe',{...ref(b),build:build??target?.build,detail:description,...(same&&{scenario:scene.id}),...(media.length&&{mediaIds:media.map(m=>m.id)})},result=>{
         markObserved(result.id);notify('已补充复现 · '+result.id)
       })
     }
     if (assignee && !owner) throw new Error('请重新选择预指派修复人')
-    return command('bug.create',{...f,title:f.title||description.trim().split('\n')[0].slice(0,240),block:!!f.block,...(scene&&scene.build===f.build&&{scenario:scene.id}),...(owner && {owner:owner.name}),...(mediaIds.length&&{mediaIds})},bug=>{
+    const resolvedTitle=(f.title||'').trim()||autoTitle
+    if(!resolvedTitle)throw new Error('请填写问题标题或在描述中输入文字说明')
+    return command('bug.create',{...f,desc:description,title:resolvedTitle,block:!!f.block,...(scene&&scene.build===f.build&&{scenario:scene.id}),...(owner && {owner:owner.name}),...(media.length&&{mediaIds:media.map(m=>m.id)})},bug=>{
       notify('已提交 '+bug.id);reset();close()
     })
   }}>
     {/* Enter in the title must never select the first suggested issue or skip validation. */}
-    {!!related.length && <button hidden type="submit" disabled={unavailable||!!observed||uploadingMedia}/>}
-    <Textarea label="复现步骤与实际结果" name="desc" placeholder="描述异常，首行自动作为标题" rows={3} required value={description} onChange={e=>setDescription(e.target.value)}/>
-    <Input name="title" label="问题标题" maxLength={240} value={reportTitle} onChange={e=>setReportTitle(e.target.value)} placeholder={description.trim().split('\n')[0].slice(0,240)||'自动使用首行，可另填'}/>
-    <Choice label="关联需求" name="req" items={data.requirements.map(r=>({value:r.id,label:r.id+' · '+r.title}))} value={parent} onChange={id=>{setParent(id);selectTask('')}} empty="项目级问题"/>
-    {!!tasks.length && <Choice key={parent} label="关联子任务" name="task" empty="仅关联需求" value={selected} onChange={selectTask} items={tasks.map((t:{id:string;title:string})=>({value:t.id,label:t.id+' · '+t.title}))}/>}
-    <Textarea label="预期结果" name="expect" required rows={2} placeholder="正确时应该看到什么" value={expected??terms?.join('\n')??''} onChange={e=>setExpected(e.target.value)}/>
-    <BugMediaField label="截图或录屏" mediaIds={mediaIds} onMediaIdsChange={setMediaIds} onUploadingChange={setUploadingMedia}/>
-    {scene&&<small>沿用操作场景 · {scene.build} · {scene.task}</small>}
-    {!!related.length&&<details open className="ex-options"><summary>可能是同一问题</summary>{related.map(b=><div className="row wrap" key={b.id}>
-      <Link onClick={()=>navigate('bugs',b.id)}>{b.id} · {b.title} · {b.state}</Link>
-      <Btn size="sm" type="submit" value={b.id} formNoValidate disabled={!!observed||!description.trim()||uploadingMedia}>补充复现</Btn>
-    </div>)}</details>}
-    {observed&&<Alert title={'已保留到原缺陷 '+observed}><Link onClick={()=>navigate('bugs',observed)}>查看缺陷和复现</Link></Alert>}
-    <div className="pair"><Choice label="优先级" name="priority" items={levels} initial="中"/><Tick name="block" label="阻塞上线"/></div>
-    <div className="ex-options">
-      {!parent && <small>项目级问题标记阻塞后，会影响本项目所有版本。</small>}
-      {(manager || unavailable) && <details><summary>预指派修复人{owner?' · '+owner.name:''}</summary><div className="fields">
-        <Choice name="assignee" label="预指派修复人" empty="不指定，开放领取" value={ownerId} onChange={assign}
-          items={choices.map(m=>({value:m.id!,label:m.name+(m.kind==='agent'?' · Agent':'')}))}/>
-        <small>仅指定成员可领取。预指派不会启动执行端，自动领取仍须符合项目和单项授权。</small>
-      </div></details>}
-      {unavailable && <Alert title="预指派修复人已不可用" tone="warning">请重新选择修复人或改为开放领取。</Alert>}
-      <details><summary>报告构建与证据{(build??target?.build)?' · '+(build??target?.build):''}</summary><div className="fields"><Input label="报告构建" name="build" maxLength={256} value={build??target?.build??''} onChange={e=>setBuild(e.target.value)}/><Input name="evidence" label="证据引用"/></div></details>
+    {!!related.length && <button hidden type="submit" disabled={unavailable||!!observed||busyUpload}/>}
+    <div className="bug-report-head">
+      <div className="bug-report-meta-row">
+        <Choice label="关联需求" name="req" items={data.requirements.map(r=>({value:r.id,label:r.id+' · '+r.title}))} value={parent} onChange={id=>{setParent(id);selectTask('')}} empty="项目级问题"/>
+        {!!tasks.length && <Choice key={parent} label="关联子任务" name="task" empty="仅关联需求" value={selected} onChange={selectTask} items={tasks.map((t:{id:string;title:string})=>({value:t.id,label:t.id+' · '+t.title}))}/>}
+        <Choice label="优先级" name="priority" items={levels} value={priority} onChange={setPriority}/>
+        <div className="bug-report-block"><Tick name="block" label="阻塞上线" onChange={setBlock}/></div>
+      </div>
     </div>
+
+    <div className="bug-report-editor-wrap">
+      <div className="bug-report-editor-head">
+        <b>复现步骤与实际结果</b>
+        <small>支持 Markdown、富文本、直接粘贴或拖入截图，标题自动只取首行纯文本</small>
+      </div>
+      <RequirementMarkdownEditor
+        projectId={project?.id ?? ''}
+        label="复现步骤与实际结果"
+        name="desc"
+        required
+        compact
+        showTemplate={false}
+        allowFiles={false}
+        uploadTarget="media"
+        delegateMedia
+        placeholder="输入复现步骤与实际结果，支持 Markdown 和直接粘贴截图（自动提取首行纯文本作为标题）…"
+        value={description}
+        onChange={setDescription}
+        onUploadingChange={setUploadingDesc}
+      />
+    </div>
+
+    <div className="bug-report-title-row">
+      <Input name="title" label="问题标题" maxLength={240} value={reportTitle} onChange={e=>setReportTitle(e.target.value)} placeholder={autoTitle||'自动提取上方步骤中的首行纯文本，可留空'}/>
+    </div>
+
+    <div className="bug-report-lower-grid">
+      <div className="bug-report-expect">
+        <Textarea label="预期结果" name="expect" required rows={5} placeholder="正确时应该看到什么" value={expected??terms?.join('\n')??''} onChange={e=>setExpected(e.target.value)}/>
+        {scene&&<small>沿用操作场景 · {scene.build} · {scene.task}</small>}
+      </div>
+      <BugMediaField
+        label="截图或录屏"
+        media={media}
+        onMediaChange={setMedia}
+        onUploadingChange={setUploadingMedia}
+        onInlineImage={saved=>{
+          if (!project?.id) return
+          const safeAlt=saved.name.replace(/[\[\]\r\n]/g,' ').trim()||'截图'
+          const snippet=`![${safeAlt}](/api/projects/${project.id}/media/${saved.id})`
+          setDescription(prev=>prev.trim()?`${prev.replace(/\s+$/,'')}\n${snippet}`:snippet)
+        }}
+        onRemoveImage={saved=>{
+          const path='/api/projects/'+project?.id+'/media/'+saved.id
+          setDescription(prev=>prev.replace(/!\[[^\]\n]*\]\(([^)\n]+)\)(\n?)/g,
+            (match, url, end, offset)=>url===path ? end && offset && prev[offset-1]!=='\n' ? end : '' : match))
+        }}
+      />
+    </div>
+
+    {!!related.length&&<Section className="ex-options" title="可能是同一问题">{related.map(b=><div className="row wrap" key={b.id}>
+      <Link onClick={()=>navigate('bugs',b.id)}>{b.id} · {b.title} · {b.state}</Link>
+      <Btn size="sm" type="submit" value={b.id} formNoValidate disabled={!!observed||!description.trim()||busyUpload}>补充复现</Btn>
+    </div>)}</Section>}
+    {observed&&<Alert title={'已保留到原缺陷 '+observed}><Link onClick={()=>navigate('bugs',observed)}>查看缺陷和复现</Link></Alert>}
+
+    <Section className="bug-report-extra" title="指派与复现环境" hint="选填">
+      <div className="bug-report-extra-row">
+        {(manager || unavailable) && <Choice name="assignee" label="预指派修复人" empty="不指定，开放领取" value={ownerId} onChange={assign}
+          items={choices.map(m=>({value:m.id!,label:m.name+(m.kind==='agent'?' · Agent':'')}))}/>}
+        <Input label="报告构建" name="build" maxLength={256} placeholder="例如 build-1.7.0" value={build??target?.build??''} onChange={e=>setBuild(e.target.value)}/>
+        <Input name="evidence" label="证据引用" placeholder="日志、提交号或链接" value={evidence} onChange={e=>setEvidence(e.target.value)}/>
+      </div>
+      {unavailable && <Alert title="预指派修复人已不可用" tone="warning">请重新选择修复人或改为开放领取。</Alert>}
+      {(!parent || manager) && <small className="muted">{[!parent && '项目级问题标记阻塞后，会影响本项目所有版本。', manager && '预指派仅指定成员可领取，不会启动执行端。'].filter(Boolean).join(' ')}</small>}
+    </Section>
   </Modal>
 }
 
 type View = 'handoff'|'detail'|'retest'|'suspend'|'resume'|'cancel'|'reopen'
 export function BugDetails({current,close}:Dismiss & {current:Bug}) {
   const {notify,user,project,data,can:permit} = useDevflow()
-  const {go:navigate}=useWork()
+  const {go:navigate,fromRecord,returnLabel,page}=useWork()
   const [view,setView] = useState<View>('detail')
   const [b,setRow] = useState(current)
   const [draft,update]=useState<Record<string,string>>({})
   const [hoursInput,setHoursInput]=useState('')
   const [hoursError,setHoursError]=useState('')
   const [fixDone,setFixDone]=useState(false)
-  const [fixMediaIds,setFixMediaIds]=useState<string[]>([])
+  const [fixMedia,setFixMedia]=useState<BugMedia[]>([])
   const [uploadingFixMedia,setUploadingFixMedia]=useState(false)
-  const [retestMediaIds,setRetestMediaIds]=useState<string[]>([])
+  const [retestMedia,setRetestMedia]=useState<BugMedia[]>([])
   const [uploadingRetestMedia,setUploadingRetestMedia]=useState(false)
-  const fixed=useRef(false)
   const inlineHours=useInlineHours(hoursInput,setHoursInput)
   const input=(name:string)=>({name,value:draft[name] ?? '',onChange:(e:{target:{value:string}})=>update(d=>({...d,[name]:e.target.value}))})
   const last = b.rounds?.at(-1)
+  const autonomous=!!data.requirements.find(r=>r.id===b.req)?.executionSummary
   const scene=b.scenario?data.requirements.flatMap(r=>r.scenarios??[]).find(s=>s.id===b.scenario):undefined
   const known=regressions(b.rounds??[])
   const reproduction=scene&&<Fact label="复用操作场景"><p className="noteText">{scenarioText(scene)}</p><small>来源 {scene.task} · {scene.build} · 第 {scene.round} 轮</small></Fact>
   const runs = data.runs.filter(r=>r.kind==='bug' && r.workId===b.id)
   const run = runs.at(-1)
-  const rights = bugRights(b,project!.role,user!.name,run,user!.id,permit)
+  const rights = bugRights(b,user!,user!.name,run,user!.id,permit)
   const locked = rights.locked
   const now=useExpiry(data.agents.filter(a=>a.name===b.owner).map(a=>a.expiresAt))
-  const delegated=can(project!.role,'pm')&&permit('delegate')
-  const handoff=permit('plan')&&mayReturnBug(b,project!.role,user!.name,data.members,run,{agents:data.agents,hasRepairRun:runs.some(r=>r.action==='fix'),now})
+  const delegated=can(project!,'pm')&&permit('delegate')
+  const handoff=permit('plan')&&mayReturnBug(b,user!,user!.name,data.members,run,{agents:data.agents,hasRepairRun:runs.some(r=>r.action==='fix'),now})
   const reserved=b.state==='待领取' && !!b.owner
   const validOwner=reserved && repairCandidates(data.members,data.agents,now).some(m=>m.name===b.owner && (!b.assignedToId || m.id===b.assignedToId))
   const transfers=data.handoffs.filter(h=>h.kind==='bug' && h.workId===b.id).toReversed()
-  const base = {revision:b.revision,current:current.revision,onReload:()=>{setRow(current);setView('detail');update({});setFixMediaIds([]);setRetestMediaIds([])},close:view==='detail'?close:()=>{setRetestMediaIds([]);setView('detail')}}
+  // Once the repair is saved, only the independent time entry can be retried.
+  const base = {revision:fixDone?undefined:b.revision,current:current.revision,onReload:()=>{setRow(current);setView('detail');update({});setFixMedia([]);setRetestMedia([]);setHoursInput('');setHoursError('')},close:view==='detail'?close:()=>{setRetestMedia([]);setView('detail')}}
   const reference = <Reference id={b.id} title={b.title}><Status state={b.state}/><span>提报人 · {b.author}</span></Reference>
   function commit(action:string, fields:object={}) {
     return command('bug.'+action,{...ref(b),...fields},result=>{
@@ -198,15 +296,16 @@ export function BugDetails({current,close}:Dismiss & {current:Bug}) {
     <small>只填写可在项目内共享的信息，请勿粘贴凭据或对话原文。</small>
     <Tick name="checked" required label="已核对现场、已有变更和未提交成果"/>
   </Modal>
-  if (view==='retest') return <Modal key={view} {...base} title="复测结论" submit="通过并关闭" disabled={!rights.retest || uploadingRetestMedia} extra={<Btn type="submit" disabled={!rights.retest || uploadingRetestMedia || b.revision!==current.revision} variant="danger" value="return">退回修复</Btn>} onSubmit={(f,action)=>{
+  if (view==='retest') return <Modal size="wide" key={view} {...base} title="复测结论" submit="通过并关闭" disabled={!rights.retest || uploadingRetestMedia} extra={<Btn type="submit" disabled={!rights.retest || uploadingRetestMedia || b.revision!==current.revision} variant="danger" value="return">退回修复</Btn>} onSubmit={(f,action)=>{
     if (uploadingRetestMedia) throw new Error('附件仍在上传中，请稍候完成后再提交')
-    return commit('retest',{pass:action!=='return',verdict:f.verdict,round:last?.round,code:last?.code,build:last?.build,...(retestMediaIds.length&&{mediaIds:retestMediaIds})})
+    return commit('retest',{pass:action!=='return',verdict:f.verdict,round:last?.round,code:last?.code,build:last?.build,...(retestMedia.length&&{mediaIds:retestMedia.map(m=>m.id)})})
   }}>
-    {reference}{!rights.retest && <Alert title="执行权已变更" tone="warning">请返回缺陷详情核对最新运行和接管状态。</Alert>}<Fact label="预期结果">{b.expect}</Fact><Fact label="当前修复">第 {last?.round} 轮 · {last?.build || last?.code || '未标注构建'}</Fact>
+    {reference}{!rights.retest && <Alert title="执行权已变更" tone="warning">请返回缺陷详情核对最新运行和接管状态。</Alert>}<Fact label="实际表现"><RequirementMarkdown text={b.desc} projectId={project?.id ?? ''} compact /></Fact><Fact label="预期结果">{b.expect}</Fact><Fact label="当前修复">第 {last?.round} 轮 · {last?.build || last?.code || '未标注构建'}</Fact>
+    {!!b.media?.length && <Fact label="原始截图与录屏"><BugMediaGallery items={b.media} compact /></Fact>}
     {reproduction}<Fact label="修复依据">{last?.evidence || last?.fix}</Fact>
     {!!last?.media?.length && <Fact label="修复附件"><BugMediaGallery items={last.media} compact /></Fact>}
     <Textarea name="verdict" label="复测结果与依据" placeholder="测试版本、设备、结果和证据位置" rows={4} required/>
-    <BugMediaField label="复测截图或录屏" compact mediaIds={retestMediaIds} onMediaIdsChange={setRetestMediaIds} onUploadingChange={setUploadingRetestMedia}/>
+    <BugMediaField label="复测截图或录屏" compact media={retestMedia} onMediaChange={setRetestMedia} onUploadingChange={setUploadingRetestMedia}/>
   </Modal>
   if (view!=='detail') {
     const label = {suspend:'挂起',resume:'恢复',cancel:'撤销',reopen:'重新打开'}[view]
@@ -216,14 +315,14 @@ export function BugDetails({current,close}:Dismiss & {current:Bug}) {
     </Modal>
   }
   const primary = fixDone ? '重试登记工时' : locked?'':rights.claim?'领取修复':rights.fix?(b.state==='复测驳回'?'重新提交复测':'提交复测'):rights.retest?'开始复测':''
-  return <Modal key={fixDone?'hours-retry':b.revision} {...base} title="缺陷详情" submit={primary} disabled={(!fixDone && rights.retest && !last?.evidence) || (!fixDone && rights.fix && uploadingFixMedia)} onSubmit={f=>{
+  return <Modal size="wide" key={fixDone?'hours-retry':b.revision} {...base} title="缺陷详情" cancel={page==='bugs'&&fromRecord?returnLabel:undefined} submit={primary} disabled={(!fixDone && rights.retest && !last?.evidence) || (!fixDone && rights.fix && uploadingFixMedia)} onSubmit={f=>{
     if (fixDone) {
       const preErr=inlineHours.validateBeforeParent()
       if(preErr){setHoursError(preErr);return}
       return (async()=>{
         try{
           const h=await inlineHours.submitHours({targetKind:'bug',targetId:b.id,workKind:'缺陷修复',note:String(draft.fix||b.title),sourceRef:String(draft.code||'')||undefined})
-          notify(b.id+(h.skipped?' · 已提交复测':' · 已登记 '+h.hours+' h'));close()
+          notify(b.id+(h.skipped?' · 已提交复测':' · 已登记 '+h.personDays+' 人天'));close()
         }catch(e:any){setHoursError(e.message)}
       })()
     }
@@ -233,37 +332,37 @@ export function BugDetails({current,close}:Dismiss & {current:Bug}) {
       if (uploadingFixMedia) throw Error('附件仍在上传中，请稍候完成后再提交')
       const preErr=inlineHours.validateBeforeParent()
       if(preErr)throw Error(preErr)
-      return command('bug.fix',{...ref(b),...f,evidence:f.evidence || f.fix,...(fixMediaIds.length&&{mediaIds:fixMediaIds})},async result=>{
-        fixed.current=true
+      return command('bug.fix',{...ref(b),...f,evidence:f.evidence || f.fix,...(fixMedia.length&&{mediaIds:fixMedia.map(m=>m.id)})},async result=>{
         try{
           const h=await inlineHours.submitHours({targetKind:'bug',targetId:b.id,workKind:'缺陷修复',note:String(f.fix||b.title),sourceRef:String(f.code||'')||undefined})
-          notify(b.id+' · '+result.state+(h.skipped?'':'（已登记 '+h.hours+' h）'));close()
+          notify(b.id+' · '+result.state+(h.skipped?'':'（已登记 '+h.personDays+' 人天）'));close()
         }catch(e:any){
-          setFixDone(true)
+          setRow(result);setFixDone(true)
           setHoursError(e.message)
           notify(b.id+' · '+result.state+'（工时未保存，可在此直接重试）')
         }
       })
     }
   }} extra={!locked && !fixDone && <>
-    {canWh(user,'wh_log') && <Btn icon={Clock3} onClick={()=>{close();navigate('wh-entry','bug:'+b.id)}}>登记工时</Btn>}
+    {canWh(user,'wh_log') && <Btn icon={Clock3} onClick={()=>navigate('wh-entry','bug:'+b.id)}>登记工时</Btn>}
     {handoff && <Btn onClick={()=>setView('handoff')} disabled={b.revision!==current.revision}>交回队列</Btn>}
-    {rights.manage?<><Btn onClick={()=>setView(b.state==='已挂起'?'resume':'suspend')}>{b.state==='已挂起'?'恢复':'挂起'}</Btn><Btn onClick={()=>setView('cancel')}>撤销</Btn></>:closed(b.state) && permit('bug') && can(project!.role,'pm','qa')?<Btn onClick={()=>setView('reopen')}>重新打开</Btn>:null}
+    {rights.manage?<><Btn onClick={()=>setView(b.state==='已挂起'?'resume':'suspend')}>{b.state==='已挂起'?'恢复':'挂起'}</Btn><Btn onClick={()=>setView('cancel')}>撤销</Btn></>:closed(b.state) && permitsDuty(user!,'bug','pm','qa')?<Btn onClick={()=>setView('reopen')}>重新打开</Btn>:null}
   </>}>
     {reference}
     {current.revision!==b.revision && <Fact label="最新状态">{current.state} · {current.owner || '未领取'}</Fact>}
     <Fact label="关联需求"><ReqLink id={b.req} full/></Fact>{b.task && <Fact label="关联任务"><ReqLink id={b.req} task={b.task}/></Fact>}
     <Fact label="修复人员"><div className="row wrap"><Who name={b.owner}/>{delegated && <Link arrow onClick={()=>navigate('agents','policy:bug:'+b.id)}>单项限制</Link>}</div></Fact>
     {reserved && <Fact label="预指派">{validOwner?'仅指定修复人可领取':'当前指派已不可用'}{handoff && '，核对后可交回队列。'}</Fact>}
+    {b.state==='已挂起' && <Fact label="恢复后">{b.previousState} · {b.reason}</Fact>}
     {!reserved && b.assignedTo && <Fact label="原始指派">{b.assignedTo}</Fact>}
-    <Fact label="优先级">{b.priority}{b.block && (closed(b.state)?' · 阻塞已解除':' · 阻塞上线')}</Fact>
-    <Fact label="实际表现">{b.desc}</Fact><Fact label="预期结果">{b.expect}</Fact>
+    <Fact label="优先级"><span className="row wrap"><BugPriority level={b.priority}/>{b.block && <span>{closed(b.state)?'· 阻塞已解除':'· 阻塞上线'}</span>}</span></Fact>
+    <Fact label="实际表现"><RequirementMarkdown text={b.desc} projectId={project?.id ?? ''} /></Fact><Fact label="预期结果"><p className="noteText">{b.expect}</p></Fact>
     {!!b.media?.length && <Fact label="截图与录屏"><BugMediaGallery items={b.media} /></Fact>}
     {reproduction}
-    {!!b.observations?.length&&<details className="ex-options"><summary>补充复现 · {b.observations.length}</summary>{b.observations.toReversed().map((o,i)=><Fact key={i} label={o.build||'构建未标注'}><p>{o.detail}</p>{!!o.media?.length && <BugMediaGallery items={o.media} compact />}<small>{o.by} · {dateTime(o.time)}</small></Fact>)}</details>}
-    {!!known.length&&<details className="ex-options"><summary>可复用回归证据 · {known.length}</summary>{known.toReversed().map(row=><Fact key={row.round} label={'第 '+row.round+' 轮 · '+(row.build||row.code||'构建未标注')}>
+    {!!b.observations?.length&&<Section className="ex-options" title={<>补充复现 · {b.observations.length}</>}>{b.observations.toReversed().map((o,i)=><Fact key={i} label={o.build||'构建未标注'}><RequirementMarkdown text={o.detail} projectId={project?.id ?? ''} compact />{!!o.media?.length && <BugMediaGallery items={o.media} compact />}<small>{o.by} · {dateTime(o.time)}</small></Fact>)}</Section>}
+    {!!known.length&&<Section className="ex-options" title={<>可复用回归证据 · {known.length}</>}>{known.toReversed().map(row=><Fact key={row.round} label={'第 '+row.round+' 轮 · '+(row.build||row.code||'构建未标注')}>
       <div>{row.verdict}</div><small>{row.tester} · {dateTime(row.testedAt)}</small>
-    </Fact>)}</details>}
+    </Fact>)}</Section>}
     {b.reportedBuild && <Fact label="报告构建">{b.reportedBuild}</Fact>}{b.reportEvidence && <Fact label="报告依据">{b.reportEvidence}</Fact>}
     {rights.delegated && <Fact label="复测接管人">{run?.takenBy}</Fact>}
     {locked && <Alert tone="warning" title="执行权尚未交回">请先核对外部运行与接管状态，再处理缺陷。</Alert>}
@@ -275,7 +374,7 @@ export function BugDetails({current,close}:Dismiss & {current:Bug}) {
       {h.risk && <Fact label="风险">{h.risk}</Fact>}
       {delegated && h.runId && <Link arrow onClick={()=>navigate('agents',h.runId)}>查看交接运行</Link>}
     </section>)}
-    {b.rounds?.map(r=><section key={r.round} className="ref"><div className="row wrap"><b>修复记录 · 第 {r.round} 轮</b>{r.by} · {dateTime(r.time)}<Status state={r.pass==null?'待复测':r.pass?'已通过':'复测驳回'}/></div>
+    {b.rounds?.map(r=><section key={r.round} className="ref"><div className="row wrap"><b>修复记录 · 第 {r.round} 轮</b>{r.by} · {dateTime(r.time)}<Status state={r.pass!=null?(r.pass?'已通过':'复测驳回'):r===last&&b.state==='待复测'?'待复测':r===last&&b.state==='已挂起'&&b.previousState==='待复测'?'复测已挂起':'复测已撤销'}/></div>
       <p>{r.fix}</p>{(r.code || r.build) && <small>提交 {r.code || '—'} · 构建 {r.build || '—'}</small>}
       {r.evidence && r.evidence!==r.fix && <Fact label="自测依据">{r.evidence}</Fact>}
       {!!r.media?.length && <BugMediaGallery items={r.media} compact />}
@@ -287,8 +386,9 @@ export function BugDetails({current,close}:Dismiss & {current:Bug}) {
     {rights.retest && !last?.evidence && <small>当前轮次缺少修复证据，暂不能复测。</small>}
     {b.logs?.filter(x=>x.reason && x.action!=='bug.handoff').map((x,i)=><Fact key={i} label={x.to}>{x.reason}<small>{x.by} · {dateTime(x.time)}</small></Fact>)}
     {(rights.fix || fixDone) && <>{!fixDone && <><Textarea {...input('fix')} label="修复说明" rows={4} required placeholder="填写变更和自测步骤及结果"/>
-      <div className="pair"><Input label="修复提交" {...input('code')} maxLength={240}/><Input label="构建标识" {...input('build')} maxLength={240}/></div><Input {...input('evidence')} label="验证依据" placeholder="留空使用修复说明"/>
-      <BugMediaField label="修复截图或录屏" compact mediaIds={fixMediaIds} onMediaIdsChange={setFixMediaIds} onUploadingChange={setUploadingFixMedia}/></>}
+      {autonomous&&<small>自主执行的修复需填写试验仓完整提交号和独立构建标识，供测试端取回并复验。</small>}
+      <div className="pair"><Input label="修复提交" {...input('code')} required={autonomous} maxLength={240}/><Input label="构建标识" {...input('build')} required={autonomous} maxLength={240}/></div><Input {...input('evidence')} label="验证依据" placeholder="留空使用修复说明"/>
+      <BugMediaField label="修复截图或录屏" compact media={fixMedia} onMediaChange={setFixMedia} onUploadingChange={setUploadingFixMedia}/></>}
       <InlineHoursField state={inlineHours} hoursError={hoursError}/></>}
   </Modal>
 }

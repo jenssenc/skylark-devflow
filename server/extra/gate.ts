@@ -1,6 +1,8 @@
+import {hasDuty} from '../../src/roles.ts'
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '../core.ts'
+import { latestCandidate, signedCandidate } from '../automation/autonomy.ts'
 import { evidenceCurrent } from '../work/evidence.ts'
 import { eligibleHuman, type Row } from './shared.ts'
 
@@ -11,6 +13,10 @@ export function planned(ctx: Context, version: Row): Row[] {
 // acceptance, tasks and verified submissions are still attached to that release.
 function accepted(ctx: Context, req: Row, previous: Row | undefined, archived: Row | undefined) {
   const sign = req.acceptance
+  if(req.autonomy){
+    const candidate=latestCandidate(ctx,req)
+    if(!candidate || !signedCandidate(sign,candidate))return false
+  }
   if (req.state !== '已排期' || req.hold || req.pendingDecisions?.length) return false
   if (archived) {
     if (req.stage !== '已上线' || !previous || req.release !== previous.id || archived.source !== req.source ||
@@ -32,9 +38,13 @@ function accepted(ctx: Context, req: Row, previous: Row | undefined, archived: R
   const liveBugs = new Map<string, Row>(ctx.data.bugs.map((b: Row) => [b.id, b]))
   return sign.bugs.every((sb: Row) => {
     const live = liveBugs.get(sb.id)
-    const last = live?.rounds?.at(-1)
-    return live?.state === '已关闭' && last?.pass === true &&
-      last.code === sb.code && (last.build || last.code) === sb.build && last.round === sb.round && last.tester === sb.tester
+    if (!live || live.req !== req.id || (live.task || '') !== (sb.task || '')) return false
+    const last = live.rounds?.at(-1)
+    const signedFix = archived ? live.rounds?.find((fix: Row) => fix.round === sb.round) : last
+    if (!signedFix?.pass || signedFix.code !== sb.code || (signedFix.build || signedFix.code) !== sb.build ||
+        signedFix.round !== sb.round || signedFix.tester !== sb.tester) return false
+    if (archived && live.state === '已撤销') return true
+    return live.state === '已关闭' && last?.pass === true && !!last.tester && last.round >= sb.round
   })
 }
 function verified(req: Row, task: Row) {
@@ -54,7 +64,7 @@ function missingSignatures(ctx: Context, v: Row): string[] {
   const current = ctx.data.members.filter(m => eligibleHuman(m,'version.confirm') && v.confirmations?.some((c: Row) =>
     c.noteRevision === v.noteRevision && c.by === m.name && (c.byId === m.id || (!v.signerIds && !c.byId))))
   if (required.length) return required.filter((name,i) => !current.some(m => m.name === name && (!v.signerIds || v.signerIds[i] === m.id)))
-  return current.some(m => m.role === 'release' || m.role === 'admin') ? [] : ['发布负责人']
+  return current.some(m => hasDuty(m,'release')) ? [] : ['发布负责人']
 }
 
 // Compute from the locked project snapshot on both check and release. Never use

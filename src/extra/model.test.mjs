@@ -68,6 +68,7 @@ test('未知成本与零成本分别提交，必须指定单位',()=>{
   assert.deepEqual(costFields('0','分钟'),{cost:0,costUnit:'分钟'})
   for(const v of ['-1','NaN','Infinity']) assert.throws(()=>costFields(v,'分钟'))
   assert.throws(()=>costFields('1',''))
+  assert.throws(()=>costFields('','分钟'))
 })
 test('默认不启用自动领取，授权状态区分撤销与过期',()=>{
   assert.equal(defaultPolicy.mode,'manual')
@@ -233,4 +234,19 @@ test('各角色和自定义角色的可授能力严格以本人权限为上限�
   assert.equal(runRights(run,[run],'dev','甲',undefined,k=>k==='develop').pause,true)
   assert.equal(runRights(run,[run],'dev','甲',undefined,k=>k==='discuss').pause,false)
   assert.equal(runRights(run,[run],'member','甲',undefined,k=>k==='discuss','u1','u1').pause,true)
+})
+
+test('外部缺陷运行的接管与交回分离，接管人须能亲自完成修复或复测',()=>{
+  const r={id:'r1',kind:'bug',workId:'BUG-01',action:'fix',state:'运行中',agent:'修复端'}
+  const fixing={state:'修复中',owner:r.agent}
+  assert.deepEqual(runRights(r,[r],'pm','管理员',fixing),{take:false,requeue:true,pause:true})
+  assert.equal(runRights(r,[r],'dev','开发',fixing).take,true)
+  const v={...r,action:'verify',agent:'复测端'}
+  const item={...fixing,state:'待复测',rounds:[{by:'修复端',byId:'fixed'}],author:'提出人',authorId:'author'}
+  const allowed=(role,id,permit=()=>true)=>runRights(v,[v],role,'同名',item,permit,id).take
+  assert.equal(allowed('pm','manager'),false)
+  assert.equal(allowed('pm','author'),true)
+  assert.equal(allowed('pm','author',key=>key==='delegate'),false)
+  assert.equal(allowed('qa','fixed'),false)
+  assert.equal(allowed('qa','other'),true)
 })

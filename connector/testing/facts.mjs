@@ -7,12 +7,15 @@ import { pathToFileURL } from 'node:url'
 
 let input=''
 for await (const part of process.stdin) input+=part
-const {context,item,requirement,action,kind}=JSON.parse(input)
+const {context,item,requirement,action,kind,baseSkills}=JSON.parse(input)
 assert.equal(process.env.DEVFLOW_TOKEN,undefined)
 assert.equal(process.env.DEVFLOW_PROJECT,undefined)
 assert.doesNotMatch(input,/"(?:lease|token|authorization|_leaseHash)":|dfa_[a-z0-9_-]{43}/i)
 assert.equal(kind,'task')
 assert.equal(action,'develop')
+assert.deepEqual(baseSkills.map(s=>s.slug),['workspace','branch-preview','docs-sync'])
+assert.equal(context.baseSkills,undefined)
+assert.doesNotMatch(baseSkills[0].instructions.join(' '),/轮询|watch=true/)
 assert.ok(context.contentId && context.snapshotId)
 assert.equal(context.run.workId,item.id)
 assert.equal(context.requirement.id,requirement.id)

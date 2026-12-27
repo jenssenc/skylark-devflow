@@ -36,8 +36,9 @@ export function permits(rules:EffectivePolicy, id:string, action:Capability) {
   return rules.capabilities.includes(action) && (!rules.agentIds || rules.agentIds.includes(id))
 }
 
+export const isOpenVersion = (version:Row) => version.state==='进行中' || version.state==='待发布'
 export function versionOpen(ctx:Context, name:string) {
-  return ctx.data.versions.some(v=>v.name===name && ['进行中','待发布'].includes(v.state))
+  return ctx.data.versions.some(v=>v.name===name && isOpenVersion(v))
 }
 
 // Cost comes from a single cumulative meter, never from estimates or the sum

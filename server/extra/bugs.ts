@@ -1,7 +1,9 @@
+import {permitsDuty} from '../../src/roles.ts'
 import {lookupScenario} from '../work/scenarios.ts'
 import {scenarioText} from '../../src/work/scenario-data.ts'
 import { nextId, uid, type Context } from '../core.ts'
 import { readResolvedMedia } from '../media.ts'
+import { commitId } from '../automation/contract.ts'
 import { activeAgent, frozen, lastRuns, reviewStatus, running, samePersonOrIssuer, takenOver, workKey } from '../automation/queue.ts'
 import { bool, change, choice, conflict, denied, eligibleHuman, entity, event, expected, human, invalid, isSelf, optional, required, stamp, state, unsupported, type Row } from './shared.ts'
 
@@ -9,14 +11,14 @@ const capabilities = new Map([
   ['bug.create', 'report'], ['bug.claim', 'fix'], ['bug.fix', 'fix'], ['bug.retest', 'verify'],
 ])
 
-function canRetest(ctx: Context, bug: Row) {
+export function canRetest(ctx: Context, bug: Row) {
   if (samePersonOrIssuer(ctx, bug, ctx.actor.id, ctx.actor.name)) return false
   return ctx.actor.kind === 'agent' || (eligibleHuman(ctx.actor,'bug.retest') &&
-    (['qa', 'admin'].includes(ctx.actor.role) || isSelf(ctx, bug.authorId, bug.author)))
+    (permitsDuty(ctx.actor,'verify','qa') || isSelf(ctx, bug.authorId, bug.author)))
 }
 
-function canRepair(actor: Context['actor']) {
-  return ['dev','admin'].includes(actor.role) && eligibleHuman(actor,'bug.claim') && eligibleHuman(actor,'bug.fix')
+export function canRepair(actor: Context['actor']) {
+  return permitsDuty(actor,'develop','dev') && eligibleHuman(actor,'bug.claim') && eligibleHuman(actor,'bug.fix')
 }
 
 // A completed repair can require manual handoff if the assigned agent loses
@@ -134,7 +136,7 @@ function create(ctx: Context, p: Row) {
   const bug = {
     ...fields, ...assigned, ...(scenario&&{scenario:scenario.id}), ...(media.length && { media }), id: nextId(data, 'BUG'), author: actor.name, authorId: actor.id, state: '待领取',
     revision: 1, created: now, updated: now, fix: '', verdict: '', round: 0, rounds: [],
-    logs: [{ ...stamp(ctx), action: 'bug.create', from: '', to: '待领取', reason: '' }],
+    logs: [{ ...stamp(ctx), action: 'bug.create', revision: 1, from: '', to: '待领取', reason: '' }],
   }
   data.bugs.unshift(bug)
   return event(ctx, 'bug.create', bug, { req, task, block: bug.block })
@@ -166,7 +168,8 @@ export function bugCommand(ctx: Context, type: string, p: Row) {
     if(observations.length>=100)conflict('此缺陷已有 100 条复现记录')
     // Advancing the issue revision protects an open retest draft. The build,
     // independent verdict and original issue state are left unchanged.
-    return change(ctx,type,bug,{observations:[...observations,{...stamp(ctx),build,detail,...(scenario&&{scenario:scenario.id}),...(media.length&&{media})}]})
+    const log={...stamp(ctx),action:type,revision:bug.revision+1,from:bug.state,to:bug.state,reason:''}
+    return change(ctx,type,bug,{logs:[...(bug.logs??[]),log],observations:[...observations,{...stamp(ctx),build,detail,...(scenario&&{scenario:scenario.id}),...(media.length&&{media})}]})
   }
   if (['bug.suspend', 'bug.resume', 'bug.cancel', 'bug.reopen'].includes(type)) {
     human(ctx, 'pm', 'qa')
@@ -177,7 +180,7 @@ export function bugCommand(ctx: Context, type: string, p: Row) {
   const rounds: Row[] = bug.rounds ?? []
   const last = rounds.at(-1)
   function transition(next: string, patch: Row = {}, reason = '', handoffId?: string) {
-    const log = { ...stamp(ctx), action: type, from: bug.state, to: next, reason, ...(handoffId ? { handoffId } : {}) }
+    const log = { ...stamp(ctx), action: type, revision: bug.revision + 1, from: bug.state, to: next, reason, ...(handoffId ? { handoffId } : {}) }
     return change(ctx, type, bug, { ...patch, state: next, reason, logs: [...(bug.logs ?? []), log] }, {
       req: bug.req, task: bug.task, state: next, round: patch.round ?? bug.round ?? rounds.length,
     })
@@ -212,15 +215,19 @@ export function bugCommand(ctx: Context, type: string, p: Row) {
       const fix = required(p.fix, '修复变更和自测说明')
       const code = optional(p.code, '修复提交', 240)
       const build = optional(p.build, '修复构建', 240) || code
+      const autonomous=!!data.requirements.find(r=>r.id===bug.req)?.autonomy
+      if(autonomous&&(!commitId.safeParse(code).success||!build||code===build))invalid('自主单修复请提供试验仓的完整提交号和独立构建标识')
       const evidence = p.evidence === undefined ? fix : required(p.evidence, '修复依据')
       const media = readResolvedMedia(ctx, p.mediaIds)
       const round = rounds.length + 1
-      const submission = { round, fix, code, build, evidence, ...(media.length && { media }), ...stamp(ctx) }
+      const submission = { round, fix, code, build, evidence, ...(media.length && { media }), ...stamp(ctx),
+        ...(autonomous&&!agent&&{manualSubmission:true}) }
       return transition('待复测', { fix, code, build, evidence, round, verdict: '', tester: '', rounds: [...rounds, submission] })
     }
     case 'bug.retest': {
       if (!canRetest(ctx, bug)) denied('请由修复人之外的报告人或测试人员复测')
       state(bug, '待复测')
+      if(data.requirements.find(r=>r.id===bug.req)?.autonomy&&(!p.build||!p.round))invalid('自主单复测需要当前构建和修复轮次')
       if (!last || last.pass !== undefined || !last.by || !last.fix || !last.evidence) conflict('当前轮次缺少修复证据或已复测')
       for (const key of ['round', 'code', 'build']) {
         if ((p[key] !== undefined && p[key] !== last[key]) || (bug[key] !== undefined && bug[key] !== last[key])) {

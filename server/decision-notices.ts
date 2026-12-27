@@ -1,3 +1,4 @@
+import {permitsDuty} from '../src/roles.ts'
 import {z} from 'zod'
 import {fail,type Actor,type Context} from './core.ts'
 import {publicData} from './automation/index.ts'
@@ -11,7 +12,7 @@ const manage=reference.extend({
   reason:z.string().trim().min(1).max(4000),person:z.string().trim().min(1).max(64).optional(),
   revisitAt:z.iso.datetime({offset:true}).optional(),
 })
-const humanPM=(m:Actor)=>['pm','admin'].includes(m.role)&&canReceive(m,'decision.resolve')
+const humanPM=(m:Actor)=>permitsDuty(m,'decide','pm')&&canReceive(m,'decision.resolve')
 const canSupply=(m:Actor)=>canReceive(m,'decision.manage',{action:'提交补证'})
 function canDecide(ctx:Context,d:Record<string,any>,transfer=false){
   // An inactive assignee can be replaced explicitly. This does not silently

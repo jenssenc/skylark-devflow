@@ -22,6 +22,7 @@ export async function watch(args:string[], read:()=>Promise<Json>, signal:AbortS
   const interval=minutes*60_000
   let identity:string|undefined, scopes:string[]|undefined
   let previous:Map<string,Json>|undefined, failures=0
+  let seenMentions=new Set<string>()
   while(!signal.aborted){
     let snapshot:Json
     try { snapshot=await read() }
@@ -40,16 +41,18 @@ export async function watch(args:string[], read:()=>Promise<Json>, signal:AbortS
     const current=project.id+'/'+user.id
     const allowed=watchScopes(agent?.capabilities??[])
     scopes??=kinds?[...new Set(kinds)]:allowed
+    const includeMentions=!kinds||scopes.includes('requirement')
+    const mentionsOnly=!kinds&&!scopes.length&&agent?.capabilities?.includes('verify')
     if(data.policies[0]?.paused){emit({status:'stopped',reason:'paused'});return}
-    if(!agent || (identity && identity!==current) || !scopes.length || scopes.some(k=>!allowed.includes(k))){
+    if(!agent || (identity && identity!==current) || (!scopes.length&&!mentionsOnly) || scopes.some(k=>!allowed.includes(k))){
       throw new ApiError(403,'SCOPE_CHANGED','请重新核对项目、执行端和可查阅范围')
     }
     identity=current
     if(!confirmed){
-      emit({status:'confirmation_required',project:project.id,agent:user.id,minutes,scopes,question:watchQuestion(scopes,minutes)})
+      emit({status:'confirmation_required',project:project.id,agent:user.id,minutes,scopes,question:watchQuestion(scopes,minutes,includeMentions)})
       return
     }
-    const rows=watchList(data,user.name,scopes)
+    const rows=snapshot.view==='watch'?data.alerts.filter((row:Json)=>scopes!.includes(row.kind)):watchList(data,user.name,scopes)
     const latest=new Map<string,Json>()
     const changed:Json[]=[]
     for(const {kind,id,revision,state,claimable,owner} of rows){
@@ -60,9 +63,12 @@ export async function watch(args:string[], read:()=>Promise<Json>, signal:AbortS
       }
       latest.set(key,{claimable,state,owner})
     }
+    const mentions:Json[]=includeMentions?data.mentions??[]:[]
+    const arrived=mentions.filter(entry=>!seenMentions.has(entry.comment))
+    seenMentions=new Set(mentions.map(entry=>entry.comment))
     const nextCheck=new Date(Date.now()+interval).toISOString()
-    if(!previous)emit({status:'started',project:project.id,agent:user.id,minutes,scopes,baseline:rows.length,nextCheck,pid:process.pid})
-    else if(changed.length)emit({status:'changed',items:changed,nextCheck})
+    if(!previous)emit({status:'started',project:project.id,agent:user.id,minutes,scopes,baseline:rows.length,nextCheck,pid:process.pid,...(arrived.length&&{mentions:arrived})})
+    else if(changed.length||arrived.length)emit({status:'changed',items:changed,nextCheck,...(arrived.length&&{mentions:arrived})})
     previous=latest
     await wait(interval)
   }
@@ -74,7 +80,7 @@ if(import.meta.main){
   process.once('SIGTERM',()=>controller.abort())
   try {
     const client=api(config(),controller.signal)
-    await watch(process.argv.slice(2),client.snapshot,controller.signal,event=>console.log(JSON.stringify(event)))
+    await watch(process.argv.slice(2),()=>client.snapshot('watch'),controller.signal,event=>console.log(JSON.stringify(event)))
   } catch(error){
     if(!controller.signal.aborted){console.error(JSON.stringify(safeError(error)));process.exitCode=1}
   }

@@ -1,9 +1,11 @@
-import {useEffect,useLayoutEffect,useRef,useState} from 'react'
+import {permitsDuty} from '../roles'
+import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {Bot, Bug, ChevronRight, Clock3, Inbox, SquareCheck, Zap} from 'lucide-react'
 import {Textarea} from '../ui'
+import {CopyButton} from '@arc/copy-button/copy-button'
 import {AgentFilter} from './RunStatus'
 import {useWork} from './context'
-import {Btn,Count,Create, Empty, Fact, Pick, Reference, SearchBox, Sheet, Status, Strip, Table, Toggle, Tool, Who, useTabPanel} from './controls'
+import {Btn,Count,Create, Empty, Fact, JumpMenu, Pick, Reference, SearchBox, Sheet, Status, Strip, Table, Toggle, Tool, Who, useTabPanel} from './controls'
 import {InlineHoursField,useInlineHours} from '../wh/InlineHours'
 import {canWh} from '../wh/api'
 import {TestDateHint} from '../wh/TestDateField'
@@ -12,6 +14,8 @@ import {Detail} from './Iteration'
 import {Changes} from './Throughput'
 import {prioritize} from './updates'
 import {useRevision} from './revision'
+import {usePageState} from '../client'
+import {ReturnLink} from './controls'
 
 // Personal maintenance never mounts the delegation console, even on a direct link.
 function Maintenance({item,onComplete}:{item:Entity;onComplete:(m:Entity)=>void}){
@@ -36,7 +40,7 @@ function Maintenance({item,onComplete}:{item:Entity;onComplete:(m:Entity)=>void}
     }
     try{
       const h=await inlineHours.submitHours({targetKind:'maintenance',targetId:m.id,workKind:'技术维护',note:evidence.trim()})
-      close();notify(h.skipped?'维护任务已完成':'维护任务已完成，已登记 '+h.hours+' 小时')
+      close();notify(h.skipped?'维护任务已完成':'维护任务已完成，已登记 '+h.personDays+' 人天')
     }catch(e:any){
       setHoursError(e.message)
     }
@@ -50,9 +54,19 @@ function Maintenance({item,onComplete}:{item:Entity;onComplete:(m:Entity)=>void}
   </Sheet>
 }
 
+function QueueMeta({item}:{item:QueueItem}){
+  const {notify}=useWork()
+  const {task,sub,req}=item
+  const token=[task?.code,task?.build].find(value=>value&&value.length>24&&sub.split('　').includes(value))
+  const short=token&&token.slice(0,token.startsWith('sha256:')?17:10)+'…'
+  return <small title={sub}>{token&&short?sub.replace(token,short):sub}
+    {token&&<span className="queue-copy" onClick={e=>e.stopPropagation()}><CopyButton iconOnly variant="plain" value={token} label="复制完整标识" onCopied={()=>notify('已复制完整标识')}/></span>}
+    {req&&<TestDateHint req={req}/>}</small>
+}
+
 export function Mine(){
   const {id,items,mineTab,mineDetail,selected,setMineTab,mineFilters:f,setMineFilters:setFilters,open,go,show,data,user,allowedPage,can}=useWork()
-  const [focus,setFocus]=useState(false)
+  const [focus,setFocus]=usePageState('mine.focus',false)
   const previous=useRef<{row:string;top:number;left:number}|null>(null)
   const categories=useRef<HTMLDivElement>(null)
   const detail=selected?.req&&scheduled(selected.req)?selected.req:undefined
@@ -98,12 +112,13 @@ export function Mine(){
   useEffect(()=>{if(!id&&heldMaint)setHeldMaint(null)},[id,heldMaint])
   const maintenance=id&&(data.maintenance.find(m=>m.id===id&&ownMaintenance(data,user,m))||(heldMaint?.id===id?heldMaint:undefined))
   const dev=canDevelop(user),pm=isPM(user),verify=can('verify')
-  const display=tabs.map((_,i)=>i).filter(i=>items.some(row=>row.tab===i)||[0,10].includes(i)||
+  const occupied=useMemo(()=>new Set(items.map(row=>row.tab)),[items])
+  const display=tabs.map((_,i)=>i).filter(i=>occupied.has(i)||[0,10].includes(i)||
     [1,2,6].includes(i)&&canWork(user)||i===3&&can('discuss')||i===4&&(can('plan')||pm&&can('accept'))||
-    i===7&&dev||i===5&&verify&&['dev','qa','admin'].includes(user.role)||
-    i===8&&verify&&['qa','admin'].includes(user.role)||[9,11].includes(i)&&pm&&can('decide')||[12,13].includes(i)&&(pm&&can('delegate')||data.agents.some(a=>a.issuedBy===user.id)))
+    i===7&&dev||i===5&&verify&&permitsDuty(user,'verify','dev','qa')||
+    i===8&&verify&&permitsDuty(user,'verify','qa')||[9,11].includes(i)&&pm&&can('decide')||[12,13].includes(i)&&(pm&&can('delegate')||data.agents.some(a=>a.issuedBy===user.id)))
   // Preserve the original role-based list. Compact mode only removes empty groups.
-  const visible=compactTabs?display.filter(i=>i===0||i===10||items.some(row=>row.tab===i)):display
+  const visible=compactTabs?display.filter(i=>i===0||i===10||occupied.has(i)):display
   const tab=visible.includes(mineTab)?mineTab:0
   const active=visible.indexOf(tab)
   const panel=useTabPanel(active)
@@ -121,15 +136,23 @@ export function Mine(){
     observer.observe(viewport)
     observer.observe(list)
     return ()=>observer.disconnect()
-  },[])
+  },[active])
   useEffect(()=>{if(tab!==mineTab)setMineTab(tab)},[tab,mineTab,setMineTab])
   function toggleCompact(next:boolean){
     setCompactTabs(next)
     try{localStorage.setItem(preference,next?'1':'0')}catch{}
   }
-  const runs=items.flatMap(x=>x.activity?[x.activity]:[])
-  const filtered=filterQueue(items,f)
-  const group=tab?filtered.filter(x=>inTab(x,tab)):prioritize(filtered.filter(x=>inTab(x,0)))
+  const runs=useMemo(()=>items.flatMap(x=>x.activity?[x.activity]:[]),[items])
+  const filtered=useMemo(()=>filterQueue(items,f),[items,f])
+  const counts=useMemo(()=>{
+    const totals=tabs.map(()=>0)
+    for(const row of filtered){
+      if(inTab(row,0))totals[0]++
+      if(row.tab)totals[row.tab]++
+    }
+    return totals
+  },[filtered])
+  const group=useMemo(()=>tab?filtered.filter(x=>inTab(x,tab)):prioritize(filtered.filter(x=>inTab(x,0))),[filtered,tab])
   const current=detail&&(group.find(x=>x.req?.id===detail.id&&x.tab+'-'+x.id===previous.current?.row)??
     group.find(x=>x.id===detail.id)??group.find(x=>x.req?.id===detail.id))
   function select(x:QueueItem){
@@ -141,25 +164,26 @@ export function Mine(){
     if(x.task)return open({kind:'task',req:x.req,task:x.task})
     if(x.decision)return open({kind:'resolve',req:x.req,decision:x.decision})
     if(x.tab===1)return open({kind:'claim',req:x.req})
-    if(x.type==='产品验收')return open({kind:'accept',req:x.req})
+    if(x.type==='产品验收'||x.type==='核对验收依据')return open({kind:'accept',req:x.req})
     show(x.req)
   }
   const create=()=>open({kind:'create'})
   const rows=detail?[]:group.map(x=>{
     const Icon=x.route==='bugs'?Bug:x.route==='agents'?Bot:SquareCheck
     return <tr key={x.tab+'-'+x.id} onClick={()=>select(x)}><td><span className="row"><Icon size={16} className="blue"/>{x.type}</span></td>
-      <td className="subject"><button className="textbtn" data-queue-row={x.tab+'-'+x.id}>{x.title}</button><small title={x.sub}>{x.sub}{x.req&&<TestDateHint req={x.req}/>}</small></td><td><Status s={x.state}/></td>
+      <td className="subject"><button className="textbtn" data-queue-row={x.tab+'-'+x.id}>{x.title}</button><QueueMeta item={x}/></td><td><Status s={x.state}/></td>
       <td><Who name={x.owner}/></td><td>{stamp(x.updated)}</td><td><ChevronRight size={15}/></td></tr>
   })
   return <main className={'workspace work-mine'+(detail?' iter work-iter'+(focus?' focus':''):'')}><section className="panel inset">
     <div className="mine-tabs row" ref={categories}>
-      <Strip panelId={panel.id} labels={visible.map(i=>tabs[i])} counts={visible.map(i=>filtered.filter(x=>inTab(x,i)).length)} active={active} onChange={i=>setTab(visible[i])}/>
+      <Strip panelId={panel.id} labels={visible.map(i=>tabs[i])} counts={visible.map(i=>counts[i])} active={active} onChange={i=>setTab(visible[i])}/>
+      <JumpMenu title="全部分类" caption="分类" labels={visible.map(i=>tabs[i])} counts={visible.map(i=>counts[i])} active={active} onChange={i=>setTab(visible[i])}/>
       <button type="button" role="switch" className="mine-tab-switch" aria-label="精简显示待办分类" aria-checked={compactTabs}
         title="隐藏没有待办的分类，保留全部待办和我发起的" onClick={()=>toggleCompact(!compactTabs)}>
         精简显示<span aria-hidden="true"/>
       </button>
     </div>
-    <div className="toolbar"><SearchBox label="搜索待办" value={f.q} onChange={q=>set({...f,q})}/>
+    <div className="toolbar"><ReturnLink/><SearchBox label="搜索待办" value={f.q} onChange={q=>set({...f,q})}/>
       <Pick label="负责人" value={f.owner} values={['未指派',...data.members.map(m=>m.name)]} onChange={owner=>set({...f,owner})} width={120}/>
       <Pick label="全部版本" value={f.version} values={data.versions.map(v=>v.name)} onChange={version=>set({...f,version})}/>
       <Pick label="全部方向" value={f.end} values={[...ends,...items.map(x=>x.end||'')]} onChange={end=>set({...f,end})} width={108}/>

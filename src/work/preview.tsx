@@ -1,6 +1,7 @@
+import {permitsDuty} from '../roles'
 import {useRef,useState,type PointerEvent} from 'react'
 import {Eye,SquareDashedMousePointer} from 'lucide-react'
-import {Alert,Select} from '../ui'
+import {Alert,Checkbox,Select} from '../ui'
 import {useExpiry} from './expiry'
 import {BasisHistory,BasisLine,BasisList,ImpactAlert} from './BasisView'
 import {Btn,External,Fact,Sheet,useFields} from './controls'
@@ -10,7 +11,7 @@ import {executionHeld,relations,reviewCriteria} from './relations'
 import {CaptureScenario} from './Scenarios'
 import {useRevision} from './revision'
 
-type Choice={value:string,label:string,url:string,expiresAt?:string,task?:Task,round?:Record<string,any>}
+type Choice={value:string,label:string,url:string,candidate?:Requirement['executionSummary'],expiresAt?:string,task?:Task,round?:Record<string,any>}
 type Point={x:number,y:number}
 type CaptureSource=Parameters<typeof CaptureScenario>[0]['source']
 function View({item,mark,record}:{item:Choice,mark?:(region:string,device:string)=>void,record?:CaptureSource}){
@@ -58,28 +59,34 @@ function View({item,mark,record}:{item:Choice,mark?:(region:string,device:string
 }
 function choices(r:Requirement){
   const entries:Choice[]=[]
+  const candidate=r.executionSummary
+  if(candidate?.verified&&candidate.preview)for(const t of r.tasks){
+    const round=t.rounds?.at(-1)
+    if(round)entries.push({value:'candidate/'+t.id,label:'组合版本 · '+t.id+' '+t.title,url:candidate.preview,
+      task:t,round,candidate,expiresAt:candidate.expiresAt})
+  }
   for(const t of r.tasks)for(const d of t.rounds?.toReversed()||[])entries.push({value:t.id+'/'+d.round,label:t.id+' · '+d.build+' · 第 '+d.round+' 轮',url:d.preview,task:t,round:d,expiresAt:d.expiresAt})
   if(r.baseline)entries.push({value:'baseline',label:'线上基线',url:r.baseline})
   if(r.design)entries.push({value:'design',label:'设计稿',url:r.design})
   return entries
 }
 export function Preview({r,task}:{r:Requirement,task?:Task}){
-  const {close,user,can}=useWork()
+  const {dismiss,user,can}=useWork()
   const all=choices(r)
   const [selected,setSelected]=useState((task && all.find(c=>c.task?.id===task.id)?.value)||all[0]?.value)
   const [against,setAgainst]=useState('none')
   const current=all.find(c=>c.value===selected)
   const compare=all.find(c=>c.value===against&&c!==current)
-  if(!current)return <Sheet title="预览交付" close={close}>暂无候选构建或参考链接。</Sheet>
+  if(!current)return <Sheet title="预览交付" close={dismiss}>暂无候选构建或参考链接。</Sheet>
   const t=current.task
-  const canReturn=isPM(user)&&can('accept')&&r.stage!=='已上线'&&t&&['待联调','待测试','已完成'].includes(t.state)&&current.round===t.rounds?.at(-1)
+  const canReturn=(!r.executionSummary||!!current.candidate)&&isPM(user)&&can('accept')&&r.stage!=='已上线'&&t&&['待联调','待测试','已完成'].includes(t.state)&&current.round===t.rounds?.at(-1)
   return <Comparison key={current.value} r={r} item={current} compare={compare} target={canReturn?t:undefined} selectors={<div className="pair">
     <Select label="当前预览" options={all} value={current.value} onValueChange={s=>{if(s){setSelected(s);if(s===against)setAgainst('none')}}}/>
     <Select label="并排对照" options={[{value:'none',label:'不对照'},...all.filter(c=>c!==current)]} value={compare?.value||'none'} onValueChange={s=>{if(s)setAgainst(s)}}/>
   </div>}/>
 }
 function Comparison({r,item,compare,target,selectors}:{r:Requirement,item:Choice,compare?:Choice,target?:Task,selectors:React.ReactNode}){
-  const {data,act,close,notify,user,go,allowedPage,can}=useWork()
+  const {data,act,close,dismiss,notify,user,go,allowedPage,can}=useWork()
   const live=data.requirements.find(x=>x.id===r.id)
   const rev=useRevision(target||r,target?live?.tasks.find(t=>t.id===target.id):live)
   const now=useExpiry([item.expiresAt])
@@ -92,33 +99,56 @@ function Comparison({r,item,compare,target,selectors}:{r:Requirement,item:Choice
   const current=target&&live?.tasks.find(t=>t.id===target.id)
   const terms=current&&live?reviewCriteria(live,current):[]
   const valid=terms.includes(v.criterion)
-  const stale=!!target && (!current||current.build!==d?.build||current.code!==d?.code||current.rounds?.at(-1)?.round!==d?.round||!['待联调','待测试','已完成'].includes(current.state)||live?.stage==='已上线')
+  const stale=!!target && ((!!item.candidate && (item.candidate.manifest!==live?.executionSummary?.manifest || item.candidate.build!==live?.executionSummary?.build || !live?.executionSummary?.verified))||!current||current.build!==d?.build||current.code!==d?.code||current.rounds?.at(-1)?.round!==d?.round||!['待联调','待测试','已完成'].includes(current.state)||live?.stage==='已上线')
   const editable=!!target&&!expired&&!current?.pendingImpact&&!stale
   const latest=editable&&!rev.changed?current?.rounds?.at(-1):undefined
   const scene=item.task&&live?.tasks.find(t=>t.id===item.task?.id)
   const choices=scene&&live?reviewCriteria(live,scene):[]
   const [selectedTerm,selectTerm]=useState('')
-  const recording=!!scene&&!!d&&live&&scene.revision===item.task?.revision&&live.scopeRevision===r.scopeRevision&&can('verify')&&['pm','qa','dev','admin'].includes(user.role)&&live.stage!=='已上线'&&!expired&&
+  const [newScope,setNewScope]=useState(false)
+  const maySuggest=!!item.candidate&&can('proposal')
+  const suggest=maySuggest&&newScope
+  const recording=!!scene&&!!d&&live&&scene.revision===item.task?.revision&&live.scopeRevision===r.scopeRevision&&can('verify')&&permitsDuty(user,'verify','pm','qa','dev')&&live.stage!=='已上线'&&!expired&&
     !scene.pendingImpact&&['待联调','待测试','已完成'].includes(scene.state)&&scene.rounds?.at(-1)?.round===d.round&&scene.build===d.build&&scene.code===d.code
     ?{task:scene,revision:live.scopeRevision??1,term:target?(valid?v.criterion:''):selectedTerm||choices[0],round:d}:undefined
   async function submit(){
+    if(newScope){
+      if(!suggest||!editable||!item.candidate||!target)throw Error('请核对当前版本和提案权限')
+      const desc=v.reason?.trim()
+      if(!desc)throw Error('请填写新增建议')
+      // A new idea belongs to the existing proposal review. Never invalidate
+      // the tested version, append requirements or send it back to a worker.
+      await act('proposal.create',{title:desc.split('\n')[0].slice(0,200),desc,source:'交付预览 · '+r.id,
+        evidence:[r.id,target.id,'组合构建 '+item.candidate.build,v.path,v.device,v.region].filter(Boolean).join(' · ')})
+      close();notify('已提交待审核提案，当前交付保持不变')
+      return
+    }
     if(!valid||!editable)throw Error('请核对当前构建与验收条款')
-    await act('task.feedback',{...rev.ref,build:d?.build,code:d?.code,round:d?.round,reason:v.reason,criterion:v.criterion,path:v.path,device:v.device,region:v.region})
+    await act('task.feedback',{...rev.ref,...(item.candidate&&{candidateBuild:item.candidate.build,manifest:item.candidate.manifest}),build:d?.build,code:d?.code,round:d?.round,reason:v.reason,criterion:v.criterion,path:v.path,device:v.device,region:v.region})
     close();notify('已将 '+item.label+' 退回返工')
   }
-  return <Sheet title="预览交付" wide close={close} label={editable?'退回返工':'完成'} danger={editable} disabled={editable&&(rev.changed||!valid||locked)} submit={editable?submit:close}>
+  return <Sheet title="预览交付" wide close={dismiss} label={editable?suggest?'提交提案':'退回返工':'完成'} danger={editable&&!suggest} disabled={editable&&(rev.changed||!valid||locked||newScope&&!maySuggest)} submit={editable?submit:dismiss}>
     <Fact label={r.id}>{r.title}</Fact>{selectors}
+    {item.candidate&&<Fact label="组合版本">{item.candidate.build} · {item.candidate.evidence}
+      {item.candidate.risk&&<small>遗留风险　{item.candidate.risk}</small>}
+      {item.candidate.results?.map(row=><p key={row.id}>{row.term} · {row.evidence}</p>)}
+    </Fact>}
     {recording&&!target&&choices.length>1&&<Select label="验收条款" options={choices.map(value=>({value,label:value}))} value={recording.term} onValueChange={selectTerm}/>}
     <div className={compare?'work-compare':''}><View item={latest?{...item,round:latest}:item} record={recording} mark={editable&&!rev.changed&&!locked?(area,device)=>{set('region',area);set('device',device)}:undefined}/>{compare&&<View key={compare.value} item={compare}/>}</div>
     {target&&rev.notice}{stale&&<Alert title="构建已变更，请重新查看当前交付" tone="warning"/>}
     {target&&current?.pendingImpact&&<ImpactAlert change={current.pendingImpact}/>}
     {editable&&<>
+      {maySuggest&&<Checkbox label="新增范围，单独提案" checked={suggest} onCheckedChange={v=>setNewScope(v===true)}/>}
+      {suggest?<>
+        <small>建议将进入提案审核。当前验收条款和交付进度保持不变。</small>
+        {field('reason','新增建议','描述想补充的内容','area',true)}
+      </>:<>
       {locked&&run&&<Alert title="须先核对执行权" tone="warning">{allowedPage('agents')?<Btn onClick={()=>go('agents',run.id)}>查看运行与交接</Btn>:'请由有授权的项目负责人核对运行与交接。'}</Alert>}
       {!!dependencyChecks.length&&<Alert tone="warning" title="退回后关联任务须重新验证">{dependencyChecks.map(t=>t.id+' · '+t.title).join('、')}</Alert>}
-      <small>将退回左侧当前构建 {d?.build}。可直接填写问题区域，或在预览上圈选。</small>
+      <small>将退回左侧当前构建 {item.candidate?.build||d?.build}。可直接填写问题区域，或在预览上圈选。</small>
       <div className="pair">{field('path','操作路径','','text',true)}{field('device','设备尺寸','','text',true)}</div>
       <div className="pair"><Select label="验收条款" placeholder="重新选择当前条款" options={terms.map(value=>({value,label:value}))} value={valid?v.criterion:''} onValueChange={s=>{if(s)set('criterion',s)}}/>{field('region','问题区域')}</div>
       {!valid&&<Alert title="原条款已移除，请重新选择" tone="warning"/>}
-      {field('reason','反馈说明','描述实际结果和期望行为','area',true)}</>}
+      {field('reason','反馈说明','描述实际结果和期望行为','area',true)}</>}</>}
   </Sheet>
 }

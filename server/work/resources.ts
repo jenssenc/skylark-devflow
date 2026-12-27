@@ -1,3 +1,4 @@
+import {permitted,permitsDuty} from '../../src/roles.ts'
 import { uid, type Context } from '../core.ts'
 import { active, allow, check, checkExecution, ensure, instant, list, pm, record, required, revision, stamp, taskById,
   text, touchTask, type Input, type Negotiation, type Occupation, type Requirement, type Resources, type Task } from './model.ts'
@@ -42,8 +43,8 @@ export function completeResources(ctx: Context, t: Task) {
 }
 function involved(ctx: Context, r: Requirement, t: Task) {
   const actor=ctx.actor
-  const can=(key:string)=>!actor.profileId||actor.permissions?.includes(key)===true
-  return (can('plan') && (pm(ctx) || (actor.role==='dev' && actor.name===r.owner))) ||
+  const can=(key:string)=>permitted(actor,key)
+  return (permitsDuty(actor,'plan','pm') || (permitsDuty(actor,'plan','dev') && actor.name===r.owner)) ||
     (can('develop') && actor.name===t.owner)
 }
 export function updateResources(ctx: Context, r: Requirement, t: Task, p: Input) {

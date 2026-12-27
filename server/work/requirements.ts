@@ -1,7 +1,11 @@
+import {hasDuty,permitsDuty} from '../../src/roles.ts'
+import {commentMentions} from '../automation/mentions.ts'
+import {commentReferences} from './discussion.ts'
+import { enableOrder } from '../automation/autonomy.ts'
 import { directExecution } from './tasks.ts'
 import { singleScope } from '../../src/work/direct.ts'
 import { fail, nextId, uid, type Context } from '../core.ts'
-import { readResolvedAttachment } from '../attachments.ts'
+import { extractInlineAttachmentUrls, readResolvedAttachment } from '../attachments.ts'
 import { authorize } from '../permissions.ts'
 import { active, agentCap, allow, canReceive, check, checkExecution, checkOwnerChange, contentRevision, ensure, flag, human, link, list, member, noteTestSubmission, openVersion, pm, record, refreshStage,
   required, requirement, requirements, revision, saveTask, stamp, text, touchTask, unblocked,
@@ -55,6 +59,7 @@ function create(ctx: Context, p: Input) {
     tasks: [], logs: [], comments: [], reads: {}, id: nextId(ctx.data, ctx.prefix),
     ...(scenario&&{sourceScenario:scenario.id}),
   }
+  if (p.autonomy !== undefined) enableOrder(ctx,r,p.autonomy)
   requirements(ctx).unshift(r)
   record(ctx, r, 'requirement.create', version ? '创建并排期至 ' + version : '创建需求 · ' + source, { version, source, owner })
   return r
@@ -63,7 +68,50 @@ function snapshot(ctx: Context, r: Requirement) {
   r.history ??= []
   r.history.push({ ...stamp(ctx), revision: r.revision, scopeRevision: r.scopeRevision, version: r.version,
     owner: r.owner, title: r.title, desc: r.desc, criteria: [...(r.criteria ?? [])], ends: [...r.ends], tag: r.tag,
-    urgent: r.urgent, baseline: r.baseline, design: r.design, attachments: r.attachments?.map(a => ({ ...a })) })
+    urgent: r.urgent, baseline: r.baseline, design: r.design, attachments: r.attachments?.map(a => ({ ...a })),
+    prototypeBody: r.prototypeBody, prototypes: r.prototypes?.map(a => ({ ...a })),
+    prototypeTitle: r.prototypeTitle, prototypeRules: r.prototypeRules?.map(row=>({...row})),
+    prototypeCopy: r.prototypeCopy?.map(row=>({...row})) })
+}
+function prototypeRows(input:unknown, label:string) {
+  check(Array.isArray(input) && input.length <= 100, label + '格式或数量有误')
+  const rows = input.map(row => ({item:required(row?.item,label+'名称',128), value:required(row?.value,label+'内容',4000)}))
+  check(rows.reduce((n,row)=>n+row.item.length+row.value.length,0)<=64000,label+'过长')
+  return rows
+}
+// Supplemental material has its own save action. Only a requirement edit can
+// change the agreed scope, acceptance criteria or completed verification.
+function savePrototype(ctx: Context, r: Requirement, p: Input) {
+  allow(pm(ctx), '仅产品负责人或管理员可补充原型与规则')
+  ensure(r.state === '已排期' && !!r.version && r.stage !== '已上线', '请在已排期且未上线的需求中补充原型与规则')
+  check(typeof p.prototypeBody === 'string' && Array.isArray(p.prototypes), '请提交完整的原型与规则')
+  const body = text(p.prototypeBody, '原型与规则', 64000)
+  const entries = attachments(ctx, p.prototypes)
+  check(new Set(entries.map(a => a.url)).size === entries.length, '同一原型请勿重复添加')
+  for (const entry of entries) {
+    if (entry.id) check(entry.mime?.split(';')[0] === 'text/html', '交互原型仅支持 HTML 文件，图片请插入业务说明')
+  }
+  const before = r.prototypes ?? []
+  // Older clients submit only the body and files. Omission preserves the
+  // structured notes. An explicit empty array clears its own table.
+  if (p.prototypeTitle !== undefined) check(typeof p.prototypeTitle === 'string','原型名称格式有误')
+  const title = p.prototypeTitle === undefined ? r.prototypeTitle ?? '' : text(p.prototypeTitle,'原型名称',256)
+  const rules = p.prototypeRules === undefined ? r.prototypeRules ?? [] : prototypeRows(p.prototypeRules,'交互规则')
+  const copy = p.prototypeCopy === undefined ? r.prototypeCopy ?? [] : prototypeRows(p.prototypeCopy,'界面文案')
+  const changed = (rows:typeof rules, previous:typeof rules=[]) => rows.length!==previous.length ||
+    rows.some((row,i)=>row.item!==previous[i].item || row.value!==previous[i].value)
+  const populated = !!(body || entries.length || rules.length || copy.length)
+  check(populated || !title || p.prototypeTitle===undefined, '请补充原型、业务说明、规则或文案')
+  check(title !== (r.prototypeTitle ?? '') || changed(rules,r.prototypeRules) || changed(copy,r.prototypeCopy) ||
+    body !== (r.prototypeBody ?? '') || entries.length !== before.length ||
+    entries.some((a, i) => a.url !== before[i]?.url || a.name !== before[i]?.name), '原型与规则没有变化')
+  snapshot(ctx, r)
+  r.prototypeBody = body
+  r.prototypes = entries
+  r.prototypeTitle = populated ? title : ''
+  r.prototypeRules = rules
+  r.prototypeCopy = copy
+  record(ctx, r, 'requirement.prototype', populated ? '更新了原型与规则' : '清空了原型与规则')
 }
 // Older demo projects may still carry an example after an edit. Resolve this
 // from the saved pre-edit content, without depending on a particular demo ID.
@@ -94,8 +142,8 @@ function edit(ctx: Context, r: Requirement, p: Input) {
   allow(canRequest || (!r.version && isAuthor && r.state === '待评估'))
   ensure(r.stage !== '已上线', '已上线需求不可再编辑')
   if (p.urgent !== undefined && p.urgent !== r.urgent) {
-    allow(pm(ctx) || agentCap(ctx, 'schedule'), '仅产品负责人或具备需求排期授权的执行端可调整加急')
     authorize(ctx.actor,'requirement.schedule')
+    allow((pm(ctx) && permitsDuty(ctx.actor,'plan','pm')) || agentCap(ctx, 'schedule'), '仅产品负责人或具备需求排期授权的执行端可调整加急')
   }
   const patch = {
     title: p.title === undefined ? r.title : required(p.title, '需求标题', 256),
@@ -117,7 +165,7 @@ function edit(ctx: Context, r: Requirement, p: Input) {
   Object.assign(r, patch)
   archiveOutdatedGuide(r)
   const substantive = changed.some(k => !['urgent', 'tag'].includes(k) && !(k === 'title' && punctuation))
-  if (substantive) scopeChanged(ctx, r, '需求内容已变更')
+  if (substantive) scopeChanged(ctx, r, '需求内容已变更', changed.length === 1 && changed[0] === 'desc')
   record(ctx, r, 'requirement.edit', substantive ? '编辑需求内容' : changed.includes('title') ? '调整标题标点' : '调整加急或标签', { changed, scopeRevision: r.scopeRevision })
 }
 function schedule(ctx: Context, r: Requirement, p: Input) {
@@ -133,6 +181,10 @@ function schedule(ctx: Context, r: Requirement, p: Input) {
   snapshot(ctx, r)
   if (owner !== r.owner) delete r.claimedAt
   Object.assign(r, { owner, version, urgent, state: '已排期' })
+  if(p.autonomy!==undefined){
+    ensure(!from&&!r.tasks.length&&!r.autonomy,'仅首次排期时可启用自主执行')
+    enableOrder(ctx,r,p.autonomy)
+  }
   if (from && from !== version) scopeChanged(ctx, r, '改期至 ' + version)
   else if (r.stage !== '已验收') refreshStage(r)
   record(ctx, r, 'requirement.schedule', (from ? '调整排期至 ' : '排期至 ') + version, { version, from, owner })
@@ -215,17 +267,52 @@ function updateTestDate(ctx: Context, r: Requirement, value: unknown) {
   r.expectedTestDate = value
   // Keep one actionable notice per requirement. Earlier changes stay in the log.
   const pending = ctx.data.members.filter(m => m.kind === 'human' && !m.example && !m.disabled &&
-    (m.role === 'pm' || m.role === 'admin') && m.id !== ctx.actor.id).map(m => m.id)
+    hasDuty(m,'pm') && m.id !== ctx.actor.id).map(m => m.id)
   r.testDateNotice = { ...stamp(ctx), revision:r.revision+1, from, to:value, pending }
   return '预计提测日 · ' + (from || '待确定') + ' → ' + (value || '待确定')
 }
+function markDiscussion(ctx: Context, row: Requirement) {
+  row.reads ??= {}
+  row.reads[ctx.actor.id] = row.comments.length
+}
+
+function dateRead(ctx: Context, row: Requirement, expected: unknown) {
+  const notice = row.testDateNotice
+  allow(pm(ctx) && !!notice && notice.pending.includes(ctx.actor.id), '当前账号没有此提测通知')
+  ensure(notice.revision === expected, '提测日期已更新，请查看最新通知')
+  return () => { notice.pending = notice.pending.filter(id => id !== ctx.actor.id) }
+}
+
+function readNotices(ctx: Context, notices: unknown) {
+  allow(ctx.actor.kind === 'human')
+  check(Array.isArray(notices) && notices.length > 0 && notices.length <= 500, '每次可处理 1 至 500 项通知')
+  const rows = new Map(requirements(ctx).map(row => [row.id, row]))
+  const seen = new Set<string>()
+  const writes = notices.map(item => {
+    check(typeof item?.id === 'string' && (item.kind === 'discussion' || item.kind === 'testDate'), '只可标记讨论和提测通知')
+    const key = item.kind + '/' + item.id
+    check(!seen.has(key), '通知重复')
+    seen.add(key)
+    const row = rows.get(item.id)
+    if (!row) fail(404, '未找到需求', 'NOT_FOUND')
+    revision(row, item.revision)
+    if (item.kind === 'testDate') return dateRead(ctx, row, item.noticeRevision)
+    ensure(!!item.lastCommentId && row.comments.at(-1)?.id === item.lastCommentId, '讨论已更新，请查看最新消息')
+    return () => markDiscussion(ctx, row)
+  })
+  for (const write of writes) write()
+  return {count: writes.length}
+}
+
 export function handleRequirement(ctx: Context, type: string, p: Input) {
+  if (type === 'requirement.readNotices') return readNotices(ctx, p.notices)
   if (type === 'requirement.create') return create(ctx, p)
   const r = requirement(ctx, p.id)
-  if (type === 'requirement.edit' || type === 'requirement.comment') contentRevision(r, p.revision)
+  if (type === 'requirement.edit' || type === 'requirement.comment' || type === 'requirement.prototype') contentRevision(r, p.revision)
   else revision(r, p.revision)
   switch (type) {
     case 'requirement.edit': edit(ctx, r, p); break
+    case 'requirement.prototype': savePrototype(ctx, r, p); break
     case 'requirement.schedule': schedule(ctx, r, p); break
     case 'requirement.reject': {
       allow(pm(ctx))
@@ -255,10 +342,7 @@ export function handleRequirement(ctx: Context, type: string, p: Input) {
       break
     }
     case 'requirement.readTestDate': {
-      const notice = r.testDateNotice
-      allow(pm(ctx) && !!notice && notice.pending.includes(ctx.actor.id), '当前账号没有此提测通知')
-      ensure(notice.revision === p.noticeRevision, '提测日期已更新，请查看最新通知')
-      notice.pending = notice.pending.filter(id => id !== ctx.actor.id)
+      dateRead(ctx, r, p.noticeRevision)()
       break
     }
     case 'requirement.testDate': {
@@ -295,14 +379,25 @@ export function handleRequirement(ctx: Context, type: string, p: Input) {
       record(ctx, r, type, '产品验收通过', { version: r.version })
       break
     case 'requirement.comment': {
-      const comment = { id: uid(), body: required(p.body, '讨论内容'), ...stamp(ctx) }
+      const body=required(p.body,'讨论内容')
+      for (const url of extractInlineAttachmentUrls(body)) check(readResolvedAttachment(ctx,url), '请先上传本项目的讨论附件')
+      check(!body.includes('](#uploading-'), '请等待文件上传完成或清除未完成的占位内容')
+      const targets=commentMentions(ctx,r,body,p.mentions)
+      // A link to a message is only valid when its author is also a verified recipient.
+      // Resolve by immutable account in this requirement, never by display name.
+      if(p.replyTo!==undefined){
+        const source=r.comments.find(entry=>entry.id===p.replyTo)
+        check(typeof p.replyTo==='string'&&source?.byId&&targets.mentions?.some(target=>target.id===source.byId),
+          '请回复本需求中的原消息，并点名原作者')
+      }
+      const comment = { id: uid(), body, ...stamp(ctx), ...targets, ...commentReferences(ctx,body,p.references,targets.mentions),
+        ...(typeof p.replyTo==='string'&&{replyTo:p.replyTo}) }
       r.comments.push(comment)
       record(ctx, r, type, '发表讨论', { comment: comment.id, owner: r.owner, author: r.author })
       break
     }
     case 'requirement.read':
-      r.reads ??= {}
-      r.reads[ctx.actor.id] = r.comments.length
+      markDiscussion(ctx, r)
       break
     default: fail(400, '未支持的需求操作', 'UNKNOWN_COMMAND')
   }

@@ -21,7 +21,7 @@ export function guard(ctx: Context, type: string, p: any): void {
     permits.delete(p)
     return
   }
-  if (!p || !['requirement.deliver','requirement.claim','requirement.testDate','task.create','task.claim','task.deliver','task.integrate','task.verify',
+  if (!p || !['requirement.deliver','requirement.claim','requirement.testDate','task.create','task.claim','task.resume','task.deliver','task.integrate','task.verify',
     'bug.claim','bug.fix','bug.retest'].includes(type)) return
   const key = type === 'task.create' ? workKey('requirement',p.req) : workKey(type.split('.')[0],p.id)
   const current = lastRuns(ctx).get(key)

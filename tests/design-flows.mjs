@@ -5,7 +5,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url'
 import {join,resolve} from 'node:path'
 import {runInNewContext} from 'node:vm'
 import {chromium} from 'playwright'
-const dir=fileURLToPath(new URL('../docs/UXD-前端设计与工作体验/设计稿/',import.meta.url)), scratch=resolve(dir,'../../../.runtime/pm-design')
+const dir=fileURLToPath(new URL('../docs/UXD-前端设计与工作体验/设计稿/',import.meta.url)), scratch=process.env.DEVFLOW_DESIGN_CAPTURE?resolve(process.env.DEVFLOW_DESIGN_CAPTURE,'pm-design'):resolve(dir,'../../../.runtime/pm-design')
 mkdirSync(scratch,{recursive:true})
 const url=(f)=>pathToFileURL(join(dir,f)).href, bundle=url('DevFlow-交互设计稿.html'), source=url('设计源文件/DevFlow-页面源码.html')
 const context={screens:[]};context.window=context;runInNewContext(readFileSync(join(dir,'设计源文件/画面目录.js'),'utf8'),context)
@@ -65,6 +65,11 @@ try{
  }
  await p.locator('textarea').fill('第一轮评审');await click('选择当前体验并揭示');await want('执行者');await p.locator('.pmTrialTabs button').first().click();await p.locator('textarea').fill('成本较低');await p.locator('.pmSplit aside button, .pmSplit .pmStack button').filter({hasText:/^保留现状$|^记录选择$/}).last().click();await want('成本较低')
  await click('组合方案');assert(await btn('生成组合草稿').isDisabled());await p.locator('.pmPicks button').nth(1).click();await click('生成组合草稿');await click('补充预算');await p.locator('input[type=number]').first().fill('40');await p.locator('input[type=number]').last().fill('25');await p.getByRole('checkbox').click();await click('创建分支');await want('待领取');console.log('地图改造、四方案盲评与改选、组合冲突及预算')
+ await load('pm-cost');await want('1.75～2.25 人天');await want('可能超出 0.25 人天')
+ const capacity=async name=>{await p.getByRole('combobox',{name:'剩余工时'}).click();await p.getByRole('option',{name,exact:true}).click()}
+ await capacity('1.5 人天');await want('至少超出 0.25 人天');await click('保存预演');await want('直接插单 · 1.5 人天')
+ await capacity('2.5 人天');await want('余量 ≥ 0.25 人天');await capacity('容量未知');await want('缺少剩余工时')
+ assert.doesNotMatch(await body(),/小时|\d\s*h\b/)
  await load('pm-rule');await click('安排复验');await click('确认安排');await click('今日');assert(!(await body()).includes('核对影响'))
  await load('pm-replay');await click('逐步对照');await click('下一步');await want('减少三次翻页');await click('从头回放');await want('相同角色与筛选条件')
  console.log('复验与今日同步、历史操作逐帧对照')

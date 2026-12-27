@@ -1,5 +1,4 @@
 import {useWork} from './context'
-import {activityText} from './execution'
 import {previewURL} from './model'
 import {useExpiry} from './expiry'
 
@@ -7,6 +6,7 @@ export interface ProgressAlert{
   key:string
   code?:string
   title:string
+  time?:string
   meta?:string
   badge:string
   tone:'red'|'amber'|'jade'|'gray'
@@ -29,9 +29,11 @@ export function useProgressAlerts(enabled:boolean):ProgressAlert[]{
   for(const a of active.filter(a=>a.tab===13||a.run.risk||a.reason)){
     alerts.push({
       key:'risk/'+a.run.id,
-      title:a.agent+' · '+activityText(a),
-      meta:a.run.risk||a.reason||undefined,
-      badge:'需关注',
+      code:a.run.workId,
+      title:a.agent+' · '+a.state,
+      time:a.time,
+      meta:[...new Set([a.run.risk,a.reason,a.progress,a.next&&'下一步 '+a.next].filter(Boolean))].join(' · '),
+      badge:a.tab===13?'待接管':'需关注',
       tone:'red',
       onClick:()=>go('agents',a.run.id)
     })

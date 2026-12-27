@@ -1,8 +1,11 @@
+import { activeAgent, inScope, policy } from '../automation/queue.ts'
+import { permits, policyForWork } from '../automation/limits.ts'
 import { singleScope } from '../../src/work/direct.ts'
 import { fail, nextId, uid, type Context } from '../core.ts'
 import { active, allow, check, checkOwnerChange, contentRevision, dependencies, ensure, human, list, member, noteTestSubmission, pm, required, requirement,
   revision, saveTask, stamp, taskById, text, unblocked, type Input, type Requirement, type Task } from './model.ts'
 import { changeBasis, criteria, deliver, feedback, invalidate, verify } from './evidence.ts'
+import { evidenceCurrent } from './basis.ts'
 import { completeResources, declaration, negotiate, noteDeclaration, updateResources } from './resources.ts'
 
 function validateDependencies(r: Requirement, ids: string[], target?: string) {
@@ -16,7 +19,8 @@ function validateDependencies(r: Requirement, ids: string[], target?: string) {
     const t = rows.get(id)
     check(t, '前置任务须属于同一需求')
     seen.add(id)
-    todo.push(...(t.dependsOn ?? []))
+    const support=t.helper && t.assists?.at(-1)?.supportTask
+    todo.push(...(t.dependsOn ?? []),...(support?[support]:[]))
   }
 }
 function splitParent(ctx: Context, p: Input) {
@@ -165,22 +169,65 @@ export function resume(t: Task) {
   t.state = t.resumeState ?? (t.owner ? '进行中' : '待领取')
   delete t.resumeState
 }
-function assist(ctx: Context, t: Task, p: Input) {
+// The assistance lease covers the requesting task. The linked implementation
+// has its own policy, which can narrow while the helper is working.
+function checkSupport(ctx:Context,r:Requirement,support:Task,helperId:string,requesterId:string){
+  const work={kind:'task' as const,item:support,req:r,task:support}
+  const rules=policyForWork(ctx,policy(ctx))(work)
+  const requester=ctx.data.members.find(m=>m.id===requesterId)
+  allow(requester&&!requester.disabled&&!requester.example&&
+    (requester.kind==='human'||activeAgent(ctx,requesterId)?.capabilities.includes('develop'))&&
+    activeAgent(ctx,helperId)?.capabilities.includes('develop')&&
+    !rules.paused&&rules.mode==='auto'&&inScope(work,rules)&&
+    permits(rules,helperId,'develop')&&permits(rules,requesterId,'develop'),'协助工作超出当前授权')
+}
+function assist(ctx: Context, r:Requirement, t: Task, p: Input) {
   allow(t.owner === ctx.actor.name)
   ensure(!t.helper && ['进行中', '待返工'].includes(t.resumeState ?? t.state), '当前任务不可再次发起协助')
-  const helper = member(ctx, p.helper, '协作人', 'assist')
+  const target=r.autonomy && ctx.data.members.find(m=>m.name===p.helper && m.kind==='agent')
+  const kind=p.kind??'consult',capability=kind==='conflict'?'plan':'develop'
+  check(kind==='consult'||kind==='change'||kind==='conflict','协助类型无效')
+  if(p.kind!==undefined||p.supportTask!==undefined)check(target,'技术协助限获权执行端')
+  const helper = member(ctx, p.helper, '协作人',target?capability:'assist')
+  if(target){
+    const limits=policyForWork(ctx,policy(ctx))
+    const work={kind:'task' as const,item:t,req:r,task:t}
+    const rule=limits(work)
+    allow(!!activeAgent(ctx,target.id)&&!rule.paused&&rule.mode==='auto'&&inScope(work,rule)&&permits(rule,target.id,capability),'该执行端不可受理协助')
+    if(kind==='change'){
+      // A request can wait for a separately authorized task, never create extra write access.
+      const support=r.tasks.find(row=>row.id===p.supportTask)
+      check(support && support.claimedAt && support.owner===target.name && support.id!==t.id,'代码协助须绑定对方已领取的本需求任务')
+      checkSupport(ctx,r,support,target.id,ctx.actor.id)
+      validateDependencies(r,[support.id],t.id)
+    }else check(p.supportTask===undefined,'仅代码协助可关联工作')
+  }
   check(helper && helper !== ctx.actor.name, '请选择其他协作人')
   const reason = required(p.reason, '协助内容')
   suspend(t)
   t.assists ??= []
-  t.assists.push({ ...stamp(ctx), helper, reason })
+  // An answer can lead to a code request on a separately claimed task.
+  if(target)ensure(!t.assists.some(a=>a.helperId===target.id && a.reason===reason &&
+    (a.kind??'consult')===kind && a.supportTask===p.supportTask),'同一协助已有回执，请先核对上次结果')
+  t.assists.push({ ...stamp(ctx), helper, reason,...(target&&{helperId:target.id,kind,...(kind==='change'&&{supportTask:required(p.supportTask,'协助工作',128)})}) })
   Object.assign(t, { helper, reason })
 }
-function finishAssist(ctx: Context, t: Task, p: Input) {
+function finishAssist(ctx: Context, r:Requirement,t: Task, p: Input) {
   allow(pm(ctx) || t.owner === ctx.actor.name || t.helper === ctx.actor.name)
   ensure(t.state === '待协助' && t.helper, '当前没有可解除的协助请求')
   const result = text(p.reason, '协助结果')
   const entry = t.assists?.at(-1)
+  if(entry?.helperId){
+    if(ctx.actor.kind==='agent')allow(ctx.actor.id===entry.helperId&&!!ctx.actor.capabilities?.includes(entry.kind==='conflict'?'plan':'develop'),'仅指定协助端可交回')
+    check(result,'请提供协助结果或拒绝原因')
+    if(p.declined===true)entry.declined=true
+    else if(entry.supportTask){
+      const support=r.tasks.find(row=>row.id===entry.supportTask)
+      ensure(support && support.owner===entry.helper && evidenceCurrent(r,support),'代码协助尚未独立验证或归属已变更')
+      checkSupport(ctx,r,support,entry.helperId,entry.byId)
+      entry.supportCode=support.code
+    }
+  }
   if (entry) Object.assign(entry, { result, resolvedBy: ctx.actor.name, resolvedAt: ctx.now })
   delete t.helper
   delete t.reason
@@ -226,8 +273,8 @@ export function handleTask(ctx: Context, type: string, p: Input) {
     }
     case 'task.resources': updateResources(ctx,r,t,p); action = '更新工作范围'; break
     case 'task.negotiate': return negotiate(ctx,r,t,p)
-    case 'task.assist': assist(ctx, t, p); action = '向 ' + t.helper + ' 请求协助'; break
-    case 'task.resume': finishAssist(ctx, t, p); action = '解除协助请求'; break
+    case 'task.assist': assist(ctx, r, t, p); action = '向 ' + t.helper + ' 请求协助'; break
+    case 'task.resume': finishAssist(ctx, r, t, p); action = '解除协助请求'; break
     case 'task.deliver': deliver(ctx, r, t, p); action = '提交联调 · ' + t.code; break
     case 'task.integrate': {
       allow(human(ctx, 'dev', 'qa', 'pm') || ctx.actor.kind === 'agent')

@@ -1,17 +1,16 @@
-import { useState } from 'react'
+import { useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowRight, Clock3, Download, History, LockKeyhole, RotateCcw, Settings2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, CalendarDays, Clock3, Download, History, LockKeyhole, RotateCcw, Settings2 } from 'lucide-react'
 import { Select } from '../ui'
-import { useDevflow } from '../client'
+import { useDevflow, usePageState } from '../client'
 import { Btn, Empty, Link, Strip, Tool, Who, useTabPanel } from '../work/controls'
 import {
   WH_DAYS,
-  fmtHours,
+  canWh,
   monthLabel,
   recentMonths,
   whGetEntries,
   whGetReport,
-  type WhEntry,
   type WhReportResponse,
   type WorkKind,
 } from './api'
@@ -42,8 +41,14 @@ export function WhReports({
   resetFilters: () => void
   onGoWh: (page: string, arg?: string, targetProjectId?: string) => void
 }) {
-  const { user, project } = useDevflow()
-  const [drill, setDrill] = useState<{ label: string; rows: WhEntry[]; historyByEntry?: Record<string, any[]>; loading?: boolean } | null>(null)
+  const { user, project, back, returnLabel, origin } = useDevflow()
+  const previous = returnLabel && <Btn icon={ArrowLeft} onClick={back}>{returnLabel}</Btn>
+  const [selection, setDrill] = usePageState<{
+    page: string
+    filters: WhReportFilters
+    label: string
+    extra: Record<string, string | undefined>
+  } | null>('wh.drill', null)
   const tabIndex = Math.max(0, REPORT_PAGES.indexOf(page as any))
   const panel = useTabPanel(tabIndex)
 
@@ -52,6 +57,7 @@ export function WhReports({
     queryFn: ({ signal }) =>
       whGetReport(
         {
+          includeEntries: '0',
           month: filters.month,
           projectId: filters.projectId,
           version: filters.version || undefined,
@@ -65,11 +71,21 @@ export function WhReports({
 
   const r = reportQuery.data
 
-  async function openDrill(label: string, extra: Record<string, string | undefined>) {
-    if (!r?.permissions.detail) return
-    setDrill({ label, rows: [], loading: true })
-    try {
-      const res = await whGetEntries({
+  const drill = selection?.page === page && selection.filters === filters && r?.permissions.detail !== false ? selection : null
+  useEffect(() => {
+    if (selection && !drill) setDrill(null)
+  }, [selection, drill, setDrill])
+  function openDrill(label: string, extra: Record<string, string | undefined>) {
+    if (r?.permissions.detail) setDrill({ page, filters, label, extra })
+  }
+  const detailQuery = useQuery({
+    queryKey: ['wh', 'drill', user?.id, project?.id, filters, page, drill?.extra],
+    enabled: Boolean(drill && r?.permissions.detail),
+    gcTime: 0,
+    retry: false,
+    queryFn: ({signal}) => {
+      const extra = drill!.extra
+      return whGetEntries({
         month: filters.month,
         projectId: extra.projectId ?? filters.projectId,
         version: extra.version ?? (filters.version || undefined),
@@ -77,31 +93,21 @@ export function WhReports({
         direction: extra.direction ?? (filters.direction || undefined),
         workKind: extra.workKind ?? (filters.workKind || undefined),
         reqId: extra.reqId,
+        onlyUnattributed: extra.onlyUnattributed,
+        groupKinds: extra.groupKinds,
         dateFrom: extra.dateFrom,
         dateTo: extra.dateTo,
         includeHistory: '1',
-      })
-      let rows = res.entries
-      if (extra.groupKinds) {
-        const allow = new Set(extra.groupKinds.split(','))
-        rows = rows.filter(e => allow.has(e.workKind))
-      }
-      if (extra.onlyUnattributed === '1') {
-        rows = rows.filter(e => !e.reqId)
-      }
-      setDrill({ label, rows, historyByEntry: res.historyByEntry })
-    } catch (e: any) {
-      setDrill(null)
-    }
-  }
+      }, signal)
+    },
+  })
 
-  function cellNum(minutes: number, label: string, extra: Record<string, string | undefined>) {
-    if (minutes <= 0 && !extra.allowZero) return '—'
-    const val = fmtHours(minutes)
-    if (!r?.permissions.detail) return <span>{val}</span>
+  function cellNum(personDays: number, label: string, extra: Record<string, string | undefined>) {
+    if (personDays <= 0 && !extra.allowZero) return '—'
+    if (!r?.permissions.detail) return <span>{personDays}</span>
     return (
       <button type="button" className="whNum" onClick={() => void openDrill(label, extra)}>
-        {val}
+        {personDays}
       </button>
     )
   }
@@ -115,7 +121,7 @@ export function WhReports({
     const denied = err.status === 403 || err.status === 404
     return (
       <main className="workspace wh" data-wh={page}>
-        <WhHead title="工时统计" actions={<Btn icon={Clock3} onClick={() => onGoWh('wh-week')}>我的工时</Btn>} />
+        <WhHead title="工时统计" actions={previous} />
         <section className="panel">
           <Empty
             icon={denied ? LockKeyhole : undefined}
@@ -140,7 +146,10 @@ export function WhReports({
     filters.workKind,
   ].filter(Boolean).join(' · ') || '全部授权范围'
 
-  const filtered = scopeText !== '全部授权范围'
+  const filtered = Boolean(filters.version || filters.personId || filters.direction || filters.workKind)
+  const localMonth = project && r.reportVersions[project.id]
+  const canEnterHere = localMonth && !localMonth.locked && canWh(user, 'wh_log')
+  const past = filters.month < r.today.slice(0, 7)
 
   return (
     <main className="workspace wh" data-wh={page}>
@@ -148,7 +157,11 @@ export function WhReports({
         title="工时统计"
         actions={
           <>
-            {r.permissions.log && <Btn icon={Clock3} onClick={() => onGoWh('wh-week')}>我的工时</Btn>}
+            {previous}
+            {r.permissions.log && origin?.page !== 'wh-week' && <Btn icon={Clock3} onClick={() => onGoWh('wh-week')}>我的工时</Btn>}
+            {user?.workHours?.planning !== false && canWh(user, 'wh_log') && (
+              <Btn icon={CalendarDays} onClick={() => onGoWh('wh-plan', r.month)}>工时排期</Btn>
+            )}
             {r.permissions.admin && (
               <Tool label="工时规则与月度封存" icon={Settings2} onClick={() => onGoWh('wh-settings')} />
             )}
@@ -188,7 +201,7 @@ export function WhReports({
               label="全部项目"
               options={[{ value: 'all', label: '全部项目' }, ...r.filterOptions.projects.map(p => ({ value: p.id, label: p.name }))]}
               value={filters.projectId}
-              onValueChange={projectId => setFilters({ projectId, version: '', personId: '' })}
+              onValueChange={projectId => setFilters({ projectId, version: '', personId: '', direction: '' })}
             />
           </div>
           <div className="compact pick" style={{ width: 118 }}>
@@ -234,18 +247,18 @@ export function WhReports({
           {!r.kpis.entryCount && tabIndex !== 1 && !(tabIndex === 4 && r.analysis.agentRuns.totalRuns > 0) ? (
             <Empty
               title="当前范围没有工时"
-              detail={filtered ? '请调整筛选条件，或切换到其他月份。' : '本月尚无已保存的研发工时记录。'}
-              action={filtered ? '重置筛选' : r.permissions.log ? '登记工时' : undefined}
-              onClick={filtered ? resetFilters : r.permissions.log ? () => onGoWh('wh-entry') : undefined}
+              detail={filtered ? '请调整筛选条件，或切换到其他月份。' : monthLabel(r.month) + ' 尚无已保存的研发工时记录。'}
+              action={filtered ? '重置筛选' : past ? '补录工时' : '登记工时'}
+              onClick={filtered ? resetFilters : canEnterHere ? () => onGoWh('wh-entry', past ? 'month:' + r.month : undefined) : undefined}
             />
           ) : (
             <>
               <WhMetrics
                 items={[
-                  ['真人工时', `${r.kpis.totalHours} h`, `${r.kpis.totalDays} 人天`],
+                  ['真人工时', `${r.kpis.totalDays} 人天`, `${r.kpis.entryCount} 笔记录`],
                   ['参与成员', `${r.kpis.memberCount} 人`, '按成员去重'],
                   ['涉及需求', `${r.kpis.reqCount} 项`, '不含日常维护和会议'],
-                  ['修复与返工', `${r.kpis.reworkHours} h`, r.kpis.totalMinutes ? `占比 ${r.kpis.reworkPct.toFixed(1)}%` : '暂无占比'],
+                  ['修复与返工', `${r.kpis.reworkDays} 人天`, r.kpis.totalDays ? `占比 ${r.kpis.reworkPct.toFixed(1)}%` : '暂无占比'],
                 ]}
               />
 
@@ -273,11 +286,11 @@ export function WhReports({
 
               <div className="whFoot row wrap">
                 <small>
-                  {monthLabel(r.month)} · {scopeText} · {r.kpis.entryCount} 笔　每人天 {r.standardDailyHours} 小时
+                  {monthLabel(r.month)} · {scopeText} · {r.kpis.entryCount} 笔
                   {!r.permissions.detail && '　·　当前角色仅查看汇总'}
                 </small>
                 <span className="grow" />
-                <b>{r.kpis.totalHours} 小时　{r.kpis.totalDays} 人天</b>
+                <b>{r.kpis.totalDays} 人天</b>
                 {r.permissions.detail && r.kpis.entryCount > 0 && (
                   <Link icon={ArrowRight} onClick={() => void openDrill(`${monthLabel(r.month)} · ${scopeText}`, {})}>
                     查看明细
@@ -289,24 +302,28 @@ export function WhReports({
         </div>
       </section>
 
-      {drill && !drill.loading && (
+      {drill && r.permissions.detail && detailQuery.isLoading && <p role="status" aria-busy="true">正在加载工时明细…</p>}
+      {drill && r.permissions.detail && detailQuery.error && (
+        <div role="alert" className="row wrap">
+          {detailQuery.error.message}
+          <Link onClick={() => void detailQuery.refetch()}>重新加载明细</Link>
+          <Link onClick={() => setDrill(null)}>关闭</Link>
+        </div>
+      )}
+      {drill && r.permissions.detail && detailQuery.isSuccess && (
         <WhDrillDialog
           label={drill.label}
-          rows={drill.rows}
-          historyByEntry={drill.historyByEntry}
+          rows={detailQuery.data.entries}
+          historyByEntry={detailQuery.data.historyByEntry}
           onClose={() => setDrill(null)}
-          onOpenReq={reqId => {
-            const matched = drill.rows.find(row => row.reqId === reqId)
-            setDrill(null)
-            onGoWh('wh-detail', reqId, matched?.projectId)
-          }}
+          onOpenReq={(reqId, projectId) => onGoWh('wh-detail', reqId, projectId)}
         />
       )}
     </main>
   )
 }
 
-type CellNumFn = (minutes: number, label: string, extra: Record<string, string | undefined>) => React.ReactNode
+type CellNumFn = (personDays: number, label: string, extra: Record<string, string | undefined>) => React.ReactNode
 
 function PeopleView({ r, cellNum }: { r: WhReportResponse; cellNum: CellNumFn }) {
   return (
@@ -317,8 +334,7 @@ function PeopleView({ r, cellNum }: { r: WhReportResponse; cellNum: CellNumFn })
             <th>成员</th>
             <th>方向</th>
             {r.activeKinds.map(k => <th key={k}>{k}</th>)}
-            <th>总工时</th>
-            <th>人天</th>
+            <th>合计（人天）</th>
           </tr>
         </thead>
         <tbody>
@@ -327,20 +343,18 @@ function PeopleView({ r, cellNum }: { r: WhReportResponse; cellNum: CellNumFn })
               <td><Who name={p.personName} avatar /></td>
               <td>{p.direction}</td>
               {r.activeKinds.map(k => (
-                <td key={k}>{cellNum(p.byKindMinutes[k] ?? 0, `${p.personName} · ${k}`, { personId: p.principalId, workKind: k })}</td>
+                <td key={k}>{cellNum(p.byKindDays[k] ?? 0, `${p.personName} · ${k}`, { personId: p.principalId, workKind: k })}</td>
               ))}
-              <td className="blue">{cellNum(p.totalMinutes, `${p.personName} · 工时明细`, { personId: p.principalId })}</td>
-              <td>{p.personDays}</td>
+              <td className="blue">{cellNum(p.personDays, `${p.personName} · 工时明细`, { personId: p.principalId })}</td>
             </tr>
           ))}
           <tr className="whTotal">
             <td>合计</td>
             <td />
             {r.activeKinds.map(k => (
-              <td key={k}>{cellNum(r.peopleTotalsByKind[k] ?? 0, `合计 · ${k}`, { workKind: k })}</td>
+              <td key={k}>{cellNum(r.peopleTotalsByKindDays[k] ?? 0, `合计 · ${k}`, { workKind: k })}</td>
             ))}
-            <td className="blue">{cellNum(r.kpis.totalMinutes, '合计 · 工时明细', {})}</td>
-            <td>{r.kpis.totalDays}</td>
+            <td className="blue">{cellNum(r.kpis.totalDays, '合计 · 工时明细', {})}</td>
           </tr>
         </tbody>
       </table>
@@ -362,7 +376,7 @@ function CalendarView({ r, cellNum }: { r: WhReportResponse; cellNum: CellNumFn 
                   <small>{WH_DAYS[d.weekday - 1]}</small>
                 </th>
               ))}
-              <th>合计</th>
+              <th>合计（人天）</th>
             </tr>
           </thead>
           <tbody>
@@ -375,7 +389,7 @@ function CalendarView({ r, cellNum }: { r: WhReportResponse; cellNum: CellNumFn 
                   return (
                     <td key={c.date} className={cls}>
                       {c.status === 'filled' ? (
-                        cellNum(c.minutes, `${row.personName} · ${c.date}`, { personId: row.principalId, dateFrom: c.date, dateTo: c.date })
+                        cellNum(c.personDays, `${row.personName} · ${c.date}`, { personId: row.principalId, dateFrom: c.date, dateTo: c.date })
                       ) : c.status === 'zero' ? (
                         cellNum(0, `${row.personName} · ${c.date}（确认无投入）`, { personId: row.principalId, dateFrom: c.date, dateTo: c.date, allowZero: '1' })
                       ) : c.status === 'future' ? (
@@ -390,7 +404,7 @@ function CalendarView({ r, cellNum }: { r: WhReportResponse; cellNum: CellNumFn 
                     </td>
                   )
                 })}
-                <td><b>{row.totalHours}</b></td>
+                <td><b>{row.personDays}</b></td>
               </tr>
             ))}
           </tbody>
@@ -403,7 +417,7 @@ function CalendarView({ r, cellNum }: { r: WhReportResponse; cellNum: CellNumFn 
             : '未配置工作日历，仅显示已登记事实　·　0 已确认无投入'}
         </small>
         <span className="grow" />
-        <span className="orange">橙色数字超过 {r.standardDailyHours} 小时</span>
+        <span className="orange">橙色数字超过 1 人天</span>
       </div>
     </>
   )
@@ -428,7 +442,7 @@ function RequestsView({
             <th>需求 / 工作事项</th>
             <th>版本</th>
             <th>参与人数</th>
-            <th>当月工时</th>
+            <th>当月（人天）</th>
             <th>累计工时</th>
             <th>预估工时</th>
             <th>累计偏差</th>
@@ -437,7 +451,7 @@ function RequestsView({
         </thead>
         <tbody>
           {r.requestRows.map(row => (
-            <tr key={`${row.projectId}|${row.reqId}`}>
+            <tr key={`${row.projectId}|${row.reqId}`} data-return-key={row.projectId+'/'+row.reqId}>
               <td>
                 <button
                   type="button"
@@ -451,13 +465,13 @@ function RequestsView({
               <td>{row.versionName}</td>
               <td>{row.memberCount}</td>
               <td>
-                {cellNum(row.monthMinutes, row.title, {
+                {cellNum(row.monthDays, row.title, {
                   projectId: row.projectId,
                   ...(row.reqId ? { reqId: row.reqId } : { onlyUnattributed: '1' }),
                 })}
               </td>
-              <td>{row.cumulativeHours ?? '—'}</td>
-              <td>{row.estimateHours === null ? '未估时' : row.estimateHours === 0 ? '0 h' : row.estimateHours}</td>
+              <td>{row.cumulativeDays ?? '—'}</td>
+              <td>{row.estimateDays ?? '未估时'}</td>
               <td>{row.reqId ? <WhDiff deviation={row.deviation} /> : '—'}</td>
               <td>
                 {row.reqId ? (
@@ -491,7 +505,7 @@ function VersionsView({ r, cellNum }: { r: WhReportResponse; cellNum: CellNumFn 
             <th>变更</th>
             <th>修复与返工</th>
             <th>其他投入</th>
-            <th>合计（h）</th>
+            <th>合计（人天）</th>
           </tr>
         </thead>
         <tbody>
@@ -501,12 +515,12 @@ function VersionsView({ r, cellNum }: { r: WhReportResponse; cellNum: CellNumFn 
               <td><b>{v.versionName}</b></td>
               <td>{v.reqCount}</td>
               <td>{v.memberCount}</td>
-              <td>{cellNum(v.devMinutes, `${v.versionName} · 需求开发`, { projectId: v.projectId, version: v.versionName, workKind: '需求开发' })}</td>
-              <td>{cellNum(v.testMinutes, `${v.versionName} · 联调测试`, { projectId: v.projectId, version: v.versionName, workKind: '联调测试' })}</td>
-              <td>{cellNum(v.changeMinutes, `${v.versionName} · 需求变更`, { projectId: v.projectId, version: v.versionName, workKind: '需求变更' })}</td>
-              <td>{cellNum(v.reworkMinutes, `${v.versionName} · 修复与返工`, { projectId: v.projectId, version: v.versionName, groupKinds: '缺陷修复,验收返工' })}</td>
-              <td>{cellNum(v.otherMinutes, `${v.versionName} · 其他投入`, { projectId: v.projectId, version: v.versionName, groupKinds: '技术维护,人工复核,其他' })}</td>
-              <td className="blue">{cellNum(v.totalMinutes, `${v.versionName} · 全部记录`, { projectId: v.projectId, version: v.versionName })}</td>
+              <td>{cellNum(v.devDays, `${v.versionName} · 需求开发`, { projectId: v.projectId, version: v.versionName, workKind: '需求开发' })}</td>
+              <td>{cellNum(v.testDays, `${v.versionName} · 联调测试`, { projectId: v.projectId, version: v.versionName, workKind: '联调测试' })}</td>
+              <td>{cellNum(v.changeDays, `${v.versionName} · 需求变更`, { projectId: v.projectId, version: v.versionName, workKind: '需求变更' })}</td>
+              <td>{cellNum(v.reworkDays, `${v.versionName} · 修复与返工`, { projectId: v.projectId, version: v.versionName, groupKinds: '缺陷修复,验收返工' })}</td>
+              <td>{cellNum(v.otherDays, `${v.versionName} · 其他投入`, { projectId: v.projectId, version: v.versionName, groupKinds: '技术维护,人工复核,其他' })}</td>
+              <td className="blue">{cellNum(v.personDays, `${v.versionName} · 全部记录`, { projectId: v.projectId, version: v.versionName })}</td>
             </tr>
           ))}
           <tr className="whTotal">
@@ -514,12 +528,12 @@ function VersionsView({ r, cellNum }: { r: WhReportResponse; cellNum: CellNumFn 
             <td />
             <td>{r.versionTotal.reqCount}</td>
             <td>{r.versionTotal.memberCount}</td>
-            <td>{cellNum(r.versionTotal.devMinutes, '合计 · 需求开发', { workKind: '需求开发' })}</td>
-            <td>{cellNum(r.versionTotal.testMinutes, '合计 · 联调测试', { workKind: '联调测试' })}</td>
-            <td>{cellNum(r.versionTotal.changeMinutes, '合计 · 需求变更', { workKind: '需求变更' })}</td>
-            <td>{cellNum(r.versionTotal.reworkMinutes, '合计 · 修复与返工', { groupKinds: '缺陷修复,验收返工' })}</td>
-            <td>{cellNum(r.versionTotal.otherMinutes, '合计 · 其他投入', { groupKinds: '技术维护,人工复核,其他' })}</td>
-            <td className="blue">{cellNum(r.versionTotal.totalMinutes, '合计 · 全部记录', {})}</td>
+            <td>{cellNum(r.versionTotal.devDays, '合计 · 需求开发', { workKind: '需求开发' })}</td>
+            <td>{cellNum(r.versionTotal.testDays, '合计 · 联调测试', { workKind: '联调测试' })}</td>
+            <td>{cellNum(r.versionTotal.changeDays, '合计 · 需求变更', { workKind: '需求变更' })}</td>
+            <td>{cellNum(r.versionTotal.reworkDays, '合计 · 修复与返工', { groupKinds: '缺陷修复,验收返工' })}</td>
+            <td>{cellNum(r.versionTotal.otherDays, '合计 · 其他投入', { groupKinds: '技术维护,人工复核,其他' })}</td>
+            <td className="blue">{cellNum(r.versionTotal.personDays, '合计 · 全部记录', {})}</td>
           </tr>
         </tbody>
       </table>
@@ -539,12 +553,12 @@ function AnalysisView({
   const { agentRuns } = r.analysis
   return (
     <div className="whPair whPad">
-      <WhCard title="真人工时分布" more={<small>小时 / 占比</small>}>
+      <WhCard title="真人工时分布" more={<small>人天 / 占比</small>}>
         <WhBars bars={r.analysis.kindBars} onClickKind={r.permissions.detail ? onDrillKind : undefined} />
-        {r.analysis.humanReviewMinutes > 0 && (
+        {r.analysis.humanReviewDays > 0 && (
           <div className="whFoot row wrap">
             <small>
-              其中人工复核 {r.analysis.humanReviewHours} h（{r.analysis.humanReviewWithRunCount} 笔关联运行），已计入真人工时总计且仅计一次。
+              其中人工复核 {r.analysis.humanReviewDays} 人天（{r.analysis.humanReviewWithRunCount} 笔关联运行），已计入真人工时总计且仅计一次。
             </small>
           </div>
         )}
@@ -576,7 +590,7 @@ function AnalysisView({
                       <Who name={run.agent} />
                       <small>{run.runId} · 第 {run.round} 轮 · {run.state}{run.crossMonth ? ' · 跨月未摊派' : ''}</small>
                     </td>
-                    <td>{run.durationMinutes === null ? '未知' : `${fmtHours(run.durationMinutes)} h`}</td>
+                    <td>{run.durationMinutes === null ? '未知' : `${run.durationMinutes} 分钟`}</td>
                     <td>{run.cost === null || !run.costUnit ? '未回传' : `${run.cost} ${run.costUnit}`}</td>
                   </tr>
                 ))}
@@ -588,12 +602,12 @@ function AnalysisView({
         )}
         <div className="whPad whStack">
           <small>
-            累计执行时长 {fmtHours(agentRuns.totalExecMinutes)} h · 并行自然历时 {fmtHours(agentRuns.wallMinutes)} h
+            累计执行时长 {agentRuns.totalExecMinutes} 分钟 · 并行自然历时 {agentRuns.wallMinutes} 分钟
             {agentRuns.costByUnit.length > 0 &&
               ' · 已回报费用 ' + agentRuns.costByUnit.map(c => `${c.total} ${c.unit}（${c.runs} 轮）`).join(' / ')}
             {agentRuns.missingCostRuns > 0 && ` · 未回传费用 ${agentRuns.missingCostRuns} 轮`}
           </small>
-          <small>机器运行时长单列，不折算为真人工时；不同单位费用分组统计，缺失费用保留为未回传。</small>
+          <small>机器运行时长单列。不同单位费用分组统计，缺失费用保留为未回传。</small>
         </div>
       </WhCard>
     </div>

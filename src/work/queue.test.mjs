@@ -3,6 +3,9 @@ import assert from 'node:assert/strict'
 import {emptyData} from '../types.ts'
 import {canHandoff,decisionAssignedTo,filterQueue,moveStages,needsTransfer,normalize,ownsRequirement,pendingDecisions,queue,requirementAuthorId} from './model.ts'
 import {activity,executionIndex,visibleActivity} from './execution.ts'
+import {dependencies} from './blockers.ts'
+import {parallel} from './brief.ts'
+import {decisionImpact,relations} from './relations.ts'
 
 const pm={id:'ops',role:'pm',kind:'human',name:'产品'}
 const admin={...pm,id:'admin',role:'admin',name:'管理员'}
@@ -12,6 +15,25 @@ const decision=(id,fields={})=>({id,title:id,state:'待决策',req:'R',tasks:[],
 const task=(id,patch={})=>({id,owner:dev.name,state:'进行中',title:id,end:'前端',...patch})
 const now=Date.parse('2029-12-31T19:50:00Z')
 const custom=(base,...permissions)=>({...base,profileId:'limited',permissions})
+
+test('前置索引按需求及本次读取隔离，缺失、重复、循环、完成后返工不误放行',()=>{
+  const first=task('A',{state:'已完成'})
+  const child=task('B',{dependsOn:['A','A']})
+  const tasks=[first,child,task('C',{dependsOn:['X']}),task('D',{dependsOn:['E']}),task('E',{dependsOn:['D']})]
+  const root=scope(tasks)
+  const other=scope([task('Z',{dependsOn:['A']})],{id:'R2'})
+  const data={...emptyData(),requirements:[root,other]}
+  const ready=()=>queue(data,dev).map(row=>row.id)
+  assert.deepEqual(ready(),['B'])
+  assert.deepEqual(parallel(data,dev).available.map(row=>row.t.id),['B'])
+  assert.deepEqual(dependencies(other,other.tasks[0]),['A'])
+  assert.deepEqual(relations(tasks,'A').dependents,[child])
+  assert.deepEqual(relations(tasks,'C').missing,['X'])
+  assert.equal(relations(tasks,'D').cycle,true)
+  first.state='待返工'
+  assert.deepEqual(ready(),['A'])
+  assert.deepEqual(decisionImpact([root],[],[decision('确认',{tasks:['B','C']})]).map(row=>row.reasons),[['A'],['X']])
+})
 
 test('提出人按稳定账号进入本人分类，改名保留归属，同名替换和未知历史不冒领',()=>{
   const actor={...dev,name:'原提出人'}
@@ -161,4 +183,17 @@ test('全部待办优先处理阻塞，通知按同类对象合并且不改原�
   const events=['task.create','bug.create','task.claim','task.deliver'].map((type,i)=>({id:String(i),type,subject:'ABC'}))
   assert.deepEqual(mergeUpdates(events),[{event:events[3],count:3},{event:events[1],count:1}])
   assert.equal(events.length,4)
+})
+
+test('待我修复只显示能领的本人指派或公开退回，按关联子任务方向筛选',()=>{
+  const data={...emptyData(),requirements:[scope([task('T',{owner:'其他人'})],{ends:['前端','后端']})],bugs:[
+    {id:'旧指派',state:'待领取',owner:dev.name,assignedTo:dev.name,assignedToId:'old'},
+    {id:'本人指派',state:'待领取',owner:dev.name,assignedTo:dev.name,assignedToId:dev.id,req:'R',task:'T'},
+    {id:'无人接手',state:'复测驳回',owner:''},
+    {id:'已挂起',state:'已挂起',owner:dev.name,previousState:'修复中'},
+  ]}
+  const rows=queue(data,dev).filter(x=>x.tab===7)
+  assert.deepEqual(rows.map(x=>x.id),['本人指派','无人接手'])
+  assert.deepEqual(filterQueue(rows,{end:'后端'}),[])
+  assert.deepEqual(filterQueue(rows,{end:'前端'}).map(x=>x.id),['本人指派'])
 })

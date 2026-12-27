@@ -20,6 +20,10 @@ export const kinds = ['requirement', 'task', 'bug', 'maintenance'] as const
 export type Action = typeof actions[number]
 export type Kind = typeof kinds[number]
 export const id = z.string().trim().min(1).max(128)
+export const knowledgeQuery = z.strictObject({
+  phase:z.enum(['intro','live','plan']), q:z.string().trim().max(120).optional(), id:id.optional(),
+  work:z.strictObject({kind:z.enum(kinds),id}).optional(), offset:z.int().nonnegative().optional(),
+})
 // A standalone dot segment cannot be retrieved through /operations/{id}.
 // Keep this constraint visible in the generated schema as well as at call time.
 export const operationId = z.string().regex(/^(?!\.{1,2}$)[A-Za-z0-9:_.-]{1,128}$/)
@@ -28,6 +32,15 @@ export const revision = z.int().positive()
 const labels = z.array(id).max(64)
 const remarks = z.string().trim().max(2000).optional()
 const scope = { workspace: z.string().regex(/^[\p{L}\p{N}_-][\p{L}\p{N}_.-]{0,79}$/u).optional(), resources: labels.optional() }
+// Local aliases are selectors only. They can narrow an existing grant, never enlarge it.
+export const alias = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/)
+export const commitId = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/)
+export const executionProfile = z.strictObject({
+  worker:alias,repository:alias,environment:alias,base:commitId,ends:labels,
+  browser:z.boolean(), metered:z.boolean().optional(), steps:z.array(z.enum(['plan','develop','assist','fix','verify','integrate','review'])).min(1).max(7),
+})
+export const autonomousOrder = z.strictObject({repository:alias,environment:alias,browser:z.boolean(),
+  budget:z.strictObject({limit:z.number().positive(),unit:z.string().trim().min(1).max(32).regex(/^[^\u0000-\u001F\u007F-\u009F]+$/)}).optional()})
 export const runRef = { id, revision, lease: id }
 export const objectRef = { id, revision }
 const proof = { build: z.string().trim().min(1).max(256), round: revision, pass: z.boolean() }
@@ -53,19 +66,28 @@ const task = z.strictObject({
   key: id, title: id, end: id, desc: remarks, criteria: z.array(note).max(32).optional(),
   dependsOn: labels.optional(), resources: labels.optional(),
 })
+export const discussionMentions = z.array(z.strictObject({id,start:z.int().nonnegative(),end:z.int().positive()})).max(32)
+export const discussionCapabilities = ['plan','develop','fix','verify','request','schedule','accept'] as const
 export const commands = {
   plan: z.strictObject({ revision, expectedTestDate: z.iso.date().optional(), tasks: z.array(task).min(1).max(50) }),
   'task.deliver': z.strictObject({ ...objectRef, code: proof.build, evidence: note, build: proof.build.optional(),
     preview: remarks, expiresAt: z.iso.datetime({offset:true}).optional(), environment: remarks, path: remarks, device: remarks, risk: remarks, repo: remarks,
     api:remarks, schema:remarks, basis:z.array(basis).max(64).optional(), criteria: z.array(note).max(32).optional() }),
-  'task.assist': z.strictObject({ ...objectRef, helper: id, reason: note }),
+  'workflow.integrate': z.strictObject({...objectRef, manifest:commitId, code:commitId, build:proof.build,
+    preview:z.url().max(1024), evidence:note, expiresAt:z.iso.datetime({offset:true}), risk:remarks}),
+  'workflow.review': z.strictObject({...objectRef, manifest:commitId,code:commitId,build:proof.build,
+    checks:z.array(z.strictObject({id,pass:z.boolean(),evidence:note})).min(1).max(32), returnTo:id.optional()}),
+  'task.resume': z.strictObject({...objectRef,reason:note,declined:z.boolean().optional()}),
+  'task.assist': z.strictObject({ ...objectRef, helper: id, reason: note,kind:z.enum(['consult','change','conflict']).optional(),supportTask:id.optional() }),
   'skill.use': z.strictObject({skill:id,version:id,permission:z.string().trim().min(1).max(120).optional(),
     cost:z.number().nonnegative().optional(),costUnit:z.string().trim().min(1).max(32).optional()}),
   'task.integrate': z.strictObject({ ...objectRef, evidence: note.optional() }),
-  'task.verify': z.strictObject({ ...objectRef, ...proof, evidence: note, code: proof.build.optional(), criteria: z.array(note).max(64).optional() }),
+  'task.verify': z.strictObject({ ...objectRef, ...proof, evidence: note, code: proof.build.optional(), criteria: z.array(note).max(64).optional(),
+    defect:z.strictObject({title:id,desc:note,expect:note}).optional() }),
   'decision.create': z.strictObject({ req: id, revision, task: id.optional(), title: id,
     options: z.array(id).max(12).optional(), reason: remarks, against: remarks, evidence: remarks, dueAt: id.optional() }),
-  'requirement.comment': z.strictObject({ ...objectRef, body: note }),
+  'requirement.comment': z.strictObject({ ...objectRef, body: note, mentions: discussionMentions.optional(),
+    notify:z.array(z.uuid()).min(1).max(32).optional() }),
   'bug.create': z.strictObject({ req: id.optional(), task: id.optional(), title: id, desc: note,
     expect: note, key: id.optional(), build: id.optional(), evidence: note.optional(), priority: z.enum(['高','中','低']).optional(), block: z.boolean().optional(),
     mediaIds: z.array(z.uuid()).max(10).optional() }),
@@ -96,37 +118,50 @@ export const management = {
 export const signal=z.strictObject({key:id,task:id,at:z.iso.datetime({offset:true}),kind:z.enum(['git','pr','ci','build','release']),
   code:proof.build,pr:id.optional(),files:z.int().nonnegative().optional(),build:proof.build.optional(),preview:z.string().max(1024).optional(),
   status:z.enum(['passed','failed','pending','unknown']).optional()})
+const urlField = z.string().trim().max(2048).optional()
+const proposalAttachment = z.strictObject({
+  name: z.string().trim().min(1).max(256),
+  url: z.string().trim().min(1).max(2048),
+})
 const proposalItem = z.strictObject({
   title: z.string().trim().min(1).max(200),
-  desc: z.string().trim().min(1).max(8000),
+  desc: z.string().trim().min(1).max(64000),
   source: z.string().trim().max(120).optional(),
   tag: z.string().trim().max(60).optional(),
   externalId: z.string().trim().max(200).optional(),
   impact: z.enum(['', '高', '中', '低']).optional(),
   cost: z.enum(['', '小', '中', '大']).optional(),
   priority: z.enum(['', '高', '中', '低', '待评估']).optional(),
-  evidence: z.string().trim().max(8000).optional(),
-  observation: z.string().trim().max(8000).optional(),
-  suggestion: z.string().trim().max(8000).optional(),
+  evidence: z.string().trim().max(16000).optional(),
+  observation: z.string().trim().max(16000).optional(),
+  suggestion: z.string().trim().max(16000).optional(),
+  criteria: z.array(note).max(32).optional(),
+  design: urlField,
+  attachments: z.array(proposalAttachment).max(32).optional(),
 })
 const periodValue = z.union([z.string().trim().max(80), z.int().nonnegative()])
-const urlField = z.string().trim().max(2048).optional()
 export const agentCommands = {
   'automation.signal':z.strictObject({...runRef,workRevision:revision,event:signal}),
+  'automation.inspect':z.strictObject({profile:executionProfile,workspace:scope.workspace.unwrap(),
+    actions:z.array(z.enum(actions)).min(1).max(actions.length),cursor:z.int().nonnegative().optional()}),
   'automation.context': z.strictObject({ id, lease:id, workId:id, snapshotId:id.optional() }),
   'automation.report': z.strictObject({ ...runRef, workId:id, workRevision:revision, snapshotId:id,
     code:proof.build.optional(), build:proof.build.optional(), evidence:note.optional(), environment:remarks,
     tests:z.strictObject({status:z.enum(['passed','failed','unknown']),summary:remarks}).optional(),
     progress:note.optional(),next:remarks,risk:remarks }),
+  'agent.ackMention': z.strictObject({id,comment:z.uuid()}),
+  'agent.replyMention': z.strictObject({...objectRef,comment:z.uuid(),body:note}),
+  'agent.discussionTargets': z.strictObject({id,run:z.strictObject(runRef).optional(),name:id.optional()}),
   'agent.heartbeat': z.strictObject({ mode: z.enum(['interactive','scheduled','daemon']) }),
   'automation.claim': z.strictObject({ ...objectRef, kind: z.enum(kinds), action: z.enum(actions).optional(),
-    resumeReason:note.optional(), ...scope }),
-  'automation.next': z.strictObject({ actions: z.array(z.enum(actions)).min(1).max(actions.length).optional(), ...scope }),
+    resumeReason:note.optional(), profile:executionProfile.optional(), ...scope }),
+  'automation.next': z.strictObject({ actions: z.array(z.enum(actions)).min(1).max(actions.length).optional(), profile:executionProfile.optional(), ...scope }),
   'automation.renew': z.strictObject(runRef),
   'automation.progress': z.strictObject({ ...runRef, progress: note, next: remarks, risk: remarks, ...reportedCost }),
   'automation.handoff': z.strictObject({ ...runRef, summary: note, next: note, risk: remarks, evidence: note.optional() }),
   'automation.release': z.strictObject({ ...runRef, reason: note }),
-  'automation.fail': z.strictObject({ ...runRef, reason: note, retryable: z.boolean().optional() }),
+  'automation.fail': z.strictObject({ ...runRef, reason: note, retryable: z.boolean().optional(), category:z.enum(['compile','test','conflict','environment','approval','interrupted','coverage']).optional(),
+    draft:commitId.optional(),rework:z.strictObject({manifest:commitId,task:id}).optional() }),
   'automation.execute': z.strictObject({ ...runRef, command: z.enum(Object.keys(commands) as Command[]), payload: z.record(z.string(),z.unknown()) }),
   'automation.reportBug': commands['bug.create'],
   'automation.proposalCreate': proposalItem.extend({ period: periodValue.optional() }),

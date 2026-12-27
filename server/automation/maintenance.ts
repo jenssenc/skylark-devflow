@@ -1,3 +1,4 @@
+import {permitsDuty} from '../../src/roles.ts'
 import { nextId, type Context } from '../core.ts'
 import { versionOpen } from './limits.ts'
 import { checkRevision, conflict, deny, invalid, iso, manager, now, type Row, type Work } from './queue.ts'
@@ -27,7 +28,7 @@ function create(ctx:Context, item:Row) {
 }
 
 export function maintenance(ctx:Context,p:Row) {
-  if (!manager(ctx) && ctx.actor.role!=='dev') deny()
+  if (!manager(ctx) && !permitsDuty(ctx.actor,'develop','dev')) deny()
   if (ctx.data.maintenanceRules?.some(matching(p))) conflict('该来源和标识已用于周期维护')
   const prior=ctx.data.maintenance.find(matching(p))
   if (prior) {

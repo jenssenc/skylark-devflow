@@ -1,52 +1,104 @@
+import {Section} from './Section'
 import {DiscussionActions} from './DiscussionActions'
 import {ScenarioGuide} from './ScenarioGuide'
-import {useEffect, useRef, useState} from 'react'
-import {History, Send} from 'lucide-react'
-import {Textarea} from '../ui'
+import {useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
+import {ArrowDown,ArrowUp,CornerUpLeft,History,MessageSquare,Reply} from 'lucide-react'
+import './mentions.css'
 import {Btn, Link, Who} from './controls'
 import {useWork} from './context'
-import {ref, stamp, type Requirement} from './model'
+import {ref,stamp,unreadComments,type Requirement} from './model'
+import {DiscussionMessage} from './DiscussionMessage'
+import {DiscussionComposer} from './DiscussionComposer'
+import {discussionIndex,mentionStatus} from './discussionThread'
+import {markdownPlainSummary} from './RequirementMarkdown'
+import {projectReferences,type WorkReference} from './discussionReferences'
 
-export function Discussion({r,compact=false}:{r:Requirement,compact?:boolean}) {
-  const {drafts,setDrafts,act,refresh,notify,can}=useWork()
-  const [busy,setBusy]=useState(false)
-  const [error,setError]=useState('')
+export type ReadingPosition={anchor:string,through:number}
+
+export function Discussion({r,compact=false,position}:{r:Requirement,compact?:boolean,position?:ReadingPosition}) {
+  const {act,can,user,project,data,openReference,members,drafts}=useWork()
   const [readError,setReadError]=useState(false)
-  const draft=drafts[r.id]??''
+  const items=useMemo(()=>projectReferences(data,r),[data,r])
+  const index=useMemo(()=>discussionIndex(r.comments),[r.comments])
+  const people=new Map(members.map(person=>[person.id,person]))
+  const composer=useRef<(id:string)=>void>(null)
+  const messages=useRef(new Map<string,HTMLDivElement>())
+  const [back,setBack]=useState<{at:string,to:string}>()
+  function locate(id:string,from?:string){
+    const message=messages.current.get(id)
+    if(!message)return
+    setBack(from?{at:id,to:from}:undefined)
+    message.focus({preventScroll:true})
+    message.scrollIntoView({block:'center'})
+  }
+  // Keep rendered Markdown links mounted on workspace or draft updates,
+  // while each click still resolves against the latest project visit.
+  const handler=useRef(openReference)
+  useLayoutEffect(()=>{handler.current=openReference},[openReference])
+  const onOpen=useCallback((item:WorkReference)=>handler.current(item),[])
   const last=useRef('')
+  const start=useRef<HTMLDivElement>(null)
+  const [reading,setReading]=useState<ReadingPosition>(()=>position??{anchor:'',through:r.comments.length})
+  const pending=r.unread?unreadComments(r,user,reading.through):[]
+  const skipped=pending.findIndex(comment=>comment.id===reading?.anchor)>0
+  useLayoutEffect(()=>{
+    if(!reading?.anchor||!start.current)return
+    start.current.focus({preventScroll:true})
+    start.current.scrollIntoView({block:'start'})
+  },[reading])
   function mark(){
-    if(!r.unread||document.hidden)return
+    if(!r.unread||document.hidden||pending.length)return
     const key=r.id+'/'+r.revision+'/'+r.comments.length
     if(last.current===key)return
     last.current=key
     setReadError(false)
     act('requirement.read',ref(r)).catch(()=>{last.current='';setReadError(true)})
   }
-  useEffect(()=>{mark();document.addEventListener('visibilitychange',mark);return ()=>document.removeEventListener('visibilitychange',mark)},[r.id,r.revision,r.unread])
-  async function send(){
-    if(!draft.trim()||busy)return
-    setBusy(true);setError('')
-    try {
-      await act('requirement.comment',{...ref(r),body:draft.trim()})
-      setDrafts(prev=>({...prev,[r.id]:''}));notify('已添加评论')
-    } catch(e:any){setError(e.message);if(e.status===409)await refresh().catch(()=>{})}
-    finally {setBusy(false)}
-  }
+  useEffect(()=>{mark();document.addEventListener('visibilitychange',mark);return ()=>document.removeEventListener('visibilitychange',mark)},[r.id,r.revision,r.unread,pending.length])
   return <article className={compact?'work-compact-discussion':'prose'}>
     {!compact&&<h2>讨论 · {r.comments.length}</h2>}
-    {readError&&<Link onClick={mark}>未能同步已读，重试</Link>}
-    {r.comments.map(c=><div className="comment" key={c.id}><div className="row"><Who name={c.by} avatar/><small>{stamp(c.time,true)}</small></div><p className="noteText">{c.body}</p><DiscussionActions r={r} c={c}/></div>)}
-    {can('discuss')&&<div className="reply"><Textarea label="添加讨论" placeholder="写下进展或需要确认的问题…" rows={4} disabled={busy} value={draft} onChange={e=>{const value=e.target.value;setDrafts(prev=>({...prev,[r.id]:value}))}}/>
-      {error&&<small role="alert" className="red">{error}</small>}
-      <div className="row"><span className="grow"/><Btn onClick={send} disabled={!draft.trim()} loading={busy} variant="primary" icon={Send}>发布评论</Btn></div>
-    </div>}
+    {pending.length>0?<div className="notify-incoming" role="status">
+      <Btn icon={skipped?ArrowUp:ArrowDown} size="sm" onClick={()=>setReading({anchor:pending[0].id,through:r.comments.length})}>
+        {skipped?'从首条查看 '+pending.length+' 条未读':'查看 '+pending.length+' 条新消息'}
+      </Btn>
+    </div>
+      :readError&&<Link onClick={mark}>未能同步已读，重试</Link>}
+    {!r.comments.length&&<div className="discussion-empty"><MessageSquare size={16}/>还没有讨论</div>}
+    {r.comments.map((comment,i)=>{
+      const mine=comment.byId===user.id
+      const original=comment.replyTo?index.byId.get(comment.replyTo):undefined
+      const recipient=!mine&&comment.byId&&people.get(comment.byId)
+      const status=mine?mentionStatus(comment,i,r.reads,people,index.replies.get(comment.id)):[]
+      return <div className="comment discussion-message" key={comment.id} tabIndex={-1}
+        ref={node=>{if(node)messages.current.set(comment.id,node);else messages.current.delete(comment.id)}}>
+      {reading?.anchor===comment.id&&<div className="notify-divider" ref={start} tabIndex={-1}>从这里开始阅读</div>}
+      <div className="row discussion-author"><Who name={comment.by} avatar/>
+        {mine&&<small className="discussion-self">我</small>}
+        <time dateTime={comment.time}>{stamp(comment.time,true)}</time>
+        {recipient&&can('discuss')&&<button type="button" className="discussion-answer" aria-label={'回复 '+recipient.name}
+          disabled={!!drafts[r.id]?.post} onClick={()=>composer.current?.(comment.id)}><Reply size={14} aria-hidden/>回复</button>}
+        {back?.at===comment.id&&<Link icon={CornerUpLeft} onClick={()=>locate(back.to)}>返回刚才的消息</Link>}
+      </div>
+      {original&&<button type="button" className="discussion-source" onClick={()=>locate(original.id,comment.id)}
+        aria-label={'查看 '+original.by+' 的原消息'}><CornerUpLeft size={14} aria-hidden/><b>{original.by}</b>
+        <span>{markdownPlainSummary(original.body)}</span></button>}
+      <DiscussionMessage commentId={comment.id} body={comment.body} mentions={comment.mentions} references={comment.references} items={items}
+        projectId={project!.id} userId={user.id} onOpen={onOpen}/>
+      {status.length>0&&<div className="discussion-receipts" aria-label="提醒状态">
+        {status.map(({id,name,state,time,reply})=>reply?
+          <button type="button" key={id} title={stamp(time,true)} onClick={()=>locate(reply.id,comment.id)}>{name} 已回复 <ArrowDown size={12} aria-hidden/></button>
+          :<span key={id} title={time?stamp(time,true):undefined}>{name} {state}</span>)}
+      </div>}
+      {!position&&<DiscussionActions r={r} c={comment}/>}
+    </div>})}
+    {can('discuss')&&<DiscussionComposer key={r.id} req={r} items={items} compact={compact} onOpen={onOpen} ref={composer} comments={index.byId}/>}
   </article>
 }
 export function HistoryView({r}:{r:Requirement}) {
   return <article className="prose"><h2>操作记录</h2>
     {!r.logs.length&&<p>暂无操作记录</p>}
     {r.logs.toReversed().map((line,i)=><div key={i} className="history row"><History size={17} className="blue"/><b>{line.by}</b><span>{line.action}</span><span className="grow"/><small>{stamp(line.time,true)}</small></div>)}
-    {r.history?.length>0&&<><h2>历史修订</h2>{r.history.toReversed().map((entry:any)=><details key={entry.revision}><summary>修订 {entry.revision} · {entry.title} · {entry.version||'未排期'}</summary><p className="noteText">{entry.desc}</p><p>{entry.criteria?.join('、')}</p>{entry.guide&&<><h3>原场景示例 · 已归档</h3><ScenarioGuide g={entry.guide}/></>}</details>)}</>}
+    {r.history?.length>0&&<><h2>历史修订</h2>{r.history.toReversed().map((entry:any)=><Section key={entry.revision} title={<>修订 {entry.revision} · {entry.title} · {entry.version||'未排期'}</>}><p className="noteText">{entry.desc}</p><p>{entry.criteria?.join('、')}</p>{entry.guide&&<><h3>原场景示例 · 已归档</h3><ScenarioGuide g={entry.guide}/></>}</Section>)}</>}
     {r.acceptances?.map((a:any)=><div key={a.revision} className="comment"><b>{a.by} · {a.version} · {r.acceptance?.revision===a.revision?'当前验收':'历史验收'}</b><p>{a.evidence}</p><small>{a.tasks?.map((t:any)=>t.id+' '+t.build).join('、')}</small></div>)}
   </article>
 }

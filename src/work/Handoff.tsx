@@ -1,3 +1,4 @@
+import {Section} from './Section'
 import {useState} from 'react'
 import {Alert,Checkbox} from '../ui'
 import {useWork} from './context'
@@ -20,8 +21,8 @@ export function HandoffNotes({task}:{task:Task}){
   const {data}=useWork()
   const entries=data.handoffs.filter(h=>h.kind==='task'&&h.workId===task.id&&!h.runId).reverse()
   if(!entries.length)return null
-  return <details className="work-more" open={task.state==='待领取'}><summary>人工交接 · {entries.length}</summary>
-    {entries.map(h=><HandoffNote key={h.id} entry={h}/>)}</details>
+  return <Section title={<>人工交接 · {entries.length}</>}>
+    {entries.map(h=><HandoffNote key={h.id} entry={h}/>)}</Section>
 }
 export function HandoffDialog({req,task,back}:{req:Requirement,task:Task,back:()=>void}) {
   const {data,user,close,notify,act}=useWork()

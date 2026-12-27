@@ -1,3 +1,4 @@
+import {permitted} from '../src/roles.ts'
 import { createHash } from 'node:crypto'
 import type { FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
@@ -98,14 +99,17 @@ function canUploadBugMedia(actor: Actor): boolean {
   if (actor.kind === 'agent') {
     return !!actor.capabilities?.some(c => c === 'report' || c === 'fix' || c === 'verify')
   }
-  if (actor.role === 'admin' || !actor.profileId) return true
-  return !!actor.permissions?.some((p: string) => p === 'bug' || p === 'develop' || p === 'verify')
+  return ['bug','develop','verify'].some(key=>permitted(actor,key))
 }
 
 function isMediaReferenced(data: Context['data'], mediaId: string): boolean {
+  const lower = mediaId.toLowerCase()
   for (const bug of data.bugs ?? []) {
     if (bug.media?.some((m: { id?: string }) => m.id === mediaId)) return true
-    if (bug.observations?.some((o: { media?: { id?: string }[] }) => o.media?.some(m => m.id === mediaId))) return true
+    if (typeof bug.desc === 'string' && bug.desc.toLowerCase().includes(lower)) return true
+    if (bug.observations?.some((o: { detail?: string; media?: { id?: string }[] }) =>
+      o.media?.some(m => m.id === mediaId) || (typeof o.detail === 'string' && o.detail.toLowerCase().includes(lower))
+    )) return true
     if (bug.rounds?.some((r: { media?: { id?: string }[]; retestMedia?: { id?: string }[] }) =>
       r.media?.some(m => m.id === mediaId) || r.retestMedia?.some(m => m.id === mediaId)
     )) return true
@@ -130,7 +134,7 @@ export async function uploadMedia(db: Database, req: FastifyRequest): Promise<Bu
   const sha256 = createHash('sha256').update(body).digest('hex')
   const id = uid()
   return transaction(db, async conn => {
-    const { project, user } = await scope(conn, req)
+    const { project, user } = await scope(conn, req, 'access')
     if (!canUploadBugMedia(user)) fail(403, '当前账号没有上传缺陷附件的权限', 'FORBIDDEN')
     await conn.query(
       'INSERT INTO df_media(id,project_id,principal_id,name,mime,kind,size,sha256,bytes) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',
@@ -140,19 +144,38 @@ export async function uploadMedia(db: Database, req: FastifyRequest): Promise<Bu
   })
 }
 
+function byteRange(header: string, total: number) {
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(header)
+  if (!match) return null
+  if (!match[1]) {
+    const suffix = Number(match[2])
+    return Number.isSafeInteger(suffix) && suffix > 0 ? { start: Math.max(0, total - suffix), end: total - 1 } : null
+  }
+  const start = Number(match[1])
+  const end = match[2] ? Math.min(Number(match[2]), total - 1) : total - 1
+  return Number.isSafeInteger(start) && start < total && end >= start ? { start, end } : null
+}
+
 export async function readMedia(db: Database, req: FastifyRequest, reply: FastifyReply) {
   const { mediaId } = mediaParams.parse(req.params)
+  const header = req.headers.range?.trim()
   const row = await transaction(db, async conn => {
-    const { project } = await scope(conn, req)
+    const { project } = await scope(conn, req, 'access')
     const { rows: [found] } = await conn.query(
-      'SELECT id,name,mime,kind,size,bytes FROM df_media WHERE id=$1 AND project_id=$2',
-      [mediaId, project.id],
+      'SELECT name,mime,octet_length(bytes) AS total, CASE WHEN NOT $3::boolean THEN bytes END AS bytes FROM df_media WHERE id=$1 AND project_id=$2',
+      [mediaId, project.id, !!header],
     )
-    return found ?? null
+    if (!header || !found) return found
+    const range = byteRange(header, found.total)
+    if (!range) return found
+    const { rows: [part] } = await conn.query(
+      'SELECT substring(bytes FROM $3::int FOR $4::int) AS bytes FROM df_media WHERE id=$1 AND project_id=$2',
+      [mediaId, project.id, range.start + 1, range.end - range.start + 1],
+    )
+    return part && { ...found, range, bytes: part.bytes }
   })
   if (!row) fail(404, '附件不存在或无权访问', 'NOT_FOUND')
-  const buf: Buffer = Buffer.isBuffer(row.bytes) ? row.bytes : Buffer.from(row.bytes)
-  const total = buf.length
+  const {total, range, bytes} = row
   const ext = String(row.mime).split('/')[1]?.replace('jpeg', 'jpg').replace('quicktime', 'mov') || 'bin'
   const download = (req.query as Record<string, unknown> | undefined)?.download === '1'
   reply
@@ -165,36 +188,9 @@ export async function readMedia(db: Database, req: FastifyRequest, reply: Fastif
       `${download ? 'attachment' : 'inline'}; filename="${asciiFallbackName(row.name, ext)}"; filename*=UTF-8''${encodeURIComponent(row.name)}`,
     )
 
-  const rangeHeader = req.headers.range
-  if (typeof rangeHeader === 'string' && rangeHeader.trim()) {
-    const match = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim())
-    if (!match || (!match[1] && !match[2])) {
-      return reply.code(416).header('Content-Range', `bytes */${total}`).send()
-    }
-    let start: number
-    let end: number
-    if (!match[1]) {
-      const suffix = Number(match[2])
-      if (!Number.isSafeInteger(suffix) || suffix <= 0) {
-        return reply.code(416).header('Content-Range', `bytes */${total}`).send()
-      }
-      start = Math.max(0, total - suffix)
-      end = total - 1
-    } else {
-      start = Number(match[1])
-      end = match[2] ? Math.min(Number(match[2]), total - 1) : total - 1
-    }
-    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start >= total || end < start) {
-      return reply.code(416).header('Content-Range', `bytes */${total}`).send()
-    }
-    const chunk = buf.subarray(start, end + 1)
-    return reply
-      .code(206)
-      .header('Content-Range', `bytes ${start}-${end}/${total}`)
-      .header('Content-Length', chunk.length)
-      .send(chunk)
-  }
-  return reply.code(200).header('Content-Length', total).send(buf)
+  if (header && !range) return reply.code(416).header('Content-Range', `bytes */${total}`).send()
+  if (range) reply.code(206).header('Content-Range', `bytes ${range.start}-${range.end}/${total}`)
+  return reply.header('Content-Length', bytes.length).send(bytes)
 }
 
 export async function deleteMedia(db: Database, req: FastifyRequest) {

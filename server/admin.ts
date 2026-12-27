@@ -1,18 +1,21 @@
+import {extraRolesSql,matchesRoles,saveExtras,setRoles,validateRoles} from './member-roles.ts'
+import {grants,permitted,permitsDuty,type RoleGrant} from '../src/roles.ts'
 import type {FastifyRequest} from 'fastify'
 import {z} from 'zod'
 import {fail,uid,type Context} from './core.ts'
 import {session,username,password,display,hashPassword,type Access} from './identity.ts'
 import {transaction,type Database,type Connection} from './db.ts'
 import {available,bases,delegatableCapabilities,groups} from './permissions.ts'
-import {projectContext,modifyMember,revokeIssued,ensureAdmin,retireReceipts} from './projects.ts'
+import {projectContext,modifyMember,revokeIssued,ensureAdmin,retireReceipts,queueChange} from './projects.ts'
 
 const base=z.enum(['member','pm','dev','qa','release'])
 const role=z.enum(['member','pm','dev','qa','release','admin'])
 const revision=z.number().int().positive()
 const profile=z.strictObject({role,profileId:z.uuid().nullable(),profileRevision:revision.optional()})
+const selection=z.union([profile,z.array(profile).min(1).max(64)]).nullable()
 const payload=z.discriminatedUnion('action',[
   z.strictObject({action:z.literal('create'),username,password,name:display}),
-  z.strictObject({action:z.literal('access'),id:z.uuid(),projectId:z.uuid(),previous:profile.nullable(),next:profile.nullable()}),
+  z.strictObject({action:z.literal('access'),id:z.uuid(),projectId:z.uuid(),previous:selection,next:selection}),
   z.strictObject({action:z.literal('account'),id:z.uuid(),revision,change:z.enum(['disable','enable','signout','promote','demote'])}),
   z.strictObject({action:z.literal('profile'),id:z.uuid().optional(),revision:revision.optional(),name:display,base,permissions:z.array(z.string().max(24)).max(groups.length)}),
   z.strictObject({action:z.literal('deleteProfile'),id:z.uuid(),revision}),
@@ -35,7 +38,7 @@ export async function directory(db:Database,req:FastifyRequest){
     await administrator(conn,req)
     const users=(await conn.query(
       'SELECT id,name,username,created_at AS "createdAt",platform_admin AS "platformAdmin",account_revision AS revision,disabled_at as "disabledAt" FROM df_principal WHERE kind=$1 ORDER BY created_at,id',['human'])).rows
-    const memberships=(await conn.query('SELECT m.principal_id AS "userId",m.project_id AS "projectId",m.role,m.profile_id AS "profileId",r.revision AS "profileRevision" FROM df_member m LEFT JOIN df_access_role r ON r.id=m.profile_id WHERE active AND role<>$1 ORDER BY project_id',['agent'])).rows
+    const memberships=(await conn.query(`SELECT ${extraRolesSql},m.principal_id AS "userId",m.project_id AS "projectId",m.role,m.profile_id AS "profileId",r.revision AS "profileRevision" FROM df_member m LEFT JOIN df_access_role r ON r.id=m.profile_id WHERE active AND role<>$1 ORDER BY project_id`,['agent'])).rows.map(({extra_roles,...row})=>extra_roles?{...row,roles:[{role:row.role,profileId:row.profileId,profileRevision:row.profileRevision},...extra_roles]}:row)
     const projects=(await conn.query('SELECT id,name,prefix FROM df_project ORDER BY created_at,id')).rows
     const profiles=(await conn.query('SELECT id,name,base,permissions,revision FROM df_access_role ORDER BY name,id')).rows
     const events=(await conn.query('SELECT e.id,e.created_at AS "createdAt",p.name AS actor,p.username,e.action,e.subject,e.detail,j.name AS project FROM df_admin_event e JOIN df_principal p ON p.id=e.actor_id LEFT JOIN df_project j ON j.id=e.project_id ORDER BY e.id DESC LIMIT 200')).rows
@@ -51,7 +54,8 @@ async function commitProject(conn:Connection,ctx:Context,subject:string){
   // The platform admin need not be a member. Do not grant membership or
   // impersonate a local administrator to create a project activity entry.
   ctx.emit('access.changed',{id:subject})
-  await conn.query('UPDATE df_project SET state=$2,revision=revision+1 WHERE id=$1',[ctx.projectId,ctx.data])
+  const {rows:[row]}=await conn.query('UPDATE df_project SET state=$2,revision=revision+1 WHERE id=$1 RETURNING revision',[ctx.projectId,ctx.data])
+  await queueChange(conn,ctx,Number(row.revision),'access.changed',subject)
 }
 async function profileFor(conn:Connection,id:string,expected?:number){
   const {rows:[p]}=await conn.query<Profile>('SELECT * FROM df_access_role WHERE id=$1',[id])
@@ -61,7 +65,7 @@ async function profileFor(conn:Connection,id:string,expected?:number){
 async function setProfile(conn:Connection,a:Access,v:Extract<Action,{action:'profile'|'deleteProfile'}>){
   const old=v.id?await profileFor(conn,v.id,v.revision):undefined
   const id=v.id??uid()
-  const members=(await conn.query('SELECT project_id,principal_id FROM df_member WHERE profile_id=$1 AND active ORDER BY project_id',[id])).rows
+  const members=(await conn.query('SELECT project_id,principal_id FROM df_member WHERE profile_id=$1 AND active UNION SELECT project_id,principal_id FROM df_member_role WHERE profile_id=$1 ORDER BY project_id',[id])).rows
   if(v.action==='deleteProfile'){
     if(members.length)fail(409,'仍有成员使用这个角色，请先调整项目授权','ROLE_IN_USE')
     await conn.query('DELETE FROM df_access_role WHERE id=$1',[id])
@@ -82,14 +86,13 @@ async function setProfile(conn:Connection,a:Access,v:Extract<Action,{action:'pro
     // re-read the profile after acquiring the row lock.
     for(const projectId of new Set<string>(members.map(m=>m.project_id))){
       const ctx=await lockProject(conn,a,projectId)
-      const affected=ctx.data.members.filter(m=>m.profileId===id)
+      const affected=ctx.data.members.filter(m=>grants(m).some(grant=>grant.profileId===id))
       if(old.permissions.some(k=>!allowed.includes(k)))await retireReceipts(conn,projectId,affected.map(m=>m.id))
       for(const m of affected){
+        setRoles(m,grants(m).map(grant=>grant.profileId===id?{...grant,profileName:v.name,permissions:allowed}:grant))
         if(ctx.data.decisions.some(d=>d.state==='待决策'&&(
-          (!allowed.includes('decide')&&d.assignedId===m.id)||
-          (!allowed.includes('discuss')&&d.supplement?.actorId===m.id))))fail(409,ctx.prefix+' 的 '+m.name+' 仍有裁决或补证，请先转交或恢复裁决','DECISION_REQUIRED')
-        m.profileName=v.name
-        m.permissions=allowed
+          (!permitsDuty(m,'decide','pm')&&d.assignedId===m.id)||
+          (!permitted(m,'discuss')&&d.supplement?.actorId===m.id))))fail(409,ctx.prefix+' 的 '+m.name+' 仍有裁决或补证，请先转交或恢复裁决','DECISION_REQUIRED')
         const ceiling=delegatableCapabilities(m)
         await revokeIssued(conn,ctx,m.id,a=>!a.capabilities?.length||!a.capabilities.every((c:any)=>ceiling.includes(c)))
       }
@@ -104,22 +107,32 @@ async function setProfile(conn:Connection,a:Access,v:Extract<Action,{action:'pro
 async function assign(conn:Connection,a:Access,u:Account,v:Extract<Action,{action:'access'}>){
   const ctx=await lockProject(conn,a,v.projectId)
   const member=ctx.data.members.find(m=>m.id===u.id)
-  const before=v.previous,after=v.next
-  if(before?(!member||member.role!==before.role||(member.profileId??null)!==before.profileId):!!member)conflict()
-  if(before?.profileId)await profileFor(conn,before.profileId,before.profileRevision)
-  const selected=after?.profileId?await profileFor(conn,after.profileId,after.profileRevision):undefined
-  if(selected&&selected.base!==after?.role)fail(400,'请核对角色的基础职责','INVALID_ROLE')
+  const resolve=async (input:typeof v.next)=>{
+    if(!input)return null
+    const entries:RoleGrant[]=[]
+    for(const ref of Array.isArray(input)?input:[input]){
+      const selected=ref.profileId?await profileFor(conn,ref.profileId,ref.profileRevision):undefined
+      if(selected&&selected.base!==ref.role)fail(400,'请核对角色的基础职责','INVALID_ROLE')
+      entries.push(selected?{role:ref.role,profileId:selected.id,profileName:selected.name,permissions:selected.permissions}:{role:ref.role})
+    }
+    return validateRoles(entries)
+  }
+  const before=await resolve(v.previous)
+  if(before?(!member||!matchesRoles(member,before)):!!member)conflict()
+  const after=await resolve(v.next)
   if(!after&&!member)conflict()
   if(after&&u.disabled_at)fail(409,'请先启用该账号','DISABLED')
   const names:Record<string,string>={...bases,admin:'项目管理员'}
-  const from=member?.profileName??(member?names[member.role]:'未加入')
-  const to=selected?.name??(after?names[after.role]:'移出项目')
-  if(member)await modifyMember(conn,ctx,member,after?.role??null,selected)
+  const describe=(list:RoleGrant[])=>list.map(grant=>grant.profileName??names[grant.role]).join('、')
+  const from=before?describe(before):'未加入'
+  const to=after?describe(after):'移出项目'
+  if(member)await modifyMember(conn,ctx,member,after)
   else if(after){
     if(ctx.data.members.some(m=>m.name===u.name))fail(409,'项目内已存在同名成员','NAME_TAKEN')
-    const result=await conn.query('INSERT INTO df_member(project_id,principal_id,name,role,profile_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT(project_id,principal_id) DO UPDATE SET role=excluded.role,active=true,profile_id=excluded.profile_id WHERE NOT df_member.active',[v.projectId,u.id,u.name,after.role,after.profileId])
+    const result=await conn.query('INSERT INTO df_member(project_id,principal_id,name,role,profile_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT(project_id,principal_id) DO UPDATE SET role=excluded.role,active=true,profile_id=excluded.profile_id WHERE NOT df_member.active',[v.projectId,u.id,u.name,after[0].role,after[0].profileId??null])
     if(!result.rowCount)conflict()
-    ctx.data.members.push({id:u.id,kind:'human',name:u.name,role:after.role,...(selected?{profileId:selected.id,profileName:selected.name,permissions:selected.permissions}:{})})
+    await saveExtras(conn,v.projectId,u.id,after)
+    ctx.data.members.push(setRoles({id:u.id,kind:'human',name:u.name,role:'member'},after))
   }
   await commitProject(conn,ctx,u.id)
   await audit(conn,a,'调整项目授权',u.username,from+' → '+to,v.projectId)

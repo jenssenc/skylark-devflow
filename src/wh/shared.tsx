@@ -1,9 +1,10 @@
+import {Section} from '../work/Section'
 import { useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Pencil, Trash2 } from 'lucide-react'
 import { Alert, Dialog, DialogContent, Input, Select, Textarea } from '../ui'
 import { Btn, Empty, Who, options } from '../work/controls'
-import { WH_ALL_KINDS, fmtHours, parseHoursInput, shortDate, whMutate, type WhEntry, type WorkKind } from './api'
+import { WH_ALL_KINDS, effectiveMinutesPerDay, fmtNum, parsePersonDays, shortDate, sumPersonDays, whMutate, type WhEntry, type WhRule, type WorkKind } from './api'
 
 export function WhHead({ title, actions, sub }: { title: string; actions?: ReactNode; sub?: string }) {
   return (
@@ -65,13 +66,13 @@ export function WhTitle({ id, title, kind, project }: { id: string; title: strin
   )
 }
 
-export function WhDiff({ deviation }: { deviation: { status: string; diffHours: number | null; pct: number | null } | null }) {
+export function WhDiff({ deviation }: { deviation: { status: string; diffDays: number | null; pct: number | null } | null }) {
   if (!deviation || deviation.status === 'unestimated') return <>未估时</>
-  const over = (deviation.diffHours ?? 0) > 0
+  const over = (deviation.diffDays ?? 0) > 0
   const sign = over ? '+' : ''
   return (
     <span className={over ? 'orange' : ''}>
-      {sign}{deviation.diffHours} h
+      {sign}{deviation.diffDays} 人天
       {deviation.pct !== null && <>　{sign}{deviation.pct.toFixed(1)}%</>}
     </span>
   )
@@ -92,7 +93,7 @@ export function WhBars({
   bars,
   onClickKind,
 }: {
-  bars: Array<{ kind: WorkKind; minutes: number; hours: number; pct: number }>
+  bars: Array<{ kind: WorkKind; personDays: number; pct: number }>
   onClickKind?: (kind: WorkKind) => void
 }) {
   return (
@@ -104,12 +105,12 @@ export function WhBars({
             <i style={{ width: `${b.pct}%`, background: BAR_COLORS[b.kind] || 'var(--blue)' }} />
           </div>
           <b>
-            {b.minutes > 0 && onClickKind ? (
+            {b.personDays > 0 && onClickKind ? (
               <button type="button" className="whNum" onClick={() => onClickKind(b.kind)}>
-                {b.hours}
+                {b.personDays}
               </button>
             ) : (
-              b.hours || '—'
+              b.personDays || '—'
             )}
           </b>
           <small>{b.pct.toFixed(1)}%</small>
@@ -123,7 +124,7 @@ export function WhRecordsTable({
   rows,
   historyByEntry,
   editable,
-  stepMinutes = 15,
+  rule,
   userId,
   onChanged,
   onOpenReq,
@@ -131,14 +132,14 @@ export function WhRecordsTable({
   rows: WhEntry[]
   historyByEntry?: Record<string, any[]>
   editable?: boolean
-  stepMinutes?: number
+  rule?: WhRule
   userId?: string
   onChanged?: () => void
-  onOpenReq?: (reqId: string) => void
+  onOpenReq?: (reqId: string, projectId: string) => void
 }) {
   const qc = useQueryClient()
   const [editing, setEditing] = useState<WhEntry | null>(null)
-  const [hours, setHours] = useState('')
+  const [days, setDays] = useState('')
   const [kind, setKind] = useState<WorkKind>('需求开发')
   const [workDate, setWorkDate] = useState('')
   const [note, setNote] = useState('')
@@ -151,7 +152,7 @@ export function WhRecordsTable({
   function startEdit(entry: WhEntry) {
     setEditing(entry)
     setVoiding(null)
-    setHours(String(entry.hours))
+    setDays(String(entry.personDays))
     setKind(entry.workKind)
     setWorkDate(entry.workDate)
     setNote(entry.note)
@@ -161,9 +162,9 @@ export function WhRecordsTable({
 
   async function saveEdit() {
     if (!editing || busy) return
-    const parsed = parseHoursInput(hours, stepMinutes)
+    const parsed = parsePersonDays(days, rule ? effectiveMinutesPerDay(rule, undefined, workDate.slice(0, 7)) : 480)
     if (!parsed.valid) {
-      setErr(parsed.error || '小时数无效')
+      setErr(parsed.error || '人天数无效')
       return
     }
     setBusy(true)
@@ -179,7 +180,8 @@ export function WhRecordsTable({
           revision: editing.revision,
           workDate,
           workKind: kind,
-          minutes: parsed.minutes,
+          // 旧工时可能无法用两位小数精确表示。只改说明、类型等字段时不重写投入。
+          ...(parsed.personDays === editing.personDays ? {} : { personDays: parsed.personDays }),
           note,
           reason,
         },
@@ -227,8 +229,8 @@ export function WhRecordsTable({
   }
 
   const cols = editable
-    ? ['工作日期', '成员', '工作事项', '类型', '工时（h）', '工作说明', '操作']
-    : ['工作日期', '成员', '工作事项', '类型', '工时（h）', '工作说明']
+    ? ['工作日期', '成员', '工作事项', '类型', '工时（人天）', '工作说明', '操作']
+    : ['工作日期', '成员', '工作事项', '类型', '工时（人天）', '工作说明']
 
   return (
     <div className="whStack">
@@ -245,7 +247,7 @@ export function WhRecordsTable({
             <Select label="工作类型" options={options([...WH_ALL_KINDS])} value={kind} onValueChange={v => setKind(v as WorkKind)} />
           </div>
           <div className="whPair">
-            <Input label="工时（小时）" inputMode="decimal" value={hours} onChange={e => setHours(e.target.value)} />
+            <Input label="工时（人天）" inputMode="decimal" value={days} onChange={e => setDays(e.target.value)} />
             <Input label="更正原因（可选）" value={reason} onChange={e => setReason(e.target.value)} placeholder="例如 核对后修正为实际时长" />
           </div>
           <Textarea label="工作说明" rows={2} value={note} onChange={e => setNote(e.target.value)} />
@@ -259,7 +261,7 @@ export function WhRecordsTable({
       {voiding && (
         <section className="panel whPad whStack">
           <b>确认作废记录 · {voiding.id}</b>
-          <small>{voiding.workDate} · {voiding.targetId} · {voiding.hours} h · {voiding.note}</small>
+          <small>{voiding.workDate} · {voiding.targetId} · {voiding.personDays} 人天 · {voiding.note}</small>
           <Input label="作废原因" value={voidReason} onChange={e => setVoidReason(e.target.value)} placeholder="例如 登记重复或日期填错" />
           <div className="row wrap">
             <span className="grow" />
@@ -277,7 +279,7 @@ export function WhRecordsTable({
             {rows.map(w => {
               const hist = historyByEntry?.[w.id] ?? []
               return (
-                <tr key={w.id}>
+                <tr key={w.id} data-return-key={w.projectId+'/'+w.id}>
                   <td>
                     {shortDate(w.workDate)}
                     <small>{w.id} · r{w.revision}</small>
@@ -285,7 +287,7 @@ export function WhRecordsTable({
                   <td><Who name={w.personName} /></td>
                   <td>
                     {w.reqId && onOpenReq ? (
-                      <button type="button" className="whSubject" onClick={() => onOpenReq(w.reqId)}>
+                      <button type="button" className="whSubject" onClick={() => onOpenReq(w.reqId, w.projectId)}>
                         <b>{w.targetId} · {w.targetTitle}</b>
                         <small>{w.projectName} · {w.versionName}</small>
                       </button>
@@ -297,22 +299,21 @@ export function WhRecordsTable({
                     )}
                   </td>
                   <td>{w.workKind}</td>
-                  <td><b>{w.hours}</b></td>
+                  <td><b>{w.personDays}</b></td>
                   <td className="whMemo">
                     {w.note}
                     {w.sourceRef && <small>来源依据 {w.sourceRef}</small>}
                     {w.runId && <small>关联运行 {w.runId}</small>}
                     {hist.length > 1 && (
-                      <details>
-                        <summary>修订记录 · {hist.length}</summary>
+                      <Section className="df-compact" title={<>修订记录 · {hist.length}</>}>
                         {hist.map((h: any, idx: number) => (
                           <small key={idx}>
                             r{h.revision} {h.action === 'create' ? '创建' : h.action === 'update' ? '更正' : '作废'} · {h.by}
-                            {h.before ? `（${fmtHours(h.before.minutes)} h → ${h.after ? fmtHours(h.after.minutes) + ' h' : '已作废'}）` : ''}
+                            {h.before ? `（${h.before.personDays} 人天 → ${h.after ? h.after.personDays + ' 人天' : '已作废'}）` : ''}
                             {h.reason ? ` · ${h.reason}` : ''}
                           </small>
                         ))}
-                      </details>
+                      </Section>
                     )}
                   </td>
                   {editable && (
@@ -338,7 +339,7 @@ export function WhDrillDialog({
   rows,
   historyByEntry,
   editable,
-  stepMinutes,
+  rule,
   userId,
   onClose,
   onChanged,
@@ -348,19 +349,19 @@ export function WhDrillDialog({
   rows: WhEntry[]
   historyByEntry?: Record<string, any[]>
   editable?: boolean
-  stepMinutes?: number
+  rule?: WhRule
   userId?: string
   onClose: () => void
   onChanged?: () => void
-  onOpenReq?: (reqId: string) => void
+  onOpenReq?: (reqId: string, projectId: string) => void
 }) {
-  const totalMinutes = rows.reduce((s, r) => s + r.minutes, 0)
+  const totalDays = fmtNum(sumPersonDays(rows))
   return (
     <Dialog open onOpenChange={open => { if (!open) onClose() }}>
       <DialogContent title={label} className="modal whDialog" aria-describedby={undefined}>
         <div className="whStack">
           <div className="row wrap">
-            <span>{rows.length} 笔记录　<b>{fmtHours(totalMinutes)} 小时</b></span>
+            <span>{rows.length} 笔记录　<b>{totalDays} 人天</b></span>
             <span className="grow" />
             <small>按工作日期倒序</small>
           </div>
@@ -368,7 +369,7 @@ export function WhDrillDialog({
             rows={rows}
             historyByEntry={historyByEntry}
             editable={editable}
-            stepMinutes={stepMinutes}
+            rule={rule}
             userId={userId}
             onChanged={onChanged}
             onOpenReq={onOpenReq}

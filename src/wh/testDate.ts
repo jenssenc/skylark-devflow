@@ -1,3 +1,4 @@
+import {hasDuty} from '../roles.ts'
 import type {Requirement,Person} from '../work/model'
 
 // Same UTC+8 calendar as the release toolbar. Date-only values never go through local time.
@@ -24,7 +25,7 @@ export function testDateStatus(r:Requirement,today:string,tomorrow:string,releas
 }
 
 export function testDateNotices(rows:Requirement[],user:Person){
-  if(user.kind!=='human'||!['admin','pm'].includes(user.role))return []
+  if(user.kind!=='human'||!hasDuty(user,'pm'))return []
   return rows.flatMap(req=>{
     const notice=req.testDateNotice
     return notice?.pending.includes(user.id)?[{req,notice}]:[]

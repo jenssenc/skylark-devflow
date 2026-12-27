@@ -3,14 +3,27 @@ export interface Actor {
   id: string
   name: string
   role: Role
+  roles?: import('./roles.ts').RoleGrant[]
   kind: 'human' | 'agent'
   capabilities?: string[]
   expiresAt?: string
   [key: string]: any
 }
+export interface DiscussionReference {id:string; start:number; end:number}
+export interface DiscussionMention extends DiscussionReference {readAt?:string}
+export function mentionOutcome(replied:boolean,readAt:string|undefined,through:number|undefined,position:number){
+  return replied?'replied':readAt?'acknowledged':(through??0)>position?'read':'pending'
+}
+// Separate generated mentions from the first Markdown block, so the heading,
+// list, quote or code fence still starts at column zero for every sender.
+export const mentionSeparator=(text:string)=>/\n|^(?:[#>+*|~-]|\d+[.)]\s|\x60{3})/.test(text)?'\n\n':' '
+export function receivesComment(comment:{by:string; byId?:string; mentions?:DiscussionMention[]},user:Pick<Actor,'id'|'name'>){
+  if(comment.byId ? comment.byId===user.id : comment.by===user.name)return false
+  return !comment.mentions?.length || comment.mentions.some(target=>target.id===user.id)
+}
 export type User = Actor
 export type Member = Actor
-export interface Project {id:string; name:string; prefix:string; role:Role}
+export interface Project {id:string; name:string; prefix:string; role:Role; roles?:import('./roles.ts').RoleGrant[]}
 export interface AccountAppearance {themeColor:string|null; revision:number}
 export interface ProjectRadii {container:number; button:number; input:number; revision:number}
 export interface Entity {id:string; revision:number; [key:string]:any}

@@ -1,3 +1,4 @@
+import {extraRolesSql} from './member-roles.ts'
 import {randomBytes,scrypt,createHash,timingSafeEqual} from 'node:crypto'
 import {promisify} from 'node:util'
 import {z} from 'zod'
@@ -34,7 +35,7 @@ export async function session(db:Database|Connection,req:FastifyRequest):Promise
   return a
 }
 export async function projectList(db:Database,a:Access){
-  return (await db.query('SELECT p.id,p.name,p.prefix,m.role FROM df_member m JOIN df_project p ON m.project_id=p.id WHERE m.principal_id=$1 AND m.active AND ($2::uuid IS NULL OR p.id=$2) ORDER BY p.created_at',[a.id,a.project_id])).rows
+  return (await db.query(`SELECT p.id,p.name,p.prefix,m.role,${extraRolesSql},m.profile_id,r.name AS profile_name FROM df_member m JOIN df_project p ON m.project_id=p.id LEFT JOIN df_access_role r ON r.id=m.profile_id WHERE m.principal_id=$1 AND m.active AND ($2::uuid IS NULL OR p.id=$2) ORDER BY p.created_at`,[a.id,a.project_id])).rows.map(({extra_roles,profile_id,profile_name,...project})=>extra_roles?{...project,roles:[{role:project.role,profileId:profile_id,profileName:profile_name},...extra_roles]}:project)
 }
 export async function createProject(conn:Connection,owner:Actor,name:string,prefix:string,state:ProjectData=emptyData()){
   const id=uid()

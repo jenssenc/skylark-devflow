@@ -1,4 +1,8 @@
+import {hasDuty} from '../../src/roles.ts'
 import { fail, type Actor, type Context } from '../core.ts'
+import type {DiscussionMention,DiscussionReference} from '../../src/types.ts'
+import { dependencies } from '../../src/work/blockers.ts'
+export { dependencies }
 import type {Scenario} from '../../src/work/scenario-data.ts'
 import { authorize } from '../permissions.ts'
 import { guard } from '../automation/index.ts'
@@ -28,8 +32,8 @@ export type Delivery = Stamp & {
   round: number, code: string, build: string, evidence: string, reqRevision: number, scopeRevision: number,
   criteria: string[], extraCriteria?: string[], preview: string, expiresAt: string, repo: string, environment: string, path: string,
   device: string, risk: string, checks: Verification[], pass?: boolean, verdict?: string, tester?: string, testedAt?: string,
-  automatic?: AutomaticDelivery, api?: string, schema?: string, basis?: Basis[], basisFromCheck?: number, changes?: BasisChange[],
-  feedback?: (Stamp & { reason: string, build: string, path: string, device: string, criterion: string, region: string,
+  manualSubmission?: true, automatic?: AutomaticDelivery, api?: string, schema?: string, basis?: Basis[], basisFromCheck?: number, changes?: BasisChange[],
+  feedback?: (Stamp & { candidateBuild?:string, manifest?:string, reason: string, build: string, path: string, device: string, criterion: string, region: string,
     code: string, round: number, scopeRevision: number, basis: Basis, criterionNote?: string })[],
   invalidations?: (Stamp & { reason: string, criteria: string[], scopeRevision: number, afterChecks?: number })[]
 }
@@ -43,27 +47,31 @@ export type Task = {
   worktree?: string, resourceRevision?: number, assignedWorktree?: string, assignedUntil?: string,
   resourceHistory?: (Stamp & Occupation & { reason: string })[], negotiations?: Negotiation[],
   helper?: string, reason?: string, resumeState?: TaskState, needsReview?: string[], pendingImpact?: BasisChange,
-  assists?: (Stamp & { helper: string, reason: string, resolvedBy?: string, resolvedAt?: string, result?: string })[]
+  assists?: (Stamp & { helper: string, helperId?:string, kind?:'consult'|'change'|'conflict', supportTask?:string, supportCode?:string, declined?:boolean, receivedAt?:string, reason: string, resolvedBy?: string, resolvedAt?: string, result?: string })[]
 }
 export type SignoffBug = { id: string, task?: string, code: string, build: string, round: number, tester: string, block: boolean }
 export type Signoff = Stamp & { revision: number, scopeRevision: number, version: string, evidence: string,
   tasks: { id: string, code: string, build: string, round: number, tester: string }[],
-  bugs?: SignoffBug[] }
+  candidate?:string, candidateBuild?:string, manifest?:string, reviewRun?:string, bugs?: SignoffBug[] }
 export type Requirement = {
+  autonomy?: import('../automation/autonomy.ts').Order,
   id: string, title: string, desc: string, author: string, owner: string, version: string, stage: Stage,
   expectedTestDate?: string, testSubmittedAt?: string,
   testDateNotice?: Stamp & { revision: number, from: string, to: string, pending: string[] },
   authorId?: string, rejections?: (Stamp & { revision: number, recipientId?: string, reason: string, readAt?: string, restoredAt?: string })[],
   guide?: { why: string, points: string[], heading: string, change: string, cases: string[][], acceptance: string },
   state: '待评估' | '已否决' | '已排期', urgent: boolean, tag: string, ends: string[], source: string,
-  discussionBase?: number, executionTitle?: string, revision: number, updated: string, tasks: Task[], comments: (Stamp & { id: string, body: string, links?: (Stamp & {key:string,kind:string,id:string,revision:number,build?:string,round?:number})[] })[],
+  discussionBase?: number, executionTitle?: string, revision: number, updated: string, tasks: Task[], comments: (Stamp & { id: string, body: string, replyTo?:string, mentions?:DiscussionMention[], references?:DiscussionReference[], links?: (Stamp & {key:string,kind:string,id:string,revision:number,build?:string,round?:number})[] })[],
   logs: (Stamp & { action: string })[], reads?: Record<string, number>, reason?: string, criteria?: string[],
   claimedAt?: string, scopeRevision?: number, hold?: Stamp & { stage: Stage, from: Stage, owner: string, reason: string },
   pendingDecisions?: string[], acceptance?: Signoff, acceptances?: Signoff[],
   scenarios?: Scenario[], sourceScenario?: string,
   baseline?: string, design?: string, attachments?: { name: string, url: string, id?: string, size?: number, mime?: string }[],
+  prototypeBody?: string, prototypes?: Requirement['attachments'],
+  prototypeTitle?: string, prototypeRules?: {item:string, value:string}[], prototypeCopy?: {item:string, value:string}[],
   history?: (Stamp & Pick<Requirement, 'revision' | 'scopeRevision' | 'version' | 'owner' | 'title' | 'desc' | 'criteria' |
-    'ends' | 'tag' | 'urgent' | 'baseline' | 'design' | 'attachments' | 'guide'>)[]
+    'ends' | 'tag' | 'urgent' | 'baseline' | 'design' | 'attachments' | 'prototypeBody' | 'prototypes' |
+    'prototypeTitle' | 'prototypeRules' | 'prototypeCopy' | 'guide'>)[]
 }
 export type Decision = Stamp & {
   informational?: boolean, id: string, req: string, task?: string, tasks: string[], title: string, options: string[], state: '待决策' | '已解决',
@@ -84,7 +92,7 @@ export function agentCap(ctx: Context, capability: Capability) {
   return !!grant && grant.capabilities?.includes(capability) && ctx.actor.capabilities?.includes(capability)
 }
 export function human(ctx: Context, ...roles: string[]) {
-  return ctx.actor.kind === 'human' && (ctx.actor.role === 'admin' || roles.includes(ctx.actor.role))
+  return ctx.actor.kind === 'human' && hasDuty(ctx.actor,...roles)
 }
 export function allow(ok: boolean, message = '当前身份无权执行此操作'): asserts ok {
   if (!ok) fail(403, message, 'FORBIDDEN')
@@ -219,9 +227,6 @@ export function unblocked(r: Requirement, t?: Task) {
     ensure(!t.helper && !t.pendingDecisions?.length, '任务仍在等待协助或决策', 'BLOCKED')
     ensure(dependencies(r, t).length === 0, '前置任务尚未完成', 'BLOCKED')
   }
-}
-export function dependencies(r: Requirement, t: Task) {
-  return (t.dependsOn ?? []).filter(id => !r.tasks.some(a => a.id === id && a.state === '已完成'))
 }
 export function blockers(ctx: Context, r: Requirement, task?: Task) {
   return ctx.data.bugs.filter(b => b.block && !['已关闭', '已撤销'].includes(b.state) &&

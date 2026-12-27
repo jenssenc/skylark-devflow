@@ -1,3 +1,4 @@
+import {permitsDuty} from '../roles.ts'
 import { appUrl } from '../basePath'
 import { rememberReceipt } from '../pendingReceipts'
 import { withResultSound } from '../work/appearance/soundService'
@@ -90,6 +91,8 @@ export interface WhEntry {
   workKind: WorkKind
   minutes: number
   hours: number
+  personDays: number
+  rawPersonDays: number
   note: string
   sourceRef: string
   runId: string
@@ -111,6 +114,7 @@ export interface WhSuggestion {
   workKind: WorkKind
   note: string
   loggedMinutes: number
+  loggedDays: number
   sourceRef: string
 }
 
@@ -129,6 +133,13 @@ export interface WhWeekResponse {
   entries: WhEntry[]
   dayEntries: WhEntry[]
   suggestions: WhSuggestion[]
+}
+
+// 只认本人当天仍有效、且来自同一活动的补录。手填时长和后续新活动分别核对。
+export function confirmedSuggestions(day: WhWeekResponse) {
+  const identity = (item: WhEntry | WhSuggestion) => JSON.stringify([item.targetKind, item.targetId, item.sourceRef])
+  const sources = new Set(day.dayEntries.filter(e => e.sourceRef && !e.voidedAt).map(identity))
+  return new Set(day.suggestions.filter(s => sources.has(identity(s))).map(s => s.key))
 }
 
 export interface WhReportResponse {
@@ -159,6 +170,7 @@ export interface WhReportResponse {
     reqCount: number
     reworkMinutes: number
     reworkHours: number
+    reworkDays: number
     reworkPct: number
     entryCount: number
   }
@@ -167,23 +179,27 @@ export interface WhReportResponse {
     personName: string
     direction: string
     byKindMinutes: Record<string, number>
+    byKindDays: Record<string, number>
     totalMinutes: number
     totalHours: number
     personDays: number
     entryCount: number
   }>
   peopleTotalsByKind: Record<string, number>
+  peopleTotalsByKindDays: Record<string, number>
   calendarDates: Array<{ day: number; date: string; weekday: number; isWeekend: boolean; isToday: boolean; isFuture: boolean }>
   calendarRows: Array<{
     principalId: string
     personName: string
     totalMinutes: number
     totalHours: number
+    personDays: number
     cells: Array<{
       day: number
       date: string
       minutes: number
       hours: number
+      personDays: number
       entryCount: number
       status: 'filled' | 'zero' | 'weekend' | 'missing' | 'future' | 'filtered_empty' | 'no_calendar'
       overStandard: boolean
@@ -198,14 +214,16 @@ export interface WhReportResponse {
     memberCount: number
     monthMinutes: number
     monthHours: number
+    monthDays: number
     cumulativeMinutes: number | null
     cumulativeHours: number | null
     cumulativeDays: number | null
     estimateMinutes: number | null
     estimateHours: number | null
+    estimateDays: number | null
     estimateRevision: number
     estimateBasis: string
-    deviation: { status: 'unestimated' | 'zero_estimate' | 'estimated'; diffMinutes: number | null; diffHours: number | null; pct: number | null } | null
+    deviation: { status: 'unestimated' | 'zero_estimate' | 'estimated'; diffMinutes: number | null; diffHours: number | null; diffDays: number | null; pct: number | null } | null
     filterNarrowed: boolean
     entryCount: number
   }>
@@ -220,6 +238,11 @@ export interface WhReportResponse {
     changeMinutes: number
     reworkMinutes: number
     otherMinutes: number
+    devDays: number
+    testDays: number
+    changeDays: number
+    reworkDays: number
+    otherDays: number
     totalMinutes: number
     totalHours: number
     personDays: number
@@ -233,12 +256,17 @@ export interface WhReportResponse {
     changeMinutes: number
     reworkMinutes: number
     otherMinutes: number
+    devDays: number
+    testDays: number
+    changeDays: number
+    reworkDays: number
+    otherDays: number
     totalMinutes: number
     totalHours: number
     personDays: number
   }
   analysis: {
-    kindBars: Array<{ kind: WorkKind; minutes: number; hours: number; pct: number; entryCount: number }>
+    kindBars: Array<{ kind: WorkKind; minutes: number; hours: number; personDays: number; pct: number; entryCount: number }>
     agentRuns: {
       rows: Array<{
         projectId: string
@@ -265,6 +293,7 @@ export interface WhReportResponse {
     }
     humanReviewMinutes: number
     humanReviewHours: number
+    humanReviewDays: number
     humanReviewWithRunCount: number
   }
   detail: {
@@ -276,19 +305,21 @@ export interface WhReportResponse {
     stage: string
     estimateMinutes: number | null
     estimateHours: number | null
+    estimateDays: number | null
     estimateRevision: number
     estimateBasis: string
-    estimateHistory: Array<{ revision: number; minutes: number; basis: string; samples: string[]; by: string; time: string }>
+    estimateHistory: Array<{ revision: number; minutes: number; personDays: number; basis: string; samples: string[]; by: string; time: string }>
     cumulativeMinutes: number
     cumulativeHours: number
     cumulativeDays: number
-    deviation: { status: 'unestimated' | 'zero_estimate' | 'estimated'; diffMinutes: number | null; diffHours: number | null; pct: number | null }
+    deviation: { status: 'unestimated' | 'zero_estimate' | 'estimated'; diffMinutes: number | null; diffHours: number | null; diffDays: number | null; pct: number | null }
     scopeMinutes: number
     scopeHours: number
+    scopeDays: number
     scopeMemberCount: number
     allTime: boolean
-    bars: Array<{ kind: WorkKind; minutes: number; hours: number; pct: number }>
-    members: Array<{ principalId: string; personName: string; minutes: number; hours: number; entryCount: number }>
+    bars: Array<{ kind: WorkKind; minutes: number; hours: number; personDays: number; pct: number }>
+    members: Array<{ principalId: string; personName: string; minutes: number; hours: number; personDays: number; entryCount: number }>
     entries: WhEntry[]
     historyByEntry?: Record<string, any[]>
     canDetail: boolean
@@ -296,18 +327,20 @@ export interface WhReportResponse {
   estimate: {
     targetProjectId: string
     targetProjectName: string
+    targets: Array<{ id: string; title: string }>
     targetReqId: string
     targetReqTitle: string
     targetEnds: string[]
     currentEstimate: {
       minutes: number
       hours: number
+      personDays: number
       basis: string
       samples: string[]
       revision: number
       updatedByName: string
       updatedAt: string
-      history: Array<{ revision: number; minutes: number; basis: string; samples: string[]; by: string; time: string }>
+      history: Array<{ revision: number; minutes: number; personDays: number; basis: string; samples: string[]; by: string; time: string }>
     } | null
     samples: Array<{
       key: string
@@ -322,10 +355,13 @@ export interface WhReportResponse {
       completedAt: string
       devMinutes: number
       devHours: number
+      devDays: number
       reworkMinutes: number
       reworkHours: number
+      reworkDays: number
       totalMinutes: number
       totalHours: number
+      totalDays: number
       entryCount: number
       recommended: boolean
     }>
@@ -342,14 +378,14 @@ export interface WhSettingsResponse {
   canLog: boolean
   rule: WhRule
   monthStatus: WhMonthStatus
-  monthSummary: { minutes: number; hours: number; entryCount: number; memberCount: number }
+  monthSummary: { minutes: number; hours: number; personDays: number; entryCount: number; memberCount: number }
 }
 
 function ambiguous(err: unknown) {
   return err instanceof TypeError || (err instanceof WhError && (err.status >= 500 || err.status === 408 || err.code === 'SERVICE_ERROR'))
 }
 
-async function rawJson<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+export async function rawJson<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const res = await fetch(appUrl('/api' + path), {
     method: body === undefined ? 'GET' : 'POST',
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -424,9 +460,10 @@ export const whGetReport = (params: Record<string, string | undefined>, signal?:
 export const whGetSettings = (params: { projectId: string; month: string }, signal?: AbortSignal) =>
   rawJson<WhSettingsResponse>('/wh/settings' + qs(params), undefined, signal)
 
-export async function whDownloadExcel(body: Record<string, unknown>): Promise<string> {
-  const res = await fetch(appUrl('/api/wh/export'), {
+export async function whDownloadExcel(body: Record<string, unknown>, path = '/wh/export', signal?: AbortSignal): Promise<string> {
+  const res = await fetch(appUrl('/api' + path), {
     method: 'POST',
+    signal,
     body: JSON.stringify(body),
     headers: { 'Content-Type': 'application/json' },
     credentials: 'same-origin',
@@ -438,7 +475,8 @@ export async function whDownloadExcel(body: Record<string, unknown>): Promise<st
   const blob = await res.blob()
   const disposition = res.headers.get('content-disposition') || ''
   const match = disposition.match(/filename\*=UTF-8''([^;]+)/i)
-  const filename = match ? decodeURIComponent(match[1]) : `DevFlow-研发工时统计-${String(body.month || '')}.xlsx`
+  const fallback = path === '/wh/export' ? `DevFlow-研发工时统计-${String(body.month || '')}.xlsx` : '云雀-工时排期.xlsx'
+  const filename = match ? decodeURIComponent(match[1]) : fallback
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
@@ -448,25 +486,32 @@ export async function whDownloadExcel(body: Record<string, unknown>): Promise<st
   return filename
 }
 
-export function fmtHours(minutes: number): number {
-  return Math.round((minutes / 60 + Number.EPSILON) * 100) / 100
-}
-
 export function fmtNum(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100
 }
 
-export function parseHoursInput(raw: string, stepMinutes: number): { valid: boolean; minutes: number; error?: string } {
-  const trimmed = raw.trim()
-  if (!trimmed) return { valid: false, minutes: 0, error: '请输入小时数' }
-  if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) return { valid: false, minutes: 0, error: '请输入非负数字（最多两位小数）' }
-  const hours = Number(trimmed)
-  if (!Number.isFinite(hours) || hours < 0 || hours > 24) return { valid: false, minutes: 0, error: '单笔工时需在 0 到 24 小时之间' }
-  const mins = Math.round(hours * 60)
-  if (Math.abs(mins / 60 - hours) > 1e-6 || mins % stepMinutes !== 0) {
-    return { valid: false, minutes: 0, error: `请按 ${fmtHours(stepMinutes)} 小时递增填写` }
+// 旧记录保留原分钟的完整换算值，新增记录以提交的人天为准。先加总，再按两位小数展示。
+export function sumPersonDays(entries: WhEntry[]): number {
+  return entries.reduce((sum, entry) => sum + entry.rawPersonDays, 0)
+}
+
+export function maxDailyDays(minutesPerDay: number): number {
+  return Math.floor(1440 * 100 / minutesPerDay) / 100
+}
+
+export function parsePersonDays(raw: string, minutesPerDay: number) {
+  const text = raw.trim()
+  const personDays = Number(text)
+  if (!text) return { valid: false, personDays: 0, minutes: 0, error: '请输入人天数' }
+  if (!/^(?:\d+|\d*\.\d{1,2})$/.test(text) || !Number.isFinite(personDays)) {
+    return { valid: false, personDays: 0, minutes: 0, error: '请输入非负人天数，最多保留两位小数' }
   }
-  return { valid: true, minutes: mins }
+  // 分钟仅用于提示当日上限，写入时交给服务端按工作日期及项目规则换算。
+  const minutes = Math.round(Math.round(personDays * 100) * minutesPerDay / 100)
+  if (minutes > 1440) {
+    return { valid: false, personDays: 0, minutes: 0, error: `单笔工时不能超过 ${maxDailyDays(minutesPerDay)} 人天` }
+  }
+  return { valid: true, personDays, minutes, error: '' }
 }
 
 export function shiftDate(dateStr: string, offset: number): string {
@@ -501,26 +546,17 @@ export const whGetOperation = (projectId: string, operationId: string, signal?: 
   rawJson<{ result: any; revision: number }>(`/wh/operations/${encodeURIComponent(projectId)}/${encodeURIComponent(operationId)}`, undefined, signal)
 
 export function canWh(
-  user: { kind?: string; role?: string; profileId?: string | null; permissions?: string[] } | null | undefined,
+  user: { kind?: string; role?: string; profileId?: string | null; permissions?: string[]; workHours?: { enabled: boolean; planning: boolean; apply: boolean } } | null | undefined,
   key: 'wh_log' | 'wh_summary' | 'wh_detail' | 'wh_export' | 'wh_admin',
 ): boolean {
-  if (!user || user.kind !== 'human') return false
-  if (user.role === 'admin') return true
-  if (user.profileId) return user.permissions?.includes(key) === true
-  if (key === 'wh_log') return true
-  return user.role === 'pm'
+  if (!user || user.kind !== 'human' || user.workHours?.enabled === false) return false
+  return permitsDuty(user,key)
 }
 
 export function effectiveMinutesPerDay(rule: WhRule, monthRow?: WhMonthStatus | null, month?: string): number {
   if (monthRow?.locked && monthRow.frozenMinutesPerDay) return monthRow.frozenMinutesPerDay
   if (rule.effectiveMonth && month && month < rule.effectiveMonth) return 480
   return rule.minutesPerDay || 480
-}
-
-export function effectiveStepMinutes(rule: WhRule, monthRow?: WhMonthStatus | null, month?: string): number {
-  if (monthRow?.locked && monthRow.frozenStepMinutes) return monthRow.frozenStepMinutes
-  if (rule.effectiveMonth && month && month < rule.effectiveMonth) return 15
-  return rule.stepMinutes || 15
 }
 
 export function nextMonths(anchorMonth: string, count = 2): string[] {

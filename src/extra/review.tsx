@@ -1,3 +1,4 @@
+import {Section} from '../work/Section'
 import {useState} from 'react'
 import {useDevflow} from '../client'
 import {Alert, Input, Textarea} from '../ui'
@@ -25,10 +26,10 @@ export function RecordedReview({review:r,builds}:{review:ReviewRecord;builds:Rel
     </>}
     <Fact label="因果证据">{r.causalEvidence || '未提供，不能仅凭观测判断因果'}</Fact>
     {r.limitations && <Fact label="限制">{r.limitations}</Fact>}
-    {('baseline' in r || 'target' in r || 'window' in r) && <details><summary>复盘时的约定</summary>
+    {('baseline' in r || 'target' in r || 'window' in r) && <Section title="复盘时的约定">
       <Fact label="基线">{r.baseline ?? '未约定'}</Fact><Fact label="目标">{r.target ?? '未约定'}</Fact>
       <Fact label="观察期">{r.window || '未约定'}</Fact><Fact label="用户可见">{r.visibleAt?dateTime(r.visibleAt):'未记录'}</Fact>
-    </details>}
+    </Section>}
   </section>
 }
 

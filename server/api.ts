@@ -8,7 +8,9 @@ import {z} from 'zod'
 import {transaction,type Database} from './db.ts'
 import {fail} from './core.ts'
 import {digest,session,secret,username,password,createProject,projectBody,projectList,matches,hashPassword,sessionDigest} from './identity.ts'
-import {execute,operationResult,snapshot,scope,membership,accessChange} from './projects.ts'
+import {execute,operationResult,snapshot,membership,accessChange} from './projects.ts'
+import {registerEvents} from './events.ts'
+import {registerRunners} from './automation/runners.ts'
 import {uploadMedia,readMedia,deleteMedia,MAX_VIDEO_BYTES} from './media.ts'
 import {uploadAttachment,readAttachment,deleteAttachment,MAX_ATTACHMENT_BYTES} from './attachments.ts'
 import {getWhWeek,getWhEntries,getWhOperation,mutateWhEntry,getWhReport,getWhSettings,saveWhRule,mutateWhMonth,saveWhEstimate,exportWhExcel} from './wh/index.ts'
@@ -32,8 +34,6 @@ export function createApi(db:Database,{localDemo=false,secure=false,allowedOrigi
   const cookieName=team?'df_team_session':'df_session'
   api.decorate('devflowCookie',cookieName)
   const cookie=(token:string,seconds:number)=>cookieName+'='+token+`; HttpOnly; SameSite=Strict; Path=${prefix}/api; Max-Age=`+seconds+(secure?'; Secure':'')
-  const timers=new Set<ReturnType<typeof setInterval>>()
-  api.addHook('onClose',async()=>{for(const timer of timers)clearInterval(timer);timers.clear()})
   api.addHook('onRequest',async (req,reply)=>{
     reply.header('cache-control','private, no-store').header('X-Content-Type-Options','nosniff')
     if(!['127.0.0.1','localhost','[::1]'].includes(req.hostname) && !allowedOrigins.some(s=>new URL(s).host===req.host))fail(403,'请求来源不受信任','ORIGIN')
@@ -65,6 +65,9 @@ export function createApi(db:Database,{localDemo=false,secure=false,allowedOrigi
     const productFile=async(req:FastifyRequest,reply:FastifyReply,path:string)=>{
       const file=await send(req.raw,path,{root:client,cacheControl:false})
       if(file.type==='directory')return reply.callNotFound()
+      if(file.statusCode===200&&/^assets\/[\w-]+-[\w-]{8}\.(?:js|css|woff2?)$/.test(path)){
+        reply.header('Cache-Control','public, max-age=31536000, immutable')
+      }
       return reply.code(file.statusCode).headers(file.headers).send(file.stream)
     }
     for(const path of ['/','/index.html'])api.get(path,async(req,reply)=>{
@@ -146,7 +149,15 @@ export function createApi(db:Database,{localDemo=false,secure=false,allowedOrigi
       return createProject(conn,{id:a.id,name:a.name,kind:'human',role:'admin'},name,prefix)
     })
   })
-  api.get('/api/projects/:id',req=>snapshot(db,req))
+  api.get('/api/projects/:id',async(req,reply)=>{
+    const result=await snapshot(db,req)
+    if(result.view!=='watch')return result
+    const body=JSON.stringify(result)
+    const tag='"'+digest(body)+'"'
+    reply.header('ETag',tag).header('Vary','Authorization, X-DevFlow-View')
+    if(req.headers['if-none-match']===tag)return reply.code(304).send()
+    return reply.type('application/json; charset=utf-8').send(body)
+  })
   api.post('/api/projects/:id/commands',req=>execute(db,req))
   api.get('/api/projects/:id/operations/:operationId',req=>operationResult(db,req))
   api.post('/api/projects/:id/media',{bodyLimit:MAX_VIDEO_BYTES+1024},req=>uploadMedia(db,req))
@@ -170,27 +181,7 @@ export function createApi(db:Database,{localDemo=false,secure=false,allowedOrigi
   api.post('/api/wh/months',req=>mutateWhMonth(db,req))
   api.post('/api/wh/estimates',req=>saveWhEstimate(db,req))
   api.post('/api/wh/export',(req,reply)=>exportWhExcel(db,req,reply))
-  api.get('/api/projects/:id/events',async(req,reply)=>{
-    const {revision,project,user}=await transaction(db,conn=>scope(conn,req))
-    const send=(n:number,catalogRevision?:number)=>reply.raw.write('data: '+JSON.stringify({revision:n,catalogRevision})+'\n\n')
-    reply.hijack()
-    reply.raw.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache, no-store','X-Accel-Buffering':'no'})
-    send(revision)
-    let last=revision,catalog:number|undefined,checking=false,ticks=0
-    const timer=setInterval(async()=>{
-      if(checking)return
-      checking=true
-      try{
-        const {rows:[row]}=await db.query('SELECT p.revision, (SELECT revision FROM df_skill_registry) AS catalog FROM df_session s JOIN df_principal pr ON pr.id=s.principal_id JOIN df_member m ON m.principal_id=s.principal_id AND m.active JOIN df_project p ON m.project_id=p.id WHERE s.digest=$1 AND m.project_id=$2 AND s.principal_id=$3 AND pr.disabled_at IS NULL AND s.revoked_at IS NULL AND s.expires_at>now()',[sessionDigest(req),project.id,user.id])
-        if(!row){reply.raw.end();return}
-        const n=Number(row.revision)
-        const next=user.kind==='human'?Number(row.catalog):undefined
-        if(n!==last||next!==catalog){send(n,next);last=n;catalog=next}
-        else if(++ticks%12===0)reply.raw.write(': heartbeat\n\n')
-      }catch{reply.raw.end()}finally{checking=false}
-    },1250)
-    timers.add(timer)
-    reply.raw.on('close',()=>{timers.delete(timer);clearInterval(timer)})
-  })
+  registerEvents(api,db)
+  registerRunners(api,db)
   return api
 }

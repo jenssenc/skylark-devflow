@@ -1,9 +1,14 @@
-import { useId, useRef, useState, type ClipboardEvent, type DragEvent } from 'react'
+import { isValidElement, useId, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import type { Parent, PhrasingContent, Root, RootContent } from 'mdast'
-import { ArrowDownToLine, Download, ExternalLink, FileText, Image as ImageIcon, LoaderCircle, Paperclip } from 'lucide-react'
+import {
+  ArrowDownToLine, Bold, Code, Columns2, Download, ExternalLink, Eye, FileText,
+  Heading1, Heading2, Heading3, Image as ImageIcon, Italic, Link2, List, ListOrdered,
+  LoaderCircle, Paperclip, Pencil, Quote, Redo2, Sparkles, Strikethrough, Table2, Type, Undo2,
+} from 'lucide-react'
 import { appUrl } from '../basePath'
-import { Dialog, DialogContent, Segmented } from '../ui'
+import { Alert, Button, RichTextEditor, type RichTextEditorHandle } from '../ui'
+import { MediaPreviewDialog } from '../MediaPreviewDialog'
 import { Btn } from './controls'
 import { previewURL } from './model'
 
@@ -49,10 +54,12 @@ const ALLOWED_ELEMENTS = [
 
 function isProjectAttachmentUrl(src: string | undefined, projectId: string): boolean {
   if (!src || !projectId) return false
-  const expectedPrefix = `/api/projects/${projectId.toLowerCase()}/attachments/`
   const lower = src.toLowerCase()
-  if (!lower.startsWith(expectedPrefix)) return false
-  const rest = lower.slice(expectedPrefix.length)
+  const base = `/api/projects/${projectId.toLowerCase()}/`
+  const prefixes = [`${base}attachments/`, `${base}media/`]
+  const matched = prefixes.find(p => lower.startsWith(p))
+  if (!matched) return false
+  const rest = lower.slice(matched.length)
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(rest)
 }
 
@@ -191,6 +198,26 @@ function transformStrikethrough(nodes: PhrasingContent[]): PhrasingContent[] {
   return out
 }
 
+function transformInlineHtmlBreaks(nodes: PhrasingContent[]): PhrasingContent[] {
+  const out: PhrasingContent[] = []
+  for (const node of nodes) {
+    if (node.type === 'html' && /^<br\s*\/?>$/i.test(node.value.trim())) {
+      out.push({ type: 'break' })
+    } else if (node.type === 'text' && /<br\s*\/?>/i.test(node.value)) {
+      const parts = node.value.split(/<br\s*\/?>/gi)
+      parts.forEach((part, idx) => {
+        if (idx > 0) out.push({ type: 'break' })
+        if (part) out.push({ type: 'text', value: part })
+      })
+    } else if ('children' in node && Array.isArray((node as Parent).children)) {
+      out.push({ ...node, children: transformInlineHtmlBreaks((node as Parent).children as PhrasingContent[]) } as PhrasingContent)
+    } else {
+      out.push(node)
+    }
+  }
+  return out
+}
+
 function remarkGfmLite() {
   return (tree: Root) => {
     const visitContainer = (parent: { children?: any[] }) => {
@@ -203,7 +230,9 @@ function remarkGfmLite() {
           let buffer: PhrasingContent[][] = []
           const flush = () => {
             if (buffer.length) {
-              next.push(joinLinesToParagraph(buffer))
+              const p = joinLinesToParagraph(buffer)
+              if (p.type === 'paragraph') p.children = transformInlineHtmlBreaks(p.children)
+              next.push(p)
               buffer = []
             }
           }
@@ -215,12 +244,12 @@ function remarkGfmLite() {
                 flush()
                 const rows: any[] = [{
                   type: 'tableRow',
-                  children: headerCells.map(cell => ({ type: 'tableCell', children: cell })),
+                  children: headerCells.map(cell => ({ type: 'tableCell', children: transformInlineHtmlBreaks(cell) })),
                 }]
                 i += 2
                 while (i < lines.length && hasUnescapedPipe(lines[i])) {
                   const rowCells = splitTableRow(lines[i])
-                  const padded = Array.from({ length: align.length }, (_, col) => rowCells[col] ?? [])
+                  const padded = Array.from({ length: align.length }, (_, col) => transformInlineHtmlBreaks(rowCells[col] ?? []))
                   rows.push({
                     type: 'tableRow',
                     children: padded.map(cell => ({ type: 'tableCell', children: cell })),
@@ -271,20 +300,111 @@ export function markdownPlainSummary(text?: string): string {
     .trim()
 }
 
+export function markdownFirstPlainLine(text?: string): string {
+  if (!text) return ''
+  for (const rawLine of text.split(/\r?\n/)) {
+    const cleaned = rawLine
+      .replace(/!\[[^\]]*\]\([^)]+\)/g, ' ')
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/^\s*#{1,6}\s+/, '')
+      .replace(/^\s*(?:>\s*)+/, '')
+      .replace(/^\s*(?:[-*+]|\d+\.)\s+(?:\[[ xX]\]\s+)?/, '')
+      .replace(/^\s*\|?\s*:?-{3,}:?(?:\s*\|\s*:?-{3,}:?)+\s*\|?\s*$/, '')
+      .replace(/^\s*```.*$/, '')
+      .replace(/[`*_~]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+    if (cleaned) return cleaned
+  }
+  return ''
+}
+
+function downloadHtmlSnippet(source: string) {
+  const doc = /^\s*<!doctype|^\s*<html[\s>]/i.test(source)
+    ? source
+    : `<!doctype html>\n<html lang="zh-CN">\n<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HTML 原型预览</title></head>\n<body>\n${source}\n</body>\n</html>`
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(new Blob([doc], { type: 'text/html;charset=utf-8' }))
+  a.download = '原型预览.html'
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}
+
+function HtmlCodeBlock({ code, children }: { code: string; children: ReactNode }) {
+  const [preview, setPreview] = useState(false)
+  return <div className="work-md-html-box">
+    <div className="work-md-html-head">
+      <span>HTML 原型片段</span>
+      <div className="row">
+        <Button type="button" variant="ghost" size="sm" className="work-md-tpl-btn" onClick={() => setPreview(v => !v)}>
+          {preview ? <Code size={13} aria-hidden /> : <Eye size={13} aria-hidden />}
+          {preview ? '查看源码' : '沙盒预览'}
+        </Button>
+        <Button type="button" variant="ghost" size="sm" className="work-md-tpl-btn" onClick={() => downloadHtmlSnippet(code)}>
+          <Download size={13} aria-hidden />
+          下载 HTML
+        </Button>
+      </div>
+    </div>
+    {preview
+      ? <iframe className="work-md-html-frame" sandbox="" srcDoc={code} title="HTML 沙盒预览" />
+      : <pre>{children}</pre>}
+  </div>
+}
+
+type InlineMark={start:number;end:number;content:ReactNode}
+
+function inlineMarks(marks:InlineMark[],source:string){
+  return function markDiscussion(){
+    return (tree:Root)=>{
+      function walk(parent:Parent){
+        const children:RootContent[]=[]
+        for(const node of parent.children){
+          if(node.type==='text'&&node.position){
+            const from=node.position.start.offset??0,to=node.position.end.offset??from
+            let cursor=0
+            for(const mark of marks){
+              if(mark.start<from||mark.end>to)continue
+              const label=source.slice(mark.start,mark.end)
+              const offset=mark.start-from
+              const found=node.value.slice(offset,offset+label.length)===label?offset:node.value.indexOf(label,cursor)
+              if(found<cursor)continue
+              if(found>cursor)children.push({type:'text',value:node.value.slice(cursor,found)})
+              children.push({type:'link',url:'#discussion-'+mark.start,children:[{type:'text',value:label}],
+                data:{hProperties:{'data-discussion-mark':String(mark.start)}}})
+              cursor=found+label.length
+            }
+            if(cursor){
+              if(cursor<node.value.length)children.push({type:'text',value:node.value.slice(cursor)})
+              continue
+            }
+          }
+          if('children' in node&&node.type!=='link'&&node.type!=='linkReference')walk(node)
+          children.push(node)
+        }
+        parent.children=children
+      }
+      walk(tree)
+    }
+  }
+}
+
 export function RequirementMarkdown({
   text,
   projectId,
   compact = false,
+  discussionMarks,
 }: {
   text: string
   projectId: string
   compact?: boolean
+  discussionMarks?: InlineMark[]
 }) {
   const [previewImg, setPreviewImg] = useState<{ src: string; alt: string } | null>(null)
-  return <>
-    <div className={`work-md${compact ? ' is-compact' : ''}`}>
+  // Keep the clicked image button mounted so focus can return to it.
+  const body = useMemo(() => (
       <Markdown
-        remarkPlugins={[remarkGfmLite]}
+        remarkPlugins={discussionMarks?.length?[inlineMarks(discussionMarks,text),remarkGfmLite]:[remarkGfmLite]}
         allowedElements={ALLOWED_ELEMENTS}
         unwrapDisallowed
         components={{
@@ -292,8 +412,24 @@ export function RequirementMarkdown({
           h4: 'h4',
           h5: 'h4',
           h6: 'h4',
+          pre: ({ children }) => {
+            if (isValidElement<{ className?: string; children?: ReactNode }>(children)) {
+              const cls = String(children.props.className ?? '')
+              if (/\blanguage-html?\b/i.test(cls)) {
+                const raw = typeof children.props.children === 'string'
+                  ? children.props.children
+                  : Array.isArray(children.props.children)
+                    ? children.props.children.map(x => (typeof x === 'string' ? x : '')).join('')
+                    : ''
+                if (raw.trim()) return <HtmlCodeBlock code={raw}>{children}</HtmlCodeBlock>
+              }
+            }
+            return <pre>{children}</pre>
+          },
           table: ({ children }) => <div className="tableScroll work-md-table"><table className="data rules">{children}</table></div>,
-          a: ({ href, children }) => {
+          a: ({ href, children, node }) => {
+            const offset=node?.properties['data-discussion-mark']
+            if(discussionMarks&&offset!=null)return <>{discussionMarks.find(mark=>mark.start===Number(offset))?.content??children}</>
             if (isProjectAttachmentUrl(href, projectId)) {
               return <a
                 className="work-md-file-chip"
@@ -326,11 +462,12 @@ export function RequirementMarkdown({
           },
         }}
       >{text}</Markdown>
-    </div>
-    {previewImg && <Dialog open onOpenChange={open => { if (!open) setPreviewImg(null) }}>
-      <DialogContent aria-describedby={undefined} title={previewImg.alt} className="modal work-md-lightbox">
+  ), [text, projectId, discussionMarks])
+  return <>
+    <div className={`work-md${compact ? ' is-compact' : ''}`}>{body}</div>
+    {previewImg && <MediaPreviewDialog title={previewImg.alt} className="modal work-md-lightbox" onClose={() => setPreviewImg(null)}>
         <div className="work-md-lightbox-meta row wrap">
-          <small>需求配图</small>
+          <small>{discussionMarks?'讨论配图':'需求配图'}</small>
           <span className="grow" />
           <a className="link" href={previewImg.src} target="_blank" rel="noopener noreferrer"><ExternalLink size={14} aria-hidden />新窗口打开</a>
           <a className="link" href={`${previewImg.src}?download=1`} download={previewImg.alt}><Download size={14} aria-hidden />下载</a>
@@ -338,8 +475,7 @@ export function RequirementMarkdown({
         <div className="work-md-lightbox-stage">
           <img src={previewImg.src} alt={previewImg.alt} />
         </div>
-      </DialogContent>
-    </Dialog>}
+    </MediaPreviewDialog>}
   </>
 }
 
@@ -372,20 +508,32 @@ function validateInlineUpload(file: File): { kind: 'image' | 'file' } | { error:
   return { error: '不支持该文件类型，正文可插入常见图片或 HTML 原型 / TXT / MD / PDF / Office / ZIP 文件' }
 }
 
-async function uploadInlineAttachment(projectId: string, file: File): Promise<{ name: string; url: string }> {
-  const res = await fetch(appUrl(`/api/projects/${encodeURIComponent(projectId)}/attachments`), {
+export async function uploadInlineAttachment(
+  projectId: string,
+  file: File,
+  target: 'attachments' | 'media' | 'discussion' = 'attachments',
+): Promise<{ id?: string; name: string; url: string }> {
+  const endpoint = target === 'media'
+    ? appUrl(`/api/projects/${encodeURIComponent(projectId)}/media`)
+    : appUrl(`/api/projects/${encodeURIComponent(projectId)}/attachments`)
+  const res = await fetch(endpoint, {
     method: 'POST',
     credentials: 'same-origin',
     headers: {
-      'Content-Type': 'application/octet-stream',
+      'Content-Type': target === 'media' ? (file.type || 'application/octet-stream') : 'application/octet-stream',
       'X-File-Name': encodeURIComponent(file.name || 'attachment'),
-      ...(file.type ? { 'X-File-Type': file.type } : {}),
+      ...(target !== 'media' && file.type ? { 'X-File-Type': file.type } : {}),
+      ...(target === 'discussion' ? { 'X-Attachment-Purpose':'discussion' } : {}),
     },
     body: file,
   })
   const data = await res.json().catch(() => null)
+  if (target === 'media') {
+    if (!res.ok || !data?.id) throw new Error(data?.error || '图片上传失败，请重试')
+    return { id: data.id, name: data.name || file.name, url: `/api/projects/${projectId}/media/${data.id}` }
+  }
   if (!res.ok || !data?.url) throw new Error(data?.error || '文件上传失败，请重试')
-  return { name: data.name || file.name, url: data.url }
+  return { id: data.id, name: data.name || file.name, url: data.url }
 }
 
 function escapeAlt(name: string) {
@@ -397,14 +545,45 @@ export function RequirementMarkdownEditor({
   value,
   onChange,
   onUploadingChange,
+  label = '需求说明',
+  name,
+  required = false,
+  placeholder = '输入需求正文，支持 Markdown…（可直接粘贴或拖入图片、HTML 原型与文档）',
+  showTemplate = true,
+  allowFiles = true,
+  uploadTarget = 'attachments',
+  delegateMedia = false,
+  compact = false,
+  discussion,
 }: {
   projectId: string
   value: string
   onChange: (next: string) => void
   onUploadingChange?: (uploading: boolean) => void
+  label?: string
+  name?: string
+  required?: boolean
+  placeholder?: string
+  showTemplate?: boolean
+  allowFiles?: boolean
+  uploadTarget?: 'attachments' | 'media'
+  /** The enclosing dialog owns pasted and dropped files, including inline images. */
+  delegateMedia?: boolean
+  compact?: boolean
+  discussion?: {
+    mode:'edit'|'split'|'preview'
+    setMode:(mode:'edit'|'split'|'preview')=>void
+    input:(attach:(area:HTMLTextAreaElement|null)=>void)=>ReactNode
+    preview:ReactNode
+    actions:ReactNode
+    disabled:boolean
+    resolve:(token:string,replacement:string)=>void
+  }
 }) {
   const inputId = useId()
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const richRef = useRef<RichTextEditorHandle>(null)
+  const richReady = useRef(false)
   const imageInputRef = useRef<HTMLInputElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const latestValue = useRef(value)
@@ -412,7 +591,12 @@ export function RequirementMarkdownEditor({
   const uploadCount = useRef(0)
   const seqRef = useRef(1)
   const dragDepth = useRef(0)
-  const [mode, setMode] = useState<'edit' | 'preview'>('edit')
+  const [formMode, setFormMode] = useState<'edit' | 'split' | 'rich' | 'preview'>(() =>
+    discussion || (typeof window !== 'undefined' && window.innerWidth <= 860) ? 'edit' : 'split',
+  )
+  const mode = discussion?.mode ?? formMode
+  const [richHistory, setRichHistory] = useState({ canUndo: false, canRedo: false })
+  const [formatting,setFormatting]=useState(false)
   const [dragging, setDragging] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [hint, setHint] = useState<{ tone: 'info' | 'error'; text: string } | null>(null)
@@ -422,10 +606,24 @@ export function RequirementMarkdownEditor({
     onChange(next)
   }
 
+  const hasRichUnsupportedSyntax = /\n\s*\|?\s*:?-{3,}:?\s*\|/.test(value) || /!\[[^\]]*\]\([^)]+\)/.test(value)
+
+  function switchMode(next: 'edit' | 'split' | 'rich' | 'preview') {
+    if (next === 'rich') richReady.current = false
+    if (discussion && next !== 'rich') discussion.setMode(next)
+    else setFormMode(next)
+  }
+
+  function ensureMarkdownEditableMode() {
+    if (mode === 'preview' || mode === 'rich') {
+      switchMode(discussion || (typeof window !== 'undefined' && window.innerWidth <= 860) ? 'edit' : 'split')
+    }
+  }
+
   function insertAtCursor(snippet: string) {
     const el = textareaRef.current
     const current = latestValue.current
-    if (el && mode === 'edit') {
+    if (el && (mode === 'edit' || mode === 'split')) {
       const start = el.selectionStart ?? current.length
       const end = el.selectionEnd ?? current.length
       const before = current.slice(0, start)
@@ -433,21 +631,78 @@ export function RequirementMarkdownEditor({
       const needLead = before.length > 0 && !before.endsWith('\n')
       const needTrail = after.length > 0 && !after.startsWith('\n')
       const inserted = `${needLead ? '\n' : ''}${snippet}${needTrail ? '\n' : ''}`
-      const next = before + inserted + after
-      setLatest(next)
-      const pos = before.length + inserted.length
-      requestAnimationFrame(() => {
-        el.focus()
-        el.setSelectionRange(pos, pos)
-      })
+      el.setRangeText(inserted, start, end, 'end')
+      setLatest(el.value)
+      el.focus()
     } else {
       const next = current.trim() ? `${current.replace(/\s+$/, '')}\n\n${snippet}` : snippet
       setLatest(next)
     }
   }
 
+  function wrapSelection(prefix: string, suffix: string, placeholder: string) {
+    ensureMarkdownEditableMode()
+    const el = textareaRef.current
+    const current = latestValue.current
+    if (!el || mode === 'preview' || mode === 'rich') {
+      insertAtCursor(`${prefix}${placeholder}${suffix}`)
+      return
+    }
+    const start = el.selectionStart ?? current.length
+    const end = el.selectionEnd ?? current.length
+    const selected = current.slice(start, end) || placeholder
+    const next = current.slice(0, start) + prefix + selected + suffix + current.slice(end)
+    setLatest(next)
+    const selStart = start + prefix.length
+    const selEnd = selStart + selected.length
+    requestAnimationFrame(() => {
+      el.focus()
+      el.setSelectionRange(selStart, selEnd)
+    })
+  }
+
+  function prefixLine(prefix: string, placeholder: string) {
+    ensureMarkdownEditableMode()
+    const el = textareaRef.current
+    const current = latestValue.current
+    if (!el || mode === 'preview' || mode === 'rich') {
+      insertAtCursor(`${prefix}${placeholder}`)
+      return
+    }
+    const start = el.selectionStart ?? current.length
+    const end = el.selectionEnd ?? current.length
+    const lineStart = current.lastIndexOf('\n', Math.max(0, start - 1)) + 1
+    const selected = current.slice(start, end)
+    if (!selected) {
+      const lineEnd = current.indexOf('\n', start)
+      const actualEnd = lineEnd === -1 ? current.length : lineEnd
+      const existing = current.slice(lineStart, actualEnd)
+      if (!existing.trim()) {
+        const next = current.slice(0, lineStart) + prefix + placeholder + current.slice(actualEnd)
+        setLatest(next)
+        const s = lineStart + prefix.length
+        requestAnimationFrame(() => { el.focus(); el.setSelectionRange(s, s + placeholder.length) })
+        return
+      }
+      const next = current.slice(0, lineStart) + prefix + existing + current.slice(actualEnd)
+      setLatest(next)
+      const pos = start + prefix.length
+      requestAnimationFrame(() => { el.focus(); el.setSelectionRange(pos, pos) })
+      return
+    }
+    const lines = selected.split('\n').map((l, idx) => `${prefix === '1. ' ? `${idx + 1}. ` : prefix}${l}`).join('\n')
+    const next = current.slice(0, start) + lines + current.slice(end)
+    setLatest(next)
+    requestAnimationFrame(() => { el.focus(); el.setSelectionRange(start, start + lines.length) })
+  }
+
+  function insertTable() {
+    ensureMarkdownEditableMode()
+    insertAtCursor('| 列 1 | 列 2 | 列 3 |\n| --- | --- | --- |\n| 内容 | 内容 | 内容 |')
+  }
+
   function applyTemplate() {
-    setMode('edit')
+    ensureMarkdownEditableMode()
     const current = latestValue.current
     if (!current.trim()) {
       setLatest(REQUIREMENT_MD_TEMPLATE)
@@ -459,8 +714,53 @@ export function RequirementMarkdownEditor({
     requestAnimationFrame(() => textareaRef.current?.focus())
   }
 
+  function handleTextareaKeyDown(event: React.KeyboardEvent) {
+    if (event.nativeEvent.isComposing) return
+    const mod = event.metaKey || event.ctrlKey
+    if (!mod) return
+    const key = event.key.toLowerCase()
+    if (key === 'b' && !event.shiftKey) {
+      event.preventDefault(); wrapSelection('**', '**', '加粗文字')
+    } else if (key === 'i' && !event.shiftKey) {
+      event.preventDefault(); wrapSelection('*', '*', '斜体文字')
+    } else if (key === 'x' && event.shiftKey) {
+      event.preventDefault(); wrapSelection('~~', '~~', '删除文字')
+    } else if (key === 'e' && !event.shiftKey) {
+      event.preventDefault(); wrapSelection('`', '`', 'code')
+    } else if (key === 'k' && !event.shiftKey) {
+      event.preventDefault(); wrapSelection('[', '](https://)', '链接说明')
+    }
+  }
+
+  // Resolve only this upload. The author may have moved the caret, selected
+  // another paragraph or removed the placeholder while the file was in flight.
+  function resolveUpload(token: string, markdown: string) {
+    if(discussion){
+      discussion.resolve(token,markdown)
+      return
+    }
+    const current = latestValue.current
+    let start = current.indexOf(token)
+    if (start < 0) return
+    let end = start + token.length
+    if (!markdown) {
+      if (current[end] === '\n') end++
+      else if (current[start - 1] === '\n') start--
+    }
+    const el = textareaRef.current
+    if (el && el.value === current) {
+      const offset = (pos: number) => pos <= start ? pos : start + markdown.length + Math.max(0, pos - end)
+      const from = offset(el.selectionStart), to = offset(el.selectionEnd), direction = el.selectionDirection
+      el.setRangeText(markdown, start, end)
+      el.setSelectionRange(from, to, direction)
+      setLatest(el.value)
+    } else {
+      setLatest(current.slice(0, start) + markdown + current.slice(end))
+    }
+  }
+
   async function uploadAndInsertFiles(rawFiles: File[]) {
-    if (!projectId || !rawFiles.length) return
+    if (!projectId || !rawFiles.length || discussion?.disabled) return
     setHint(null)
     const valid: { file: File; kind: 'image' | 'file' }[] = []
     let lastError = ''
@@ -470,16 +770,20 @@ export function RequirementMarkdownEditor({
         lastError = checked.error
         continue
       }
+      if (!allowFiles && checked.kind === 'file') {
+        lastError = '此处仅支持插入图片（PNG/JPG/WebP/GIF/AVIF）'
+        continue
+      }
       const file = checked.kind === 'image' ? normalizeImageFile(raw, seqRef.current++) : raw
       valid.push({ file, kind: checked.kind })
     }
     if (lastError) setHint({ tone: 'error', text: lastError })
     if (!valid.length) return
 
-    setMode('edit')
+    ensureMarkdownEditableMode()
     const jobs = valid.map(({ file, kind }) => {
       const prefix = kind === 'image' ? '!' : ''
-      const token = `${prefix}[正在上传 ${escapeAlt(file.name)}…](#uploading-${seqRef.current++})`
+      const token = `${prefix}[正在上传 ${escapeAlt(file.name)}…](#uploading-${crypto.randomUUID()})`
       return { file, kind, token }
     })
     insertAtCursor(jobs.map(j => j.token).join('\n'))
@@ -490,13 +794,13 @@ export function RequirementMarkdownEditor({
     try {
       await Promise.all(jobs.map(async ({ file, kind, token }) => {
         try {
-          const saved = await uploadInlineAttachment(projectId, file)
+          const saved = await uploadInlineAttachment(projectId, file, discussion?'discussion':uploadTarget)
           const markdown = kind === 'image'
             ? `![${escapeAlt(saved.name)}](${saved.url})`
             : `[${escapeAlt(saved.name)}](${saved.url})`
-          setLatest(latestValue.current.replace(token, markdown))
+          resolveUpload(token, markdown)
         } catch (err: any) {
-          setLatest(latestValue.current.replace(token + '\n', '').replace('\n' + token, '').replace(token, ''))
+          resolveUpload(token, '')
           setHint({ tone: 'error', text: err?.message || '文件上传失败，请重试' })
         } finally {
           uploadCount.current = Math.max(0, uploadCount.current - 1)
@@ -512,7 +816,7 @@ export function RequirementMarkdownEditor({
     }
   }
 
-  function handlePaste(event: ClipboardEvent<HTMLTextAreaElement>) {
+  function handlePaste(event: ClipboardEvent) {
     const dt = event.clipboardData
     if (!dt) return
     const files: File[] = []
@@ -525,6 +829,7 @@ export function RequirementMarkdownEditor({
     }
     if (!files.length && dt.files?.length) files.push(...Array.from(dt.files))
     if (!files.length) return
+    if (delegateMedia) return
     event.preventDefault()
     void uploadAndInsertFiles(files)
   }
@@ -556,26 +861,62 @@ export function RequirementMarkdownEditor({
     event.preventDefault()
     dragDepth.current = 0
     setDragging(false)
+    if (delegateMedia) return
     const files = Array.from(event.dataTransfer?.files ?? [])
     if (files.length) void uploadAndInsertFiles(files)
   }
 
-  return <div className="work-md-editor">
-    <div className="work-md-bar">
-      <div className="row">
-        <label htmlFor={inputId} className="work-md-label">需求说明</label>
-        <Segmented
-          label="正文视图模式"
-          className="segments work-md-seg"
-          options={[{ value: 'edit', label: '编辑' }, { value: 'preview', label: '预览' }]}
-          value={mode}
-          onValueChange={v => setMode(v === 'preview' ? 'preview' : 'edit')}
-        />
+  const toolBtn = (label: string, title: string, icon: React.ReactNode, onClick: () => void, opts?: { active?: boolean; disabled?: boolean }) => (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      className={`work-md-tbtn${opts?.active ? ' on' : ''}`}
+      title={title}
+      aria-label={label}
+      aria-pressed={opts?.active}
+      disabled={discussion?.disabled||opts?.disabled}
+      onMouseDown={discussion?event=>event.preventDefault():undefined}
+      onClick={onClick}
+    >{icon}</Button>
+  )
+
+  return <div className={`work-md-editor${compact ? ' is-compact' : ''}`}>
+    {name && (mode === 'preview' || mode === 'rich') && <input type="hidden" name={name} value={value} />}
+    <div className="work-md-toolbar" role="toolbar" aria-label="文本格式工具栏">
+      <div className="work-md-fmt-group">
+        {discussion&&<div className="discussion-tools" onClickCapture={()=>{if(mode==='preview')switchMode('edit')}}>{discussion.actions}</div>}
+        {discussion&&toolBtn('文本格式','显示 Markdown 格式工具',<Type size={15}/>,()=>setFormatting(current=>!current),{active:formatting})}
+        {(!discussion||formatting)&&(mode === 'rich'
+          ? <>
+              {toolBtn('撤销', '撤销 (⌘Z)', <Undo2 size={15} aria-hidden />, () => richRef.current?.undo(), { disabled: !richHistory.canUndo })}
+              {toolBtn('重做', '重做 (⌘⇧Z)', <Redo2 size={15} aria-hidden />, () => richRef.current?.redo(), { disabled: !richHistory.canRedo })}
+              <span className="work-md-rich-tip">选中文字浮现样式条，行首输入 <code>/</code> 插入标题、列表、引用或代码块</span>
+            </>
+          : <>
+              {toolBtn('粗体', '粗体 (⌘B)', <Bold size={15} aria-hidden />, () => wrapSelection('**', '**', '加粗文字'))}
+              {toolBtn('斜体', '斜体 (⌘I)', <Italic size={15} aria-hidden />, () => wrapSelection('*', '*', '斜体文字'))}
+              {toolBtn('删除线', '删除线 (⌘⇧X)', <Strikethrough size={15} aria-hidden />, () => wrapSelection('~~', '~~', '删除文字'))}
+              {toolBtn(discussion?'引用文字':'引用', '引用文字', <Quote size={15} aria-hidden />, () => prefixLine('> ', '引用内容'))}
+              {toolBtn('一级标题', '一级标题', <Heading1 size={15} aria-hidden />, () => prefixLine('# ', '标题'))}
+              {toolBtn('二级标题', '二级标题', <Heading2 size={15} aria-hidden />, () => prefixLine('## ', '二级标题'))}
+              {toolBtn('三级标题', '三级标题', <Heading3 size={15} aria-hidden />, () => prefixLine('### ', '三级标题'))}
+              {toolBtn('无序列表', '无序列表', <List size={15} aria-hidden />, () => prefixLine('- ', '列表项'))}
+              {toolBtn('有序列表', '有序列表', <ListOrdered size={15} aria-hidden />, () => prefixLine('1. ', '列表项'))}
+              {toolBtn('插入链接', '插入链接 (⌘K)', <Link2 size={15} aria-hidden />, () => wrapSelection('[', '](https://)', '链接说明'))}
+              {toolBtn('行内代码', '行内代码 (⌘E)', <Code size={15} aria-hidden />, () => wrapSelection('`', '`', 'code'))}
+              {toolBtn('插入表格', '插入表格', <Table2 size={15} aria-hidden />, insertTable)}
+            </>)}
+        {showTemplate && <><span className="work-md-sep" aria-hidden="true" /><Btn size="sm" variant="ghost" icon={FileText} className="work-md-tpl-btn" onClick={applyTemplate}>一键填入模板</Btn></>}
       </div>
-      <div className="row work-md-tools">
-        <Btn size="sm" icon={FileText} onClick={applyTemplate}>一键填入模板</Btn>
-        {projectId && <Btn size="sm" icon={ImageIcon} disabled={uploading} onClick={() => imageInputRef.current?.click()}>插入图片</Btn>}
-        {projectId && <Btn size="sm" icon={Paperclip} disabled={uploading} onClick={() => fileInputRef.current?.click()}>插入文件</Btn>}
+      <div className="work-md-view-group">
+        {projectId && toolBtn('插入图片', '插入图片', <ImageIcon size={15} aria-hidden />, () => imageInputRef.current?.click(), { disabled: uploading })}
+        {projectId && allowFiles && toolBtn('插入文件', '插入文件（HTML 原型 / TXT / MD / PDF / ZIP 等）', <Paperclip size={15} aria-hidden />, () => fileInputRef.current?.click(), { disabled: uploading })}
+        <span className="work-md-sep" aria-hidden="true" />
+        {toolBtn('编辑', '仅编辑（Markdown）', <Pencil size={15} aria-hidden />, () => switchMode('edit'), { active: mode === 'edit' })}
+        {toolBtn('分栏', '左右分栏实时预览', <Columns2 size={15} aria-hidden />, () => switchMode('split'), { active: mode === 'split' })}
+        {!discussion&&toolBtn('富文本', '所见即所得富文本编辑（UIArc）', <Sparkles size={15} aria-hidden />, () => switchMode('rich'), { active: mode === 'rich' })}
+        {toolBtn('预览', '仅预览', <Eye size={15} aria-hidden />, () => switchMode('preview'), { active: mode === 'preview' })}
       </div>
     </div>
 
@@ -593,7 +934,7 @@ export function RequirementMarkdownEditor({
       }}
     />
 
-    <input
+    {allowFiles && <input
       ref={fileInputRef}
       type="file"
       className="work-sr-input"
@@ -605,40 +946,72 @@ export function RequirementMarkdownEditor({
         if (e.target.files?.length) void uploadAndInsertFiles(Array.from(e.target.files))
         e.target.value = ''
       }}
-    />
+    />}
+
+    {mode === 'rich' && hasRichUnsupportedSyntax && (
+      <div className="work-md-rich-warn">
+        <Alert tone="info" title="当前正文含表格或内嵌图片">
+          富文本模式专注纯文字与基础排版，修改会简化表格与内嵌图片；如需保留完整表格与图片，建议切回「分栏预览」。
+        </Alert>
+      </div>
+    )}
 
     <div
-      className={`work-md-surface${dragging ? ' dragging' : ''}`}
+      className={`work-md-surface is-${mode}${dragging ? ' dragging' : ''}`}
       onDragEnter={handleDragEnter}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
-      {mode === 'edit'
-        ? <textarea
-            ref={textareaRef}
-            id={inputId}
-            className="work-md-textarea"
-            rows={7}
-            placeholder="支持 Markdown（标题、列表、表格、代码）。可直接粘贴（Ctrl/⌘ + V）或拖入图片、HTML 原型与文档，也可点击「一键填入模板」。"
-            value={value}
-            onChange={e => setLatest(e.target.value)}
-            onPaste={handlePaste}
-          />
-        : <div className="work-md-preview" role="region" aria-label="需求说明预览">
-            {value.trim()
-              ? <RequirementMarkdown text={value} projectId={projectId} />
-              : <span className="muted">尚未填写需求说明，可切换到「编辑」输入 Markdown 或点击「一键填入模板」。</span>}
-          </div>}
+      {mode === 'rich'
+        ? <div className="work-md-pane work-md-pane-rich">
+            <RichTextEditor
+              ref={richRef}
+              aria-label={label}
+              defaultMarkdown={value}
+              placeholder="输入正文，选中文字设置样式，输入 / 插入区块…"
+              blockHint="输入 / 插入标题、列表、引用或代码块"
+              onHistoryChange={setRichHistory}
+              onChange={next => {
+                if (!richReady.current) { richReady.current = true; return }
+                setLatest(next.markdown)
+              }}
+            />
+          </div>
+        : <>
+            {(mode !== 'preview'||discussion) && <div className="work-md-pane work-md-pane-edit" style={mode==='preview'?{display:'none'}:undefined}>
+              {discussion?<div className="discussion-write" onKeyDown={handleTextareaKeyDown} onPaste={handlePaste}>
+                {discussion.input(area=>{textareaRef.current=area})}
+              </div>:<><label htmlFor={inputId} className="work-sr-input">{label}</label>
+              <textarea
+                ref={textareaRef}
+                id={inputId}
+                name={name}
+                required={required}
+                className="work-md-textarea"
+                rows={compact ? 8 : 12}
+                placeholder={placeholder}
+                value={value}
+                onChange={e => setLatest(e.target.value)}
+                onKeyDown={handleTextareaKeyDown}
+                onPaste={handlePaste}
+              /></>}
+            </div>}
+            {mode !== 'edit' && <div className="work-md-pane work-md-preview" role="region" aria-label={mode === 'preview' ? label + '预览' : '正文实时预览'}>
+              {value.trim()
+                ? discussion?.preview??<RequirementMarkdown text={value} projectId={projectId} />
+                : <span className="muted">正文预览</span>}
+            </div>}
+          </>}
       {dragging && <div className="work-md-drop-hint" aria-hidden="true">松开鼠标上传并插入正文</div>}
     </div>
 
-    <div className="work-md-foot">
+    {(uploading || hint) && <div className="work-md-foot">
       {uploading
         ? <small className="work-md-uploading"><LoaderCircle size={13} className="work-spin" aria-hidden />正在上传文件并插入正文…</small>
         : hint
           ? <small className={hint.tone === 'error' ? 'red' : 'muted'} role={hint.tone === 'error' ? 'alert' : 'status'}>{hint.text}</small>
-          : <small>支持 Markdown 排版 · 粘贴或拖入图片、HTML 原型、TXT 等文件自动插入下载标签</small>}
-    </div>
+          : null}
+    </div>}
   </div>
 }

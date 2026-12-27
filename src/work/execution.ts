@@ -28,9 +28,14 @@ export function activity(run:Entity,handoff?:Entity,now=Date.now()):Activity{
     time:reported||(status!=='运行中'&&run.endedAt)||run.startedAt}
 }
 export function executionIndex(data:Snapshot,now=Date.now()){
-  const reqs=new Map(data.requirements.map(r=>[r.id,r]))
-  const tasks=new Map(data.requirements.flatMap(req=>req.tasks.map(task=>[task.id,{task,req}] as const)))
-  const bugs=new Map(data.bugs.map(b=>[b.id,b]))
+  const reqs=new Map<string,Requirement>()
+  const tasks=new Map<string,{task:Task,req:Requirement}>()
+  for(const req of data.requirements){
+    reqs.set(req.id,req)
+    for(const task of req.tasks)tasks.set(task.id,{task,req})
+  }
+  const bugs=new Map<string,Entity>()
+  for(const bug of data.bugs)bugs.set(bug.id,bug)
   const maintenance=new Map(data.maintenance.map(m=>[m.id,m]))
   const notes=new Map(data.handoffs.filter(h=>h.runId).map(h=>[h.runId,h]))
   const queued=new Map((data.automationQueue??[]).map(q=>[q.kind+'/'+q.id,q]))
@@ -64,7 +69,7 @@ export function executionIndex(data:Snapshot,now=Date.now()){
   }
   // Surface blocked work first, then business activity, never sort by heartbeat.
   for(const rows of byRequirement.values())rows.sort((a,b)=>b.tab-a.tab||(b.time||'').localeCompare(a.time||''))
-  return {all,byRequirement,latest,queued}
+  return {all,byRequirement,latest,queued,reqs,tasks,bugs}
 }
 export function activityText(row:Activity) {
   const status=row.tab===13?'待接管 · '+row.state:row.state

@@ -1,4 +1,6 @@
+import {permitsDuty} from '../../src/roles.ts'
 import { uid, type Context } from '../core.ts'
+import { canRepair, canRetest } from '../extra/bugs.ts'
 import { checkRevision, conflict, deny, findWork, frozen, invalid, iso, lastRuns, liveReason, lostOwner, manager, now, objects, policy, reviewStatus, running, verificationKey, workKey, type Row, type Work } from './queue.ts'
 import { costLimit, policyForWork } from './limits.ts'
 import { maintenance, maintenanceRule, ownsMaintenance, ruleStatus } from './maintenance.ts'
@@ -48,6 +50,11 @@ function touch(ctx: Context, row: Row, log: string) {
 // The original developer remains attached to every independent verification round.
 export function transfer(ctx: Context, w: Work, r: Row, to: string) {
   const { item, kind, req } = w
+  // These are leases on a follow-up, never a reassignment of the original author.
+  if (['integrate','review','assist'].includes(r.step)) {
+    if (to) conflict('请核对后交回该步骤，不改变原负责人的归属')
+    return
+  }
   if (r.action === 'verify') {
     // An escalated rejection has already returned the object to its developer.
     // A reviewed requeue resets the retry budget without changing authorship.
@@ -172,10 +179,10 @@ export function manage(ctx: Context, type: string, p: Row) {
   if (!r) deny()
   const issuerPause = type === 'automation.pause' && ctx.data.agents.some((a: Row) => a.id === r.agentId && a.issuedBy === ctx.actor.id)
   const roleAllowed = r.action === 'verify'
-    ? ctx.actor.role === 'qa' && (!ctx.actor.profileId || ctx.actor.permissions?.includes('verify') === true)
+    ? permitsDuty(ctx.actor,'verify','qa')
     : r.action === 'plan'
-      ? ctx.actor.role === 'dev' && (!ctx.actor.profileId || ctx.actor.permissions?.includes('plan') === true)
-      : ctx.actor.role === 'dev' && (!ctx.actor.profileId || ctx.actor.permissions?.includes('develop') === true)
+      ? permitsDuty(ctx.actor,'plan','dev')
+      : permitsDuty(ctx.actor,'develop','dev')
   if (!manager(ctx) && !roleAllowed && !issuerPause) deny()
   checkRevision(r,p.revision)
   if (lastRuns(ctx).get(workKey(r.kind,r.workId)) !== r) conflict('已有后续运行')
@@ -192,6 +199,10 @@ export function manage(ctx: Context, type: string, p: Row) {
   if (r.state === '已接管' && (take || (r.takenBy !== ctx.actor.name && !manager(ctx)))) deny()
   if (![running,...frozen,'已接管','已失败','等待中'].includes(r.state)) conflict('此轮次已经结束')
   if (!take && !manager(ctx) && r.takenBy !== ctx.actor.name) deny('仅管理员或当前接管人可以交回')
+  if(r.orderId && !p.evidence?.trim())conflict('自主执行须记录原作业已经停止或隔离及现场核对的依据')
+  if (take && work.kind === 'bug' && !(r.action === 'verify' ? canRetest(ctx,work.item) : canRepair(ctx.actor))) {
+    deny('接管人须有本轮修复或独立复测权限，可核对后交回队列')
+  }
   const to = take ? ctx.actor.name : ''
   if (take && r.action === 'verify') r._verification = verificationKey(work.item)
   transfer(ctx,work,r,to)

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { actions } from '../server/automation/contract.ts'
+import { autoAttached } from '../server/automation/skill-match.ts'
 import { ApiError, type Json } from './api.ts'
 import { runAdapter, type Local } from './adapter.ts'
 import type { Session } from './session.ts'
@@ -27,6 +28,7 @@ function hasPrivateKey(value: unknown): boolean {
   return false
 }
 const tools = new Map([
+  ['workflow.integrate','submit_candidate'], ['workflow.review','review_candidate'], ['task.resume','resolve_assistance'],
   ['plan','plan_requirement'], ['task.deliver','submit_delivery'], ['task.assist','request_assistance'],
   ['task.integrate','transition_work'], ['task.verify','submit_verification'], ['bug.create','report_bug'],
   ['bug.fix','submit_fix'], ['bug.retest','submit_retest'], ['maintenance.complete','complete_maintenance'],
@@ -134,11 +136,25 @@ async function job(session:Session, ticket:Json, local:Local, workspace:string, 
       await consumeDecisions(session,context.decisions,stop)
       await enqueue('renew_execution',{})
       const execution = basis ? await currentContext() : undefined
+      // Grants may change between reading a work item and renewing its lease.
+      // Pass one copy of each current routed guide to the adapter.
+      const {skills:matched,baseSkills, ...executionData}=execution ?? {}
+      if(baseSkills)context.baseSkills=baseSkills
+      if (execution && (matched || context.skills?.some(autoAttached))) {
+        context.skills=[...(matched ?? []), ...(context.skills ?? []).filter((s:Json)=>!autoAttached(s))]
+      }
       schedule()
       const input = { ...context, action:run.action, kind:run.kind, round:run.round, workspace,
-        ...(execution && {context:execution}),
+        ...(execution && {context:executionData}),
         deadline:run.deadline, resources:run.resources, conflicts:run.conflicts,
         maxCost:run.maxCost ?? null,costUnit:run.costUnit ?? '',cost:run.cost ?? null }
+      const materials=executionData.workflow?.materials
+      if(local.profile && materials?.attachments?.length){
+        const files=await session.readMaterials(materials,stop)
+        materials.files=files
+        await enqueue('report_progress',{progress:'已读取 '+files.length+' 份授权资料',
+          next:files.map(file=>file.id+' '+file.sha256).join('\n').slice(0,1950)})
+      }
       const serialized=JSON.stringify(input)
       if (hasPrivateKey(input) || serialized.includes(ticket.lease) || /dfa_[a-z0-9_-]{43}|-----BEGIN [A-Z ]*PRIVATE KEY-----/i.test(serialized)) {
         throw new ApiError(400,'PRIVATE_INPUT','执行输入包含私有字段，已停止传入适配器')
@@ -157,6 +173,15 @@ async function job(session:Session, ticket:Json, local:Local, workspace:string, 
       await serial
     }
     // Terminal transitions follow actual process exit and all prior heartbeats.
+    if(local.profile&&(terminal.type==='command'||terminal.rework||terminal.draft)){
+      const latest=await currentContext()
+      // A sibling can advance the parent revision without changing these inputs.
+      // Use the refreshed revision only for a question about this exact task.
+      if(terminal.command==='decision.create' && run.kind==='task' && terminal.payload.task===run.workId &&
+          terminal.payload.req===latest.requirement?.id && terminal.payload.revision===basis.requirement.revision){
+        terminal.payload.revision=latest.requirement.revision
+      }
+    }
     await send(terminal)
   }
   try {
@@ -172,7 +197,7 @@ async function job(session:Session, ticket:Json, local:Local, workspace:string, 
     // and run revision. Unconfirmed writes, expiry and takeover stay untouched.
     if (lost || signal.aborted || !(error instanceof ApiError) || ![400,403,409,413,422].includes(error.status)
         || ['IDEMPOTENCY_CONFLICT','LEASE_ENDED','OUTCOME_UNKNOWN','STALE_CONTEXT'].includes(error.code)) throw error
-    await write('report_failure',{retryable:false,reason:error.code==='CONTEXT_CHANGED' ? error.message :
+    await write('report_failure',{retryable:false,...(error.code==='MATERIAL_MISSING'&&{category:'approval'}),reason:['CONTEXT_CHANGED','MATERIAL_MISSING'].includes(error.code) ? error.message :
       '工作项请求被拒绝（HTTP '+error.status+'），请核对当前修订、权限和本轮产物'})
   }
   return {id:run.id,state:run.state,workId:run.workId,round:run.round,workspace,
@@ -183,7 +208,8 @@ export function filters(env = process.env) {
   if (!requested.length || !requested.every(a=>actions.some(k=>k===a))) throw new ApiError(400,'CONFIG','请核对 DEVFLOW_ACTIONS')
   return [...new Set(requested)]
 }
-export async function runOnce(session:Session, local:Local, requested:string[], signal:AbortSignal) {
+type Runner = ReturnType<Session['runner']>
+export async function runOnce(session:Session, local:Local, requested:string[], signal:AbortSignal, runner?:Runner) {
   signal.throwIfAborted()
   const {policy,agent,decisions} = await session.call('get_project_context',{includeRuns:false,includeBaseSkills:false,decisionActions:requested})
   if (policy.mode !== 'auto' || policy.paused) return null
@@ -193,22 +219,37 @@ export async function runOnce(session:Session, local:Local, requested:string[], 
   signal.throwIfAborted()
   const workspace = 'job-' + randomUUID()
   const claimId = randomUUID()
-  const ticket = await session.write('claim_next',{actions:allowed,workspace},claimId)
+  const ticket = await session.write('claim_next',{actions:allowed,workspace,...(local.profile&&{profile:local.profile})},claimId)
   if (!ticket) return null
+  await runner?.prepare('busy')
   return job(session,ticket,local,workspace,signal,claimId)
 }
 export async function loop(session:Session, local:Local, options:{ signal:AbortSignal, once:boolean, actions:string[], pollMs:number,
     emit:(row:Json)=>void }) {
   const {signal,once,actions,pollMs,emit} = options
-  let idle=0, lastSeen=0
+  const runner=local.profile && !once ? session.runner?.(local.profile,signal) : undefined
+  let idle=0, lastSeen=0, lastInspection=0, lastStatus=''
+  let cursor:number|null=null
   while (!signal.aborted) {
     try {
       if (Date.now()-lastSeen >= 60000) {
         await session.write('client_heartbeat',{mode:once ? 'scheduled' : 'daemon'})
         lastSeen=Date.now()
       }
-      const result = await runOnce(session,local,actions,signal)
-      if (result) { emit(result); idle=0 }
+      await runner?.prepare()
+      const result = await runOnce(session,local,actions,signal,runner)
+      await runner?.settled()
+      if (result) { emit(result); idle=0; lastInspection=0; cursor=null; lastStatus='' }
+      // A single read per interval explains otherwise silent queues. Inspect only
+      // after an empty poll, never call a model or infer a lease from this result.
+      if(!result && !once && local.profile && Date.now()-lastInspection>=60000){
+        lastInspection=Date.now()
+        const page=await session.call('list_tasks',{inspection:{profile:local.profile,workspace:'inspection',actions,...(cursor!=null&&{cursor})}})
+        cursor=page.nextCursor
+        const state=page.items?.length?JSON.stringify(page.items):''
+        if(state!==lastStatus)emit({inspection:page.items})
+        lastStatus=state
+      }
       if (once) return
       if (result) continue
     } catch(error) {
@@ -221,9 +262,11 @@ export async function loop(session:Session, local:Local, options:{ signal:AbortS
       // A single paused run loses its lease. Keep polling unrelated work only
       // after a fresh read confirms that the delegation itself is still live.
       if (error.status === 403) await session.call('get_project_context',{includeRuns:false})
+      if (local.profile) await runner?.prepare('blocked')
       emit({code:error.code,status:error.status,...(error.operationId && {operationId:error.operationId})})
     }
     const delay = Math.min(30000,pollMs * 2 ** Math.min(idle++,5))
-    await sleep(delay,undefined,{signal}).catch(()=>undefined)
+    if(runner)await runner.wait(delay)
+    else await sleep(delay,undefined,{signal}).catch(()=>undefined)
   }
 }

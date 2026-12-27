@@ -1,7 +1,8 @@
+import {extraRolesSql,hydrateRoles} from '../member-roles.ts'
 import type { FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { fail, type Actor, type ProjectData } from '../core.ts'
-import { transaction, type Connection, type Database } from '../db.ts'
+import { projectRead, projectStamp, transaction, type Connection, type Database } from '../db.ts'
 import { digest, session } from '../identity.ts'
 import { operationId as operationSchema } from '../automation/contract.ts'
 import {
@@ -25,7 +26,6 @@ import {
   mondayOf,
   monthEnd,
   personDaysForEntries,
-  resolveTarget,
   round2,
   todayInTimezone,
   type EstimateRecord,
@@ -39,7 +39,7 @@ import {
 import { buildWorkbook, type XlsxSheet } from './xlsx.ts'
 
 const uuidSchema = z.uuid()
-const monthSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/)
+const monthSchema = z.string().regex(/^(?!0000)\d{4}-(0[1-9]|1[0-2])$/)
 const dateSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/).refine(validCalendarDate, '工作日期无效')
 const workKindSchema = z.enum(WH_ALL_KINDS)
 const targetKindSchema = z.enum(['requirement', 'task', 'bug', 'maintenance', 'other'])
@@ -52,8 +52,7 @@ function stable(x: any): any {
 
 function validCalendarDate(dateStr: string): boolean {
   const [y, m, d] = dateStr.split('-').map(Number)
-  const dt = new Date(Date.UTC(y, m - 1, d))
-  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d
+  return y > 0 && m >= 1 && m <= 12 && d >= 1 && d <= daysInMonth(dateStr.slice(0,7))
 }
 
 interface AuthorizedProject {
@@ -80,8 +79,7 @@ async function humanSession(conn: Connection, req: FastifyRequest) {
 
 function actorFromRow(access: { id: string; name: string }, row: any): Actor {
   const actor: Actor = { id: access.id, name: access.name, kind: 'human', role: row.role }
-  if (row.profile_id) Object.assign(actor, { profileId: row.profile_id, profileName: row.profile_name, permissions: row.permissions ?? [] })
-  return actor
+  return hydrateRoles(actor,row)
 }
 
 function permsOf(actor: Actor) {
@@ -94,15 +92,18 @@ function permsOf(actor: Actor) {
   }
 }
 
-async function loadAuthorizedProjects(conn: Connection, access: { id: string; name: string }): Promise<AuthorizedProject[]> {
+async function loadAuthorizedProjects(conn: Connection, access: { id: string; name: string }, stateFor: string | null, db?:Database): Promise<AuthorizedProject[]> {
+  const read=db && stateFor && stateFor!=='all' ? projectRead(db,stateFor) : undefined
   const { rows } = await conn.query(
-    `SELECT p.id, p.name, p.prefix, p.state, p.revision, m.role, m.profile_id, r.name AS profile_name, r.permissions
+    `SELECT p.id, p.name, p.prefix, ${projectStamp} AS stamp,
+            CASE WHEN ($2::text='all' OR p.id::text=$2) AND ${projectStamp} IS DISTINCT FROM $3::text THEN p.state::text END AS state,
+            p.revision, m.role, m.profile_id, r.name AS profile_name, r.permissions, ${extraRolesSql}
      FROM df_project p
      JOIN df_member m ON p.id = m.project_id
      LEFT JOIN df_access_role r ON r.id = m.profile_id
      WHERE m.principal_id = $1 AND m.active
      ORDER BY p.created_at, p.id`,
-    [access.id],
+    [access.id, stateFor, read?.stamp??null],
   )
   return rows.map((row: any) => {
     const actor = actorFromRow(access, row)
@@ -111,7 +112,7 @@ async function loadAuthorizedProjects(conn: Connection, access: { id: string; na
       name: row.name,
       prefix: row.prefix,
       revision: Number(row.revision),
-      data: row.state,
+      data: read && row.id===stateFor ? read.decode(row) : row.state && JSON.parse(row.state),
       actor,
       perms: permsOf(actor),
     }
@@ -196,13 +197,13 @@ function defaultMonthStatus(projectId: string, month: string): MonthStatus {
   }
 }
 
-async function loadEstimates(conn: Connection, projectIds: string[]): Promise<Map<string, EstimateRecord>> {
+async function loadEstimates(conn: Connection, projectIds: string[], reqId?: string): Promise<Map<string, EstimateRecord>> {
   const map = new Map<string, EstimateRecord>()
   if (!projectIds.length) return map
   const { rows } = await conn.query(
     `SELECT project_id, req_id, minutes, basis, samples, revision, updated_by_name, updated_at, history
-     FROM df_work_hour_estimate WHERE project_id = ANY($1::uuid[])`,
-    [projectIds],
+     FROM df_work_hour_estimate WHERE project_id = ANY($1::uuid[]) AND ($2::text IS NULL OR req_id=$2)`,
+    [projectIds, reqId ?? null],
   )
   for (const r of rows) {
     map.set(`${r.project_id}|${r.req_id}`, {
@@ -220,7 +221,10 @@ async function loadEstimates(conn: Connection, projectIds: string[]): Promise<Ma
   return map
 }
 
-function mapEntryRow(r: any, projectNames: Map<string, string>): WorkEntry {
+type ReportEntry = Pick<WorkEntry, 'id' | 'projectId' | 'principalId' | 'personName' | 'workDate' | 'month' |
+  'targetTitle' | 'reqId' | 'versionName' | 'direction' | 'workKind' | 'minutes' | 'runId'>
+
+function mapReportEntry(r: any): ReportEntry {
   const workDate = r.work_date instanceof Date
     ? r.work_date.toISOString().slice(0, 10)
     : String(r.work_date).slice(0, 10)
@@ -228,23 +232,30 @@ function mapEntryRow(r: any, projectNames: Map<string, string>): WorkEntry {
   return {
     id: r.id,
     projectId: r.project_id,
-    projectName: projectNames.get(r.project_id) ?? '',
     principalId: r.principal_id,
     personName: r.current_name || r.person_name,
     workDate,
     month: workDate.slice(0, 7),
-    targetKind: r.target_kind as TargetKind,
-    targetId: r.target_id,
     targetTitle: r.target_title,
     reqId: r.req_id || '',
     versionName: r.version_name || '未关联',
     direction: r.direction || '通用',
     workKind: r.work_kind as WorkKind,
     minutes,
-    hours: minutesToHours(minutes),
+    runId: r.run_id || '',
+  }
+}
+
+function mapEntryRow(r: any, projectNames: Map<string, string>): WorkEntry {
+  const entry = mapReportEntry(r)
+  return {
+    ...entry,
+    projectName: projectNames.get(r.project_id) ?? '',
+    targetKind: r.target_kind as TargetKind,
+    targetId: r.target_id,
+    hours: minutesToHours(entry.minutes),
     note: r.note || '',
     sourceRef: r.source_ref || '',
-    runId: r.run_id || '',
     revision: Number(r.revision),
     voidedAt: r.voided_at ? new Date(r.voided_at).toISOString() : null,
     createdAt: r.created_at ? new Date(r.created_at).toISOString() : '',
@@ -252,19 +263,24 @@ function mapEntryRow(r: any, projectNames: Map<string, string>): WorkEntry {
   }
 }
 
-async function queryEntries(
-  conn: Connection,
-  projectNames: Map<string, string>,
-  opts: {
-    projectIds: string[]
-    principalId?: string
-    dateFrom?: string
-    dateTo?: string
-    reqId?: string
-    entryId?: string
-    includeVoided?: boolean
-  },
-): Promise<WorkEntry[]> {
+type EntryQuery = {
+  projectIds: string[]
+  principalId?: string
+  dateFrom?: string
+  dateTo?: string
+  reqId?: string
+  entryId?: string
+  entryIds?: string[]
+  includeVoided?: boolean
+  targetKind?: TargetKind
+  targetId?: string
+  workKind?: WorkKind
+  groupKinds?: WorkKind[]
+  direction?: string
+  version?: string
+}
+
+async function queryEntryRows(conn: Connection, opts: EntryQuery, summaryOnly: boolean) {
   if (!opts.projectIds.length) return []
   const where: string[] = ['w.project_id = ANY($1::uuid[])']
   const params: any[] = [opts.projectIds]
@@ -274,20 +290,31 @@ async function queryEntries(
   if (opts.dateTo) { params.push(opts.dateTo); where.push(`w.work_date <= $${params.length}::date`) }
   if (opts.reqId !== undefined) { params.push(opts.reqId); where.push(`w.req_id = $${params.length}`) }
   if (opts.entryId) { params.push(opts.entryId); where.push(`w.id = $${params.length}`) }
+  if (opts.entryIds) { params.push(opts.entryIds); where.push(`w.id = ANY($${params.length}::text[])`) }
+  if (opts.targetKind) { params.push(opts.targetKind); where.push(`w.target_kind = $${params.length}`) }
+  if (opts.targetId) { params.push(opts.targetId); where.push(`w.target_id = $${params.length}`) }
+  if (opts.workKind) { params.push(opts.workKind); where.push(`w.work_kind = $${params.length}`) }
+  if (opts.groupKinds) { params.push(opts.groupKinds); where.push(`w.work_kind = ANY($${params.length}::text[])`) }
+  if (opts.direction) { params.push(opts.direction); where.push(`COALESCE(NULLIF(w.direction,''),'通用') = $${params.length}`) }
+  if (opts.version) { params.push(opts.version); where.push(`COALESCE(NULLIF(w.version_name,''),'未关联') = $${params.length}`) }
 
+  const details = summaryOnly ? '' : ', w.target_kind, w.target_id, w.note, w.source_ref, w.revision, w.voided_at, w.created_at, w.updated_at'
   const { rows } = await conn.query(
     `SELECT w.id, w.project_id, w.principal_id, w.person_name, p.name AS current_name,
             to_char(w.work_date, 'YYYY-MM-DD') AS work_date,
-            w.target_kind, w.target_id, w.target_title, w.req_id, w.version_name,
-            w.direction, w.work_kind, w.minutes, w.note, w.source_ref, w.run_id,
-            w.revision, w.voided_at, w.created_at, w.updated_at
+            w.target_title, w.req_id, w.version_name, w.direction, w.work_kind, w.minutes, w.run_id${details}
      FROM df_work_hour w
      LEFT JOIN df_principal p ON p.id = w.principal_id
      WHERE ${where.join(' AND ')}
      ORDER BY w.work_date DESC, w.id DESC`,
     params,
   )
-  return rows.map((r: any) => mapEntryRow(r, projectNames))
+  return rows
+}
+
+async function queryEntries(conn: Connection, projectNames: Map<string,string>, opts: EntryQuery) {
+  const rows = await queryEntryRows(conn, opts, false)
+  return rows.map(row => mapEntryRow(row, projectNames))
 }
 
 async function previousWhOp(
@@ -316,7 +343,7 @@ async function lockMemberProject(conn: Connection, req: FastifyRequest, projectI
   // Lock principal first, then project, in a consistent global order to prevent deadlocks
   await conn.query('SELECT id FROM df_principal WHERE id = $1 FOR UPDATE', [access.id])
   const { rows: [row] } = await conn.query(
-    `SELECT p.id, p.name, p.prefix, p.state, p.revision, m.role, m.profile_id, r.name AS profile_name, r.permissions
+    `SELECT p.id, p.name, p.prefix, p.state, p.revision, m.role, m.profile_id, r.name AS profile_name, r.permissions, ${extraRolesSql}
      FROM df_project p
      JOIN df_member m ON p.id = m.project_id
      LEFT JOIN df_access_role r ON r.id = m.profile_id
@@ -327,7 +354,7 @@ async function lockMemberProject(conn: Connection, req: FastifyRequest, projectI
   if (!row) fail(404, '项目不可用', 'NOT_FOUND')
   await humanSession(conn, req)
   const { rows: [member] } = await conn.query(
-    `SELECT m.role, m.profile_id, r.name AS profile_name, r.permissions
+    `SELECT m.role, m.profile_id, r.name AS profile_name, r.permissions, ${extraRolesSql}
      FROM df_member m LEFT JOIN df_access_role r ON r.id = m.profile_id
      WHERE m.project_id = $1 AND m.principal_id = $2 AND m.active`,
     [projectId, access.id],
@@ -385,7 +412,7 @@ export async function getWhWeek(db: Database, req: FastifyRequest) {
 
   return transaction(db, async conn => {
     const access = await humanSession(conn, req)
-    const projects = await loadAuthorizedProjects(conn, access)
+    const projects = await loadAuthorizedProjects(conn, access, q.projectId, db)
     const proj = projects.find(p => p.id === q.projectId)
     if (!proj) fail(404, '项目不可用', 'NOT_FOUND')
     if (!proj.perms.log) fail(403, '当前项目角色未获授权「填报和更正本人研发工时」', 'ROLE_PERMISSION')
@@ -413,7 +440,7 @@ export async function getWhWeek(db: Database, req: FastifyRequest) {
     const weekEntries = entries.filter(e => e.workDate >= weekStart && e.workDate <= weekEnd)
     const dayEntries = entries.filter(e => e.workDate === anchorDate)
     const catalog = buildProjectCatalog(proj.id, proj.name, proj.data, rule.allowNonReq)
-    const suggestions = buildDailySuggestions(proj.id, proj.name, proj.data, proj.actor, anchorDate, dayEntries, rule.timezone)
+    const suggestions = buildDailySuggestions(proj.id, proj.name, proj.data, proj.actor, anchorDate, dayEntries, rule.timezone, catalog)
 
     const days = weekDates.map(date => {
       const m = date.slice(0, 7)
@@ -467,6 +494,8 @@ export async function getWhEntries(db: Database, req: FastifyRequest) {
     targetId: z.string().max(64).optional(),
     personId: uuidSchema.optional(),
     workKind: workKindSchema.optional(),
+    groupKinds: z.string().max(128).transform(value => value.split(',')).pipe(z.array(workKindSchema).min(1).max(WH_ALL_KINDS.length)).optional(),
+    onlyUnattributed: z.enum(['0','1']).optional(),
     direction: z.string().max(32).optional(),
     version: z.string().max(64).optional(),
     includeHistory: z.enum(['0', '1']).optional(),
@@ -474,7 +503,7 @@ export async function getWhEntries(db: Database, req: FastifyRequest) {
 
   return transaction(db, async conn => {
     const access = await humanSession(conn, req)
-    const projects = await loadAuthorizedProjects(conn, access)
+    const projects = await loadAuthorizedProjects(conn, access, null)
     const mine = q.mine === '1'
 
     let targetProjects: AuthorizedProject[]
@@ -497,20 +526,22 @@ export async function getWhEntries(db: Database, req: FastifyRequest) {
     const projectNames = new Map(targetProjects.map(p => [p.id, p.name]))
     const dateFrom = q.dateFrom ?? (q.month ? `${q.month}-01` : undefined)
     const dateTo = q.dateTo ?? (q.month ? monthEnd(q.month) : undefined)
-    let entries = await queryEntries(conn, projectNames, {
+    if (dateFrom && dateTo && dateFrom > dateTo) fail(400,'开始日期不能晚于结束日期','INVALID_DATE')
+    if (q.onlyUnattributed === '1' && q.reqId) fail(400, '非需求工作不能同时指定需求编号', 'INVALID_INPUT')
+    const entries = await queryEntries(conn, projectNames, {
       projectIds: targetProjects.map(p => p.id),
       principalId: mine ? access.id : q.personId,
       dateFrom,
       dateTo,
-      reqId: q.reqId,
+      reqId: q.onlyUnattributed === '1' ? '' : q.reqId,
+      groupKinds: q.groupKinds,
       entryId: q.entryId,
+      targetKind: q.targetKind,
+      targetId: q.targetId,
+      workKind: q.workKind,
+      direction: q.direction,
+      version: q.version,
     })
-
-    if (q.targetKind) entries = entries.filter(e => e.targetKind === q.targetKind)
-    if (q.targetId) entries = entries.filter(e => e.targetId === q.targetId)
-    if (q.workKind) entries = entries.filter(e => e.workKind === q.workKind)
-    if (q.direction) entries = entries.filter(e => e.direction === q.direction)
-    if (q.version) entries = entries.filter(e => e.versionName === q.version)
 
     const historyByEntry: Record<string, any[]> = {}
     if (q.includeHistory === '1' && entries.length) {
@@ -696,6 +727,7 @@ export async function mutateWhEntry(db: Database, req: FastifyRequest) {
       return mapEntryRow(row, projectNames)
     }
 
+    let targets:Map<string,ReturnType<typeof buildProjectCatalog>[number]>|undefined
     const doCreate = async (item: {
       workDate: string
       targetKind: TargetKind
@@ -716,7 +748,9 @@ export async function mutateWhEntry(db: Database, req: FastifyRequest) {
       if (item.targetKind === 'other' && !rule.allowNonReq) {
         fail(403, '当前项目未开启非需求工时类别', 'NON_REQ_DISABLED')
       }
-      const target = resolveTarget(project.id, project.name, project.data, rule.allowNonReq, item.targetKind, item.targetId)
+      targets ??= new Map(buildProjectCatalog(project.id,project.name,project.data,rule.allowNonReq)
+        .map(target=>[target.targetKind+':'+target.targetId,target]))
+      const target = targets.get(item.targetKind+':'+item.targetId)
       if (!target) fail(404, `未在当前项目找到工作事项 ${item.targetId}`, 'TARGET_NOT_FOUND')
 
       const direction = (item.direction || target.direction || ROLE_DIRECTION[project.actor.role] || '通用').slice(0, 32)
@@ -911,6 +945,8 @@ export async function mutateWhEntry(db: Database, req: FastifyRequest) {
 
 interface ReportQueryParams {
   month: string
+  includeEntries?: boolean
+  preview?: boolean
   projectId?: string
   detailProjectId?: string
   version?: string
@@ -923,13 +959,78 @@ interface ReportQueryParams {
   entire?: boolean
 }
 
+function groupEntries(entries:ReportEntry[], keyFor:(row:ReportEntry)=>string) {
+  const groups=new Map<string,ReportEntry[]>()
+  for(const entry of entries){
+    const key=keyFor(entry)
+    const group=groups.get(key)
+    if(group)group.push(entry)
+    else groups.set(key,[entry])
+  }
+  return groups
+}
+
+function minutesByKind(entries:ReportEntry[], kinds:WorkKind[]){
+  const minutes:Record<string,number>=Object.fromEntries(kinds.map(kind=>[kind,0]))
+  for(const entry of entries)minutes[entry.workKind]+=entry.minutes
+  return minutes
+}
+
+async function priorMonths(conn: Connection, projectIds: string[], startDate: string) {
+  const { rows } = await conn.query(
+    `SELECT project_id, req_id, to_char(work_date,'YYYY-MM') AS month,
+            sum(minutes) AS minutes, bool_or(work_kind='人工复核') AS reviewed
+       FROM df_work_hour
+      WHERE project_id = ANY($1::uuid[]) AND work_date < $2::date AND voided_at IS NULL
+      GROUP BY project_id, req_id, to_char(work_date,'YYYY-MM')
+      ORDER BY month DESC`,
+    [projectIds, startDate],
+  )
+  const totals = new Map<string, Pick<ReportEntry, 'projectId' | 'month' | 'minutes'>[]>()
+  let reviewed = false
+  for (const row of rows) {
+    reviewed ||= row.reviewed
+    if (!row.req_id) continue
+    const key = row.project_id + '|' + row.req_id
+    const group = totals.get(key) ?? []
+    group.push({ projectId: row.project_id, month: row.month, minutes: Number(row.minutes) })
+    totals.set(key, group)
+  }
+  return { totals, reviewed }
+}
+
+async function monthFacets(conn: Connection, projectIds: string[], start: string, end: string) {
+  const { rows } = await conn.query(
+    `SELECT latest.principal_id AS "principalId", p.name AS "personName",
+            COALESCE(NULLIF(latest.version_name,''),'未关联') AS "versionName",
+            COALESCE(NULLIF(latest.direction,''),'通用') AS direction
+       FROM (
+         SELECT principal_id, version_name, direction, work_date, max(id) AS id
+           FROM df_work_hour
+          WHERE project_id = ANY($1::uuid[]) AND voided_at IS NULL AND work_date BETWEEN $2::date AND $3::date
+          GROUP BY principal_id, version_name, direction, work_date
+       ) latest JOIN df_principal p ON p.id = latest.principal_id
+      ORDER BY latest.work_date DESC, latest.id DESC`,
+    [projectIds, start, end],
+  )
+  const { rows: [review] } = await conn.query(
+    `SELECT EXISTS (SELECT 1 FROM df_work_hour WHERE project_id = ANY($1::uuid[])
+      AND work_date <= $2::date AND voided_at IS NULL AND work_kind = '人工复核') AS reviewed`,
+    [projectIds, end],
+  )
+  return { rows, reviewed: review.reviewed }
+}
+
+const isRework=(entry:ReportEntry)=>entry.workKind==='需求变更'||entry.workKind==='缺陷修复'||entry.workKind==='验收返工'
+
 async function computeReportData(
+  db: Database,
   conn: Connection,
   access: { id: string; name: string },
   params: ReportQueryParams,
   requireExport = false,
 ) {
-  const allProjects = await loadAuthorizedProjects(conn, access)
+  const allProjects = await loadAuthorizedProjects(conn, access, params.projectId || 'all', db)
   const summaryProjects = allProjects.filter(p => p.perms.summary)
 
   let scopedProjects: AuthorizedProject[]
@@ -950,7 +1051,6 @@ async function computeReportData(
   const projectNames = new Map(scopedProjects.map(p => [p.id, p.name]))
   const rules = await loadRuleMap(conn, projectIds)
   const monthsMap = await loadMonthMap(conn, projectIds)
-  const estimates = await loadEstimates(conn, projectIds)
 
   const month = params.month
   const endDate = monthEnd(month)
@@ -958,12 +1058,22 @@ async function computeReportData(
   const primaryRule = rules.get(scopedProjects[0].id)!
   const today = todayInTimezone(primaryRule.timezone)
 
-  // All entries up to end of selected month across scoped projects (needed for cumulative & estimates)
-  const allUpToMonth = await queryEntries(conn, projectNames, {
-    projectIds,
-    dateTo: endDate,
-  })
-  const monthAll = allUpToMonth.filter(e => e.workDate >= startDate && e.workDate <= endDate)
+  const canDetailAll = scopedProjects.every(p => p.perms.detail)
+  const includeEntries = canDetailAll && params.includeEntries !== false
+  const monthly = !params.reqId && params.targetReqId === undefined
+  const preview = monthly && includeEntries && params.preview
+  const singleReq = !requireExport && !params.entire && params.targetReqId === undefined ? params.reqId : undefined
+  const estimates = await loadEstimates(conn, projectIds, singleReq)
+  const facets = singleReq ? await monthFacets(conn, projectIds, startDate, endDate) : undefined
+  const prior = monthly ? await priorMonths(conn, projectIds, startDate) : undefined
+  const scope = { projectIds, reqId: singleReq, dateFrom: monthly ? startDate : undefined, dateTo: params.targetReqId === undefined ? endDate : undefined }
+  const historical = (includeEntries && !preview) || (params.reqId && canDetailAll && !requireExport)
+    ? await queryEntries(conn, projectNames, scope)
+    : (await queryEntryRows(conn, scope, true)).map(mapReportEntry)
+  const allUpToMonth = scope.dateTo ? historical : historical.filter(entry => entry.workDate <= endDate)
+  const monthAll = monthly ? allUpToMonth : allUpToMonth.filter(e => e.workDate >= startDate)
+  const requirementKey=(entry:ReportEntry)=>entry.projectId+'|'+entry.reqId
+  const cumulative=groupEntries(allUpToMonth,requirementKey)
 
   // Available filter options from the month's data + project metadata
   const versionSet = new Set<string>()
@@ -991,7 +1101,7 @@ async function computeReportData(
       for (const t of r.tasks || []) if (t.end) directionSet.add(t.end)
     }
   }
-  for (const e of monthAll) {
+  for (const e of facets?.rows ?? monthAll) {
     if (e.versionName) versionSet.add(e.versionName)
     if (e.direction) directionSet.add(e.direction)
     if (!peopleMap.has(e.principalId)) {
@@ -1007,7 +1117,8 @@ async function computeReportData(
   const effReqId = params.entire ? undefined : params.reqId
 
   const filterNarrowed = Boolean(effPersonId || effDirection || effWorkKind)
-  const filteredMonth = params.entire
+  const unfilteredScope = !effVersion && !effPersonId && !effDirection && !effWorkKind && !effReqId
+  const filteredMonth = unfilteredScope
     ? monthAll
     : monthAll.filter(e => {
         if (effVersion && e.versionName !== effVersion) return false
@@ -1018,30 +1129,22 @@ async function computeReportData(
         return true
       })
 
-  const hasHumanReview = filteredMonth.some(e => e.workKind === '人工复核') || allUpToMonth.some(e => e.workKind === '人工复核')
+  const hasHumanReview = facets?.reviewed ?? (prior?.reviewed || allUpToMonth.some(e => e.workKind === '人工复核'))
   const activeKinds: WorkKind[] = hasHumanReview ? [...WH_ALL_KINDS] : [...WH_CORE_KINDS]
 
   const totalMinutes = filteredMonth.reduce((s, e) => s + e.minutes, 0)
   const totalHours = minutesToHours(totalMinutes)
   const totalDays = personDaysForEntries(filteredMonth, rules, monthsMap)
-  const reworkMinutes = filteredMonth
-    .filter(e => e.workKind === '缺陷修复' || e.workKind === '验收返工')
-    .reduce((s, e) => s + e.minutes, 0)
-  const uniquePeople = new Set(filteredMonth.map(e => e.principalId))
-  const uniqueReqs = new Set(filteredMonth.filter(e => e.reqId).map(e => `${e.projectId}|${e.reqId}`))
+  const peopleTotalsByKind=minutesByKind(filteredMonth,activeKinds)
+  const reworkMinutes = peopleTotalsByKind['缺陷修复'] + peopleTotalsByKind['验收返工']
+  const reqBuckets = monthly && unfilteredScope ? cumulative : groupEntries(filteredMonth,requirementKey)
+  let reqCount = 0
+  for(const rows of reqBuckets.values())if(rows[0].reqId)reqCount++
 
   // 1. People summary table
-  const byPerson = new Map<string, WorkEntry[]>()
-  for (const e of filteredMonth) {
-    const arr = byPerson.get(e.principalId) ?? []
-    arr.push(e)
-    byPerson.set(e.principalId, arr)
-  }
+  const byPerson = groupEntries(filteredMonth,entry=>entry.principalId)
   const peopleRows = [...byPerson.entries()].map(([principalId, rows]) => {
-    const byKind: Record<string, number> = {}
-    for (const k of activeKinds) {
-      byKind[k] = rows.filter(r => r.workKind === k).reduce((s, r) => s + r.minutes, 0)
-    }
+    const byKind = minutesByKind(rows,activeKinds)
     const minutes = rows.reduce((s, r) => s + r.minutes, 0)
     const dirCounts = new Map<string, number>()
     for (const r of rows) dirCounts.set(r.direction, (dirCounts.get(r.direction) ?? 0) + r.minutes)
@@ -1057,11 +1160,6 @@ async function computeReportData(
       entryCount: rows.length,
     }
   }).sort((a, b) => b.totalMinutes - a.totalMinutes || a.personName.localeCompare(b.personName, 'zh-CN'))
-
-  const peopleTotalsByKind: Record<string, number> = {}
-  for (const k of activeKinds) {
-    peopleTotalsByKind[k] = filteredMonth.filter(r => r.workKind === k).reduce((s, r) => s + r.minutes, 0)
-  }
 
   // 2. Calendar rows
   const numDays = daysInMonth(month)
@@ -1089,14 +1187,14 @@ async function computeReportData(
   }
 
   const standardDaily = effectiveMinutesPerDay(primaryRule, monthsMap.get(`${scopedProjects[0].id}|${month}`), month)
-  const unfilteredScope = !effVersion && !effPersonId && !effDirection && !effWorkKind && !effReqId
 
   const calendarRows = [...calendarPeopleIds].map(pid => {
-    const own = filteredMonth.filter(e => e.principalId === pid)
+    const own = byPerson.get(pid) ?? []
+    const byDay = groupEntries(own,entry=>entry.workDate)
     const name = own[0]?.personName ?? peopleMap.get(pid)?.name ?? ''
     const totalMin = own.reduce((s, e) => s + e.minutes, 0)
     const cells = calendarDates.map(cd => {
-      const dayList = own.filter(e => e.workDate === cd.date)
+      const dayList = byDay.get(cd.date) ?? []
       const mins = dayList.reduce((s, e) => s + e.minutes, 0)
       const hasEntries = dayList.length > 0
       const explicitZero = hasEntries && mins === 0
@@ -1126,22 +1224,14 @@ async function computeReportData(
   }).filter(r => r.personName).sort((a, b) => b.totalMinutes - a.totalMinutes || a.personName.localeCompare(b.personName, 'zh-CN'))
 
   // 3. Request investment rows (deduplicated by entry ID; non-requirement entries grouped separately!)
-  const reqBuckets = new Map<string, WorkEntry[]>()
-  for (const e of filteredMonth) {
-    const key = e.reqId ? `${e.projectId}|${e.reqId}` : `${e.projectId}|`
-    const list = reqBuckets.get(key) ?? []
-    list.push(e)
-    reqBuckets.set(key, list)
-  }
-
   const requestRows = [...reqBuckets.entries()].map(([key, rows]) => {
-    const [projId, reqId] = key.split('|')
+    const {projectId:projId,reqId} = rows[0]
     const meta = reqId ? reqTitleMap.get(key) : undefined
     const monthMinutes = rows.reduce((s, e) => s + e.minutes, 0)
     // Cumulative & estimate ALWAYS computed on full requirement scope (never partial person slice!)
-    const fullCumRows = reqId
-      ? allUpToMonth.filter(e => e.projectId === projId && e.reqId === reqId)
-      : []
+    const earlier = prior?.totals.get(key)
+    const current = cumulative.get(key) ?? []
+    const fullCumRows = earlier ? [...current, ...earlier] : current
     const cumulativeMinutes = reqId ? fullCumRows.reduce((s, e) => s + e.minutes, 0) : null
     const cumulativeDays = reqId ? personDaysForEntries(fullCumRows, rules, monthsMap) : null
     const est = reqId ? estimates.get(key) : undefined
@@ -1175,16 +1265,10 @@ async function computeReportData(
   })
 
   // 4. Project & Version rows (deduplicating people and requirements per version AND in cross-version total)
-  const verBuckets = new Map<string, WorkEntry[]>()
-  for (const e of filteredMonth) {
-    const key = `${e.projectId}|${e.versionName || '未关联'}`
-    const list = verBuckets.get(key) ?? []
-    list.push(e)
-    verBuckets.set(key, list)
-  }
-  const versionRows = [...verBuckets.entries()].map(([key, rows]) => {
-    const [projId, versionName] = key.split('|')
-    const sumKinds = (kinds: WorkKind[]) => rows.filter(r => kinds.includes(r.workKind)).reduce((s, r) => s + r.minutes, 0)
+  const verBuckets = groupEntries(filteredMonth,entry=>entry.projectId+'|'+entry.versionName)
+  const versionRows = [...verBuckets.values()].map(rows => {
+    const {projectId:projId,versionName} = rows[0]
+    const minutes=minutesByKind(rows,activeKinds)
     const totalMin = rows.reduce((s, r) => s + r.minutes, 0)
     return {
       projectId: projId,
@@ -1192,11 +1276,11 @@ async function computeReportData(
       versionName,
       reqCount: new Set(rows.filter(r => r.reqId).map(r => r.reqId)).size,
       memberCount: new Set(rows.map(r => r.principalId)).size,
-      devMinutes: sumKinds(['需求开发']),
-      testMinutes: sumKinds(['联调测试']),
-      changeMinutes: sumKinds(['需求变更']),
-      reworkMinutes: sumKinds(['缺陷修复', '验收返工']),
-      otherMinutes: sumKinds(['技术维护', '人工复核', '其他']),
+      devMinutes: minutes['需求开发'],
+      testMinutes: minutes['联调测试'],
+      changeMinutes: minutes['需求变更'],
+      reworkMinutes: minutes['缺陷修复'] + minutes['验收返工'],
+      otherMinutes: minutes['技术维护'] + (minutes['人工复核'] ?? 0) + minutes['其他'],
       totalMinutes: totalMin,
       totalHours: minutesToHours(totalMin),
       personDays: personDaysForEntries(rows, rules, monthsMap),
@@ -1205,31 +1289,37 @@ async function computeReportData(
   }).sort((a, b) => b.totalMinutes - a.totalMinutes || a.projectName.localeCompare(b.projectName, 'zh-CN'))
 
   const versionTotal = {
-    reqCount: uniqueReqs.size,
-    memberCount: uniquePeople.size,
-    devMinutes: filteredMonth.filter(r => r.workKind === '需求开发').reduce((s, r) => s + r.minutes, 0),
-    testMinutes: filteredMonth.filter(r => r.workKind === '联调测试').reduce((s, r) => s + r.minutes, 0),
-    changeMinutes: filteredMonth.filter(r => r.workKind === '需求变更').reduce((s, r) => s + r.minutes, 0),
+    reqCount,
+    memberCount: byPerson.size,
+    devMinutes: peopleTotalsByKind['需求开发'],
+    testMinutes: peopleTotalsByKind['联调测试'],
+    changeMinutes: peopleTotalsByKind['需求变更'],
     reworkMinutes: reworkMinutes,
-    otherMinutes: filteredMonth.filter(r => ['技术维护', '人工复核', '其他'].includes(r.workKind)).reduce((s, r) => s + r.minutes, 0),
+    otherMinutes: peopleTotalsByKind['技术维护'] + (peopleTotalsByKind['人工复核'] ?? 0) + peopleTotalsByKind['其他'],
     totalMinutes,
     totalHours,
     personDays: totalDays,
   }
 
   // 5. Analysis (work kind distribution + Agent runs)
+  const counts=new Map<WorkKind,number>()
+  let linkedReviews=0
+  for (const row of filteredMonth) {
+    counts.set(row.workKind,(counts.get(row.workKind)??0)+1)
+    if (row.workKind==='人工复核' && row.runId) linkedReviews++
+  }
   const kindBars = activeKinds.map(kind => {
-    const mins = filteredMonth.filter(r => r.workKind === kind).reduce((s, r) => s + r.minutes, 0)
+    const mins = peopleTotalsByKind[kind]
     return {
       kind,
       minutes: mins,
       hours: minutesToHours(mins),
       pct: totalMinutes ? Math.round((mins * 1000) / totalMinutes) / 10 : 0,
-      entryCount: filteredMonth.filter(r => r.workKind === kind).length,
+      entryCount: counts.get(kind) ?? 0,
     }
   })
 
-  const humanReviewRows = filteredMonth.filter(r => r.workKind === '人工复核')
+  const humanReviewMinutes=peopleTotalsByKind['人工复核']??0
   const agentRuns = aggregateAgentRuns(
     scopedProjects.map(p => ({ id: p.id, name: p.name, data: p.data })),
     month,
@@ -1237,25 +1327,24 @@ async function computeReportData(
     primaryRule.timezone,
   )
 
-  const canDetailAll = scopedProjects.every(p => p.perms.detail)
   const canExportAll = scopedProjects.every(p => p.perms.export)
   const canAdminAny = allProjects.some(p => p.perms.admin)
   const canLogAny = allProjects.some(p => p.perms.log)
 
   // 6. Single requirement detail (if requested; prefer explicit detailProjectId to avoid cross-project reqId collisions)
   let detail: any = null
-  if (params.reqId) {
+  if (params.reqId && !requireExport) {
     const matchProj = params.detailProjectId
       ? scopedProjects.find(p => p.id === params.detailProjectId)
       : params.projectId && params.projectId !== 'all'
         ? scopedProjects[0]
         : scopedProjects.find(p => p.data.requirements?.some((r: any) => r.id === params.reqId))
-          ?? scopedProjects.find(p => allUpToMonth.some(e => e.projectId === p.id && e.reqId === params.reqId))
+          ?? scopedProjects.find(p => cumulative.has(p.id+'|'+params.reqId))
     if (matchProj) {
       const key = `${matchProj.id}|${params.reqId}`
       const meta = reqTitleMap.get(key)
-      const fullCum = allUpToMonth.filter(e => e.projectId === matchProj.id && e.reqId === params.reqId)
-      const monthOnly = filteredMonth.filter(e => e.projectId === matchProj.id && e.reqId === params.reqId)
+      const fullCum = cumulative.get(key) ?? []
+      const monthOnly = reqBuckets.get(key) ?? []
       const activeRows = params.allTime !== false ? fullCum : monthOnly
       const activeMin = activeRows.reduce((s, e) => s + e.minutes, 0)
       const cumMin = fullCum.reduce((s, e) => s + e.minutes, 0)
@@ -1268,8 +1357,9 @@ async function computeReportData(
         cur.entryCount++
         memberMap.set(e.principalId, cur)
       }
+      const detailMinutes = minutesByKind(activeRows,activeKinds)
       const detailBars = activeKinds.map(kind => {
-        const mins = activeRows.filter(e => e.workKind === kind).reduce((s, e) => s + e.minutes, 0)
+        const mins = detailMinutes[kind]
         return {
           kind,
           minutes: mins,
@@ -1278,7 +1368,14 @@ async function computeReportData(
         }
       })
       const detailHistory: Record<string, any[]> = {}
+      let detailEntries: ReportEntry[] = []
       if (matchProj.perms.detail && activeRows.length) {
+        detailEntries = activeRows
+        if (!canDetailAll) {
+          const visible = new Set(activeRows.map(row => row.id))
+          const entries = await queryEntries(conn, projectNames, { projectIds: [matchProj.id], reqId: params.reqId, dateTo: endDate })
+          detailEntries = entries.filter(entry => visible.has(entry.id))
+        }
         const { rows: hRows } = await conn.query(
           `SELECT entry_id, revision, action, actor_name, reason, before_data, after_data, created_at
            FROM df_work_hour_history
@@ -1320,7 +1417,7 @@ async function computeReportData(
         allTime: params.allTime !== false,
         bars: detailBars,
         members: [...memberMap.values()].sort((a, b) => b.minutes - a.minutes),
-        entries: matchProj.perms.detail ? activeRows : [],
+        entries: detailEntries,
         historyByEntry: detailHistory,
         canDetail: matchProj.perms.detail,
       }
@@ -1330,7 +1427,8 @@ async function computeReportData(
   // 7. Historical estimate samples (WH-R10)
   let estimateData: any = null
   if (params.targetReqId !== undefined) {
-    const targetProj = (params.detailProjectId && scopedProjects.find(p => p.id === params.detailProjectId)) || scopedProjects[0]
+    const targetProj = params.detailProjectId ? scopedProjects.find(p => p.id === params.detailProjectId) : scopedProjects[0]
+    if (!targetProj) fail(404, '项目不可用', 'NOT_FOUND')
     const targetReq = params.targetReqId
       ? targetProj.data.requirements?.find((r: any) => r.id === params.targetReqId)
       : undefined
@@ -1338,15 +1436,7 @@ async function computeReportData(
     const targetTag = targetReq?.tag || ''
 
     // Gather all historical entries (not limited to selected month) across authorized summary projects
-    const allHistorical = await queryEntries(conn, projectNames, { projectIds })
-    const entriesByReq = new Map<string, WorkEntry[]>()
-    for (const e of allHistorical) {
-      if (!e.reqId) continue
-      const k = `${e.projectId}|${e.reqId}`
-      const arr = entriesByReq.get(k) ?? []
-      arr.push(e)
-      entriesByReq.set(k, arr)
-    }
+    const entriesByReq = groupEntries(historical,requirementKey)
 
     const samples: any[] = []
     const excluded: any[] = []
@@ -1393,6 +1483,7 @@ async function computeReportData(
     estimateData = {
       targetProjectId: targetProj.id,
       targetProjectName: targetProj.name,
+      targets: targetProj.data.requirements.map(({id,title}) => ({id,title})),
       targetReqId: params.targetReqId || '',
       targetReqTitle: targetReq?.title || '',
       targetEnds: targetReq?.ends || [],
@@ -1424,6 +1515,19 @@ async function computeReportData(
     }
   }
 
+  let detailEntries: WorkEntry[]=[]
+  if (preview && filteredMonth.length) {
+    const ids = new Set(filteredMonth.slice(0,6).map(row=>row.id))
+    let reworkCount=0
+    for (const row of filteredMonth) {
+      if (!isRework(row)) continue
+      ids.add(row.id)
+      if (++reworkCount === 6) break
+    }
+    detailEntries=await queryEntries(conn,projectNames,{projectIds,entryIds:[...ids]})
+  } else if (includeEntries) {
+    detailEntries=filteredMonth.filter((entry): entry is WorkEntry => 'note' in entry)
+  }
   return {
     month,
     today,
@@ -1454,8 +1558,8 @@ async function computeReportData(
       totalMinutes,
       totalHours,
       totalDays,
-      memberCount: uniquePeople.size,
-      reqCount: uniqueReqs.size,
+      memberCount: byPerson.size,
+      reqCount,
       reworkMinutes,
       reworkHours: minutesToHours(reworkMinutes),
       reworkPct: totalMinutes ? Math.round((reworkMinutes * 1000) / totalMinutes) / 10 : 0,
@@ -1471,14 +1575,13 @@ async function computeReportData(
     analysis: {
       kindBars,
       agentRuns,
-      humanReviewMinutes: humanReviewRows.reduce((s, r) => s + r.minutes, 0),
-      humanReviewHours: minutesToHours(humanReviewRows.reduce((s, r) => s + r.minutes, 0)),
-      humanReviewWithRunCount: humanReviewRows.filter(r => r.runId).length,
+      humanReviewMinutes,
+      humanReviewHours: minutesToHours(humanReviewMinutes),
+      humanReviewWithRunCount: linkedReviews,
     },
     detail,
     estimate: estimateData,
-    // Keep filtered raw entries for export preview ONLY if actor has detail permission on all scoped projects
-    detailEntries: canDetailAll ? filteredMonth : [],
+    detailEntries,
     scopedProjects: scopedProjects.map(p => ({ id: p.id, name: p.name })),
   }
 }
@@ -1486,6 +1589,8 @@ async function computeReportData(
 export async function getWhReport(db: Database, req: FastifyRequest) {
   const q = z.object({
     month: monthSchema,
+    includeEntries: z.enum(['0','1']).optional(),
+    preview: z.enum(['0','1']).optional(),
     projectId: z.union([uuidSchema, z.literal('all')]).optional(),
     detailProjectId: uuidSchema.optional(),
     version: z.string().max(64).optional(),
@@ -1499,9 +1604,12 @@ export async function getWhReport(db: Database, req: FastifyRequest) {
   }).parse(req.query)
 
   return transaction(db, async conn => {
+    await conn.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
     const access = await humanSession(conn, req)
-    return computeReportData(conn, access, {
+    return computeReportData(db, conn, access, {
       month: q.month,
+      includeEntries: q.includeEntries !== '0',
+      preview: q.preview === '1',
       projectId: q.projectId,
       detailProjectId: q.detailProjectId,
       version: q.version || undefined,
@@ -1524,7 +1632,7 @@ export async function getWhSettings(db: Database, req: FastifyRequest) {
 
   return transaction(db, async conn => {
     const access = await humanSession(conn, req)
-    const projects = await loadAuthorizedProjects(conn, access)
+    const projects = await loadAuthorizedProjects(conn, access, null)
     const proj = projects.find(p => p.id === q.projectId)
     if (!proj) fail(404, '项目不可用', 'NOT_FOUND')
     if (!proj.perms.admin) fail(403, '当前角色未获授权「配置工时规则与月度封存」', 'ROLE_PERMISSION')
@@ -1759,7 +1867,7 @@ export async function saveWhEstimate(db: Database, req: FastifyRequest) {
     const reqObj = project.data.requirements?.find((r: any) => r.id === input.reqId)
     if (!reqObj) fail(404, `未在当前项目找到需求 ${input.reqId}`, 'NOT_FOUND')
 
-    const estimates = await loadEstimates(conn, [project.id])
+    const estimates = await loadEstimates(conn, [project.id], input.reqId)
     const current = estimates.get(`${project.id}|${input.reqId}`)
     const currentRev = current?.revision ?? 0
     if (currentRev !== input.revision) {
@@ -1840,9 +1948,11 @@ export async function exportWhExcel(db: Database, req: FastifyRequest, reply: Fa
   if (!selectedSheets.length) fail(400, '请至少选择一张工作表', 'INVALID_INPUT')
 
   const report = await transaction(db, async conn => {
+    await conn.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
     const access = await humanSession(conn, req)
-    return computeReportData(conn, access, {
+    return computeReportData(db, conn, access, {
       month: input.month,
+      includeEntries: selectedSheets.some(sheet=>DETAIL_SHEETS.has(sheet)),
       projectId: input.projectId,
       version: input.version || undefined,
       personId: input.personId || undefined,
@@ -1857,6 +1967,12 @@ export async function exportWhExcel(db: Database, req: FastifyRequest, reply: Fa
     fail(403, '当前角色无权导出明细工作表（工时明细 / Bug 与返工）', 'ROLE_PERMISSION')
   }
 
+  // 整月仍限于预览时的项目。新增授权不会出现在旧版本表的逐项检查里。
+  const expectedProjects = input.expectedReportVersions ?? input.expectedLocked
+  if (expectedProjects && (report.scopedProjects.length !== Object.keys(expectedProjects).length ||
+      report.scopedProjects.some(p => !Object.hasOwn(expectedProjects, p.id)))) {
+    fail(409, '项目范围已变更，请重新核对导出范围后再下载', 'REPORT_VERSION_CHANGED')
+  }
   if (input.expectedReportVersions) {
     for (const [pid, ver] of Object.entries(input.expectedReportVersions)) {
       const live = report.reportVersions[pid]
@@ -1879,10 +1995,11 @@ export async function exportWhExcel(db: Database, req: FastifyRequest, reply: Fa
   }
 
   const generatedAt = new Date().toISOString()
+  const projectScope = input.projectId && input.projectId !== 'all' ? report.scopedProjects[0].name : '全部授权项目'
   const scopeDesc = input.entire
-    ? '整月 · 全部授权范围'
+    ? '整月 · ' + projectScope
     : [
-        input.projectId && input.projectId !== 'all' ? report.scopedProjects[0]?.name : '全部授权项目',
+        projectScope,
         input.version || '',
         input.personId ? report.filterOptions.people.find(p => p.id === input.personId)?.name || '' : '',
         input.direction || '',
@@ -2022,7 +2139,7 @@ export async function exportWhExcel(db: Database, req: FastifyRequest, reply: Fa
 
   if (selectedSheets.includes('Bug 与返工')) {
     const withNotes = input.includeNotes !== false
-    const reworkEntries = report.detailEntries.filter(e => ['缺陷修复', '验收返工', '需求变更'].includes(e.workKind))
+    const reworkEntries = report.detailEntries.filter(isRework)
     const rows: Array<Array<string | number>> = reworkEntries.map(e => {
       const base: Array<string | number> = [
         e.id,

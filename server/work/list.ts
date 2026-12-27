@@ -1,3 +1,4 @@
+import { receivesComment } from '../../src/types.ts'
 import type { Context } from '../core.ts'
 import { check, flag, requirements, text, type Input, type Requirement } from './model.ts'
 
@@ -23,7 +24,7 @@ export function listRequirements(ctx: Context, p: Input) {
   for (const r of requirements(ctx)) {
     const scheduled = !!r.version && r.state === '已排期'
     if ((scope === 'pool' && scheduled) || (scope === 'scheduled' && !scheduled)) continue
-    if ((version && r.version !== version) || (stage && stage !== r.stage) || (state && state !== r.state) ||
+    if ((version && r.version !== version) || (stage && (!scheduled || stage !== r.stage)) || (state && state !== r.state) ||
       (by && by !== r.author) || (tag && tag !== r.tag) || (urgent !== undefined && urgent !== r.urgent)) continue
     if (end && !r.ends.includes(end) && !r.tasks.some(t => t.end === end)) continue
     if (owner && owner !== (r.owner || '未指派') && !r.tasks.some(t => t.owner === owner)) continue
@@ -34,7 +35,7 @@ export function listRequirements(ctx: Context, p: Input) {
     let count = 0
     for (let i = waterline; i < comments.length; i++) {
       const c = comments[i]
-      if (c.byId ? c.byId !== ctx.actor.id : c.by !== ctx.actor.name) count++
+      if (receivesComment(c,ctx.actor)) count++
     }
     if (unreadOnly && count === 0) continue
     const group = scheduled ? r.stage : r.state
