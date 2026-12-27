@@ -1,0 +1,175 @@
+<div id="skylark-flow-lab">
+  <style>
+    #skylark-flow-lab {
+      --flow-line:color-mix(in srgb,var(--foreground) 32%,transparent);
+      container-type:inline-size;
+      display:grid;
+      gap:14px;
+      color:var(--foreground);
+    }
+    #skylark-flow-lab .sf-head { padding-inline-end:86px }
+    #skylark-flow-lab .sf-lane {display:grid;gap:6px;grid-template-columns:100px minmax(0,1fr);align-items:center}
+    #skylark-flow-lab .sf-role {font-size:.92em;font-weight:500}
+    #skylark-flow-lab .sf-node {
+      min-width:0;display:flex;align-items:center;justify-content:space-between;
+      gap:4px 10px;flex-wrap:wrap;padding:9px 13px;border-radius:10px;
+      background:var(--secondary);color:var(--secondary-foreground);
+      border:1px dashed var(--flow-line);
+    }
+    #skylark-flow-lab .sf-node[data-stage="ok"] {--sf-color:var(--viz-series-1)}
+    #skylark-flow-lab .sf-node[data-stage="active"] {--sf-color:var(--viz-series-2)}
+    #skylark-flow-lab .sf-node[data-stage="stop"] {--sf-color:var(--red)}
+    #skylark-flow-lab .sf-node:not([data-stage="idle"]) {
+      background:color-mix(in srgb,var(--sf-color) 9%,var(--background));
+      border:1px solid color-mix(in srgb,var(--sf-color) 45%,transparent);color:var(--foreground)
+    }
+    #skylark-flow-lab .sf-status {display:flex;gap:6px;align-items:center;font-size:.93em;font-weight:500}
+    #skylark-flow-lab .sf-status:before {content:"";width:7px;height:7px;flex-shrink:0;border-radius:50%;background:var(--sf-color,var(--flow-line))}
+    #skylark-flow-lab .sf-node[data-stage="stop"] .sf-status:before {border-radius:1px}
+    #skylark-flow-lab .sf-fork {display:grid;grid-template-columns:1fr 1fr;gap:12px}
+    #skylark-flow-lab .sf-join {display:block;width:calc(100% - 106px);height:19px;margin-inline-start:106px;color:var(--flow-line);overflow:visible}
+    #skylark-flow-lab .sf-detail {display:grid;gap:6px;padding-block-start:12px;border-top:1px solid var(--border)}
+    #skylark-flow-lab .sf-detail>div {display:grid;grid-template-columns:100px minmax(0,1fr);gap:6px;align-items:baseline}
+    @container (max-width:560px) {
+      #skylark-flow-lab .sf-lane {grid-template-columns:78px minmax(0,1fr)}
+      #skylark-flow-lab .sf-join {margin-inline-start:84px;width:calc(100% - 84px)}
+      #skylark-flow-lab .sf-fork {gap:6px}
+      #skylark-flow-lab .sf-node {padding:8px}
+      #skylark-flow-lab .sf-fork .sf-node {flex-direction:column;align-items:flex-start;justify-content:flex-start}
+      #skylark-flow-lab .sf-detail>div {grid-template-columns:78px minmax(0,1fr)}
+    }
+  </style>
+  <div class="sf-head">
+    <h3>列表导出 · 多个外部 Agent 如何接力</h3>
+    <span class="text-small text-muted">方案推演 · 已批准需求 → 测试环境</span>
+  </div>
+  <div class="viz-controls">
+    <label class="form-label">工作中发生的事
+      <select class="form-select" id="sf-scenario">
+        <option value="bug">独立测试发现导出了无权字段</option>
+        <option value="ok">各项检查全部通过</option>
+        <option value="offline">没有在线的后端执行端</option>
+        <option value="decision">列顺序的两条产品规则冲突</option>
+        <option value="lost">建 PR 后回执丢失</option>
+        <option value="grant">前端执行期间被撤权</option>
+        <option value="base">两个分支通过，合并后失败</option>
+        <option value="edit">验收前新增字段脱敏要求</option>
+        <option value="health">部署后健康检查失败</option>
+      </select>
+    </label>
+  </div>
+  <div role="group" aria-label="执行路径" aria-live="polite">
+    <div class="sf-lane">
+      <span class="sf-role">协调端</span>
+      <div class="sf-node" data-stage="ok">范围、条款与分工<span class="sf-status">已确认</span></div>
+    </div>
+    <svg class="sf-join" viewBox="0 0 100 19" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M50 0V9M25 19V9H75V19" fill="none" stroke="currentColor" vector-effect="non-scaling-stroke"/>
+    </svg>
+    <div class="sf-lane">
+      <span class="sf-role">并行开发</span>
+      <div class="sf-fork">
+        <div class="sf-node" data-stage="stop">后端权限<span class="sf-status">待修复</span></div>
+        <div class="sf-node" data-stage="ok">前端列序<span class="sf-status">已提交</span></div>
+      </div>
+    </div>
+    <svg class="sf-join" viewBox="0 0 100 19" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M25 0V10H75V0M50 10V19" fill="none" stroke="currentColor" vector-effect="non-scaling-stroke"/>
+    </svg>
+    <div class="sf-lane">
+      <span class="sf-role">外部 CI</span>
+      <div class="sf-node" data-stage="ok">合并候选构建<span class="sf-status">已生成</span></div>
+    </div>
+    <svg class="sf-join" aria-hidden="true"><path d="M0 0V19" transform="translate(0)" style="transform:translateX(50%)" stroke="currentColor"/></svg>
+    <div class="sf-lane">
+      <span class="sf-role">独立测试</span>
+      <div class="sf-node" data-stage="stop">导出结果与权限<span class="sf-status">驳回并报缺陷</span></div>
+    </div>
+    <svg class="sf-join" aria-hidden="true"><path d="M0 0V19" style="transform:translateX(50%)" stroke="currentColor"/></svg>
+    <div class="sf-lane">
+      <span class="sf-role">外部 CD</span>
+      <div class="sf-node" data-stage="idle">测试环境与健康检查<span class="sf-status">未放行</span></div>
+    </div>
+  </div>
+  <div class="sf-detail" aria-live="polite">
+    <div><span class="text-small text-muted">谁接手</span><span id="sf-next"></span></div>
+    <div><span class="text-small text-muted">继续条件</span><span id="sf-condition"></span></div>
+    <div><span class="text-small text-muted">人工介入</span><span id="sf-human"></span></div>
+  </div>
+</div>
+<script>
+(() => {
+  const root = document.getElementById('skylark-flow-lab')
+  const select = root.querySelector('#sf-scenario')
+  const nodes = Array.from(root.querySelectorAll('.sf-node'))
+  const done = 'ok 已提交'
+  const build = 'ok 已生成'
+  const wait = 'idle 等待前置'
+  const gate = 'idle 未放行'
+  const ready = 'ok 已确认'
+  const verified = 'ok 已通过'
+  const cases = {
+    bug:[[ready,'stop 待修复',done,build,'stop 驳回并报缺陷',gate],
+      '修复端领原缺陷 → CI 重建 → 独立测试端复验',
+      '新构建通过字段权限与列序回归，原问题关闭',
+      '约定范围内自动返工。超限或需调整权限规则时升级'],
+    ok:[[ready,done,done,build,verified,'ok 健康检查通过'],
+      '执行端续领下一项，云雀留存部署与实测记录',
+      '测试环境运行的产物与所验产物一致',
+      '该试点止于测试环境。生产发布另按授权处理'],
+    offline:[[ready,'active 排队中',done,wait,wait,gate],
+      '符合授权的后端执行端上线后按当前队列领取',
+      '仓库和工具预检通过，原子领取成功',
+      '等待超限才通知执行端维护人'],
+    decision:[['active 等待列序决定',done,'active 暂停列序',wait,wait,gate],
+      '产品负责人对列序作一次选择，后端可继续',
+      '决定生效后前端重读条款，按新依据领取',
+      '仅确认按当前视图还是默认顺序导出'],
+    lost:[[ready,done,'active 回执未知',wait,wait,gate],
+      '外部连接器按作业与分支查代码平台，再查云雀回执',
+      '复用已存在的 PR。能证明未创建时才按原意图重试',
+      '两边记录仍无法核对时交给仓库负责人'],
+    grant:[[ready,done,'stop 已撤权',wait,wait,gate],
+      '执行端请求停止，仓库侧撤销写权限，保留已有产物',
+      '确认旧作业停止或写入已隔离，新主体重新获权领取',
+      '无法确认停止或需追加授权时由委托人处理'],
+    base:[[ready,done,done,'stop 合并检查失败',wait,gate],
+      '集成端定位冲突，按改动归属交开发端修正',
+      '按最新基线重建，验证实际合并结果',
+      '普通冲突自动处理。接口语义存在分歧时请负责人裁决'],
+    edit:[['active 重新核对范围','active 待重验','ok 保留改动','active 待重建','stop 原证据不足',gate],
+      '协调端定位受影响的条款和下游，后端补齐脱敏逻辑',
+      '新构建通过脱敏检查及受影响的回归用例',
+      '脱敏标准不明确或影响范围无法判定时请负责人确认'],
+    health:[[ready,done,done,build,verified,'stop 健康检查失败'],
+      '发布端停止推广，按预案恢复上个已知健康版本',
+      '核实运行版本与健康状态，回到原问题修复',
+      '缺少安全回退路径或恢复失败时立即通知值班人']
+  }
+  function render(key) {
+    if (!Object.hasOwn(cases,key)) key = 'bug'
+    const [stages,next,condition,human] = cases[key]
+    select.value = key
+    nodes.forEach((node,i) => {
+      const [stage,label] = stages[i].split(' ')
+      node.dataset.stage = stage
+      node.querySelector('.sf-status').textContent = label
+    })
+    root.querySelector('#sf-next').textContent = next
+    root.querySelector('#sf-condition').textContent = condition
+    root.querySelector('#sf-human').textContent = human
+  }
+  select.addEventListener('change', () => {
+    render(select.value)
+    window.openai?.setWidgetState?.({
+      modelContent:{scenario:select.selectedOptions[0].textContent},
+      privateContent:{scenario:select.value}
+    }).catch(() => {})
+  })
+  window.addEventListener('openai:set_globals',event => {
+    const globals = event.detail?.globals
+    if (globals && Object.hasOwn(globals,'widgetState')) render(globals.widgetState?.privateContent?.scenario)
+  })
+  render(window.openai?.widgetState?.privateContent?.scenario)
+})()
+</script>
