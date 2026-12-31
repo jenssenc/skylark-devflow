@@ -251,6 +251,17 @@ button.iconbtn{width:34px;min-width:34px;padding:0;min-height:34px}.toolbar>butt
 .idea-review-doc:has(.rpGallery){gap:8px}
 .idea-review-doc:has(.rpGallery) .idea-review-head{gap:4px;padding-bottom:4px}
 .modal[role=dialog]:has(.work-evaluate){width:min(1120px,calc(100vw - 32px));max-width:none;max-height:min(90dvh,880px)}
+/* 需求池预览为步骤栏留出一行，详情和讨论沿用原高度。 */
+@media(min-width:900px) and (min-height:600px){
+  .modal[role=dialog]:has(.work-evaluate-panel>.rpGallery .rpCanvas){height:min(94dvh,940px);max-height:calc(100dvh - 24px)}
+  .modal[role=dialog]:has(.work-evaluate-panel>.rpGallery .rpCanvas) .work-scroll{padding-block:9px}
+  .work-evaluate:has(.rpCanvas){gap:8px}
+  .work-evaluate:has(.rpCanvas) .work-evaluate-head{gap:4px;padding-bottom:4px}
+  .work-evaluate-panel>.rpGallery .rpHeading{margin-bottom:6px}
+  :is(.work-evaluate-panel,.idea-review-panel) .rpSteps:has(button:nth-child(5)) button{padding-inline:3px;gap:6px}
+  :is(.work-evaluate-panel,.idea-review-panel) .rpSteps:has(button:nth-child(5)) span{min-width:0;padding-inline:13px}
+  .work-evaluate-panel .rpViewer:not(:fullscreen) .rpStage{height:clamp(254px,calc(94dvh - 386px),530px)}
+}
 .modal[role=dialog]:has(.idea-adopt-doc){width:min(1260px,calc(100vw - 32px));max-width:none;max-height:min(92dvh,920px)}
 .modal[role=dialog]:has(.bug-report-doc){width:min(1140px,calc(100vw - 32px));max-width:none;max-height:min(92dvh,900px)}
 .modal[role=dialog]:has(.bug-detail-wide){width:min(860px,calc(100vw - 32px));max-width:none;max-height:min(92dvh,900px)}

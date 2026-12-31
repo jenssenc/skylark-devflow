@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { nextId, uid, type Context } from '../core.ts'
 import { readResolvedAttachment } from '../attachments.ts'
-import { prototypeFiles, prototypeRows } from '../work/requirements.ts'
+import { prototypeChanges, prototypeFiles, prototypeRows } from '../work/requirements.ts'
 import { activeAgent } from '../automation/queue.ts'
 import { change, choice, conflict, denied, entity, event, expected, human, invalid, isSelf, optional, record, required, state, strings, unsupported, type Row } from './shared.ts'
 
@@ -231,9 +231,10 @@ function prepare(ctx: Context, type: string, p: Row): () => Row {
     const req = ctx.dispatch('requirement.create', input)
     if (!req?.id || req.version || req.source !== row.id) conflict('未能确认入池需求与提案的关联')
     // 只沿用本次评审的已存步骤，不接受采纳请求另带的原型。
-    if (row.prototypes?.length) {
-      const {prototypeTitle, prototypes, prototypeRules, prototypeCopy} = row
-      Object.assign(req, structuredClone({prototypeTitle, prototypes, prototypeRules, prototypeCopy}))
+    const prototypes = row.prototypes ?? row.attachments?.filter((a:Row) => a.mime?.split(';')[0] === 'text/html')
+    if (prototypes?.length || row.prototypeBody || row.prototypeRules?.length || row.prototypeCopy?.length) {
+      const {prototypeTitle, prototypeRules, prototypeCopy, prototypeBody} = row
+      Object.assign(req, structuredClone({prototypeTitle, prototypes, prototypeRules, prototypeCopy, prototypeBody}))
     }
     return change(ctx, type, row, {
       ...assessment, ...plan, reason: reason || row.reason, req: req.id, adoptedBy: ctx.actor.name, adoptedById: ctx.actor.id, adoptedAt: ctx.now, state: '已采纳', history,
@@ -269,6 +270,19 @@ export function proposalCommand(ctx: Context, type: string, p: Row) {
     return importFile(ctx, p)
   }
   human(ctx)
+  // Only the original submitter can supplement an unreviewed proposal. A
+  // reviewer holding the old revision must re-open it before deciding.
+  if (type === 'proposal.prototype') {
+    const row = entity(ctx.data.proposals, p.id, '提案')
+    if (row.authorId !== ctx.actor.id || row.file) denied('仅提交人可补充本人直接提交的提案原型')
+    expected(row, p)
+    state(row, '待审核')
+    if (row.req || ctx.data.requirements.some(r => r.source === row.id)) conflict('请在关联需求中补充原型与规则')
+    const {fields} = prototypeChanges(ctx, row, p)
+    const {revision, prototypeTitle, prototypes, prototypeRules, prototypeCopy, prototypeBody} = row
+    const previous = {revision, prototypeTitle, prototypes, prototypeRules, prototypeCopy, prototypeBody}
+    return change(ctx, type, row, {...fields, prototypeHistory:[...(row.prototypeHistory ?? []), previous]})
+  }
   if (type === 'proposal.create') {
     const input = fields(p)
     if (p.prototypes !== undefined) {

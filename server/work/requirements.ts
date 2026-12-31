@@ -99,13 +99,10 @@ export function prototypeFiles(ctx: Context, files: unknown) {
   }
   return entries
 }
-// Supplemental material has its own save action. Only a requirement edit can
-// change the agreed scope, acceptance criteria or completed verification.
-function savePrototype(ctx: Context, r: Requirement, p: Input) {
-  allow(pm(ctx), '仅产品负责人或管理员可补充原型与规则')
-  // 采纳后可以先评估原型，无需为补材料临时排期。必须双向匹配，来源文字不能代替采纳记录。
-  const adopted = !r.version && r.state === '待评估' && ctx.data.proposals.some(p => p.id === r.source && p.req === r.id && p.state === '已采纳')
-  ensure(r.stage !== '已上线' && (adopted || (r.state === '已排期' && !!r.version)), '请在已采纳的待评估需求或未上线的已排期需求中补充原型与规则')
+type PrototypeFields = Pick<Requirement, 'prototypeBody'|'prototypes'|'prototypeTitle'|'prototypeRules'|'prototypeCopy'>
+// Both editors submit the same document. Authorization and revision history
+// belong to the record being edited, never to the document payload.
+export function prototypeChanges(ctx: Context, r: PrototypeFields, p: Input) {
   check(typeof p.prototypeBody === 'string' && Array.isArray(p.prototypes), '请提交完整的原型与规则')
   const body = text(p.prototypeBody, '原型与规则', 64000)
   const entries = prototypeFiles(ctx, p.prototypes)
@@ -123,12 +120,19 @@ function savePrototype(ctx: Context, r: Requirement, p: Input) {
   check(title !== (r.prototypeTitle ?? '') || changed(rules,r.prototypeRules) || changed(copy,r.prototypeCopy) ||
     body !== (r.prototypeBody ?? '') || entries.length !== before.length ||
     entries.some((a, i) => a.url !== before[i]?.url || a.name !== before[i]?.name), '原型与规则没有变化')
+  return {populated, fields:{prototypeBody:body, prototypes:entries, prototypeTitle:populated ? title : '',
+    prototypeRules:rules, prototypeCopy:copy}}
+}
+// Supplemental material has its own save action. Only a requirement edit can
+// change the agreed scope, acceptance criteria or completed verification.
+function savePrototype(ctx: Context, r: Requirement, p: Input) {
+  allow(pm(ctx), '仅产品负责人或管理员可补充原型与规则')
+  // 采纳后可以先评估原型，无需为补材料临时排期。必须双向匹配，来源文字不能代替采纳记录。
+  const adopted = !r.version && r.state === '待评估' && ctx.data.proposals.some(p => p.id === r.source && p.req === r.id && p.state === '已采纳')
+  ensure(r.stage !== '已上线' && (adopted || (r.state === '已排期' && !!r.version)), '请在已采纳的待评估需求或未上线的已排期需求中补充原型与规则')
+  const {fields, populated} = prototypeChanges(ctx, r, p)
   snapshot(ctx, r)
-  r.prototypeBody = body
-  r.prototypes = entries
-  r.prototypeTitle = populated ? title : ''
-  r.prototypeRules = rules
-  r.prototypeCopy = copy
+  Object.assign(r, fields)
   record(ctx, r, 'requirement.prototype', populated ? '更新了原型与规则' : '清空了原型与规则')
 }
 // Older demo projects may still carry an example after an edit. Resolve this

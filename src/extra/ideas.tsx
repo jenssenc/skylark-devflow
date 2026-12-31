@@ -248,6 +248,12 @@ function Batch({items,close,done,direct}:Dismiss & {items:Revision[];done:()=>vo
   </Modal>
 }
 
+// Older proposals kept HTML steps among regular attachments. An explicit
+// empty list means the author removed them from the prototype.
+function withSteps(p:Proposal) {
+  return p.prototypes?p:{...p,prototypes:p.attachments?.filter(a=>a.mime?.split(';')[0]==='text/html')}
+}
+
 export function Review({current,close}:Dismiss & {current:Proposal}) {
   const {user,project,data,notify,can} = useDevflow()
   const {go:navigate,data:work}=useWork()
@@ -270,11 +276,12 @@ export function Review({current,close}:Dismiss & {current:Proposal}) {
   const release = builds.find(b=>b.id===(selected || idea.release))
   const retro = reviewer && idea.state==='待复盘' && !!release
   const req = work.requirements.find(r=>r.id===idea.req && r.source===idea.id)
+  const canSupplement = can('proposal') && !!user && current.authorId===user.id && !current.file &&
+    current.state==='待审核' && !current.req && !work.requirements.some(r=>r.source===current.id)
   // Review the live linked requirement without editing or copying it back to the proposal.
-  const preview = req ?? {id:idea.id, ...(!idea.req && {
-    prototypeTitle:idea.prototypeTitle, prototypeRules:idea.prototypeRules, prototypeCopy:idea.prototypeCopy,
-    prototypes:idea.prototypes ?? idea.attachments?.filter(a=>a.mime?.split(';')[0]==='text/html'),
-  })}
+  const proposal = {initial:withSteps(idea),current:withSteps(current),editable:canSupplement,saved:setIdea}
+  const preview = req ?? {id:idea.id,prototypeTitle:idea.prototypeTitle,prototypeRules:idea.prototypeRules,
+    prototypeCopy:idea.prototypeCopy,prototypeBody:idea.prototypeBody,prototypes:proposal.initial.prototypes}
   const files = data.files.filter(f=>f.ids?.includes(idea.id))
   const resetAdoptDraft = (target: Proposal) => {
     setAdoptDesc(target.desc || '')
@@ -376,7 +383,8 @@ export function Review({current,close}:Dismiss & {current:Proposal}) {
         </div>}
       </div>
       <div {...panel} className="idea-review-panel">
-      {tab===1&&(idea.req&&!req?<Alert title="关联需求暂不可用，请核对项目和查看权限。" tone="warning"/>:<PrototypeView key={preview.id} r={preview} readOnly/>)}
+      {tab===1&&(idea.req&&!req?<Alert title="关联需求暂不可用，请核对项目和查看权限。" tone="warning"/>:
+        <PrototypeView key={preview.id} r={preview} proposal={proposal}/>)}
       <div className="idea-review-details" hidden={tab!==0}>
       <article className="prose idea-review-prose">
         {idea.desc ? <RequirementMarkdown text={idea.desc} projectId={project?.id ?? ''}/> : <p className="noteText">暂无提案说明</p>}

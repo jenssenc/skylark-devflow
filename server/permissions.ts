@@ -29,7 +29,7 @@ function required(type:string,p:Record<string,any>,data?:ProjectData){
       if(['integrate','verify','invalidate','changeBasis','reviewImpact'].includes(action))return ['verify']
       if(action==='feedback')return ['accept']
       return ['develop']
-    case 'proposal':return [['create','import'].includes(action)?'proposal':'decide']
+    case 'proposal':return [['create','import','prototype'].includes(action)?'proposal':'decide']
     case 'bug':
       if(action==='observe')return ['bug']
       if(['claim','fix'].includes(action))return ['develop']

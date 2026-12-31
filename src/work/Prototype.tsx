@@ -13,6 +13,7 @@ import {Btn, External, Link, Sheet, Strip, Tool, useTabPanel} from './controls'
 import {isLocalAttachmentUrl, previewURL, scheduled, type Attachment, type PrototypeRow, type Requirement} from './model'
 import {RequirementMarkdown, RequirementMarkdownEditor, uploadInlineAttachment} from './RequirementMarkdown'
 import {useRevision} from './revision'
+import type {Proposal} from '../extra/model'
 
 const isHtml=(a:Attachment)=>isLocalAttachmentUrl(a.url)&&a.mime?.split(';')[0]==='text/html'
 const supported=(a:Attachment)=>isHtml(a)||!!previewURL(a.url)
@@ -232,16 +233,21 @@ export function adoptedDraft(r:Requirement,proposals:{id:string;state?:string;re
   return !r.version&&r.state==='待评估'&&proposals.some(p=>p.id===r.source&&p.req===r.id&&p.state==='已采纳')
 }
 
-export function PrototypeView({r,readOnly}:{r:Requirement;readOnly?:false}|{r:PrototypeSource;readOnly:true}) {
+type ProposalEdit = {initial:Proposal;current:Proposal;editable:boolean;saved:(row:Proposal)=>void}
+type GalleryProps = {r:Requirement;proposal?:never}|{r:PrototypeSource;proposal:ProposalEdit}
+export function PrototypeView({r,proposal}:GalleryProps) {
   const {user,data}=useWork()
   const [selected,select]=useState('')
-  const [editing,edit]=useState<Requirement>()
+  const [editing,edit]=useState<Requirement|Proposal>()
   const files=r.prototypes??[]
   const index=Math.max(0,files.findIndex(a=>a.url===selected))
   const current=files[index]
-  const editable=!readOnly&&permitsDuty(user,'request','pm')&&(scheduled(r)||adoptedDraft(r,data.proposals))&&r.stage!=='已上线'
+  const target=proposal?proposal.initial:r
+  const editable=proposal?proposal.editable:
+    permitsDuty(user,'request','pm')&&(scheduled(r)||adoptedDraft(r,data.proposals))&&r.stage!=='已上线'
+  const canOpen=editable&&(!proposal||target.revision===proposal.current.revision)
   const empty=!current&&!r.prototypeBody&&!r.prototypeRules?.length&&!r.prototypeCopy?.length
-  const action=editable&&<Btn className="rpAdd" size="sm" icon={Plus} title="补充原型与规则" onClick={()=>edit(r)}>添加原型</Btn>
+  const action=canOpen&&<Btn className="rpAdd" size="sm" icon={Plus} title="补充原型与规则" onClick={()=>edit(target)}>添加原型</Btn>
   return <section className="rpGallery" aria-label="原型与规则">
     {empty?<div className="rpEmpty"><Image size={24} className="muted"/><b>还没有原型或规则说明</b>{action}</div>:<>
       <div className="row wrap rpHeading">
@@ -252,7 +258,8 @@ export function PrototypeView({r,readOnly}:{r:Requirement;readOnly?:false}|{r:Pr
       {current&&<Viewer key={r.id} requirement={r} files={files} index={index} select={select}/>}
       <Notes r={r}/>
     </>}
-    {!readOnly&&editing&&<PrototypeEditor initial={editing} current={r} editable={editable} close={()=>edit(undefined)} select={select}/>}
+    {editing&&<PrototypeEditor initial={editing} current={proposal?proposal.current:r} proposal={proposal}
+      editable={editable} close={()=>edit(undefined)} select={select}/>}
   </section>
 }
 
@@ -269,9 +276,9 @@ function NoteFields({copy,rows,change}:{copy?:boolean,rows:PrototypeRow[],change
   </section>
 }
 
-function PrototypeEditor({initial,current,editable,close,select}:{initial:Requirement,current:Requirement,editable:boolean,close:()=>void,select:(url:string)=>void}) {
+function PrototypeEditor({initial,current,editable,close,select,proposal}:{initial:Requirement|Proposal,current:Requirement|Proposal,editable:boolean,close:()=>void,select:(url:string)=>void,proposal?:ProposalEdit}) {
   const {project,notify}=useWork()
-  const revision=useRevision(initial,current,false,true)
+  const revision=useRevision(initial,current,false,!proposal)
   const [name,setName]=useState(initial.prototypeTitle??'')
   const [rules,setRules]=useState(initial.prototypeRules??[])
   const [copy,setCopy]=useState(initial.prototypeCopy??[])
@@ -312,7 +319,7 @@ function PrototypeEditor({initial,current,editable,close,select}:{initial:Requir
     }catch(e){setError((e as Error).message)}finally{setUploading(false)}
   }
   function prepare(){
-    if(!editable||busy||revision.changed)throw Error('请确认当前权限、需求修订与上传状态')
+    if(!editable||busy||revision.changed)throw Error('请确认当前权限、记录修订与上传状态')
     const entries=url.trim()?[...files,linked()]:files
     if(entries.length>32)throw Error('最多添加 32 个原型')
     const clean=(rows:PrototypeRow[],label:string)=>{
@@ -325,7 +332,8 @@ function PrototypeEditor({initial,current,editable,close,select}:{initial:Requir
     if(empty&&!initial.prototypeBody&&!initial.prototypes?.length&&!initial.prototypeRules?.length&&!initial.prototypeCopy?.length)throw Error('请补充原型、业务说明、规则或文案')
     const prototypeTitle=empty?'':name.trim()
     const prototypes=entries.map(({name,url})=>({name,url}))
-    return command('requirement.prototype',{...revision.ref,prototypeBody:body,prototypes,prototypeTitle,prototypeRules,prototypeCopy},()=>{
+    return command(proposal?'proposal.prototype':'requirement.prototype',{...revision.ref,prototypeBody:body,prototypes,prototypeTitle,prototypeRules,prototypeCopy},result=>{
+      proposal?.saved(result)
       const added=prototypes.find(a=>!initial.prototypes?.some(b=>b.url===a.url))
       if(added)select(added.url)
       close();notify('已保存原型与规则')
@@ -335,7 +343,7 @@ function PrototypeEditor({initial,current,editable,close,select}:{initial:Requir
     <div className="work-optional rpForm">
       <div className="row rpBelongs"><b>{current.id}</b><span>{current.title}</span></div>
       {revision.notice}
-      {!editable&&<Alert title="当前需求已不可编辑，请关闭窗口后核对权限和状态。" tone="warning"/>}
+      {!editable&&<Alert title="当前记录已不可编辑，请关闭窗口后核对权限和状态。" tone="warning"/>}
       <div className="rpName"><Input label="原型名称" placeholder="原型名称（选填）" maxLength={256} value={name} onChange={e=>setName(e.target.value)}/></div>
       <div className="work-req-section rpSources">
         <div className="row rpIntro"><b>交互原型</b><small>按添加顺序展示为步骤</small></div>
@@ -356,7 +364,7 @@ function PrototypeEditor({initial,current,editable,close,select}:{initial:Requir
           <Btn icon={Upload} disabled={uploading||files.length>=32} onClick={()=>input.current?.click()}
             onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();void addFiles(e.dataTransfer.files)}}>上传 HTML</Btn>
         </div>
-        {!!reusable.length&&<div className="row wrap rpReuse"><small>从需求附件选用</small>{reusable.map(a=><Link key={a.url} icon={Plus} onClick={()=>setFiles([...files,a])}>{a.name}</Link>)}</div>}
+        {!!reusable.length&&<div className="row wrap rpReuse"><small>{proposal?'从提案附件选用':'从需求附件选用'}</small>{reusable.map(a=><Link key={a.url} icon={Plus} onClick={()=>setFiles([...files,a])}>{a.name}</Link>)}</div>}
         {error&&<Alert title={error} tone="danger"/>}
       </div>
       <NoteFields rows={rules} change={setRules}/>

@@ -182,7 +182,7 @@ function isAttachmentReferenced(data: Context['data'], url: string): boolean {
     if (req.comments?.some((comment: {body:string}) => extractInlineAttachmentUrls(comment.body).includes(lower))) return true
   }
   for (const prop of data.proposals ?? []) {
-    if (linkedFiles(prop).includes(lower)) return true
+    if (linkedFiles(prop).includes(lower) || prop.prototypeHistory?.some((h: RequirementFiles) => linkedFiles(h).includes(lower))) return true
     for (const field of [prop.desc, prop.observation, prop.suggestion, prop.evidence]) {
       if (typeof field === 'string' && field.toLowerCase().includes(lower)) return true
     }
@@ -307,6 +307,7 @@ const ATTACHMENT_COMMANDS = new Set([
   'requirement.edit',
   'requirement.prototype',
   'proposal.create',
+  'proposal.prototype',
   'proposal.import',
   'proposal.adopt',
   'proposal.batch',
@@ -351,7 +352,7 @@ export async function resolveRequirementAttachments(
         collectAttachments([a])
       }
     }
-    for (const field of [prop.desc, prop.observation, prop.suggestion, prop.evidence]) {
+    for (const field of [prop.desc, prop.observation, prop.suggestion, prop.evidence, prop.prototypeBody]) {
       for (const u of extractInlineAttachmentUrls(field)) {
         existingUrls.add(u)
         const parsed = parseLocalAttachmentUrl(u)
@@ -360,7 +361,7 @@ export async function resolveRequirementAttachments(
     }
   }
 
-  const prototype = type === 'requirement.prototype'
+  const prototype = type === 'requirement.prototype' || type === 'proposal.prototype'
   if (type === 'requirement.comment') collectInline(payload.body)
   else {
     collectAttachments(prototype ? payload.prototypes : payload.attachments)
@@ -388,7 +389,10 @@ export async function resolveRequirementAttachments(
       const id = typeof (item as { id?: unknown })?.id === 'string' ? (item as { id: string }).id : ''
       if (id) collectProposalExisting(ctx.data.proposals?.find((p: { id: string }) => p.id === id))
     }
-  } else if ((type === 'requirement.edit' || prototype) && typeof payload.id === 'string') {
+  } else if (type === 'proposal.prototype' && typeof payload.id === 'string') {
+    const proposal = ctx.data.proposals?.find(p => p.id === payload.id)
+    if (proposal) for (const url of linkedFiles(proposal)) existingUrls.add(url)
+  } else if ((type === 'requirement.edit' || type === 'requirement.prototype') && typeof payload.id === 'string') {
     const target = ctx.data.requirements?.find((r: { id: string }) => r.id === payload.id)
     if (target) for (const revision of [target, ...target.history ?? []]) {
       for (const url of linkedFiles(revision)) existingUrls.add(url)

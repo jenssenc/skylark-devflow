@@ -3,6 +3,19 @@ const bridge=String.raw`
 const view=document.documentElement.dataset.view
 const vm=document.getElementById('app')?.__vue_app__?._instance?.proxy
   ??document.getElementById('app')?._vnode?.component?.proxy
+// These legacy number fields set aria-disabled only on mount. Reflect the
+// actual input state after a rule section is unlocked, saved or cancelled.
+const rules=view?.startsWith('retail_')&&document.querySelector('.legacy-settings')
+if(rules){
+  const syncField=input=>{
+    if(input.matches('.store-rule-section input[role=spinbutton][aria-disabled]')){
+      input.setAttribute('aria-disabled',String(input.disabled))
+    }
+  }
+  rules.querySelectorAll('input[role=spinbutton]').forEach(syncField)
+  new MutationObserver(changes=>changes.forEach(change=>syncField(change.target)))
+    .observe(rules,{subtree:true,attributeFilter:['disabled']})
+}
 function step(){
  switch(view){
  case 'marketing':case 'promotion_calendar':case 'promotion_rules':case 'rule_edit':

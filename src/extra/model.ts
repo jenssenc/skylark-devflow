@@ -25,7 +25,7 @@ export const priorities = [...levels,'待评估']
 export const sources = ['用户反馈','团队建议','问题复盘','数据分析']
 export const periodLabel = (period?: string) => period ? (/^\d+$/.test(period) ? '第 ' + period + ' 期' : period) : '未分期'
 export type Proposal = Revision & import('../work/prototypeAssets').PrototypeDocument & {
-  title:string; desc:string; author:string; authorId?:string; state:string; source:string; period:string
+  title:string; desc:string; author:string; authorId?:string; state:string; source:string; period:string; file?:string
   impact?:string; cost?:string; priority?:string; tag?:string; reason?:string; req?:string
   observation?:string; evidence?:string; suggestion?:string; time?:string; created?:string; updated?:string; externalId?:string
   criteria?:string[]; design?:string; attachments?:{id?:string;name:string;url:string;size?:number;mime?:string}[]
