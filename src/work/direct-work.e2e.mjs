@@ -1,4 +1,5 @@
 import test from 'node:test'
+import {withHours} from '../../tests/wh-mode.mjs'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {session,web} from './workspace.fixture.mjs'
@@ -28,7 +29,7 @@ async function account(f,role,name){
   await f.call(f.base+'/members',person,f.pm)
   return person
 }
-const local={timeout:120000,skip:process.env.DEVFLOW_DATABASE_URL?'本机独立项目':false}
+const local={timeout:120000}
 
 test('项目成员、测试和发布三窗口同步 · 需求可指派，子任务按是否指派分流和撤出',local,async t=>{
   const f=await session(t),open=await web(t)
@@ -42,7 +43,7 @@ test('项目成员、测试和发布三窗口同步 · 需求可指派，子任�
   const p=await open(f,'mine',member),q=await open(f,'mine',qa),other=await open(f,'mine',rel)
   await tab(p,'待我领取').click()
   assert.equal(await button(q,r.title).count(),0)
-  await button(p,r.title).click()
+  await p.locator('.taskTable tbody tr').filter({hasText:r.title}).locator('td').nth(2).click()
   await submit(p,'确认领取','requirement.claim')
   await tab(p,'我进行中').click()
   await button(p,r.title).click()
@@ -61,6 +62,8 @@ test('项目成员、测试和发布三窗口同步 · 需求可指派，子任�
   const shared=await submit(p,'添加子任务','task.create')
   assert.equal(shared.owner,'')
   await button(p,'返回我的任务').click()
+  await q.locator('.work-bell[aria-label*="任务通知"]').waitFor()
+  await tab(q,'我进行中').click()
   await button(q,assigned.title).waitFor()
   for(const page of [p,q,other]){
     await tab(page,'全部待办').click()
@@ -73,7 +76,7 @@ test('项目成员、测试和发布三窗口同步 · 需求可指派，子任�
   await tab(q,'待我领取').click()
   await button(q,shared.title).waitFor()
   await tab(other,'待我领取').click()
-  await button(other,shared.title).click()
+  await other.locator('.taskTable tbody tr').filter({hasText:shared.title}).locator('td').nth(2).click()
   const claimed=await submit(other,'确认领取','task.claim')
   assert.equal(claimed.owner,rel.name)
   await button(q,shared.title).waitFor({state:'hidden'})
@@ -93,7 +96,7 @@ test('390px · 普通成员从我的任务直接交付，工时重试只写一�
   const p=await open(f,'mine',member)
   await p.setViewportSize({width:390,height:844})
   await tab(p,'待我领取').click()
-  await button(p,r.title).click()
+  await p.locator('.taskTable tbody tr').filter({hasText:r.title}).locator('td').nth(2).click()
   await submit(p,'确认领取','requirement.claim')
   await tab(p,'我进行中').click()
   await button(p,r.title).click()
@@ -102,7 +105,17 @@ test('390px · 普通成员从我的任务直接交付，工时重试只写一�
   await button(p,'提交交付').click()
   await fill(p,'提交标识','ui-123')
   await fill(p,'自测说明','回车可以点击')
-  await modal(p).getByLabel(/本次工时/).fill('0.5')
+  if(withHours){
+    const amount=modal(p).getByLabel('本次实际工时（人天）')
+    await amount.waitFor()
+    await button(modal(p),'稍后补记').click()
+    await button(modal(p),'记本次工时').waitFor()
+    assert.equal(await amount.count(),0)
+    await button(modal(p),'记本次工时').click()
+    await button(modal(p),'+0.5 人天').click()
+    assert.equal(await amount.inputValue(),'0.5')
+  }else assert.equal(await button(modal(p),'记本次工时').count(),0)
+  assert.ok(await modal(p).evaluate(el=>el.scrollWidth<=el.clientWidth+1))
   let submissions=0,hours=0,target
   p.on('request',r=>{if(r.url().endsWith('/commands')&&r.postDataJSON()?.type==='requirement.deliver')submissions++})
   await p.route('**/wh/entries',async route=>{
@@ -113,19 +126,26 @@ test('390px · 普通成员从我的任务直接交付，工时重试只写一�
   })
   await shot(p,'delivery-390')
   await button(modal(p),'提交联调').click()
-  await button(modal(p),'重试登记工时').waitFor()
-  await shot(p,'hours-retry')
-  await modal(p).getByText(/登记未完成/).waitFor()
-  await button(modal(p),'重试登记工时').click()
+  if(withHours){
+    await button(modal(p),'重试登记工时').waitFor()
+    await shot(p,'hours-retry')
+    await modal(p).getByText(/登记未完成/).waitFor()
+    await button(modal(p),'重试登记工时').click()
+  }
   await modal(p).waitFor({state:'hidden'})
   assert.equal(submissions,1)
-  assert.equal(hours,2)
+  assert.equal(hours,withHours?2:0)
   const [after]=(await f.view()).data.requirements
   assert.equal(after.stage,'联调中')
   assert.equal(after.tasks.length,1)
   assert.equal(after.tasks[0].rounds.length,1)
-  assert.equal(target.targetId,after.tasks[0].id)
-  assert.equal(target.minutes,30)
+  if(withHours){
+    assert.equal(target.targetId,after.tasks[0].id)
+    assert.equal(target.personDays,0.5)
+    assert.equal('minutes' in target,false)
+    const {rows}=await f.db.query('SELECT minutes FROM df_work_hour WHERE project_id=$1 AND target_id=$2',[f.project,after.tasks[0].id])
+    assert.deepEqual(rows,[{minutes:240}])
+  }
   await button(p,'返回我的任务').click()
   await button(p,r.title).waitFor({state:'hidden'})
 })

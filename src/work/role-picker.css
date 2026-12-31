@@ -1,0 +1,89 @@
+.df-role-picker{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0}
+.df-role-picker small,.df-role-details summary,.df-role-warning{font-size:13px;line-height:1.6;color:var(--text-secondary)}
+.df-role-details summary{display:flex;align-items:center;justify-content:space-between;gap:4px;list-style:none;cursor:pointer;min-height:30px;font-variant-numeric:tabular-nums;border-radius:var(--radius-control)}
+.df-role-details summary::-webkit-details-marker{display:none}
+.df-role-details b{color:var(--foreground);font-weight:550}
+.df-role-dot{margin-inline:8px;color:var(--text-muted)}
+.df-role-toggle{display:inline-flex;align-items:center;gap:3px;color:var(--accent-strong);white-space:nowrap}
+.df-role-details[open] .df-role-toggle svg{transform:rotate(180deg)}
+.df-role-scope{display:grid;gap:12px;padding:12px 14px;margin-top:6px;border-radius:var(--radius-control);background:var(--surface-muted);font-size:13px;line-height:1.65;color:var(--text-secondary)}
+.df-role-scope ul{margin:5px 0 0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:3px 14px}
+.df-role-scope p{margin:4px 0 0;overflow-wrap:anywhere}
+.df-role-warning{display:flex;align-items:flex-start;gap:6px;overflow-wrap:anywhere}
+.df-role-warning svg{flex-shrink:0;color:var(--orange);margin-top:3px}
+.df-role-remove{font-size:13px;color:var(--red);min-height:36px}
+.df-role-remove:hover{text-decoration:underline}
+.df-role-confirm{line-height:1.65;overflow-wrap:anywhere}
+.df-role-confirm p{margin:6px 0 0;color:var(--text-secondary)}
+/* Keep actions reachable even when all permission details are expanded. */
+.modal[role=dialog]:has(.df-role-form){width:min(480px,calc(100vw - 20px));max-height:calc(100dvh - 24px);display:flex;flex-direction:column;overflow:hidden}
+.modal[role=dialog]:has(.df-role-form)>div:first-of-type{padding-block:16px;flex:none}
+.modal[role=dialog]:has(.df-role-form)>div:nth-of-type(2){display:flex;min-height:0;flex-direction:column;padding-block:20px}
+.modal[role=dialog] form:has(.df-role-form){display:flex;flex-direction:column;min-height:0}
+.modal[role=dialog] form:has(.df-role-form) :is(.work-scroll, .fields:not(.work-fields)){min-height:0;overflow:auto;overscroll-behavior:contain;scroll-padding:8px;padding:5px;margin:-5px}
+.modal[role=dialog] form:has(.df-role-form) .footer{flex:none;margin-top:16px;padding-top:14px}
+.df-role-form{display:grid;gap:16px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.df-role-form [role=combobox]{width:100%}
+.df-role-form,.modal[role=dialog]:has(.df-role-form)>div:first-of-type{overflow-wrap:anywhere}
+.df-ac-roles .pill{white-space:normal;max-width:min(26em,48vw);overflow-wrap:anywhere}
+.data.df-members td:first-child .who,.data.df-directory td:first-child strong{max-width:16em;white-space:normal;overflow-wrap:anywhere}
+.data.df-members td:first-child .who svg{flex:none}
+.data.df-members td:first-child{min-width:8em}
+.df-admin .data.df-directory td:nth-child(2){max-width:18em;white-space:normal;overflow-wrap:anywhere}
+.df-member-actions{gap:8px}
+.data.df-profiles .df-role-details{max-width:54em}
+.data.df-profiles .df-role-details summary{justify-content:flex-start;gap:16px}
+.data.df-profiles .df-role-details summary>span:first-child{min-width:14em}
+.data.df-profiles .df-role-details .df-role-toggle{font-size:12px}
+.data.df-profiles td:first-child>b{display:block;max-width:16em;white-space:normal;overflow-wrap:anywhere}
+.data.df-profiles tr:has(details[open]) td{vertical-align:top}
+/* Keep actions in the row with their owner. A sticky wide name used to cover them. */
+@media(max-width:760px){
+  .data.df-role-table,.data.df-role-table tbody{display:block}
+  .data.df-role-table thead{position:absolute;overflow:hidden;clip-path:inset(50%);width:1px;height:1px}
+  .data.df-role-table tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center;border-top:1px solid var(--border-subtle);padding:10px 12px}
+  .data.df-role-table tbody tr:hover{background:var(--surface-muted)}
+  .data.df-role-table tbody tr:hover td{background:transparent}
+  .data.df-role-table tbody tr td,.df-admin .data.df-role-table tbody tr td{display:block;min-width:0;max-width:100%;height:auto;white-space:normal;overflow-wrap:anywhere;border:0;padding:0;line-height:1.5}
+  .data.df-role-table .who,.data.df-role-table .pill,.data.df-profiles td:first-child>b{max-width:100%}
+  .data.df-role-table tbody td small{margin:0}
+  .data.df-role-table tbody td:last-child{grid-area:1 / 2;justify-self:end}
+  .data.df-role-table .link{min-height:32px}
+  .data.df-members td:nth-child(2){grid-area:2 / 2;justify-self:end;max-width:42vw}
+  .data.df-members td:nth-child(3){grid-area:2 / 1}
+  .data.df-directory tbody tr{grid-template-columns:minmax(0,1fr) auto auto}
+  .data.df-directory tbody td:last-child{grid-column:2 / -1}
+  .data.df-directory td:nth-child(2){grid-area:2 / 1;color:var(--text-muted)}
+  .data.df-directory td:nth-child(3){grid-area:2 / 2;justify-self:end}
+  .data.df-directory td:nth-child(4){grid-area:3 / 1 / auto / -1}
+  .data.df-directory td:nth-child(5){grid-area:2 / 3}
+  .data.df-profiles:not(.df-builtins) td:nth-child(2){grid-area:2 / 1}
+  .data.df-profiles:not(.df-builtins) td:nth-child(4){grid-area:2 / 2;justify-self:end}
+  .data.df-profiles:not(.df-builtins) td:nth-child(2)::before{content:'基础职责  ';color:var(--text-muted)}
+  .data.df-profiles:not(.df-builtins) td:nth-child(4)::before,.data.df-builtins td:last-child::before{content:'项目授权  ';color:var(--text-muted)}
+  .data.df-profiles td:has(.df-role-details){grid-column:1 / -1}
+  .data.df-profiles .df-role-details summary{gap:6px;justify-content:space-between}
+  .data.df-profiles .df-role-details summary>span:first-child{min-width:0}
+}
+.modal[role=dialog]:has(.df-profile-form){width:min(620px,calc(100vw - 20px))}
+.df-profile-form{gap:10px}
+.df-role-sync{flex:0 0 100%;text-align:left}
+.df-role-sync>div{display:flex}
+.df-role-identity,.df-role-group .df-grants{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}
+.df-role-identity{align-items:end;row-gap:12px}
+.df-role-group{border-top:1px solid var(--border-subtle);padding-top:8px}
+.df-role-group>.row{gap:8px;min-height:28px;font-size:14px}
+.df-role-group>.row small{font-variant-numeric:tabular-nums;color:var(--text-muted);font-size:12px}
+.df-role-group>.row .link{font-size:13px;min-height:28px}
+.df-role-group .df-grants{margin-inline-start:-8px}
+@media(min-width:561px) and (max-height:760px){
+  .df-profile-form{gap:6px}
+  .df-role-group{padding-top:5px}
+  .df-role-group .df-grants{--control-height-md:30px;margin-inline-start:-6px}
+}
+@media(max-width:560px){
+  .df-role-identity,.df-role-group .df-grants{grid-template-columns:minmax(0,1fr)}
+  .df-role-group>.row .link{min-height:36px;padding-inline-start:12px}
+}
+@media(max-width:375px){.df-role-details summary{font-size:12px}.df-role-dot{margin-inline:5px}}
+@media(max-height:360px){.modal[role=dialog]:has(.df-role-form)>div:first-of-type{padding-block:8px}.modal[role=dialog]:has(.df-role-form)>div:nth-of-type(2){padding-block:10px}.modal[role=dialog] form:has(.df-role-form) .footer{margin-top:8px;padding-top:6px}}

@@ -2,7 +2,7 @@
 // node --test src/work/screens.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {readFile,mkdtemp,writeFile} from 'node:fs/promises'
+import {readFile,mkdir,mkdtemp,writeFile} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {web,session} from './workspace.fixture.mjs'
@@ -38,7 +38,8 @@ async function geometry(p){
 test('工作台通用稿与产品双宽度逐屏核对', {timeout:240000,skip:!!process.env.DEVFLOW_DATABASE_URL},async t=>{
   const open=await web(t),f=await session(t,{sample:true})
   const p=await open(f,'board'),design=await p.context().browser().newPage({reducedMotion:'reduce',locale:'zh-CN'})
-  const out=await mkdtemp('src/work/.tmp-screens-')
+  await mkdir('.runtime',{recursive:true})
+  const out=await mkdtemp('.runtime/screens-')
   console.log('视觉记录',out)
   const results=[]
   const capture=async (id,name='')=>{
@@ -94,13 +95,14 @@ test('工作台通用稿与产品双宽度逐屏核对', {timeout:240000,skip:!!
     await click(p,'拆分子任务');await capture(18,'拆分子任务');await close(p)
     await click(p,'专注阅读');await button(p,'退出专注').waitFor();await capture(19)
     await click(p,/^我的任务/);await button(p,task.title).waitFor();await capture(20)
-    await click(p,task.title);await capture(21,'任务领取')
+    await p.locator('.taskTable tbody tr').filter({hasText:task.title}).locator('td').nth(2).click();await capture(21,'任务领取')
     const dev=await f.newUser('test-ux-work','协作研发','dev')
     await f.act('task.claim',ref(task),dev);await modal(p).getByText('领取冲突').waitFor();await capture(44)
     await click(modal(p),'刷新待办');await modal(p).waitFor({state:'hidden'})
     const second=target.tasks.find(t=>!t.owner&&t.id!==task.id)
-    await click(p,second.title);await click(modal(p),'确认领取');await modal(p).waitFor({state:'hidden'})
-    await click(p,second.title);await capture(22,'提交联调');await click(modal(p),'请求协助');await capture(23,'请求协助');await close(p)
+    await click(p,'操作 · '+second.title);await click(modal(p),'确认领取');await modal(p).waitFor({state:'hidden'})
+    await p.getByRole('tab',{name:/^我进行中/}).click()
+    await click(p,'操作 · '+second.title);await capture(22,'提交联调');await click(modal(p),'请求协助');await capture(23,'请求协助');await close(p)
     await click(p,'需求看板');await click(p,'协作空间');await capture(38,'项目切换');await close(p)
     await click(p,'个人中心');await p.locator('main[data-account-page]').waitFor();await capture(39);await click(p,'需求看板')
     await p.getByRole('searchbox').fill('查不到的筛选');await button(p,'清除筛选').waitFor();await capture(41);await click(p,'清除筛选')

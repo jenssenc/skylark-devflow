@@ -98,7 +98,8 @@ function release(ctx: Context, version: Row, p: Row) {
   if (existing) return existing
   state(version, '进行中', '待发布')
   const scope = planned(ctx, version)
-  const result = gate(ctx, version, scope)
+  const related = relevantBugs(ctx, scope)
+  const result = gate(ctx, version, scope, related)
   if (p.noteRevision !== undefined && p.noteRevision !== version.noteRevision) conflict('须知已更新')
   if (p.scopeRevision !== undefined && p.scopeRevision !== result.scopeRevision) conflict('版本范围或证据已变化，请重新检查')
   if (p.requirements !== undefined) {
@@ -106,6 +107,7 @@ function release(ctx: Context, version: Row, p: Row) {
     if (expectedIds.size !== scope.length || scope.some(r => !expectedIds.has(r.id))) conflict('本次登记需覆盖完整版本范围')
   }
   if (!result.ready) fail(409, result.blockers.join('。'), 'RELEASE_BLOCKED')
+  if(scope.some(r=>r.autonomy?.source&&r.acceptance?.candidateBuild!==build))conflict('实际发布构建与已验收的托管候选不一致')
   if (p.scopeRevision !== result.scopeRevision) conflict('请先检查本次登记的发布范围')
   if (p.rollbackChecked !== true) invalid('请核对本次发布的回退方案')
   if (p.published !== true) invalid('请确认实际发布的构建与范围')
@@ -113,7 +115,7 @@ function release(ctx: Context, version: Row, p: Row) {
   if (visibleAt && Date.parse(visibleAt) > Date.parse(now)) invalid('用户可见时间不能晚于登记时间')
   // Project-wide defects block release while open. Closing one does not imply
   // that its fix was shipped with every future version.
-  const bugs = relevantBugs(ctx, scope).filter(b => b.req || b.task).map(b => ({
+  const bugs = related.filter(b => b.req || b.task).map(b => ({
     id: b.id, title: b.title, req: b.req, task: b.task, revision: b.revision, block: b.block, state: b.state,
     fix: b.state === '已关闭' && b.rounds?.at(-1)?.pass === true ? b.rounds.at(-1) : undefined,
   }))

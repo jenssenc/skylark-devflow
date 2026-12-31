@@ -83,7 +83,6 @@
 .gx-mark i,.gx-baseline,.gx-bottom i{width:9px;height:9px;display:inline-block;transform:rotate(45deg);background:currentColor;border-radius:2px}
 .gx-baseline{position:absolute;top:50%;margin:-5px 0 0 -5px;color:var(--blue);background:var(--surface);border:2px solid currentColor;pointer-events:none}
 .gx-flag{position:absolute;top:2px;transform:translateX(-50%);color:var(--violet);line-height:12px}
-.gx-missing{padding:0 14px;color:var(--text-muted);font-size:12px}
 .gx-jump{display:flex;align-items:center;gap:4px;height:32px;padding:0 10px;color:var(--ink);font-size:12px;font-weight:500}
 .gx-next{margin-left:auto}
 .gx-jump:hover{text-decoration:underline}

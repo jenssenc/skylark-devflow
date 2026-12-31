@@ -201,13 +201,14 @@ test('R14 · 断线只查原回执，无法确认时保留 OUTCOME_UNKNOWN 和�
       if (req.url.startsWith(path+'/operations/')) {
         lookups.push(req.url.slice((path+'/operations/').length))
         if (block) return res.writeHead(503).end('{}')
-      } else if (![path,path+'/commands'].includes(req.url)) return res.writeHead(404).end()
+      } else if (req.url.split('?')[0]!==path && req.url!==path+'/commands') return res.writeHead(404).end()
       let body=''
       for await (const part of req) body+=part
       const {type,operationId}=body ? JSON.parse(body) : {}
       if (type==='automation.fail') failures++
       const r=await fetch(f.url+req.url,{method:req.method,body:body||undefined,redirect:'error',
-        headers:{authorization:req.headers.authorization,...(body&&{'content-type':'application/json'})}})
+        headers:{authorization:req.headers.authorization,...(req.headers['x-devflow-view']&&{'x-devflow-view':req.headers['x-devflow-view']}),
+          ...(body&&{'content-type':'application/json'})}})
       const text=await r.text()
       if (r.ok && type==='automation.report') {
         reports.push(operationId)

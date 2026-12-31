@@ -8,7 +8,7 @@ import {
   ganttWindow,
   locateWeekForDate,
   sortGanttEntries,
-} from '../src/wh/ganttModel.ts'
+} from '../src/work/ganttModel.ts'
 
 const versions = [
   { id: 'v17', name: '1.7.0', state: '进行中', date: '2026-12-28T18:00:00+08:00' },

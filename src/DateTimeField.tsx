@@ -360,6 +360,7 @@ export const DateTimeField = forwardRef<HTMLInputElement, DateTimeFieldProps>(fu
   }
 
   const shownInput = editingText !== null ? editingText : toDisplay(canonical, mode)
+  const today = formatDateKey(new Date())
   const fallbackPlaceholder = placeholder || (mode === 'date' ? '选择日期' : '选择日期与时间')
 
   return (
@@ -456,7 +457,7 @@ export const DateTimeField = forwardRef<HTMLInputElement, DateTimeFieldProps>(fu
                   minDate={minDate}
                   maxDate={maxDate}
                   locale="zh-CN"
-                  showToday
+                  showToday={(!minDate || formatDateKey(minDate) <= today) && (!maxDate || formatDateKey(maxDate) >= today)}
                 />
                 <div className={dateStyles.footer}>
                   <button type="button" onClick={() => pickDate(undefined)} disabled={!parsedDate || disabled}>

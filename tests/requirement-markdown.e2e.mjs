@@ -111,7 +111,7 @@ test('需求 Markdown E2E：一键填入模板、粘贴与拖拽图片、实时�
   await lightbox.waitFor({ state: 'hidden' })
 
   // 6. Verify pool summary strips raw Markdown and evaluate modal renders formatted Markdown
-  await p.getByRole('button', { name: '需求池' }).click()
+  await p.getByRole('button', { name: '需求池', exact: true }).click()
   await p.getByRole('button', { name: '新建需求' }).first().click()
   const poolDlg = p.getByRole('dialog', { name: '新建需求' })
   await poolDlg.waitFor()
@@ -127,6 +127,80 @@ test('需求 Markdown E2E：一键填入模板、粘贴与拖拽图片、实时�
   await poolRow.getByRole('button', { name: '需求池待评估 Markdown 项' }).click()
   const evalDlg = p.getByRole('dialog', { name: '需求评估' })
   await evalDlg.waitFor()
+  const evalBox = await evalDlg.boundingBox()
+  assert.ok(evalBox && evalBox.width >= 880, `需求池评估详情弹窗应为宽幅阅读尺寸，实测 ${evalBox?.width}`)
   await evalDlg.locator('.work-md table.rules th', { hasText: '预期结果' }).waitFor()
+  assert.equal(await evalDlg.locator('.work-md.is-compact').count(), 0, '需求池评估正文应以完整尺寸渲染 Markdown')
+  await evalDlg.getByRole('button', { name: '导出验收清单' }).waitFor()
+  await evalDlg.getByRole('heading', { name: '验收条款' }).waitFor()
+  await evalDlg.getByRole('tab', { name: '记录' }).click()
+  await evalDlg.getByRole('tabpanel').waitFor()
+  await p.keyboard.press('Escape')
+  await evalDlg.waitFor({ state: 'hidden' })
+
+  // 8) AI 提案审核与采纳入池：宽幅文档展示 + Markdown/HTML 沙盒预览 + HTML 原型附件 + 验收条款继承入池
+  const dev = await f.newUser('md-prop-dev', '提案提交人', 'dev')
+  const propHtmlProto = Buffer.from('<!doctype html><meta charset="utf-8"><title>提案原型</title><main><h1>提案原型页</h1></main>', 'utf8')
+  const upRes = await fetch(`${f.url}/api${f.base}/attachments`, {
+    method: 'POST',
+    headers: { ...dev, 'content-type': 'application/octet-stream', 'x-file-name': encodeURIComponent('提案交互原型.html'), 'x-file-type': 'text/html' },
+    body: propHtmlProto,
+  })
+  assert.equal(upRes.status, 200, '提案提交人应可上传 HTML 原型附件')
+  const uploadedProto = await upRes.json()
+  const prop = await f.act('proposal.create', {
+    title: 'AI 提案宽幅 Markdown 审核项',
+    desc: [
+      '## 背景与方案',
+      '',
+      '| 方案维度 | 改动说明 |',
+      '| --- | --- |',
+      '| 交互体验 | 支持宽屏阅读<br>表格与 HTML 原型预览 |',
+      '',
+      '```html',
+      '<div style="padding:12px"><strong>沙盒 HTML 原型卡片</strong></div>',
+      '```',
+    ].join('\n'),
+    observation: '- 原小弹窗展示复杂提案时频繁折行',
+    suggestion: '- 使用宽幅阅读弹窗与结构化依据区',
+    evidence: '来自 12 期用户反馈与评审复盘',
+    criteria: ['提案审核弹窗支持 Markdown 表格与 HTML 沙盒预览', '采纳入池后自动带入附件与验收条款'],
+    attachments: [{ name: uploadedProto.name, url: uploadedProto.url }],
+    impact: '高',
+    cost: '小',
+    priority: '高',
+  }, dev)
+  await p.getByRole('button', { name: /^AI 提案/ }).click()
+  const ideaRow = p.locator('.ideaText').filter({ hasText: 'AI 提案宽幅 Markdown 审核项' }).first()
+  await ideaRow.waitFor()
+  const ideaSummary = await ideaRow.locator('small').textContent()
+  assert.ok(ideaSummary && !ideaSummary.includes('##') && !ideaSummary.includes('---'), 'AI 提案列表摘要应清理原始 Markdown 符号')
+  await ideaRow.click()
+  const reviewDlg = p.getByRole('dialog', { name: '提案审核' })
+  await reviewDlg.waitFor()
+  const reviewBox = await reviewDlg.boundingBox()
+  assert.ok(reviewBox && reviewBox.width >= 880, `提案审核弹窗应为宽幅阅读尺寸，实测 ${reviewBox?.width}`)
+  await reviewDlg.locator('.work-md table.rules th', { hasText: '改动说明' }).waitFor()
+  assert.equal(await reviewDlg.locator('.work-md table.rules td br').count(), 1, 'Markdown 中的 <br> 应渲染为换行')
+  await reviewDlg.getByRole('button', { name: '沙盒预览' }).click()
+  const htmlFrame = reviewDlg.locator('iframe[title="HTML 沙盒预览"]')
+  await htmlFrame.waitFor()
+  assert.equal(await htmlFrame.getAttribute('sandbox'), '', 'HTML 预览 iframe 必须采用最严格空 sandbox')
+  await reviewDlg.getByRole('link', { name: /提案交互原型\.html/ }).waitFor()
+  await reviewDlg.getByRole('heading', { name: '验收条款' }).waitFor()
+  await reviewDlg.getByRole('heading', { name: '观察与样本' }).waitFor()
+  await reviewDlg.getByRole('heading', { name: '建议' }).waitFor()
+  await reviewDlg.getByRole('button', { name: '采纳入池' }).click()
+  const adoptDlg = p.getByRole('dialog', { name: '采纳入池' })
+  await adoptDlg.waitFor()
+  const adoptBox = await adoptDlg.boundingBox()
+  assert.ok(adoptBox && adoptBox.width >= 1000, `采纳入池弹窗应为宽幅文档编辑尺寸，实测 ${adoptBox?.width}`)
+  await adoptDlg.getByLabel('需求说明').waitFor()
+  await adoptDlg.getByRole('link', { name: '提案交互原型.html' }).waitFor()
+  await adoptDlg.getByRole('button', { name: '确认入池' }).click()
+  const adoptedEval = p.getByRole('dialog', { name: '需求评估' })
+  await adoptedEval.waitFor()
+  await adoptedEval.getByRole('link', { name: /提案交互原型\.html/ }).waitFor()
+  await adoptedEval.getByText('采纳入池后自动带入附件与验收条款').waitFor()
   assert.ok(ver.name)
 })

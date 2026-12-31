@@ -1,4 +1,5 @@
 import test from 'node:test'
+import {withHours} from '../../tests/wh-mode.mjs'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {pathToFileURL} from 'node:url'
@@ -20,6 +21,85 @@ async function visibleNavigation(page){
     return rect.left>=bounds.left-1&&rect.right<=bounds.right+1
   },null,{timeout:2500})
 }
+
+test('跨页返回到原记录、弹窗与筛选，浏览器前进后退保持一致',{timeout:90000},async t=>{
+  const fixture=await session(t),open=await web(t)
+  const version=await fixture.act('version.create',{name:'1.2.0',date:'2030-12-01'})
+  const req=await fixture.act('requirement.create',{title:'导出保留列表列宽',version:version.name,ends:['前端']})
+  const pending=await fixture.act('requirement.create',{title:'未排期的导出格式'})
+  const task=await fixture.act('task.create',{req:req.id,revision:req.revision,title:'表格列宽适配',end:'前端',owner:'林悦'})
+  const bug=await fixture.act('bug.create',{req:req.id,title:'列宽丢失',desc:'宽度未保留',expect:'宽度保持不变'})
+  const page=await open(fixture,'list')
+  const btn=name=>page.getByRole('button',{name,exact:typeof name==='string'})
+  const dialog=name=>page.getByRole('dialog',{name})
+  const hash=()=>new URL(page.url()).hash
+  const search=page.getByRole('searchbox')
+  await search.fill(req.id)
+  await btn(req.title).click()
+  await btn('专注阅读').click()
+  await page.getByRole('tab',{name:'记录'}).click()
+  await btn('提交关联 Bug').click()
+  await dialog('提交 Bug').waitFor()
+  await page.keyboard.press('Escape')
+  await btn('退出专注').waitFor()
+  assert.equal(hash(),'#list/'+req.id)
+  assert.equal(await page.getByRole('tab',{name:'记录'}).getAttribute('aria-selected'),'true')
+  await btn('退出专注').click()
+  await page.getByRole('tab',{name:/^关联 Bug/}).click()
+  await page.locator('.tasksAside').getByText(bug.title,{exact:true}).click()
+  await dialog('缺陷详情').waitFor()
+  if(withHours){
+    await dialog('缺陷详情').getByRole('button',{name:'登记工时'}).click()
+    await dialog('登记工时').waitFor()
+    assert.equal(hash(),'#bugs/'+bug.id)
+    await page.keyboard.press('Escape')
+    await dialog('登记工时').waitFor({state:'hidden'})
+    await dialog('缺陷详情').waitFor()
+  }else assert.equal(await btn('登记工时').count(),0)
+  assert.equal(hash(),'#bugs/'+bug.id)
+  await page.keyboard.press('Escape')
+  await page.locator('.tasksAside').getByText(bug.title,{exact:true}).waitFor()
+  await page.getByRole('tab',{name:/^子任务/}).click()
+  await page.locator('.subtask').filter({hasText:task.title}).click()
+  if(withHours){
+    await page.getByRole('dialog').getByRole('button',{name:'登记工时'}).click()
+    await dialog('登记工时').waitFor()
+    await dialog('登记工时').getByRole('button',{name:'0.5 人天'}).click()
+    await dialog('登记工时').getByRole('button',{name:'保存工时'}).click()
+    await dialog('登记工时').waitFor({state:'hidden'})
+  }else assert.equal(await btn('登记工时').count(),0)
+  await page.getByRole('dialog').getByText(task.title,{exact:false}).first().waitFor()
+  await page.keyboard.press('Escape')
+  await btn('返回需求列表').click()
+  await btn(req.title).and(page.locator(':focus')).waitFor()
+  assert.equal(await search.inputValue(),req.id)
+  await btn('需求池').click()
+  await search.fill(pending.id)
+  await btn(pending.title).click()
+  await dialog('需求评估').waitFor()
+  if(withHours){
+    await btn('历史估时参考').click()
+    await btn('返回需求评估').click()
+    await dialog('需求评估').waitFor()
+    assert.equal(hash(),'#pool/'+pending.id)
+    await page.goForward()
+    await btn('返回需求评估').waitFor()
+    await page.goBack()
+    await dialog('需求评估').waitFor()
+  }else assert.equal(await btn('历史估时参考').count(),0)
+  await page.keyboard.press('Escape')
+  await btn(pending.title).waitFor()
+  assert.equal(await search.inputValue(),pending.id)
+  await btn('Bug 管理').click()
+  await search.fill(bug.title)
+  await btn(bug.title).click()
+  await dialog('缺陷详情').getByRole('button',{name:req.id+' · '+req.title,exact:true}).click()
+  await btn('返回缺陷详情').click()
+  await dialog('缺陷详情').waitFor()
+  await page.keyboard.press('Escape')
+  await btn(bug.title).waitFor()
+  assert.equal(await search.inputValue(),bug.title)
+})
 
 test('从我发起的、需求看板或列表进入详情，返回原分组、筛选和焦点',async t=>{
   const f=await session(t),open=await web(t)
@@ -148,15 +228,74 @@ test('从我发起的、需求看板或列表进入详情，返回原分组、�
   assert.equal(await query.inputValue(),r.id)
   await row.press('Enter')
   await btn('返回需求列表').waitFor()
+  // Scheduling/updating a requirement from list detail must keep list view instead of kicking back to kanban.
+  await btn('排期与加急').click()
+  const listSched=p.getByRole('dialog',{name:'排期与加急'})
+  await listSched.waitFor()
+  await listSched.getByRole('checkbox',{name:'在看板优先标记为加急'}).click()
+  await listSched.getByRole('button',{name:'确认排期',exact:true}).click()
+  await listSched.waitFor({state:'hidden'})
+  assert.equal(new URL(p.url()).hash,'#list','列表详情内排期与加急后应保持列表视图')
+  await row.and(p.locator(':focus')).waitFor()
+  // Creating a new scheduled requirement from list view must also keep list view.
+  await btn('新建需求').first().click()
+  const createDlg=p.getByRole('dialog',{name:'新建需求'})
+  await createDlg.waitFor()
+  await createDlg.getByLabel('需求标题',{exact:true}).fill('列表视图新建的需求')
+  await createDlg.getByRole('button',{name:'创建需求',exact:true}).click()
+  await createDlg.waitFor({state:'hidden'})
+  assert.equal(new URL(p.url()).hash,'#list','列表视图新建排期需求后应保持列表视图')
+  await btn('列表视图新建的需求').waitFor()
+  // Clicking top-nav 需求看板 while already on list or after visiting another page keeps list view.
+  await btn('需求看板').click()
+  assert.equal(new URL(p.url()).hash,'#list')
+  await btn('需求池').click()
+  await btn('需求看板').click()
+  assert.equal(new URL(p.url()).hash,'#list','从其他页切回需求看板应保持上次选择的列表视图')
+  await query.fill(r.id)
+  await row.press('Enter')
+  await btn('返回需求列表').waitFor()
   await btn('需求看板').click()
   await row.and(p.locator(':focus')).waitFor()
   assert.equal(new URL(p.url()).hash,'#list')
   assert.equal(await query.inputValue(),r.id)
   await btn('迭代记录').click()
   await btn('返回看板').waitFor()
+  await btn('返回看板').click()
+  assert.equal(new URL(p.url()).hash,'#list')
+  await btn('看板').click()
+  assert.equal(new URL(p.url()).hash,'#board','手动切换看板应回到看板视图')
   await btn(/^我的任务/).click()
   assert.equal(await query.inputValue(),'')
+  assert.equal(await p.getByRole('tab',{name:/^待我领取/}).getAttribute('aria-selected'),'true','从顶栏重新进入采用默认分类')
+  await p.getByRole('tab',{name:/^全部待办/}).click()
   assert.equal(await p.getByRole('tab',{name:/^全部待办/}).getAttribute('aria-selected'),'true')
+  await row.waitFor()
+})
+
+test('列表按预计提测日排序不改变看板顺序，切回列表仍保留排序',async t=>{
+  const f=await session(t),open=await web(t)
+  const version=await f.act('version.create',{name:'1.2.1',date:'2030-12-20'})
+  const first=await f.act('requirement.create',{version:version.name,title:'先提测'})
+  await f.act('requirement.testDate',{...ref(first),expectedTestDate:'2030-12-08'})
+  const second=await f.act('requirement.create',{version:version.name,title:'暂未确定'})
+  const page=await open(f,'board')
+  const view=name=>page.getByRole('button',{name,exact:true}).click()
+  const cards=page.locator('[data-card-id]')
+  const order=async()=>{
+    await cards.first().waitFor()
+    return cards.evaluateAll(nodes=>nodes.map(node=>node.dataset.cardId))
+  }
+  const original=await order()
+  assert.deepEqual(original,[second.id,first.id])
+  await view('列表')
+  await view('预计提测，未排序')
+  const firstRow=page.locator('.wh-plan-list tbody tr').first()
+  assert.match(await firstRow.innerText(),/先提测/)
+  await view('看板')
+  assert.deepEqual(await order(),original)
+  await view('列表')
+  assert.match(await firstRow.innerText(),/先提测/)
 })
 
 test('窄屏导航只滚动自身，旋转、切页和退出正确清理 ResizeObserver',{timeout:60000},async t=>{
@@ -192,7 +331,8 @@ test('窄屏导航只滚动自身，旋转、切页和退出正确清理 ResizeO
     document.querySelector('.topnav').scrollLeft=0
     return {top:canvas.scrollTop,left:table.scrollLeft,windowX:scrollX,windowY:scrollY}
   })
-  assert.ok(before.top>0&&before.left>0,'实际需求列表同时具有纵向和横向滚动')
+  assert.ok(before.top>0,'长列表可以纵向浏览')
+  assert.equal(before.left,0,'窄屏待办行应直接展示状态与负责人，无需横向滚动')
   for(const width of [600,390]){
     await p.setViewportSize({width,height:844})
     await visibleNavigation(p)
@@ -227,6 +367,12 @@ test('窄屏导航只滚动自身，旋转、切页和退出正确清理 ResizeO
 
 test('第 39 屏个人中心沿用 UIARC，真实角色与 Agent 说明一致',{timeout:120000},async t=>{
   const f=await session(t),open=await web(t)
+  const readReleases=articles=>articles.evaluateAll(rows=>rows.map(row=>({
+    version:row.querySelector('h4').textContent,
+    date:row.querySelector('time').textContent,
+    notes:Array.from(row.querySelectorAll('li'),note=>note.textContent),
+  })))
+  let productReleases
   const cases=[{label:'平台管理员',platform:true,delegate:true}]
   for(const role of ['member','dev','qa','release','pm','admin']){
     const account={username:'account-review-'+role,password:randomUUID()}
@@ -270,6 +416,39 @@ test('第 39 屏个人中心沿用 UIARC，真实角色与 Agent 说明一致',{
       assert.ok(layout.width<=layout.client+1,'个人中心长名称不造成横向溢出 '+JSON.stringify(layout))
     }
     if(item.platform){
+      // Verify all 7 Personal Center menu tabs stay pixel-aligned with stable scrollbar gutter and reset scroll on switch.
+      await p.setViewportSize({width:1440,height:780})
+      const gutter=await p.locator('.canvas').evaluate(el=>getComputedStyle(el).scrollbarGutter)
+      assert.equal(gutter,'stable','个人中心外层滚动区应预留稳定滚动条槽，避免切换菜单整体左右晃动')
+      const menuNames=['概览与资料','使用手册','外观与音效','账号与安全','项目、成员与通知','平台管理','更新记录']
+      let baseline=null
+      for(const menu of menuNames){
+        await accountPage.locator('.df-ac-rail').getByRole('button',{name:new RegExp('^'+menu)}).click()
+        const box=await p.evaluate(()=>{
+          const r=s=>{const b=document.querySelector(s).getBoundingClientRect();return {x:b.x,y:b.y,w:b.width}}
+          return {account:r('.df-account'),heading:r('.df-account .heading'),rail:r('.df-ac-rail'),main:r('.df-ac-main'),first:r('.df-ac-main > *'),top:document.querySelector('.canvas').scrollTop}
+        })
+        assert.equal(box.top,0,'切换菜单「'+menu+'」后应回到顶部对齐')
+        if(!baseline)baseline=box
+        else for(const k of ['account','heading','rail','main','first']){
+          assert.ok(Math.abs(box[k].x-baseline[k].x)<=0.5,`切换菜单「${menu}」时 ${k}.x 发生偏移: ${box[k].x} vs ${baseline[k].x}`)
+          assert.ok(Math.abs(box[k].y-baseline[k].y)<=0.5,`切换菜单「${menu}」时 ${k}.y 发生偏移: ${box[k].y} vs ${baseline[k].y}`)
+          assert.ok(Math.abs(box[k].w-baseline[k].w)<=0.5,`切换菜单「${menu}」时 ${k}.w 发生偏移: ${box[k].w} vs ${baseline[k].w}`)
+        }
+        if(menu==='使用手册'){
+          await p.locator('.canvas').evaluate(el=>{el.scrollTop=360})
+        }
+        if(menu==='更新记录'){
+          productReleases=await readReleases(accountPage.locator('.df-cl-release'))
+          assert.ok(productReleases.length>0)
+          assert.equal(new Set(productReleases.map(release=>release.version)).size,productReleases.length)
+          for(const {notes} of productReleases){
+            assert.ok(notes.length>0 && notes.every(note=>note.trim()))
+            assert.equal(new Set(notes).size,notes.length,'同版本更新记录应去重')
+          }
+          await capture(p,'account-updates')
+        }
+      }
       await accountPage.locator('.df-ac-rail').getByRole('button',{name:/项目、成员与通知/}).click()
       const added='成员管理实测'
       await accountPage.getByRole('button',{name:'添加成员',exact:true}).click()
@@ -281,8 +460,10 @@ test('第 39 屏个人中心沿用 UIARC，真实角色与 Agent 说明一致',{
       const row=accountPage.locator('tr',{hasText:added})
       await row.waitFor()
       await row.getByRole('button',{name:'调整角色',exact:true}).click()
-      const roleSheet=p.getByRole('dialog',{name:'管理项目成员'})
-      await roleSheet.getByRole('button',{name:'测试',exact:true}).click()
+      const roleSheet=p.getByRole('dialog',{name:'调整角色 · '+added})
+      await roleSheet.getByRole('button',{name:/^项目角色/}).click()
+      await p.getByRole('option',{name:'测试',exact:true}).click()
+      await p.keyboard.press('Escape')
       await roleSheet.getByRole('button',{name:'更新角色',exact:true}).click()
       await row.getByText('测试',{exact:true}).waitFor()
       await row.getByRole('button',{name:'移出项目',exact:true}).click()
@@ -319,6 +500,8 @@ test('第 39 屏个人中心沿用 UIARC，真实角色与 Agent 说明一致',{
       await p.locator('.acRail').getByRole('button',{name:'外观与音效'}).click()
       assert.equal(await p.getByLabel('自由选色').count(),1)
       await capture(p,'account-design-'+width)
+      await p.locator('.acRail').getByRole('button',{name:/更新记录/}).click()
+      assert.deepEqual(await readReleases(p.locator('.acClRelease')),productReleases,'个人中心实页与设计稿的版本、日期和更新条目应一致')
     }
     assert.deepEqual(errors,[])
   })

@@ -290,7 +290,7 @@ function RadiiCard({saved}:{saved:ProjectRadii}){
     <div className={styles.radiusHeader}>
       <div>
         <h2 className={styles.sectionTitle}>组件圆角</h2>
-        <p className={styles.sectionDesc} style={{marginBottom:0}}>统一调整本项目工作台的形状。头像、圆形图标和开关保持原形。</p>
+        <p className={styles.sectionDesc} style={{marginBottom:0}}>平台管理员设置的圆角对当前项目全体成员生效。头像、圆形图标和开关保持原形。</p>
       </div>
       <div className={styles.radiusHeaderActions}>
         {statusText}
@@ -359,7 +359,7 @@ function Retry({label,retry}:{label:string;retry:()=>Promise<unknown>}){
 
 export function AppearanceSettings({layout='auto'}:{layout?:'auto'|'compact'}){
   const {project,user,appearance,data,reloadTheme,refresh,error,loading}=useDevflow()
-  const canManage=project?.role==='admin'&&user?.kind==='human'
+  const canManage=!!project&&user?.kind==='human'&&user.platformAdmin===true
   const [section,setSection]=useState('theme')
   return <SettingsWorkspace variant="tabs" layout={layout} value={section} onChange={setSection} sections={[
     {
@@ -370,7 +370,7 @@ export function AppearanceSettings({layout='auto'}:{layout?:'auto'|'compact'}){
     },
     ...(canManage?[{
       key:'radius',label:'组件圆角',description:'项目共用',icon:<Building2 size={14}/>,
-      content:loading?<p role="status">正在读取圆角设置…</p>:error?<Retry label="圆角设置" retry={refresh}/>:<RadiiCard saved={data.radii??initialRadii}/>,
+      content:loading?<p role="status">正在读取圆角设置…</p>:error?<Retry label="圆角设置" retry={refresh}/>:<RadiiCard key={project.id} saved={data.radii??initialRadii}/>,
     }]:[]),
     {key:'motion',label:'界面动效',description:'当前浏览器',icon:<Monitor size={14}/>,content:<MotionSettingCard/>},
     {key:'sound',label:'界面音效',description:'当前浏览器',icon:<Monitor size={14}/>,content:<SoundSettingCard/>},
@@ -378,8 +378,9 @@ export function AppearanceSettings({layout='auto'}:{layout?:'auto'|'compact'}){
 }
 
 export function AppearancePage(){
+  const {back,returnLabel,navigate}=useDevflow()
   return <main className="workspace df-appearance">
-    <div className="heading"><h1>外观与音效</h1></div>
+    <div className="heading"><h1>外观与音效</h1><Btn onClick={()=>{if(!back())navigate('account','appearance','menu')}}>{returnLabel||'返回个人中心'}</Btn></div>
     <section className="panel df-appearance-surface">
       <AppearanceSettings/>
     </section>

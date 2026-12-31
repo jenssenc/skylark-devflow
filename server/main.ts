@@ -30,7 +30,9 @@ await migrate(db)
 const port=Number(team?process.env.DEVFLOW_TEAM_PORT??5200:review?process.env.DEVFLOW_REVIEW_PORT??5198:process.env.DEVFLOW_API_PORT??5197)
 if(team)await initializeLocalTeam(db,port)
 else await initialize(db,localDemo)
-const api=createApi(db,{localDemo,secure:production,allowedOrigins:origins,client,team,basePath})
+const api=createApi(db,{localDemo,secure:production,allowedOrigins:origins,client,team,basePath,
+  deliveryFile:localDemo||review?undefined:process.env.DEVFLOW_DELIVERY_CONFIG,
+  sourceFile:localDemo||review?undefined:process.env.DEVFLOW_SOURCE_CONFIG})
 const endpoint=await api.listen({host,port})
 // Use a different hostname from the dev server so their cookies stay independent.
 console.log((client?'DevFlow Web + API ':'DevFlow API ')+(review?endpoint.replace('127.0.0.1','localhost'):endpoint)+(localDemo?' · 本机样例工作区':''))

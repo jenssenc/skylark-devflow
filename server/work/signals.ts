@@ -1,3 +1,4 @@
+import {permitsDuty} from '../../src/roles.ts'
 import {type Context} from '../core.ts'
 import {signal,objectRef} from '../automation/contract.ts'
 import {allow,ensure,revision,check,stamp,taskById,checkExecution,active} from './model.ts'
@@ -8,7 +9,7 @@ export function importSignals(ctx:Context,raw:unknown){
   const {id,revision:rev,events}=batch.parse(raw)
   const {r,t}=taskById(ctx,id)
   revision(t,rev)
-  allow(ctx.actor.kind==='human'&&['admin','dev'].includes(ctx.actor.role)&&t.owner===ctx.actor.name)
+  allow(ctx.actor.kind==='human'&&permitsDuty(ctx.actor,'develop','dev')&&t.owner===ctx.actor.name)
   active(ctx,r)
   checkExecution(ctx,t)
   return append(ctx,t,events)

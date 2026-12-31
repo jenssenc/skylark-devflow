@@ -1,6 +1,7 @@
 import { check, required, text, type Basis, type Delivery, type Requirement, type Task } from './model.ts'
+import {contributed} from '../../src/work/coverage.ts'
 
-type Scope = Pick<Requirement, 'scopeRevision' | 'criteria'>
+type Scope = Pick<Requirement, 'scopeRevision' | 'criteria'> & Partial<Pick<Requirement,'stage'>>
 export const overall = '整体复核'
 export const applicable = (r: Scope, t: Partial<Task>) => t.criteria?.length ? t.criteria : r.criteria ?? []
 
@@ -71,6 +72,9 @@ export function evidenceCurrent(r: Scope, t: Partial<Task>): boolean {
     if (verification.scopeRevision !== scope) continue
     if (verification.pass !== true || !verification.by || !verification.verdict || verification.build !== d.build ||
         verification.by === t.owner || verification.by === d.by || (verification.byId && verification.byId === d.byId)) return false
+    // Ignore a contributor's old checks. A later independent recheck can
+    // supply those criteria again without rewriting the original record.
+    if(r.stage!=='已上线'&&contributed(t.rounds,verification.by,verification.byId,verification.issuedBy))continue
     for (const term of verification.criteria ?? []) {
       if (index < (after.get(term) ?? 0)) continue
       const expected = current.get(term)

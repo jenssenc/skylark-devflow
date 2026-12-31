@@ -1,13 +1,18 @@
+import {permitsDuty} from '../../src/roles.ts'
 import { uid, type Actor, type Context } from '../core.ts'
 import { activeAgent, manager } from '../automation/queue.ts'
 import { authorize } from '../permissions.ts'
+import { catalog, projectSkillTypes } from '../base-skills.ts'
+import { workRoles } from '../../src/skill-topics.ts'
 import { z } from 'zod'
 import { bool, change, choice, conflict, denied, entity, event, expected, human, invalid, isSelf, optional, record, required, state, strings, unsupported, type Row } from './shared.ts'
 
 // An installation is a project-local reference to a reviewed definition. There
 // is no credential, command or remote execution channel in this data model.
 function publicText(input: string) {
-  if (/(?:\b(?:api[_ -]?key|token|secret|password|authorization|cookie|access[_ -]?key)\s*[:=]|\bBearer\s+\S|\b(?:dfa_|sk-|ghp_)\S{8,}|-----BEGIN [^]*PRIVATE KEY-----|:\/\/[^\s/]+@)/i.test(input)) {
+  // Public steps can reference local variable names, but must not carry their values.
+  const assigned = /(?:(?:\b|_)(?:api[_ -]?key|token|secret|password(?:_encrypted)?|authorization|cookie|access[_ -]?key)|密码|密碼|口令|密钥|令牌)['"]?\s*[:：=]/i
+  if (assigned.test(input) || /(?:\bBearer\s+\S|\b(?:dfa_|sk-|ghp_)\S{8,}|-----BEGIN [^]*PRIVATE KEY-----|:\/\/[^\s/]+@)/i.test(input)) {
     invalid('请移除凭据，只填写公开的说明和授权范围')
   }
   return input
@@ -20,10 +25,31 @@ function versionName(input: unknown) {
 function manage(ctx: Context, skill: Row) {
   if (ctx.actor.role !== 'admin' && !isSelf(ctx, skill.authorId, skill.author)) denied('仅技能维护者或管理员可操作')
 }
+// Match whole steps, never keywords or similar titles. Previously published
+// text must remain recoverable even if a built-in later adopts that wording.
+const stepKey = (step:string) => step.normalize('NFKC').replace(/\s+/g,'').replace(/[。.]+$/u,'')
+const builtInSteps = new Map(catalog.flatMap(g=>g.instructions.map(s=>[stepKey(s),g.name] as const)))
+function checkSupplement(fields:Row, previous?:Row) {
+  if(fields.scope!=='项目' || !fields.instructions?.length)return
+  const retained=new Set(previous?.instructions?.map(stepKey))
+  for(const step of fields.instructions){
+    const key=stepKey(step),guide=builtInSteps.get(key)
+    if(guide && !retained.has(key))invalid('这一步已在通用 Skill「'+guide+'」中提供，请只填写项目特有的要求')
+  }
+}
 function definition(ctx: Context, input: Row) {
-  const type = publicText(choice(input.type, '类型', ctx.data.skillTypes))
+  const type = publicText(choice(input.type, '类型', projectSkillTypes(ctx.data.skillTypes,ctx.data.skills)))
   const scope = choice(input.scope ?? '项目', '可见范围', ['项目', '全局'])
   if (scope === '全局') human(ctx, 'admin')
+  const instructions = input.instructions === undefined ? [] : z.array(z.string()).max(16).parse(input.instructions)
+    .map(step => publicText(required(step, '操作步骤', 800)))
+  const triggers = strings(input.triggers, '适用关键词', 40).map(publicText)
+  const workRole = input.workRole === undefined || input.workRole === '' ? undefined : choice(input.workRole, '工作环节', Object.keys(workRoles))
+  if (workRole && (triggers.length || !instructions.length)) invalid('按工作环节附带时请填写操作步骤并清空关键词')
+  if (instructions.join('').length > 6000) invalid('操作步骤合计不能超过 6000 字')
+  if (triggers.length && !instructions.length) invalid('请为适用关键词补充操作步骤')
+  if (triggers.includes('*') && triggers.length > 1) invalid('通用匹配请只填写 *')
+  if (scope !== '项目' && instructions.length) invalid('项目步骤仅限本项目使用，不能随定义发布到全局')
   const source = publicText(optional(input.source, '来源', 500))
   if (source.includes('://') && (!URL.canParse(source) || new URL(source).protocol !== 'https:' || /[?#]/.test(source))) {
     invalid('来源请填写公开标识或无参数的 HTTPS 地址')
@@ -31,11 +57,14 @@ function definition(ctx: Context, input: Row) {
   return {
     name: publicText(required(input.name, 'Skill 名称', 120)), desc: publicText(required(input.desc, 'Skill 说明')),
     source, type, scope, version: versionName(input.version), permissions: strings(input.permissions, '授权项').map(publicText),
+    ...(instructions.length && {instructions, triggers}), ...(workRole && {workRole}),
   }
 }
 function snapshot(skill: Row) {
   const { name, desc, type, scope, version, permissions, source } = skill
-  return { name, desc, type, scope, version, permissions: [...(permissions ?? [])], source: source ?? '' }
+  return { name, desc, type, scope, version, permissions: [...(permissions ?? [])], source: source ?? '',
+    ...(skill.instructions?.length && {instructions:[...skill.instructions],triggers:[...(skill.triggers??[])]}),
+    ...(skill.workRole && {workRole:skill.workRole}) }
 }
 function create(ctx: Context, p: Row) {
   human(ctx, 'dev', 'pm', 'qa', 'release')
@@ -43,6 +72,7 @@ function create(ctx: Context, p: Row) {
   if (!/^[a-z0-9][a-z0-9._-]*$/.test(slug)) invalid('来源标识需使用字母、数字、点、短横线或下划线')
   if (ctx.data.skills.some(s => s.slug.toLowerCase() === slug)) conflict('来源标识已存在')
   const fields = definition(ctx, { ...p, version: p.version || '1.0.0' })
+  checkSupplement(fields)
   const skill = {
     ...fields, id: uid(), slug, revision: 1, author: ctx.actor.name, authorId: ctx.actor.id, state: '已发布',
     created: ctx.now, updated: ctx.now, history: [],
@@ -53,7 +83,7 @@ function create(ctx: Context, p: Row) {
 function category(ctx: Context, p: Row) {
   human(ctx, 'dev', 'pm', 'qa', 'release')
   const name = publicText(required(p.name, '类型名称', 60))
-  if (ctx.data.skillTypes.some(t => t.toLowerCase() === name.toLowerCase())) conflict('类型已经存在')
+  if (projectSkillTypes(ctx.data.skillTypes,ctx.data.skills).some(t => t.toLowerCase() === name.toLowerCase())) conflict('类型已经存在')
   ctx.data.skillTypes.push(name)
   ctx.emit('skill.type', { by: ctx.actor.name, name })
   return { name }
@@ -106,7 +136,8 @@ function grant(ctx: Context, type: string, skill: Row, p: Row) {
 function personal(ctx: Context, p: Row) {
   const install = entity(ctx.data.installs, p.id, '安装记录')
   if (install.userId !== ctx.actor.id || install.projectId !== ctx.projectId) denied()
-  if (install.state !== '已安装' || (install.expiresAt && Date.parse(install.expiresAt)<=Date.parse(ctx.now))) denied('安装授权已失效')
+  if (install.state !== '已安装' || (install.expiresAt && Date.parse(install.expiresAt)<=Date.parse(ctx.now)) ||
+      (install.maxUses && (install.uses?.length ?? 0)>=install.maxUses)) denied('安装授权已失效')
   const skill = entity(ctx.data.skills, install.skill, '技能')
   if (skill.state === '已下架' || install.version !== skill.version || install.scope !== skill.scope ||
     !samePermissions(install.permissions, skill.permissions)) denied('请重新核对版本和授权')
@@ -137,8 +168,12 @@ function publish(ctx: Context, type: string, skill: Row, p: Row) {
   if (type === 'skill.rollback' && !old) conflict('没有可恢复的历史版本')
   if (type !== 'skill.rollback' && old) conflict('该版本号已使用，请更新版本号或选择回退')
   const fields = definition(ctx, old ?? { ...snapshot(skill), ...p })
+  if(type!=='skill.rollback')checkSupplement(fields,skill)
   const previous = { ...snapshot(skill), by: ctx.actor.name, byId: ctx.actor.id, time: ctx.now, action: type }
   invalidate(ctx, skill)
+  // Rolling back to a plain description must also remove later matching rules.
+  if (!fields.instructions) { delete skill.instructions; delete skill.triggers }
+  if (!fields.workRole) delete skill.workRole
   return change(ctx, type, skill, { ...fields, history: [...history, previous] }, { version })
 }
 
@@ -155,6 +190,7 @@ function use(ctx: Context, p: Row) {
       i.uses?.some((u: Row) => u.task === task.id && u.round === round))) conflict('本轮任务已经登记过该版本技能')
   const cost = p.cost ?? null
   if (cost !== null && (!Number.isFinite(cost) || cost < 0)) invalid('使用成本需为非负数')
+  if (cost === null && p.costUnit !== undefined && String(p.costUnit).trim() !== '') invalid('请同时填写非负成本和成本单位，或同时留空')
   const costUnit = cost === null ? '' : publicText(required(p.costUnit, '成本单位', 32))
   const usage = { task: task.id, round, version: skill.version, time: ctx.now, permission: optional(p.permission, '授权项', 120), cost, costUnit }
   const exhausted=install.maxUses && uses.length+1>=install.maxUses
@@ -211,15 +247,24 @@ function improvement(ctx: Context, type: string, skill: Row, p: Row) {
     for (const id of bugs) entity(ctx.data.bugs, id, '回放缺陷')
     const version = versionName(p.version)
     if (version === skill.version || skill.history?.some((h: Row) => h.version === version)) conflict('请填写新的候选版本')
+    let steps: string[] | undefined
+    if (p.instructions !== undefined) {
+      if (skill.scope !== '项目') invalid('项目步骤仅限本项目使用，不能随定义发布到全局')
+      steps = z.array(z.string()).max(16).parse(p.instructions).map(step => publicText(required(step, '操作步骤', 800)))
+      if (steps.join('').length > 6000) invalid('操作步骤合计不能超过 6000 字')
+      if ((skill.workRole || skill.triggers?.length) && !steps.length) invalid('已设置自动附带条件时不能清空操作步骤')
+      checkSupplement({ scope: skill.scope, instructions: steps }, skill)
+    }
     const candidate = { version, desc: publicText(required(p.desc ?? skill.desc, '候选说明')),
-      permissions: strings(p.permissions ?? skill.permissions, '候选授权项').map(publicText) }
+      permissions: strings(p.permissions ?? skill.permissions, '候选授权项').map(publicText),
+      ...(steps !== undefined && { instructions: steps }) }
     const suggestion = { id: uid(), bugs, ...stamp, base: skill.version, candidate,
       reason: publicText(required(p.reason, '改进依据')), state: '待回放', replays: [] }
     return change(ctx, type, skill, { suggestions: [...suggestions, suggestion] }, { suggestion: suggestion.id })
   }
   const suggestion = entity(suggestions, p.suggestion, '改进建议')
   state(suggestion, '待回放', '待审批')
-  if (type !== 'skill.replay' || ctx.actor.role !== 'qa') manage(ctx, skill)
+  if (type !== 'skill.replay' || !permitsDuty(ctx.actor,'author','qa')) manage(ctx, skill)
   if (type === 'skill.reject') {
     const reason = publicText(required(p.reason, '退回依据'))
     Object.assign(suggestion, { state: '已退回', decision: { ...stamp, reason } })

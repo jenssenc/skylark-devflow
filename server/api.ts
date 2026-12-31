@@ -1,6 +1,9 @@
 import {readFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import send from '@fastify/send'
+import compress from '@fastify/compress'
+import {constants} from 'node:zlib'
+import {unchanged} from './conditional.ts'
 import {directory,administer} from './admin.ts'
 import {accountAppearance,saveAccountAppearance} from './appearance.ts'
 import Fastify, {type FastifyReply,type FastifyRequest} from 'fastify'
@@ -8,15 +11,24 @@ import {z} from 'zod'
 import {transaction,type Database} from './db.ts'
 import {fail} from './core.ts'
 import {digest,session,secret,username,password,createProject,projectBody,projectList,matches,hashPassword,sessionDigest} from './identity.ts'
-import {execute,operationResult,snapshot,scope,membership,accessChange} from './projects.ts'
+import {execute,operationResult,snapshot,membership,accessChange} from './projects.ts'
+import {registerEvents} from './events.ts'
+import {registerRetention} from './retention.ts'
+import {WORKFLOW_PROTOCOL} from './automation/contract.ts'
+import {registerRunners} from './automation/runners.ts'
+import {registerDelivery} from './automation/delivery.ts'
+import {registerSources} from './automation/sources.ts'
+import {registerWatch} from './automation/watch.ts'
+import {registerInsights} from './automation/insights.ts'
 import {uploadMedia,readMedia,deleteMedia,MAX_VIDEO_BYTES} from './media.ts'
 import {uploadAttachment,readAttachment,deleteAttachment,MAX_ATTACHMENT_BYTES} from './attachments.ts'
-import {getWhWeek,getWhEntries,getWhOperation,mutateWhEntry,getWhReport,getWhSettings,saveWhRule,mutateWhMonth,saveWhEstimate,exportWhExcel} from './wh/index.ts'
+import {exportRequirementsExcel} from './requirement-export.ts'
+import {installHours} from './optional-hours.ts'
 
-export function createApi(db:Database,{localDemo=false,secure=false,allowedOrigins=[],client,team=false,basePath=''}:{localDemo?:boolean;secure?:boolean;allowedOrigins?:string[];client?:string;team?:boolean;basePath?:string}={}){
+export function createApi(db:Database,{localDemo=false,secure=false,allowedOrigins=[],client,team=false,basePath='',deliveryFile,sourceFile}:{localDemo?:boolean;secure?:boolean;allowedOrigins?:string[];client?:string;team?:boolean;basePath?:string;deliveryFile?:string;sourceFile?:string}={}){
   const prefix=basePath.trim().replace(/\/+$/,'')
   if(prefix&&!/^\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(prefix))throw Error('basePath 必须是以 / 开头的合法路径前缀')
-  const api=Fastify({
+  const server=Fastify({
     bodyLimit:2*1024*1024,logger:false,forceCloseConnections:true,
     // Support both prefix-stripped proxies (Nginx `proxy_pass http://host:port/;`) and direct prefixed paths.
     rewriteUrl:prefix?(req=>{
@@ -27,16 +39,29 @@ export function createApi(db:Database,{localDemo=false,secure=false,allowedOrigi
       return raw
     }):undefined,
   })
+  // Compress only read responses. Keep SSE, attachments, command receipts
+  // and authentication responses outside the compressor.
+  server.addHook('onRoute',route=>{
+    if(route.method!=='GET'||!(/^\/(?:index\.html|assets\/[^/]+|brand\/[^/]+)?$/.test(route.url)||
+      route.url==='/api/projects/:id'||route.url.startsWith('/api/wh/')))route.compress=false
+  })
+  server.register(compress,{globalDecompression:false,encodings:['br','gzip','identity'],
+    threshold:1024,brotliOptions:{params:{[constants.BROTLI_PARAM_QUALITY]:4}},zlibOptions:{level:4}})
+  server.register(async api=>{
   const dummy=hashPassword(secret())
   const attempts=new Map<string,{reset:number;count:number}>()
   const cookieName=team?'df_team_session':'df_session'
   api.decorate('devflowCookie',cookieName)
   const cookie=(token:string,seconds:number)=>cookieName+'='+token+`; HttpOnly; SameSite=Strict; Path=${prefix}/api; Max-Age=`+seconds+(secure?'; Secure':'')
-  const timers=new Set<ReturnType<typeof setInterval>>()
-  api.addHook('onClose',async()=>{for(const timer of timers)clearInterval(timer);timers.clear()})
   api.addHook('onRequest',async (req,reply)=>{
     reply.header('cache-control','private, no-store').header('X-Content-Type-Options','nosniff')
     if(!['127.0.0.1','localhost','[::1]'].includes(req.hostname) && !allowedOrigins.some(s=>new URL(s).host===req.host))fail(403,'请求来源不受信任','ORIGIN')
+    const protocol=req.headers['x-devflow-protocol']
+    if(req.routeOptions.url?.includes('/automation/')){
+      reply.header('X-DevFlow-Protocol',WORKFLOW_PROTOCOL)
+      if(req.method==='POST'&&protocol!==undefined&&protocol!==WORKFLOW_PROTOCOL)
+        fail(409,'不支持该写入协议，请重新读取接入契约','WORKFLOW_PROTOCOL')
+    }
     const origin=req.headers.origin
     if(origin&&!allowedOrigins.includes(origin)&&origin!==req.protocol+'://'+req.host)fail(403,'请求来源不受信任','ORIGIN')
     const isBinaryUpload=req.method==='POST'&&(req.routeOptions.url==='/api/projects/:id/media'||req.routeOptions.url==='/api/projects/:id/attachments')
@@ -65,6 +90,11 @@ export function createApi(db:Database,{localDemo=false,secure=false,allowedOrigi
     const productFile=async(req:FastifyRequest,reply:FastifyReply,path:string)=>{
       const file=await send(req.raw,path,{root:client,cacheControl:false})
       if(file.type==='directory')return reply.callNotFound()
+      reply.header('Vary','accept-encoding')
+      if(file.statusCode!==200)req.headers['x-no-compression']='1'
+      if(file.statusCode===200&&/^assets\/[\w-]+-[\w-]{8}\.(?:js|css|woff2?)$/.test(path)){
+        reply.header('Cache-Control','public, max-age=31536000, immutable')
+      }
       return reply.code(file.statusCode).headers(file.headers).send(file.stream)
     }
     for(const path of ['/','/index.html'])api.get(path,async(req,reply)=>{
@@ -146,51 +176,42 @@ export function createApi(db:Database,{localDemo=false,secure=false,allowedOrigi
       return createProject(conn,{id:a.id,name:a.name,kind:'human',role:'admin'},name,prefix)
     })
   })
-  api.get('/api/projects/:id',req=>snapshot(db,req))
-  api.post('/api/projects/:id/commands',req=>execute(db,req))
-  api.get('/api/projects/:id/operations/:operationId',req=>operationResult(db,req))
+  api.get('/api/projects/:id',async(req,reply)=>{
+    const result=await snapshot(db,req,sourceFile)
+    if(result.user.kind==='human')result.user.workHours=await workHours(result.project.id)
+    if(result.view!=='watch'&&result.user.kind!=='human')return result
+    // Heartbeats, effective roles, lease expiry and project settings can
+    // change independently of the project and catalog revision counters.
+    const body=JSON.stringify(result)
+    const tag='W/"'+digest(body)+'"'
+    reply.header('Vary','Cookie, Authorization, X-DevFlow-View, accept-encoding')
+    if(unchanged(req,reply,tag))return reply.code(304).send()
+    return reply.type('application/json; charset=utf-8').send(body)
+  })
+  api.post('/api/projects/:id/commands',req=>execute(db,req,sourceFile))
+  api.post('/api/projects/:id/requirements/export',(req,reply)=>exportRequirementsExcel(db,req,reply))
+  api.get('/api/projects/:id/operations/:operationId',req=>operationResult(db,req,sourceFile))
   api.post('/api/projects/:id/media',{bodyLimit:MAX_VIDEO_BYTES+1024},req=>uploadMedia(db,req))
-  api.get('/api/projects/:id/media/:mediaId',(req,reply)=>readMedia(db,req,reply))
+  // Fastify's generated HEAD handler replaces the explicit file length with
+  // zero when the metadata-only query deliberately returns no body.
+  api.route({method:['GET','HEAD'],url:'/api/projects/:id/media/:mediaId',exposeHeadRoute:false,handler:(req,reply)=>readMedia(db,req,reply)})
   api.delete('/api/projects/:id/media/:mediaId',req=>deleteMedia(db,req))
   api.post('/api/projects/:id/attachments',{bodyLimit:MAX_ATTACHMENT_BYTES+1024},req=>uploadAttachment(db,req))
-  api.get('/api/projects/:id/attachments/:attachmentId',(req,reply)=>readAttachment(db,req,reply))
+  api.route({method:['GET','HEAD'],url:'/api/projects/:id/attachments/:attachmentId',exposeHeadRoute:false,handler:(req,reply)=>readAttachment(db,req,reply)})
   api.delete('/api/projects/:id/attachments/:attachmentId',req=>deleteAttachment(db,req))
   api.post('/api/projects/:id/members',req=>membership(db,req,'member'))
   api.post('/api/projects/:id/access',req=>accessChange(db,req))
   api.post('/api/projects/:id/agents',req=>membership(db,req,'grant'))
   api.post('/api/projects/:id/agents/:agentId/rotate',req=>membership(db,req,'rotate'))
   api.delete('/api/projects/:id/agents/:agentId',req=>membership(db,req,'revoke'))
-  api.get('/api/wh/week',req=>getWhWeek(db,req))
-  api.get('/api/wh/entries',req=>getWhEntries(db,req))
-  api.get('/api/wh/operations/:projectId/:operationId',req=>getWhOperation(db,req))
-  api.post('/api/wh/entries',req=>mutateWhEntry(db,req))
-  api.get('/api/wh/report',req=>getWhReport(db,req))
-  api.get('/api/wh/settings',req=>getWhSettings(db,req))
-  api.post('/api/wh/rules',req=>saveWhRule(db,req))
-  api.post('/api/wh/months',req=>mutateWhMonth(db,req))
-  api.post('/api/wh/estimates',req=>saveWhEstimate(db,req))
-  api.post('/api/wh/export',(req,reply)=>exportWhExcel(db,req,reply))
-  api.get('/api/projects/:id/events',async(req,reply)=>{
-    const {revision,project,user}=await transaction(db,conn=>scope(conn,req))
-    const send=(n:number,catalogRevision?:number)=>reply.raw.write('data: '+JSON.stringify({revision:n,catalogRevision})+'\n\n')
-    reply.hijack()
-    reply.raw.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache, no-store','X-Accel-Buffering':'no'})
-    send(revision)
-    let last=revision,catalog:number|undefined,checking=false,ticks=0
-    const timer=setInterval(async()=>{
-      if(checking)return
-      checking=true
-      try{
-        const {rows:[row]}=await db.query('SELECT p.revision, (SELECT revision FROM df_skill_registry) AS catalog FROM df_session s JOIN df_principal pr ON pr.id=s.principal_id JOIN df_member m ON m.principal_id=s.principal_id AND m.active JOIN df_project p ON m.project_id=p.id WHERE s.digest=$1 AND m.project_id=$2 AND s.principal_id=$3 AND pr.disabled_at IS NULL AND s.revoked_at IS NULL AND s.expires_at>now()',[sessionDigest(req),project.id,user.id])
-        if(!row){reply.raw.end();return}
-        const n=Number(row.revision)
-        const next=user.kind==='human'?Number(row.catalog):undefined
-        if(n!==last||next!==catalog){send(n,next);last=n;catalog=next}
-        else if(++ticks%12===0)reply.raw.write(': heartbeat\n\n')
-      }catch{reply.raw.end()}finally{checking=false}
-    },1250)
-    timers.add(timer)
-    reply.raw.on('close',()=>{timers.delete(timer);clearInterval(timer)})
+  const workHours=installHours(api,db)
+  registerEvents(api,db)
+  registerRetention(api,db)
+  registerRunners(api,db,sourceFile)
+  registerInsights(api,db,sourceFile)
+  registerWatch(api,db,sourceFile)
+  registerDelivery(api,db,deliveryFile,sourceFile)
+  registerSources(api,db,sourceFile)
   })
-  return api
+  return server
 }

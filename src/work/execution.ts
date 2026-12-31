@@ -6,10 +6,44 @@ export type Activity={
 }
 export const agentKey=(run:Entity)=>run.agentId||run.agent||''
 const live=['运行中','已暂停','状态未知','已撤销','等待中','已失败']
+// The queue can offer the independent review while the original task is already complete.
+export function executionState(req:Requirement,now:number){
+  const s=req.executionSummary
+  if(!s)return ''
+  const next=s.pending?.[0]
+  if(req.stage==='待测试'&&s.verified===false&&s.active===0&&s.build&&s.preview&&Date.parse(s.expiresAt??'')>now&&
+    next?.id===req.id&&next.step==='review'&&!next.waitingUpstream)return '组合版本待独立回归 · '+s.state
+  return s.state
+}
 export function latestRuns(runs:Entity[]){
   const byWork=new Map<string,Entity>()
   for(const run of runs)byWork.set((run.kind||'task')+'/'+run.workId,run)
   return byWork
+}
+// Resolve once for the reading pane and its sidebar. Older runs can lack a
+// kind. For typed runs a coincident work ID must never link another object.
+export function requirementLinks(req:Requirement,data:Pick<Snapshot,'bugs'|'runs'|'handoffs'>,latest:Activity[]=[]){
+  const tasks=new Set(req.tasks.map(t=>t.id))
+  const bugs=data.bugs.filter(b=>b.req===req.id||tasks.has(b.task))
+  const issues=new Set(bugs.map(b=>b.id))
+  const runs=data.runs.filter(({kind,workId})=>{
+    if(!kind)return workId===req.id||tasks.has(workId)||issues.has(workId)
+    return kind==='requirement'?workId===req.id:kind==='task'?tasks.has(workId):kind==='bug'&&issues.has(workId)
+  })
+  const notes=new Map<string,Entity[]>()
+  const manual:Entity[]=[]
+  const runIds=new Set(runs.map(run=>run.id))
+  for(const h of data.handoffs){
+    if(!h.runId){
+      if(h.kind==='task'&&tasks.has(h.workId))manual.push(h)
+    }else if(runIds.has(h.runId)){
+      const group=notes.get(h.runId)
+      if(group)group.push(h)
+      else notes.set(h.runId,[h])
+    }
+  }
+  const parent=runs.findLast(run=>run.workId===req.id&&(!run.kind||run.kind==='requirement'))
+  return {bugs,runs,manual,parent,notes,latestById:new Map(latest.map(entry=>[entry.run.id,entry]))}
 }
 // Renewal advances the lease revision and updated timestamp. Neither is a
 // milestone. Only a progress report or a matching handoff has a progress time.
@@ -28,9 +62,14 @@ export function activity(run:Entity,handoff?:Entity,now=Date.now()):Activity{
     time:reported||(status!=='运行中'&&run.endedAt)||run.startedAt}
 }
 export function executionIndex(data:Snapshot,now=Date.now()){
-  const reqs=new Map(data.requirements.map(r=>[r.id,r]))
-  const tasks=new Map(data.requirements.flatMap(req=>req.tasks.map(task=>[task.id,{task,req}] as const)))
-  const bugs=new Map(data.bugs.map(b=>[b.id,b]))
+  const reqs=new Map<string,Requirement>()
+  const tasks=new Map<string,{task:Task,req:Requirement}>()
+  for(const req of data.requirements){
+    reqs.set(req.id,req)
+    for(const task of req.tasks)tasks.set(task.id,{task,req})
+  }
+  const bugs=new Map<string,Entity>()
+  for(const bug of data.bugs)bugs.set(bug.id,bug)
   const maintenance=new Map(data.maintenance.map(m=>[m.id,m]))
   const notes=new Map(data.handoffs.filter(h=>h.runId).map(h=>[h.runId,h]))
   const queued=new Map((data.automationQueue??[]).map(q=>[q.kind+'/'+q.id,q]))
@@ -64,7 +103,7 @@ export function executionIndex(data:Snapshot,now=Date.now()){
   }
   // Surface blocked work first, then business activity, never sort by heartbeat.
   for(const rows of byRequirement.values())rows.sort((a,b)=>b.tab-a.tab||(b.time||'').localeCompare(a.time||''))
-  return {all,byRequirement,latest,queued}
+  return {all,byRequirement,latest,queued,reqs,tasks,bugs}
 }
 export function activityText(row:Activity) {
   const status=row.tab===13?'待接管 · '+row.state:row.state

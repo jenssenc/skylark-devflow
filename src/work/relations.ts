@@ -1,4 +1,5 @@
-import {unchecked,withFallback} from './coverage.ts'
+import {contributed,unchecked,withFallback} from './coverage.ts'
+import {blockerIndex,dependencyLookup,taskSelection} from './blockers.ts'
 import type {Entity, Person, Requirement, Task} from './model'
 
 // Edges point from the prerequisite to every consumer. Keep resource matches
@@ -26,9 +27,11 @@ export function relations(tasks: Task[], selected: string) {
   const cycle = after.has(selected)
   after.delete(selected)
   before.delete(selected)
+  const direct=new Set(incoming.get(selected))
+  const children=new Set(outgoing.get(selected))
   return {before, after, missing, cycle,
-    prerequisites: tasks.filter(t => incoming.get(selected)?.includes(t.id)),
-    dependents: tasks.filter(t => outgoing.get(selected)?.includes(t.id)),
+    prerequisites: tasks.filter(t => direct.has(t.id)),
+    dependents: tasks.filter(t => children.has(t.id)),
     // Only an existing submission can need another check. In-progress children
     // wait for their prerequisites but do not gain synthetic evidence.
     recheck: tasks.filter(t => after.has(t.id) && t.rounds?.length &&
@@ -40,8 +43,7 @@ export function executionHeld(run: Entity | undefined, member: string) {
     run.state === '已接管' && run.action === 'verify' && run.takenBy !== member)
 }
 export function independent(task: Task, user: Person) {
-  const d = task.rounds?.at(-1)
-  return task.owner !== user.name && d?.by !== user.name && (!d?.byId || d.byId !== user.id)
+  return !task.verificationConflict && task.owner !== user.name && !contributed(task.rounds,user.name,user.id)
 }
 // A changed requirement replaces inherited terms. Additional commitments stay
 // with the delivered build. Older rounds stored a single combined list.
@@ -61,7 +63,7 @@ export function evidenceGap(t: Task, scopeRevision = 1, req?:Requirement) {
   if (!check?.pass || check.by !== d.tester || check.build !== d.build || check.scopeRevision !== scopeRevision) return '缺少当前范围与构建的独立验证'
   if(req){
     if(t.round!==d.round||d.feedback?.length||!d.by||check.verdict!==d.verdict)return '当前轮次验证依据不完整'
-    const gaps=unchecked(t,reviewCriteria(req,t),scopeRevision)
+    const gaps=unchecked(t,reviewCriteria(req,t),scopeRevision,req.stage==='已上线')
     if(gaps.length)return '缺少当前依据的验证 · '+gaps.join('、')
   }
   return ''
@@ -83,7 +85,10 @@ function executionWait(run:Entity|undefined, task:Task, named:boolean, answering
 // Calculate the union *after* all selected requests are answered. Multiple
 // requests on one dependency must neither double count nor block each other.
 export function decisionImpact(reqs: Requirement[], bugs: Entity[], decisions: Entity[],
-  {latest,now=Date.now(),developers}: {latest?:ReadonlyMap<string,Entity>,now?:number,developers?:ReadonlySet<string>}={}) {
+  {latest,now=Date.now(),developers,blocks=blockerIndex(bugs),lookup=dependencyLookup(),select=taskSelection<Task>()}: {
+    latest?:ReadonlyMap<string,Entity>,now?:number,developers?:ReadonlySet<string>,blocks?:ReturnType<typeof blockerIndex>,
+    lookup?:ReturnType<typeof dependencyLookup>,select?:ReturnType<typeof taskSelection<Task>>
+  }={}) {
   const answering = new Set(decisions.map(d => d.id))
   const named = new Set(decisions.flatMap(d=>d.tasks??[]))
   const rows = new Map<string, {req: Requirement, task: Task, reasons: string[]}>()
@@ -93,12 +98,13 @@ export function decisionImpact(reqs: Requirement[], bugs: Entity[], decisions: E
     const req = byId.get(d.req)
     if (!req) continue
     const answeringParent = !!req.pendingDecisions?.some((id:string)=>answering.has(id))
-    const tasks = d.tasks?.length ? req.tasks.filter(t => d.tasks.includes(t.id)) : req.tasks.filter(t => t.state !== '已完成')
-    for (const task of tasks) {
+    for (const task of select(req.tasks,d.tasks)) {
+      if (!d.tasks?.length && task.state === '已完成') continue
       if (rows.has(task.id)) continue
       const reasons = new Set<string>()
       if (req.hold) reasons.add(req.hold.reason || req.hold.stage)
       if (task.helper) reasons.add('等待 ' + task.helper)
+      if (task.decisionRestricted) reasons.add('自动执行已暂停或授权受限，需核对后接续')
       if (task.pendingImpact) reasons.add('待人工复核交付依据')
       const state=task.state==='待协助' ? task.resumeState??(task.owner?'进行中':'待领取') : task.state
       if (developers&&task.owner&&['待领取','进行中','待返工'].includes(state)&&!developers.has(task.owner)) {
@@ -110,11 +116,9 @@ export function decisionImpact(reqs: Requirement[], bugs: Entity[], decisions: E
         if (!answering.has(pending)) reasons.add(pending)
       }
       for (const id of task.dependsOn ?? []) {
-        if (!req.tasks.some(t => t.id === id && t.state === '已完成')) reasons.add(id)
+        if (lookup(req.tasks,id)?.state!=='已完成') reasons.add(id)
       }
-      for (const b of bugs) {
-        if (b.block && !['已关闭','已撤销'].includes(b.state) && (b.task ? b.task === task.id : !b.req || b.req === req.id)) reasons.add(b.id)
-      }
+      for (const bug of blocks.forTask(req.id,task.id))reasons.add(bug.id)
       rows.set(task.id, {req, task, reasons:[...reasons]})
     }
   }

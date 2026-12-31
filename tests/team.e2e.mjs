@@ -60,6 +60,7 @@ test('团队冷启动 · 空项目、7 个独立账号与只读原始密码文�
     assert.equal(data.members.length,7);assert.ok(data.members.every(m=>m.kind==='human'&&!m.example))
     for(const key of ['requirements','versions','bugs','installs','proposals','runs','agents'])assert.deepEqual(data[key],[])
     assert.equal(data.skills.length,6)
+    assert.equal(data.skills.filter(s=>s.builtin).length,6)
     assert.ok(data.skills.every(s=>s.builtin && s.scope==='全局' && s.instructions.length>=3))
     await request('/admin',cookie,undefined,username==='admin'?200:403)
     if(username==='admin')await request('/password',cookie,{current:password,replacement})

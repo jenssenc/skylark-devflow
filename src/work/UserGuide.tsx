@@ -7,8 +7,10 @@ import {
   ShieldAlert,
   Users,
 } from 'lucide-react'
+import {isMotionReduced} from '@admin/app/motionPreferences'
 import {Alert} from '../ui'
 import {Link} from './controls'
+import {canWh} from '../workHours'
 import {useWork} from './context'
 
 function DiagramDefs({prefix}:{prefix:string}){
@@ -40,12 +42,12 @@ function LifecycleDiagram(){
 
       <rect x="260" y="66" width="176" height="82" rx="12" className="dg-node dg-neutral"/>
       <text x="348" y="96" textAnchor="middle" className="dg-title">需求池 (未排期)</text>
-      <text x="348" y="116" textAnchor="middle" className="dg-sub">已立项 · 等待安排版本</text>
+      <text x="348" y="116" textAnchor="middle" className="dg-sub">先评估，再安排版本</text>
       <text x="348" y="134" textAnchor="middle" className="dg-meta">待评估 / 已否决</text>
 
       <rect x="500" y="66" width="184" height="82" rx="12" className="dg-node dg-blue"/>
       <text x="592" y="96" textAnchor="middle" className="dg-title">需求看板 &amp; 迭代记录</text>
-      <text x="592" y="116" textAnchor="middle" className="dg-sub">已排期 · 拆任务开发验证</text>
+      <text x="592" y="116" textAnchor="middle" className="dg-sub">已排期 · 直接交付或拆分</text>
       <text x="592" y="134" textAnchor="middle" className="dg-meta">待领取 → 进行中 → 已验收</text>
 
       <rect x="742" y="66" width="158" height="82" rx="12" className="dg-node dg-jade"/>
@@ -74,9 +76,9 @@ function LifecycleDiagram(){
       <rect x="250" y="203" width="420" height="28" rx="14" className="dg-pill dg-pill-blue"/>
       <text x="460" y="221" textAnchor="middle" className="dg-edge dg-edge-blue">关联需求正式上线后，原提案自动回到「待复盘」→「已结案 / 继续观察」</text>
 
-      <text x="108" y="258" textAnchor="middle" className="dg-footnote">不采纳 →「未采纳」（保留原因）</text>
-      <text x="348" y="258" textAnchor="middle" className="dg-footnote">否决 →「已否决」（通知提出人，可恢复）</text>
-      <text x="706" y="258" textAnchor="middle" className="dg-footnote">提案采纳强制先入需求池，不可跳过池子直接排期</text>
+      <text x="108" y="258" textAnchor="middle" className="dg-footnote">未采纳 · 保留原因</text>
+      <text x="348" y="258" textAnchor="middle" className="dg-footnote">已否决 → 恢复评估 → 待评估</text>
+      <text x="706" y="258" textAnchor="middle" className="dg-footnote">已采纳的提案先入池，选定版本后才上看板</text>
     </svg>
   </div>
 }
@@ -102,11 +104,11 @@ function DevTaskDiagram(){
 
       <rect x="556" y="40" width="136" height="54" rx="10" className="dg-node dg-violet"/>
       <text x="624" y="64" textAnchor="middle" className="dg-title">待测试</text>
-      <text x="624" y="81" textAnchor="middle" className="dg-meta">独立身份验证（防自测）</text>
+      <text x="624" y="81" textAnchor="middle" className="dg-meta">由其他人独立验证</text>
 
       <rect x="742" y="40" width="158" height="54" rx="10" className="dg-node dg-jade"/>
       <text x="821" y="64" textAnchor="middle" className="dg-title">已完成</text>
-      <text x="821" y="81" textAnchor="middle" className="dg-meta">全部完成后等 PM 验收</text>
+      <text x="821" y="81" textAnchor="middle" className="dg-meta">通过所有条款，等产品验收</text>
 
       <line x1="144" y1="67" x2="182" y2="67" className="dg-line dg-line-blue" markerEnd="url(#dt-arrow-blue)"/>
       <text x="163" y="58" textAnchor="middle" className="dg-edge">领取</text>
@@ -126,14 +128,20 @@ function DevTaskDiagram(){
 
       <path d="M 218 94 L 218 178" className="dg-line" markerEnd="url(#dt-arrow)"/>
       <rect x="20" y="182" width="268" height="44" rx="10" className="dg-node dg-orange"/>
-      <text x="154" y="201" textAnchor="middle" className="dg-title">卡点分支 · 求助 / 决策</text>
-      <text x="154" y="218" textAnchor="middle" className="dg-meta">请求协助→待协作 ｜ 请求决策→待发起人确认</text>
+      <text x="154" y="201" textAnchor="middle" className="dg-title">任务求助或指定任务等决定</text>
+      <text x="154" y="218" textAnchor="middle" className="dg-meta">看板显示待协作，其他任务可继续</text>
+      <rect x="308" y="182" width="282" height="44" rx="10" className="dg-node dg-orange"/>
+      <text x="449" y="201" textAnchor="middle" className="dg-title">整条需求等待答复</text>
+      <text x="449" y="218" textAnchor="middle" className="dg-meta">看板显示待发起人确认，等产品答复</text>
+      <rect x="610" y="182" width="290" height="44" rx="10" className="dg-node dg-neutral"/>
+      <text x="755" y="201" textAnchor="middle" className="dg-title">只提问，不暂停开发</text>
+      <text x="755" y="218" textAnchor="middle" className="dg-meta">任务可继续，产品验收前要答复</text>
 
       <line x1="20" y1="244" x2="900" y2="244" className="dg-divider"/>
-      <text x="20" y="264" className="dg-lane-label">需求看板列自动计算（从左到右按最高优先级命中）</text>
+      <text x="20" y="264" className="dg-lane-label">多种情况同时出现时，看板优先显示左边的阶段。解除一项后，按剩余情况重新判断。</text>
 
       <rect x="20" y="274" width="114" height="24" rx="6" className="dg-pill"/>
-      <text x="77" y="290" textAnchor="middle" className="dg-meta">1. 人工暂停 hold</text>
+      <text x="77" y="290" textAnchor="middle" className="dg-meta">1. 人工等待</text>
       <line x1="134" y1="286" x2="148" y2="286" className="dg-line" markerEnd="url(#dt-arrow)"/>
 
       <rect x="150" y="274" width="118" height="24" rx="6" className="dg-pill dg-pill-orange"/>
@@ -145,7 +153,7 @@ function DevTaskDiagram(){
       <line x1="368" y1="286" x2="382" y2="286" className="dg-line" markerEnd="url(#dt-arrow)"/>
 
       <rect x="384" y="274" width="110" height="24" rx="6" className="dg-pill dg-pill-blue"/>
-      <text x="439" y="290" textAnchor="middle" className="dg-meta">4. 进行中/返工</text>
+      <text x="439" y="290" textAnchor="middle" className="dg-meta">4. 进行中</text>
       <line x1="494" y1="286" x2="508" y2="286" className="dg-line" markerEnd="url(#dt-arrow)"/>
 
       <rect x="510" y="274" width="84" height="24" rx="6" className="dg-pill dg-pill-blue"/>
@@ -157,7 +165,7 @@ function DevTaskDiagram(){
       <line x1="694" y1="286" x2="708" y2="286" className="dg-line" markerEnd="url(#dt-arrow)"/>
 
       <rect x="710" y="274" width="190" height="24" rx="6" className="dg-pill dg-pill-jade"/>
-      <text x="805" y="290" textAnchor="middle" className="dg-meta">7. PM 验收→已验收→已上线</text>
+      <text x="805" y="290" textAnchor="middle" className="dg-meta">7. 产品验收 → 登记上线</text>
     </svg>
   </div>
 }
@@ -169,12 +177,12 @@ function ReleaseGateDiagram(){
 
       <text x="20" y="24" className="dg-lane-label">Bug 修复与独立复测</text>
       <rect x="20" y="40" width="96" height="50" rx="10" className="dg-node dg-neutral"/>
-      <text x="68" y="62" textAnchor="middle" className="dg-title">提交 Bug</text>
-      <text x="68" y="79" textAnchor="middle" className="dg-meta">关联需求/任务</text>
+      <text x="68" y="62" textAnchor="middle" className="dg-title">待领取</text>
+      <text x="68" y="79" textAnchor="middle" className="dg-meta">公开或预指派</text>
 
       <rect x="144" y="40" width="96" height="50" rx="10" className="dg-node dg-blue"/>
       <text x="192" y="62" textAnchor="middle" className="dg-title">修复中</text>
-      <text x="192" y="79" textAnchor="middle" className="dg-meta">提交修复构建</text>
+      <text x="192" y="79" textAnchor="middle" className="dg-meta">变更与自测</text>
 
       <rect x="268" y="40" width="102" height="50" rx="10" className="dg-node dg-violet"/>
       <text x="319" y="62" textAnchor="middle" className="dg-title">待复测</text>
@@ -192,27 +200,27 @@ function ReleaseGateDiagram(){
 
       <rect x="20" y="152" width="462" height="72" rx="10" className="dg-node dg-red"/>
       <text x="38" y="177" className="dg-title">阻塞拦截规则 &amp; 代码反查</text>
-      <text x="38" y="197" className="dg-sub">• 勾选「阻塞」且未关闭的缺陷，会直接阻止版本登记上线</text>
+      <text x="38" y="197" className="dg-sub">• 阻塞项挂起仍拦截上线，关闭或撤销才解除，重开后恢复阻塞</text>
       <text x="38" y="214" className="dg-sub">• 在版本管理点「代码反查」，输入 commit 可一对多反查任务、需求、缺陷和构建</text>
 
       <line x1="504" y1="20" x2="504" y2="232" className="dg-divider"/>
 
       <text x="526" y="24" className="dg-lane-label">版本发布检查（全部通过才可登记上线）</text>
       <rect x="526" y="40" width="184" height="184" rx="12" className="dg-node dg-neutral"/>
-      <text x="542" y="64" className="dg-title">5 项整版门禁</text>
+      <text x="542" y="64" className="dg-title">6 项发布检查</text>
       <text x="542" y="88" className="dg-sub">1. 发布范围完整</text>
       <text x="542" y="112" className="dg-sub">2. 需求全部已验收</text>
       <text x="542" y="136" className="dg-sub">3. 交付与独立验证有效</text>
       <text x="542" y="160" className="dg-sub">4. 阻塞缺陷清零</text>
-      <text x="542" y="184" className="dg-sub">5. 发布须知已签收</text>
-      <text x="542" y="210" className="dg-meta">任一项失败 → 拦截发布</text>
+      <text x="542" y="184" className="dg-sub">5. 已填写发布须知</text>
+      <text x="542" y="208" className="dg-sub">6. 已确认当前须知</text>
 
       <line x1="710" y1="128" x2="736" y2="128" className="dg-line dg-line-blue" markerEnd="url(#rg-arrow-blue)"/>
       <path d="M 482 188 L 520 188" className="dg-line dg-line-red dg-dash" markerEnd="url(#rg-arrow-red)"/>
 
       <rect x="742" y="46" width="158" height="172" rx="12" className="dg-node dg-jade"/>
       <text x="821" y="76" textAnchor="middle" className="dg-title">登记上线</text>
-      <text x="821" y="96" textAnchor="middle" className="dg-meta">只记录事实，不触发部署</text>
+      <text x="821" y="96" textAnchor="middle" className="dg-meta">核对回退方案和实际构建</text>
       <line x1="758" y1="110" x2="884" y2="110" className="dg-divider"/>
       <text x="821" y="134" textAnchor="middle" className="dg-sub">生成不可变发布快照</text>
       <text x="821" y="158" textAnchor="middle" className="dg-sub">本版需求 → 已上线</text>
@@ -243,9 +251,9 @@ function AgentFlowDiagram(){
       <text x="581" y="97" textAnchor="middle" className="dg-meta">复用同一任务/Bug 业务命令</text>
 
       <rect x="728" y="34" width="172" height="72" rx="12" className="dg-node dg-jade"/>
-      <text x="814" y="62" textAnchor="middle" className="dg-title">4. 独立验收交付</text>
-      <text x="814" y="81" textAnchor="middle" className="dg-sub">释放租约 · 等待独立测试</text>
-      <text x="814" y="97" textAnchor="middle" className="dg-meta">不能自审自测</text>
+      <text x="814" y="62" textAnchor="middle" className="dg-title">4. 提交交付</text>
+      <text x="814" y="81" textAnchor="middle" className="dg-sub">释放租约 · 等待独立验证</text>
+      <text x="814" y="97" textAnchor="middle" className="dg-meta">交付人不能验证本轮交付</text>
 
       <line x1="194" y1="70" x2="242" y2="70" className="dg-line dg-line-blue" markerEnd="url(#ag-arrow-blue)"/>
       <line x1="434" y1="70" x2="482" y2="70" className="dg-line dg-line-blue" markerEnd="url(#ag-arrow-blue)"/>
@@ -266,13 +274,13 @@ const compareThree = [
     name: 'AI 提案',
     scope: '未立项想法、反馈与调研（P-xxx）',
     entry: '单条新建，或按期导入 JSON',
-    next: '采纳 → 需求池；上线后自动回「待复盘」',
+    next: '采纳后入池，关联需求上线后待复盘',
   },
   {
     name: '需求池',
-    scope: '已立项但未排进版本的需求',
-    entry: '提案采纳（必经），或成员直接新建',
-    next: 'PM 排期选版本 → 进入需求看板',
+    scope: '未排进版本的需求，含已否决记录',
+    entry: '采纳提案，或新建时不选版本',
+    next: '待评估 → 选版本 → 看板。已否决可恢复评估',
   },
   {
     name: '需求看板',
@@ -286,36 +294,36 @@ const devRoutine = [
   {
     step: '1',
     title: '先看「我的任务」',
-    body: '自动汇总你的跨版本待办（阻塞缺陷、协助、返工优先）；点「精简显示」隐藏空分组。',
+    body: '需求和子任务各填自己的预计提测日和预估人天。直接指派的任务从「子任务计划」补填。交付时填实际完成时间和本人新增投入，拆分后的需求由领取人点「完成需求开发」。',
   },
   {
     step: '2',
-    title: '在需求详情拆任务',
-    body: '从看板、列表或甘特表打开需求，按端拆任务并设置依赖。关闭详情会回到原位置。领取时可选提测日，多人共用一个日期，在列表改期会通知 PM。',
+    title: '自己交付，或拆分协作',
+    body: '一个人做就点「提交交付」。多人做就拆任务。指派给真人且前置已完成时自动开工，其他任务等前置满足后领取。',
   },
   {
     step: '3',
-    title: '领任务并带证据提交',
-    body: '提交联调时填写提交号、构建号和验证说明，便于代码反查与发布核验。',
+    title: '提交联调，独立验证',
+    body: '填写提交标识和自测说明。测试可从待联调直接验证。部分通过仍待测试，退回到「待我返工」，修好后在原任务重新提交。',
   },
   {
     step: '4',
-    title: '卡点走协助或决策',
-    body: '缺开发配合点「请求协助」，缺产品口径点「请求决策」，看板会自动标出卡点。',
+    title: '验证通过后谁来收尾',
+    body: '任务全完成后需求仍显示「待测试」。决定已答复、阻塞已解除且验证有效，PM 在「待我确认」验收。发布负责人登记后才显示「已上线」。',
   },
 ] as const
 
 const roleMatrix = [
-  ['产品负责人 (PM)', '评审/采纳提案、排期加急、答复决策、产品验收、上线复盘', '不可自审提案'],
-  ['研发 (Dev)', '拆任务、领活开发、请求协助/决策、提交联调、修复 Bug', '不可自测自己交付'],
+  ['产品 (PM)', '评审/采纳提案、排期加急、答复决策、产品验收、上线复盘', '不可自审提案'],
+  ['研发 (Dev)', '拆任务、领活开发、请求协助/决策、提交联调、修复 Bug', '不能验证本人交付'],
   ['测试 (QA)', '独立验证子任务、提交缺陷、独立复测关闭或驳回 Bug', '不可验证自己提交'],
   ['发布负责人 (Release)', '维护发布须知、核对发布检查、登记已发生的上线事实', '阻塞未清不能登记'],
-  ['成员 / 管理员', '成员可提需求（进池）和讨论；管理员管成员角色与平台治理', '平台与项目权分离'],
+  ['成员 / 管理员', '成员可提需求、领取和交付。管理员管理项目与角色', '平台与项目权分离'],
 ] as const
 
 const hardRules = [
   ['独立验证不可自测', '提交代码或修复 Bug 的人（含 Agent）不能自己点验证通过/复测关闭。'],
-  ['改需求要重核签收', '修改需求正文、验收条件或涉及端后，旧验收会自动标为「需复核签收」。'],
+  ['改需求要重核签收', '改正文、验收条款或版本后，旧验收失效。复验受影响的交付后，再做产品验收。'],
   ['登记上线不触发部署', '「登记上线」只记录真实已发生的上线事实，生成不可变快照。'],
   ['防撞单与幂等保护', '写入带 revision + operationId，同时抢单仅一人成功，重试不重复写入。'],
 ] as const
@@ -329,11 +337,13 @@ const anchors = [
 ] as const
 
 export function UserGuide(){
-  const {project,go,open,allowedPage}=useWork()
+  const {project,user,go,open,allowedPage}=useWork()
 
   function jumpToSection(selector:string){
     const target=document.querySelector(selector)
-    if(target)target.scrollIntoView({behavior:'smooth',block:'start'})
+    if(!target)return
+    target.querySelector('h3')?.focus({preventScroll:true})
+    target.scrollIntoView({behavior:isMotionReduced()?'instant':'smooth',block:'start'})
   }
 
   return <div className="df-ac-stack df-guide">
@@ -347,7 +357,7 @@ export function UserGuide(){
             <span className="pill gray">开发协作指南</span>
           </div>
           <div className="df-ac-sub">
-            <span>4 张流程图快速看懂云雀（Skylark）全链路业务：从想法提案、研发交付、测试拦截到版本上线与 Agent 协同。</span>
+            <span>从新建需求到登记上线，用四张图看清当前谁在处理、下一步怎么做。</span>
           </div>
         </div>
         {project&&<div className="row wrap">
@@ -356,14 +366,14 @@ export function UserGuide(){
           <Link icon={ArrowUpRight} onClick={()=>go('detail')}>迭代记录</Link>
         </div>}
       </div>
-      <div className="df-guide-toc" aria-label="手册章节导航">
+      <nav className="df-guide-toc" aria-label="手册章节导航">
         {anchors.map(([href,label])=><button key={href} type="button" className="df-guide-chip" onClick={()=>jumpToSection(href)}>{label}</button>)}
-      </div>
+      </nav>
     </section>
 
-    <section id="guide-flow" className="panel">
+    <section id="guide-flow" className="panel" data-return-key="guide-flow">
       <div className="df-ac-head">
-        <h3>1. 核心闭环：AI 提案 → 需求池 → 需求看板 → 上线复盘</h3>
+        <h3 tabIndex={-1}>1. 核心闭环：AI 提案 → 需求池 → 需求看板 → 上线复盘</h3>
         <span className="grow"/>
         {project&&<div className="row wrap">
           <Link icon={ArrowUpRight} onClick={()=>go('ideas')}>AI 提案</Link>
@@ -396,9 +406,9 @@ export function UserGuide(){
       </div>
     </section>
 
-    <section id="guide-dev" className="panel">
+    <section id="guide-dev" className="panel" data-return-key="guide-dev">
       <div className="df-ac-head">
-        <h3>2. 研发日常流转 &amp; 看板自动联动</h3>
+        <h3 tabIndex={-1}>2. 研发日常流转 &amp; 看板自动联动</h3>
         <span className="grow"/>
         {project&&<div className="row wrap">
           <Link icon={ArrowUpRight} onClick={()=>go('mine')}>我的任务</Link>
@@ -416,26 +426,28 @@ export function UserGuide(){
             </div>
           </li>)}
         </ol>
+        <div className="df-guide-foot"><span>看到「待完善、待讨论、受阻」或手动设置的「待协作、待发起人确认」，由等待责任人或协调人点「解除等待」。需求或子任务求助后，双方都能在「我的任务 → 协助请求」找到。接收人可从铃铛打开，提交回复或选择「无法协助」。发起人可随时撤回。子任务负责人不回应时，需求负责人可在子任务里点「撤回或改派」。产品问题到「等我决定」答复。每次只解除对应的一项。</span></div>
       </div>
     </section>
 
     <section id="guide-release" className="panel">
       <div className="df-ac-head">
-        <h3>3. Bug 闭环、代码反查与版本发布门禁</h3>
+        <h3 tabIndex={-1}>3. Bug 闭环、代码反查与版本发布门禁</h3>
         <span className="grow"/>
         {project&&<div className="row wrap">
           <Link icon={ArrowUpRight} onClick={()=>go('bugs')}>Bug 管理</Link>
           <Link icon={ArrowUpRight} onClick={()=>go('versions')}>版本管理</Link>
         </div>}
       </div>
-      <div className="df-ac-pad">
+      <div className="df-ac-pad df-ac-stack">
         <ReleaseGateDiagram/>
+        <div className="df-guide-foot"><span>首次上线前，已验收的修复换了构建，PM 先撤回验收，再核对新修复并重新验收。上线后重开的缺陷，修复并独立复测后按新构建登记，原发布记录保留。</span></div>
       </div>
     </section>
 
     <section id="guide-agent" className="panel">
       <div className="df-ac-head">
-        <h3>4. 人与外部 Agent 协同，以及配套模块</h3>
+        <h3 tabIndex={-1}>4. 人与外部 Agent 协同，以及配套模块</h3>
         <span className="grow"/>
         {project&&allowedPage('agents')&&<Link icon={ArrowUpRight} onClick={()=>go('agents')}>Agent 授权</Link>}
       </div>
@@ -447,25 +459,26 @@ export function UserGuide(){
               <span className="tile jade"><Blocks size={16}/></span>
               <b>Skill 管理</b>
               <span className="grow"/>
-              {project&&<Link icon={ArrowUpRight} onClick={()=>go('skills')}>前往</Link>}
+              {project&&<Link icon={ArrowUpRight} onClick={()=>go('skills')}>打开 Skill 管理</Link>}
             </div>
-            <p>维护全局与项目技能规范，开发任务中可登记实际使用的受托技能。</p>
+            <p>内置通用步骤按工作自动提供无需安装，项目特有步骤可按环节或关键词补充并按版本授权，开发任务可登记实际使用与成本。</p>
           </div>
-          <div className="df-guide-extra">
+          {(canWh(user,'wh_log')||canWh(user,'wh_summary'))&&<div className="df-guide-extra">
             <div className="row wrap">
               <span className="tile blue"><Clock3 size={16}/></span>
               <b>工时与投入</b>
               <span className="grow"/>
-              {project&&<Link icon={ArrowUpRight} onClick={()=>go('wh-week')}>前往</Link>}
+              {project&&canWh(user,'wh_log')&&<Link icon={ArrowUpRight} onClick={()=>go('wh-week')}>我的工时</Link>}
+              {project&&canWh(user,'wh_summary')&&<Link icon={ArrowUpRight} onClick={()=>go('wh-people')}>工时统计</Link>}
             </div>
-            <p>独立按周登记/核对工时、统计需求与版本投入、按月封存并导出 Excel。</p>
-          </div>
+            <p>需求详情点「投入」查看单条记录。「我的工时」可按人天补录。{user.workHours?.planning&&'打开「工时排期」，点岗位格填自己的预估人天。'}统计和导出范围由项目角色决定。</p>
+          </div>}
           <div className="df-guide-extra">
             <div className="row wrap">
               <span className="tile gray"><Users size={16}/></span>
               <b>项目记忆</b>
               <span className="grow"/>
-              {project&&<Link icon={ArrowUpRight} onClick={()=>open({kind:'history'})}>查询</Link>}
+              {project&&<Link icon={ArrowUpRight} onClick={()=>open({kind:'history'})}>检索项目记忆</Link>}
             </div>
             <p>按关键词回查原始提案、产品决策、交付记录、发布快照与复盘结论。</p>
           </div>
@@ -475,7 +488,7 @@ export function UserGuide(){
 
     <section id="guide-roles" className="panel">
       <div className="df-ac-head">
-        <h3>5. 角色职责与 4 条必知硬规则</h3>
+        <h3 tabIndex={-1}>5. 角色职责与 4 条必知硬规则</h3>
         <span className="grow"/>
         <small>由服务端逐次校验，遇到 403 / 409 通常命中下列规则</small>
       </div>
@@ -510,7 +523,22 @@ export function UserGuide(){
         </div>
 
         <Alert tone="info" title="快捷键与通知入口">
-          在任意工作区按 <kbd>/</kbd> 可快速聚焦搜索框；顶栏铃铛集中提示未读讨论、待确认决策和需求否决通知。
+          点顶栏铃铛，按 <kbd>/</kbd> 搜索通知。「讨论」可查历史消息和本次会话的草稿。搜索跳过了前面的未读回复时，点「从首条查看」回到第一条未读。可就地回复，按 <kbd>Esc</kbd> 返回列表。
+          「未读」可按类型筛选，批量已读只处理当前筛选中的讨论和提测通知。决定和否决通知需逐条处理。
+        </Alert>
+
+        <Alert tone="info" title="开启桌面提醒">
+          从铃铛点「桌面提醒」并开启，在浏览器提示中选「允许」。默认仅提醒 @我，可改选「全部未读消息」。保留项目页面，切到其他窗口时会收到提醒。点击讨论提醒可查看原文。桌面隐藏姓名和正文。没看到提醒时先点「发送测试提醒」，再检查网站权限、系统通知和专注模式。
+        </Alert>
+        <Alert tone="info" title="提醒成员或 Agent">
+          在需求讨论或通知回复里输入 <kbd>@</kbd>，从候选列表选择同事或 Agent，也可用方向键和回车选择。选中后名字会高亮。只有被选中的人或 Agent 收到提醒，其他项目成员仍能查看原文。
+          在铃铛的「@我」里查看消息，点右上角的扬声器开关提示音。首次使用需先与页面交互，音量在「外观与音效」里调整。Agent 可点名同事或其他 Agent，也可在原讨论回复你。支持订阅的客户端能实时查收，其他客户端可主动查看收件箱。点名不会自动领取工作。
+        </Alert>
+        <Alert tone="info" title="跟进发出的提醒">
+          在消息旁点「回复」会自动提醒原作者。取消回复会保留正文。点回信上方的摘要可以查看原话，点「返回刚才的消息」回到回复。
+          在需求讨论里点「引用讨论」，可将原话转成子任务或 Bug。点留言下的编号可查看处理结果。
+          在铃铛的「讨论」里选「我发出的 @」，可按姓名、需求或内容查找。选「未读或未签收」查看哪些提醒还在等对方确认。同一条消息提醒多人时分别显示结果。
+          要检查 Agent 是否在监听，请在「Agent 授权」点「查看授权」，核对「实时收件」。看到监听连接后，仍需查看消息下方的签收或回复。发送中断时先点「核对发送结果」。
         </Alert>
 
         <div className="df-guide-foot">

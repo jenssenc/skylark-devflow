@@ -1,3 +1,4 @@
+import {type RoleInput,permitsDuty} from '../roles.ts'
 import {can,eligibleMember,iso,ref,type Revision} from './model.ts'
 import type {Member, ProjectData} from '../types.ts'
 
@@ -9,6 +10,9 @@ export type Version=Revision & {
 }
 export type GateResult={
   ready:boolean;archived?:boolean;releaseId?:string;build?:string
+  rollouts?:{id:string,runId:string,scopeRevision:string,action:'merge'|'release'|'rollback',reason:string,build:string,code:string,grantExpiresAt?:string,
+    lastResult?:{action:'merge'|'release'|'rollback',at:string,state:'confirmed'|'absent'|'review',operationId?:string},
+    environment:string,target:string,rollbackBuild?:string,approval?:{id:string,expiresAt:string,started:boolean,revoked:boolean,operationId?:string}}[]
   checks:{key:string;label:string;ok:boolean;detail:string;ids:string[];recheckIds?:string[]}[]
   requirements:string[];scopeRevision:string;noteRevision:number
 }
@@ -17,7 +21,7 @@ type Manifest={id:string;versionId:string;build:string;requirements?:string[];de
 export const acceptsRelease=(v:Version)=>v.state==='进行中' || v.state==='待发布'
 export function mayConfirm(v:Version,m:Member) {
   if(!acceptsRelease(v) || m.kind!=='human' || !eligibleMember(m))return false
-  if(!v.signers?.length)return can(m.role,'release')
+  if(!v.signers?.length)return can(m,'release')
   const index=v.signers.indexOf(m.name)
   return index>=0 && (!v.signerIds || v.signerIds[index]===m.id)
 }
@@ -25,9 +29,9 @@ export function currentConfirmations(v:Version,members:Member[]) {
   return (v.confirmations??[]).filter(c=>c.noteRevision===v.noteRevision && (!acceptsRelease(v) || members.some(m=>
     m.name===c.by && (c.byId ? m.id===c.byId : !v.signerIds) && mayConfirm(v,m))))
 }
-export function versionControls(v:Version,role:string,releases:Manifest[],members?:Member[]) {
+export function versionControls(v:Version,role:RoleInput,releases:Manifest[],members?:Member[]) {
   const manage=can(role,'pm','release')
-  const publish=can(role,'release')
+  const publish=permitsDuty(role,'publish','release')
   const previous=releases.find(r=>r.versionId===v.id && r.id===v.release && r.build===v.build)
   const unavailable=(v.signers ?? []).filter((name,index)=>{
     if (!members || !previous) return false
@@ -48,16 +52,26 @@ export function versionControls(v:Version,role:string,releases:Manifest[],member
 
 // A new blocker or revised delivery may leave the version revision unchanged.
 // This is only an invalidation hint. The release command uses the server's scopeRevision.
-export function gateInputs(v:Version,data:Pick<ProjectData,'requirements'|'decisions'|'bugs'|'members'>) {
+export function gateInputs(v:Version,data:Pick<ProjectData,'requirements'|'decisions'|'bugs'|'members'>&
+  Partial<Pick<ProjectData,'agents'|'policies'|'itemPolicies'>>) {
   const scope=data.requirements.filter(r=>r.version===v.name)
   const reqs=new Set(scope.map(r=>r.id))
   const tasks:Revision[]=scope.flatMap(r=>r.tasks ?? [])
   const ids=new Set(tasks.map(t=>t.id))
   const signatures=new Set([...(v.signers ?? []),...(v.confirmations ?? []).map(c=>c.by)])
-  return JSON.stringify([scope.map(ref),tasks.map(ref),
+  // Hosted grants can change without editing the release. Ignore heartbeats,
+  // budgets on unrelated work and all Agent settings for manual releases.
+  const hosted=scope.filter(r=>r.executionSummary?.production)
+  const controlled=new Set(hosted.flatMap(r=>[r.id,...(r.tasks??[]).map((t:Revision)=>t.id)]))
+  for(const bug of data.bugs)if(controlled.has(bug.req)||controlled.has(bug.task))controlled.add(bug.id)
+  const grants=hosted.length?[data.policies?.[0]?.revision,
+    data.itemPolicies?.filter((p:Revision)=>controlled.has(p.id)).map(ref),
+    data.agents?.filter(a=>a.capabilities?.includes('maintain')).map(a=>[a.id,a.expiresAt,a.revokedAt,a.disabled])]:undefined
+  // Hosted observations may change without a requirement revision.
+  return JSON.stringify([scope.map(ref),tasks.map(ref),grants,scope.flatMap(r=>r.executionSummary?.hosted?[r.executionSummary.hosted]:[]),
     data.bugs.filter(b=>(!b.req && !b.task) || reqs.has(b.req) || ids.has(b.task)).map(ref),
     data.decisions.filter(d=>reqs.has(d.req) && d.state==='待决策').map(ref),
-    data.members.filter(m=>signatures.has(m.name)).map(m=>[m.id,m.name,m.role,m.kind,eligibleMember(m)])])
+    data.members.filter(m=>signatures.has(m.name)).map(m=>[m.id,m.name,m.role,m.roles,m.kind,eligibleMember(m)])])
 }
 
 export function releasePayload(v:Version,gate:GateResult,rows:Manifest[],fields:Record<string,string>) {

@@ -35,5 +35,5 @@ export default function Extra({page}:{page:string}) {
   if(page==='agents' && (user.kind!=='human'||user.disabled||user.example))return <main className="workspace"><section className="panel"><Empty title="无权管理 Agent" detail="请使用有效的项目成员账号管理外部 Agent 授权。" action="返回我的任务" onClick={()=>navigate('mine')}/></section></main>
   const Page=pages[page as keyof typeof pages]
   // An empty custom role and the built-in role have opposite defaults.
-  return <Page key={[project.id,user.id,page,project.role,user.profileId,user.permissions?.join(','),user.canPublishSkills].join('/')}/>
+  return <Page key={[project.id,user.id,page,project.role,JSON.stringify(user.roles),user.profileId,user.permissions?.join(','),user.canPublishSkills].join('/')}/>
 }

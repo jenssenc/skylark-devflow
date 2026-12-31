@@ -1,4 +1,5 @@
 /* 39 个人中心 · 88 外部 Agent 与接入说明 */
+.canvas:has(.ac){scrollbar-gutter:stable}
 .ac{--ac-gap:16px;max-width:1360px;width:100%;margin-inline:auto}
 .ac .heading{gap:12px}
 .ac .heading small{margin-top:4px}
@@ -11,7 +12,7 @@
 .acHead{border-bottom:1px solid var(--border-subtle);display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .acHead h2,.acHead h3{font-size:15px}
 .acFoot{border-top:1px solid var(--border-subtle);font-size:13px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.person.active{background:var(--accent-soft);color:var(--accent-strong,var(--blue));font-weight:600;padding-inline:8px}
+.person.active{background:var(--accent-soft);color:var(--accent-strong,var(--blue));font-weight:600}
 
 /* 个人中心双栏结构 */
 .acShell{display:grid;grid-template-columns:228px minmax(0,1fr);gap:18px;align-items:start}
@@ -23,6 +24,15 @@
 .acNavBtn.on{background:var(--accent-soft);color:var(--accent-strong,var(--blue));font-weight:600}
 .acNavBtn .counter{margin-left:auto;font-size:11px}
 .acNavBtn.on .counter{background:var(--accent-solid);color:var(--accent-solid-foreground)}
+.acNavVer{margin-left:auto;padding:1px 6px;border-radius:5px;background:var(--surface-muted);border:1px solid var(--border-subtle);font-size:11px;line-height:16px;font-weight:500;color:var(--text-muted);font-variant-numeric:tabular-nums}
+.acNavBtn.on .acNavVer{background:var(--surface);border-color:color-mix(in srgb,var(--blue) 28%,var(--border));color:var(--blue)}
+.acClReleases{display:flex;flex-direction:column;gap:20px}
+.acClRelease+.acClRelease{padding-top:20px;border-top:1px solid var(--border-subtle)}
+.acClReleaseHead{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.acClReleaseHead h4{margin:0;font-size:15px;line-height:22px;font-weight:600;color:var(--foreground);font-variant-numeric:tabular-nums}
+.acClDate{font-size:12px;color:var(--text-muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+.acClNotes{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;font-size:13.5px;line-height:1.7;color:var(--ux-body)}
+.acClNotes li::marker{color:var(--text-muted)}
 
 /* 顶部身份概览卡与统计条 */
 .acHero{padding:18px 20px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}
@@ -50,6 +60,10 @@
 .acLineLabel b{display:block;font-size:13px;font-weight:500;color:var(--foreground)}
 .acLineLabel small{margin-top:2px}
 .acLineVal{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.acActivity[role=dialog]{width:min(760px,calc(100vw - 24px));max-width:none}
+.acActivity .ref{display:grid;grid-template-columns:minmax(0,1fr);justify-items:start;gap:6px;overflow-wrap:anywhere}
+.acActivity .ref button.link{display:block;max-width:100%;height:auto;text-align:left;white-space:normal;overflow-wrap:anywhere}
+.acActivity .ref p{color:var(--text-secondary);white-space:pre-wrap;font-size:13px;line-height:1.6}
 
 /* 外观与音效（对齐 ZELO 最新版顶部下划线页签 + 双栏实时预览） */
 .acPrefPanel{padding:22px 24px 24px}

@@ -335,6 +335,9 @@ test('工作项复核 PG · 裁决预报核对当前归属，受托端撤权阻�
   const delivered=await task(r,{owner:user.name})
   await act('task.deliver',{...ref(delivered),...proof},dev)
   const ask=await act('decision.create',{...parent(await current(r)),tasks:[reserved.id,working.id,other.id,delivered.id],title:'列调整是否保留'})
+  // In manual mode a decision alone cannot resume delegated development.
+  expectPreview(await view(),ask,[working.id,delivered.id],[reserved.id,other.id])
+  await act('automation.policy',{id:'default',revision:0,mode:'auto'})
   expectPreview(await view(),ask,[reserved.id,working.id,other.id,delivered.id],[])
   await call(base+'/agents/'+former.agent.id,undefined,pm,200,'DELETE')
   await call(base+'/access',{action:'role',id:user.id,previous:'dev',role:'member'},pm)

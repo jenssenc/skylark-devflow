@@ -7,14 +7,15 @@ export interface SoundPreferences {
   pack: string;
   interactionEnabled: boolean;
   notificationEnabled: boolean;
+  mentionEnabled: boolean;
   volume: number;
 }
 export const DEFAULT_SOUND_PREFERENCES: Readonly<SoundPreferences> = Object.freeze({
-  version: 1, pack: DEFAULT_SOUND_PACK, interactionEnabled: true, notificationEnabled: false, volume: 0.32
+  version: 1, pack: DEFAULT_SOUND_PACK, interactionEnabled: true, notificationEnabled: false, mentionEnabled: true, volume: 0.32
 });
 
 export function parseSoundPreferences(raw: string | null, legacy: string | null): SoundPreferences {
-  const fallback = { ...DEFAULT_SOUND_PREFERENCES,
+  const fallback = { ...DEFAULT_SOUND_PREFERENCES, mentionEnabled: legacy !== "off",
     interactionEnabled: legacy === "on" ? true : legacy === "off" ? false : DEFAULT_SOUND_PREFERENCES.interactionEnabled };
   if (!raw) return fallback;
   try {
@@ -25,6 +26,7 @@ export function parseSoundPreferences(raw: string | null, legacy: string | null)
       pack: resolveSoundPack(typeof data.pack === "string" ? data.pack : DEFAULT_SOUND_PACK).id,
       interactionEnabled: typeof data.interactionEnabled === "boolean" ? data.interactionEnabled : fallback.interactionEnabled,
       notificationEnabled: typeof data.notificationEnabled === "boolean" ? data.notificationEnabled : false,
+      mentionEnabled: typeof data.mentionEnabled === "boolean" ? data.mentionEnabled : fallback.mentionEnabled && data.notificationEnabled !== false,
       volume: typeof data.volume === "number" && Number.isFinite(data.volume) ? Math.min(1, Math.max(0, data.volume)) : 0.32
     };
   } catch { return fallback; }

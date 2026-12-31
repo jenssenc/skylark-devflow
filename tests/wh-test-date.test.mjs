@@ -1,9 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {fixture,ref} from './fixture.mjs'
-import {testDay,testDateStatus,compareTestDates,testDateNotices} from '../src/wh/testDate.ts'
+import {testDay,testDateStatus,compareTestDates,testDateNotices} from '../src/work/testDate.ts'
 
-const local={skip:process.env.DEVFLOW_DATABASE_URL?'仅用本机隔离项目':false}
 test('WH-10 · 北京跨日、逾期、发版风险与空值排序',()=>{
   const before=Date.parse('2028-02-29T15:59:59.999Z')
   const today=testDay(before+1), tomorrow='2028-03-02'
@@ -20,7 +19,7 @@ test('WH-10 · 北京跨日、逾期、发版风险与空值排序',()=>{
   for(const order of [1,-1])assert.deepEqual(dates.toSorted((a,b)=>compareTestDates(a,b,order)).map(r=>r.expectedTestDate),
     [...(order===1?[today,tomorrow]:[tomorrow,today]),undefined,''])
 })
-test('WH-10 · 可跳过、改期权限与并发、PM 已读、清除及越权拦截',local,async t=>{
+test('WH-10 · 可跳过、改期权限与并发、PM 已读、清除及越权拦截',async t=>{
   const {act,command,view,newUser,call,pm,base}=await fixture(t)
   const dev=await newUser('wh-date-dev','协调开发','dev')
   const other=await newUser('wh-date-other','协作开发','dev')
@@ -62,7 +61,7 @@ test('WH-10 · 可跳过、改期权限与并发、PM 已读、清除及越权�
   const pool=await act('requirement.create',{title:'未排期'})
   await command('requirement.testDate',{...ref(pool),expectedTestDate:'2030-02-28'},manager,409)
 })
-test('WH-10 · 逐项联调与整单提测、返工和重复验证保留时间',local,async t=>{
+test('WH-10 · 逐项联调与整单提测、返工和重复验证保留时间',async t=>{
   const {act,view,command,newUser}=await fixture(t)
   const dev=await newUser('wh-date-owner','研发','dev')
   const qa=await newUser('wh-date-qa','测试','qa')

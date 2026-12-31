@@ -181,6 +181,8 @@ test('提交提案、提出需求、需求排期与产品验收支持按需授�
   const listedReqs = await pmMcp.call('list_requirements', { state: '待评估' })
   const adoptedReq = listedReqs.items.find(r => r.id === adopted.req)
   assert.ok(adoptedReq)
+  assert.ok(listedReqs.items.some(row=>row.id===backlogReq.id))
+  assert.equal((await pmMcp.call('list_requirements', { stage:'待领取' })).total,0)
   const edited = (await pmMcp.call('edit_requirement', op({
     id: adoptedReq.id, revision: adoptedReq.revision,
     criteria: ['支持新增与完成待办', '刷新页面后本地数据不丢失'],
@@ -191,6 +193,11 @@ test('提交提案、提出需求、需求排期与产品验收支持按需授�
   assert.equal(scheduled.state, '已排期')
   assert.equal(scheduled.version, '1.8.0')
   assert.equal(scheduled.expectedTestDate, '2027-01-15')
+  const available = await pmMcp.call('list_requirements', { stage:'待领取', limit:1 })
+  assert.equal(available.total,1)
+  assert.deepEqual(available.items.map(row=>row.id),[scheduled.id])
+  assert.equal(available.nextCursor,null)
+  assert.equal((await pmMcp.call('list_requirements', { state:'待评估',stage:'待领取' })).total,0)
 
   await pmMcp.call('comment_requirement', op({ payload: { id: scheduled.id, revision: scheduled.revision, body: '请优先实现核心待办与持久化逻辑。' } }))
 

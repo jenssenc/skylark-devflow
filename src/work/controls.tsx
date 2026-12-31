@@ -1,10 +1,11 @@
-import {useId, useRef, useState, type ComponentProps, type ReactNode} from 'react'
-import {ArrowDownToLine, CirclePlay, CircleCheck, CircleX, Clock3, CircleDot, CircleDashed, UserRound, Inbox, Search, Plus, Zap, MessageCircle, RotateCcw, Paperclip, ExternalLink, type LucideIcon} from 'lucide-react'
+import {memo, useId, useRef, useState, type ComponentProps, type ReactNode} from 'react'
+import {ArrowDownToLine, ArrowLeft, Menu, CirclePlay, CircleCheck, CircleX, Clock3, CircleDot, CircleDashed, UserRound, Inbox, Search, Plus, Zap, MessageCircle, RotateCcw, Paperclip, ExternalLink, type LucideIcon} from 'lucide-react'
 import {Alert, Avatar, Button, Checkbox, DataTableStatus, Dialog, DialogContent, Input, SearchField, Select, Tabs, TabsList, TabsTrigger, Textarea} from '../ui'
 import {appUrl} from '../basePath'
-import {useDevflow,type PendingCommand} from '../client'
+import {useDevflow,useMemberNames,type PendingCommand} from '../client'
 import {OperationNumber} from '../ReceiptStatus'
 import {ends, formatBytes, isLocalAttachmentUrl, previewURL, stages, tags, unique, type Attachment, type Filters, type Requirement} from './model'
+import {TestDateRangeFilter} from './TestDateRangeFilter'
 
 export const options = (arr:string[]) => unique(arr).map(value=>({value,label:value}))
 export function Btn({icon:Icon,children,variant='secondary', ...props}:ComponentProps<typeof Button> & {icon?:LucideIcon}) {
@@ -16,6 +17,10 @@ export function Tool({label,icon,onClick,secondary=false,disabled,pressed}:{labe
   return <Btn icon={icon} className={'iconbtn'+(pressed?' chosen':'')} title={label} aria-label={label} aria-pressed={pressed} size="sm" onClick={onClick} disabled={disabled} variant={secondary?'secondary':'ghost'}/>
 }
 export function Create({onClick}:{onClick:()=>void}) {return useDevflow().can('request')?<Btn variant="primary" icon={Plus} onClick={onClick}>新建需求</Btn>:null}
+export function ReturnLink(){
+  const {returnLabel,back}=useDevflow()
+  return returnLabel?<Btn size="sm" icon={ArrowLeft} onClick={back}>{returnLabel}</Btn>:null
+}
 export function Link({children, icon:Icon, onClick}:{children:ReactNode,icon?:LucideIcon,onClick:()=>void}) {
   return <button type="button" className="link" onClick={onClick}>{Icon && <Icon size={14} aria-hidden/>}{children}</button>
 }
@@ -39,13 +44,13 @@ export function AttachmentLink({attachment}:{attachment:Attachment}) {
   </a>
 }
 export function Count({n}:{n:number}) {return <span className="counter">{n}</span>}
-export function Unread({n}:{n:number}) {return n>0 ? <span className="unread" aria-label={n+' 条未读'}>{n}</span>:null}
+export function Unread({n}:{n:number}) {return n>0 ? <span className="unread" role="img" aria-label={n+' 条未读'}>{n}</span>:null}
 export function Urgent(){return <span className="pill orange"><Zap size={13}/>加急</span>}
-export function Who({name,avatar=false}:{name?:string,avatar?:boolean}) {
-  const {data,user} = useDevflow()
-  const i = data.members.filter(m=>m.kind==='agent').findIndex(m=>m.name===name)
-  return <span className="who" title={name}>{i>=0 ? <img src={appUrl('/brand/assistant-'+['blue','jade','orange','violet'][i%4]+'.svg')} alt="Agent"/> : avatar && name && name===user?.name ? <Avatar name={name} size="sm" src={appUrl('/brand/profile.svg')}/> : <UserRound size={14}/>}{name||'未指派'}</span>
-}
+export const Who=memo(function Who({name,avatar=false}:{name?:string,avatar?:boolean}) {
+  const {agents,me}=useMemberNames()
+  const i=agents.get(name??'')??-1
+  return <span className="who" title={name}>{i>=0 ? <img src={appUrl('/brand/assistant-'+['blue','jade','orange','violet'][i%4]+'.svg')} alt="Agent"/> : avatar && name && name===me ? <Avatar name={name} size="sm" src={appUrl('/brand/profile.svg')}/> : <UserRound size={14}/>}{name||'未指派'}</span>
+})
 const statusIcons = {active:CirclePlay,success:CircleCheck,error:CircleX,warning:Clock3,info:CircleDot,neutral:CircleDashed}
 export function Status({s}:{s:string}) {
   const tone = /已关闭|已验收|已上线|已完成|已结案|已解决/.test(s)?'success':/否决|驳回|受阻|失败|待返工/.test(s)?'error':/待复测|待评估|协助|待.*确认|待完善|等待|讨论|待联调|待协作|待决策|已暂停/.test(s)?'warning':/进行中|修复中|联调中|运行中/.test(s)?'active':/待领取|待审核|测试/.test(s)?'info':'neutral'
@@ -60,11 +65,47 @@ export function Strip({labels,counts=[],active,onChange,panelId}:{labels:string[
   return <Tabs className="strip" value={String(active)} onValueChange={v=>onChange(+v)}><TabsList aria-label="切换分组">{labels.map((name,i)=><TabsTrigger key={name} value={String(i)}
     {...(panelId?{id:panelId+'-tab-'+i,'aria-controls':panelId}:{})}><span className="tabname">{name}{counts[i]!=null && <Count n={counts[i]}/>}</span></TabsTrigger>)}</TabsList></Tabs>
 }
-export function Empty({title='没有符合条件的记录',detail='调整关键词或筛选条件后再试。',action='清除筛选',onClick,icon:Icon=Search}:{title?:string,detail?:string,action?:string,onClick?:()=>void,icon?:LucideIcon}) {
-  return <div className="empty"><div className="tile blue"><Icon size={24}/></div><b>{title}</b><span>{detail}</span>{onClick && <Btn onClick={onClick}>{action}</Btn>}</div>
+export function JumpMenu({title,labels,counts=[],active,onChange,caption}:{title:string,labels:string[],counts?:(number|undefined)[],active:number,onChange:(index:number)=>void,caption?:string}){
+  const [shown,setShown]=useState(false)
+  return <><button type="button" className="work-jump" aria-label={title} aria-haspopup="dialog" aria-expanded={shown} title={title} onClick={()=>setShown(true)}>{caption||<Menu size={18}/>}</button>
+    {shown&&<Sheet title={title} close={()=>setShown(false)}><div className="work-jump-grid">
+      {labels.map((label,i)=><button key={label} type="button" aria-current={active===i?'page':undefined}
+        onClick={()=>{setShown(false);onChange(i)}}>{label}{counts[i]!=null&&<Count n={counts[i]}/>}</button>)}
+    </div></Sheet>}
+  </>
 }
-export function Table({cols,rows,cls='',empty}:{cols:ReactNode[],rows:ReactNode[],cls?:string,empty?:ReactNode}) {
-  return <div className="tableScroll"><table className={'data '+cls}><thead><tr>{cols.map((c,i)=><th scope="col" key={i}>{c}</th>)}</tr></thead><tbody>{rows}</tbody></table>{!rows.length && empty}</div>
+type EmptyAction=NonNullable<ComponentProps<typeof Btn>['onClick']>
+export function Empty({title='没有符合条件的记录',detail='调整关键词或筛选条件后再试。',action='清除筛选',onClick,secondary,icon:Icon=Search,className=''}:{title?:string,detail?:string,action?:string,onClick?:EmptyAction,secondary?:{label:string,onClick:EmptyAction},icon?:LucideIcon,className?:string}) {
+  return <div className={'empty '+className}><div className="tile blue"><Icon size={24}/></div><b>{title}</b><span>{detail}</span>{(onClick||secondary)&&<div className="row wrap">{onClick && <Btn onClick={onClick}>{action}</Btn>}{secondary && <Btn variant="ghost" onClick={secondary.onClick}>{secondary.label}</Btn>}</div>}</div>
+}
+export function OtherMatches({current,target,count,show,clear,result}:{current:string;target:string;count:number;show:()=>void;clear:()=>void;result:string}) {
+  const reveal=(change:()=>void,selector:string):EmptyAction=>event=>{
+    const page=event.currentTarget.closest('main')
+    change()
+    requestAnimationFrame(()=>{
+      if(!page?.isConnected||document.activeElement!==document.body)return
+      const item=page.querySelector<HTMLElement>(selector)
+      item?.focus({preventScroll:true})
+      item?.scrollIntoView({block:'nearest'})
+    })
+  }
+  return <Empty className="other-matches" title={'「'+current+'」无匹配项'} detail={(target==='全部'?'其他分组':'「'+target+'」')+'有 '+count+' 条符合当前条件。'}
+    action={target==='全部'?'查看全部匹配':'查看「'+target+'」'} onClick={reveal(show,result)}
+    secondary={{label:'清除筛选',onClick:reveal(clear,'input[type="search"]')}}/>
+}
+// Read-only tables need a keyboard stop only while some columns are off screen.
+function focusScrollableTable(el:HTMLDivElement|null){
+  if(!el)return
+  const update=()=>{if(el.scrollWidth>el.clientWidth)el.tabIndex=0;else el.removeAttribute('tabindex')}
+  const observer=new ResizeObserver(update)
+  observer.observe(el)
+  if(el.firstElementChild)observer.observe(el.firstElementChild)
+  update()
+  return ()=>observer.disconnect()
+}
+export function Table({cols,rows,cls='',empty,scrollLabel}:{cols:ReactNode[],rows:ReactNode[],cls?:string,empty?:ReactNode,scrollLabel?:string}) {
+  return <div className="tableScroll" ref={scrollLabel?focusScrollableTable:undefined} role={scrollLabel?'region':undefined} aria-label={scrollLabel}>
+    <table className={'data '+cls}><thead><tr>{cols.map((c,i)=><th scope="col" key={i}>{c}</th>)}</tr></thead><tbody>{rows}</tbody></table>{!rows.length && empty}</div>
 }
 export function SearchBox({value='',onChange,label='搜索编号、需求或任务'}:{value?:string,onChange:(s:string)=>void,label?:string}) {
   return <div className="search compact"><SearchField aria-keyshortcuts="/" label={label} placeholder={label} value={value} onValueChange={onChange}/>{!value && <kbd>/</kbd>}</div>
@@ -73,8 +114,8 @@ export function Pick({label,value,values,onChange,width=116,all=true}:{label:str
   const items=all ? [{label,value:'*'},...unique(values).map(s=>({value:'='+s,label:s}))] : options(values)
   return <div className="pick compact" style={{width}}><Select label={label} options={items} value={all ? (value?'='+value:'*') : value||''} placeholder="暂无版本" disabled={!items.length} onValueChange={v=>{if(v)onChange(all?v.slice(1):v)}}/></div>
 }
-export function Toggle({label,icon,onClick,checked}:{label:string,icon:LucideIcon,onClick:()=>void,checked?:boolean}) {
-  return <Btn icon={icon} className={checked?'chosen':''} aria-pressed={!!checked} onClick={onClick}>{label}</Btn>
+export function Toggle({label,icon,onClick,checked,title}:{label:string,icon:LucideIcon,onClick:()=>void,checked?:boolean,title?:string}) {
+  return <Btn icon={icon} title={title} className={checked?'chosen':''} aria-pressed={!!checked} onClick={onClick}>{label}</Btn>
 }
 export function Tools({kind,rows,f,change,version,onVersion,allowAllVersions}:{kind:'board'|'pool'|'detail',rows:Requirement[],f:Filters,change:(f:Filters)=>void,version?:string,onVersion?:(v:string)=>void,allowAllVersions?:boolean}) {
   const {data}=useDevflow()
@@ -85,13 +126,15 @@ export function Tools({kind,rows,f,change,version,onVersion,allowAllVersions}:{k
     <SearchBox value={f.q} onChange={q=>patch({q})} label={kind==='board'?undefined:'搜索需求、提出人或协作者'}/>
     {onVersion && <Pick label="选择版本" all={false} values={pickVersions} value={allowAllVersions&&f.allVersions?'全部版本':version} onChange={onVersion} width={allowAllVersions?116:100}/>}
     {kind==='board' && <Pick label="全部方向" values={[...ends,...rows.flatMap(r=>r.ends)]} value={f.end} onChange={end=>patch({end})} width={108}/>}
-    {kind!=='pool' && <Pick label="全部标签" values={[...tags,...rows.map(r=>r.tag)]} value={f.tag} onChange={tag=>patch({tag})}/>}
+    {(kind!=='pool'||f.tag||rows.some(r=>r.tag)) && <Pick label="全部标签" values={kind==='pool'?rows.map(r=>r.tag):[...tags,...rows.map(r=>r.tag)]} value={f.tag} onChange={tag=>patch({tag})} width={kind==='pool'?138:undefined}/>}
     {kind==='board' ? <Pick label="负责人" values={rows.flatMap(r=>[r.owner||'未指派',...r.tasks.map(t=>t.owner)])} value={f.owner} onChange={owner=>patch({owner})} width={128}/> : <>
       <Pick label="提出人" values={rows.map(r=>r.author)} value={f.by} onChange={by=>patch({by})} width={120}/>
       <Pick label="全部状态" values={kind==='pool'?['待评估','已否决']:stages} value={f.status} onChange={status=>patch({status})} width={132}/></>}
+    {kind==='board' && <TestDateRangeFilter from={f.testFrom} to={f.testTo} onChange={(testFrom,testTo)=>patch({testFrom,testTo})}
+      version={version} allVersions={f.allVersions} onAllVersions={allowAllVersions&&onVersion?()=>onVersion('全部版本'):undefined}/>}
     <Toggle label="只看加急" icon={Zap} onClick={()=>patch({hot:!f.hot})} checked={f.hot}/>
-    <Toggle label={'未读 '+rows.reduce((total,r)=>total+r.unread,0)} icon={MessageCircle} onClick={()=>patch({unread:!f.unread})} checked={f.unread}/>
-    <Tool label="重置筛选" icon={RotateCcw} secondary onClick={()=>change({})}/>
+    <Toggle title={(kind==='pool'?'需求池':f.allVersions?'全部版本':'当前版本')+'的未读消息总数，不随搜索和其他筛选变化'} label={'未读 '+rows.reduce((total,r)=>total+r.unread,0)} icon={MessageCircle} onClick={()=>patch({unread:!f.unread})} checked={f.unread}/>
+    <Tool label="重置筛选" icon={RotateCcw} secondary onClick={()=>change({allVersions:f.allVersions,week:f.week,testDateSort:f.testDateSort})}/>
   </>
 }
 export function Fact({label,children}:{label:string,children:ReactNode}) {return <div className="fact"><small>{label}</small><div>{children}</div></div>}
@@ -111,11 +154,27 @@ export function useFields(initial:Record<string,string>={},defaults?:(edits:Reco
   }
   return {values,set,field,choice}
 }
-export function Checks({label,items,value,onChange}:{label:string,items:{id:string,label:string}[],value:string[],onChange:(s:string[])=>void}) {
+export function Checks({label,items,value,onChange,action}:{label:string,items:{id:string,label:string}[],value:string[],onChange:(s:string[])=>void,action?:ReactNode}) {
   if(!items.length)return null
-  return <div className="work-checks" role="group" aria-label={label}><b>{label}</b>{items.map(i=><Checkbox key={i.id} label={i.label} checked={value.includes(i.id)} onCheckedChange={checked=>onChange(checked?[...value,i.id]:value.filter(s=>s!==i.id))}/>)}</div>
+  return <div className="work-checks" role="group" aria-label={label}><b>{label} {action}</b>{items.map(i=><Checkbox key={i.id} label={i.label} checked={value.includes(i.id)} onCheckedChange={checked=>onChange(checked?[...value,i.id]:value.filter(s=>s!==i.id))}/>)}</div>
 }
-export function Sheet({title,children,close,submit,prepare,label,other,danger,wide,disabled=false}:{title:string,children:ReactNode,close:()=>void,submit?:()=>Promise<unknown>|void,prepare?:()=>PendingCommand,label?:string,other?:ReactNode,danger?:boolean,wide?:boolean,disabled?:boolean}) {
+// Keep the original form mounted, including its editor, uploads and undo history.
+export function useDiscardGuard(dirty:boolean,close:()=>void){
+  const [asking,ask]=useState(false)
+  const previous=useRef<Element|null>(null)
+  function dismiss(){
+    if(!dirty)return close()
+    previous.current=document.activeElement
+    ask(true)
+  }
+  const prompt=asking&&<Dialog open onOpenChange={ask}><DialogContent title="放弃未提交的内容？" description="放弃后，填写的内容和附件选择将丢失。"
+    onOpenAutoFocus={e=>{if(e.target instanceof HTMLElement){e.preventDefault();e.target.querySelector<HTMLButtonElement>('[data-resume]')?.focus()}}}
+    onCloseAutoFocus={e=>{e.preventDefault();if(previous.current instanceof HTMLElement&&previous.current.isConnected)previous.current.focus({preventScroll:true})}}>
+    <div className="row"><span className="grow"/><Btn data-resume="" onClick={()=>ask(false)}>继续编辑</Btn><Btn variant="danger" onClick={close}>确认放弃</Btn></div>
+  </DialogContent></Dialog>
+  return {dismiss,prompt}
+}
+export function Sheet({title,children,close,dirty=false,submit,prepare,label,other,danger,wide,disabled=false,onEscapeKeyDown,onKeyDown,fallbackFocus}:{title:string,children:ReactNode,close:()=>void,dirty?:boolean,submit?:()=>Promise<unknown>|void,prepare?:()=>PendingCommand,label?:string,other?:ReactNode,danger?:boolean,wide?:boolean,disabled?:boolean,fallbackFocus?:()=>HTMLElement|null|undefined} & Pick<ComponentProps<typeof DialogContent>,'onEscapeKeyDown'|'onKeyDown'>) {
   const {refresh,act,receipt}=useDevflow()
   const [pending,hold]=useState<PendingCommand>()
   const [missing,setMissing]=useState(false)
@@ -153,15 +212,29 @@ export function Sheet({title,children,close,submit,prepare,label,other,danger,wi
       requestAnimationFrame(()=>document.querySelector('.work-error')?.scrollIntoView({block:'nearest'}))
     } finally {setBusy(false); lock.current=false}
   }
-  return <Dialog open onOpenChange={v=>{if(!v&&!lock.current)close()}}><DialogContent title={title} className={'modal work-modal'+(wide?' work-wide':'')} aria-describedby={undefined}
-    onCloseAutoFocus={e=>{if(trigger instanceof HTMLElement && trigger.isConnected){e.preventDefault();trigger.focus({preventScroll:true})}}}>
+  const {dismiss,prompt}=useDiscardGuard(dirty&&!pending,close)
+  return <Dialog open onOpenChange={v=>{if(!v&&!lock.current)dismiss()}}><DialogContent title={title} className={'modal work-modal'+(wide?' work-wide':'')} aria-describedby={undefined}
+    onEscapeKeyDown={event=>{
+      if(event.isComposing||document.activeElement?.closest('.discussion-picker,.discussion-input [aria-expanded="true"]'))event.preventDefault()
+      else onEscapeKeyDown?.(event)
+    }} onKeyDown={onKeyDown}
+    onOpenAutoFocus={e=>{
+      if(!label||window.innerWidth<=760||!(e.target instanceof HTMLElement))return
+      const input=e.target.querySelector<HTMLInputElement>('.work-req-title-input:enabled')
+      if(input){e.preventDefault();input.focus({preventScroll:true})}
+    }}
+    onCloseAutoFocus={e=>{
+      // Some actions replace their last available trigger with a result link.
+      const target=trigger instanceof HTMLElement&&trigger.isConnected?trigger:fallbackFocus?.()
+      if(target?.isConnected){e.preventDefault();target.focus({preventScroll:target===trigger})}
+    }}>
     <form ref={form} onSubmit={e=>{e.preventDefault();e.stopPropagation();void run()}}><div className="work-scroll"><fieldset disabled={busy||!!pending} className="fields work-fields">{children}{error&&<div className="work-error" role="alert"><Alert tone="danger" title={error}/></div>}</fieldset></div>
       {pending&&<OperationNumber id={pending.operationId}/>}
       {(label||other)&&<div className="footer row wrap">{!busy&&!pending&&other}<span className="grow"/>
-        <Btn disabled={busy} onClick={close}>{label&&!pending?'取消':'关闭'}</Btn>
+        <Btn disabled={busy} onClick={dismiss}>{label&&!pending?'取消':'关闭'}</Btn>
         {pending&&missing&&<Btn disabled={disabled||busy} onClick={()=>void run(true)}>按原内容重试</Btn>}
         {label&&<Btn type="submit" variant={danger?'danger':'primary'} loading={busy} disabled={busy||(disabled&&!pending)}>{pending?'核对原操作回执':label}</Btn>}
       </div>}
-    </form></DialogContent></Dialog>
+    </form>{prompt}</DialogContent></Dialog>
 }
 export function Unknown({onClick}:{onClick:()=>void}) {return <Empty title="无法打开此项" detail="请检查当前项目和访问权限。" action="返回需求看板" icon={Inbox} onClick={onClick}/>}

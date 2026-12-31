@@ -9,7 +9,14 @@ export default defineConfig({
     name:'devflow-column-slots', enforce:'pre',
     transform(code,id) {
       if (!id.endsWith('/kanban-board/archive/reference-runtime.js')) return;
+      // The date picker is a separate button inside each card. Keep keyboard drag on the group.
+      const card = '"data-lifted": i || void 0, role: "button", tabIndex: 0'
+      const pressed = '"aria-pressed": i || void 0'
+      if (!code.includes(card) || !code.includes(pressed)) throw new Error('Kanban card keyboard contract changed')
       return code.replace('className: A().columnName, children: e.name','className: A().columnName, children: business.renderHeader(e)')
+        .replace(card, '"data-lifted": i || void 0, role: "group", tabIndex: 0')
+        .replace('className: A().count, "aria-label": e.limit', 'className: A().count, role: "img", "aria-label": e.limit')
+        .replace(pressed, '"aria-keyshortcuts": i ? "Enter Space Escape ArrowUp ArrowDown ArrowLeft ArrowRight" : "Enter Space", "aria-description": i ? "已拿起，方向键移动，回车或空格键放下，Esc 取消" : "回车键查看需求，空格键拿起"')
         .replace('children: [u, (0, n.jsx)(c.N, { initial: !1, children: m ?', 'children: [u, u.length ? null : business.renderEmpty(), (0, n.jsx)(c.N, { initial: !1, children: m ?')
     }
   },{
@@ -47,5 +54,5 @@ export default defineConfig({
   }],
   resolve:{alias:{'@/lib/motion-tokens':resolve(arc+'motion-tokens.ts'),'@/lib/usePrefersReducedMotion':resolve(admin+'lib/usePrefersReducedMotion.ts'),'@/registry/components':resolve(arc+'components'),'@admin':resolve(admin),'@arc':resolve(arc+'components'),'@rental-os/platform-contracts':resolve('vendor/zelo/radii.ts'),'next/image':resolve('src/image.ts')}},
   define:{'process.env.NODE_ENV':JSON.stringify('production')},
-  build:{outDir:'docs/UXD-前端设计与工作体验/设计稿/设计源文件/资源',emptyOutDir:false,lib:{entry:'src/ui.tsx',name:'DevFlowUI',formats:['iife'],fileName:()=> 'zelo-ui.js',cssFileName:'zelo-ui'}}
+  build:{outDir:'docs/UXD-前端设计与工作体验/设计稿/设计源文件/资源',emptyOutDir:false,lib:{entry:'src/design-ui.ts',name:'DevFlowUI',formats:['iife'],fileName:()=> 'zelo-ui.js',cssFileName:'zelo-ui'}}
 })

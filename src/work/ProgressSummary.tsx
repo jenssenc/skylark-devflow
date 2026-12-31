@@ -1,12 +1,13 @@
 import {useWork} from './context'
-import {activityText} from './execution'
-import {previewURL} from './model'
+import {previewExpired,previewURL} from './model'
 import {useExpiry} from './expiry'
+import {isAutomationManager} from '../roles'
 
 export interface ProgressAlert{
   key:string
   code?:string
   title:string
+  time?:string
   meta?:string
   badge:string
   tone:'red'|'amber'|'jade'|'gray'
@@ -15,23 +16,28 @@ export interface ProgressAlert{
 
 // Surface only actionable PM alerts in the notification dialog; omit zero counts and passive status lists.
 export function useProgressAlerts(enabled:boolean):ProgressAlert[]{
-  const {data,execution,open,go,allowedPage,can}=useWork()
-  const candidates=enabled?data.requirements.filter(r=>r.stage!=='已上线').flatMap(req=>req.tasks.flatMap(task=>{
+  const {data,user,execution,open,show,go,allowedPage,can}=useWork()
+  const orders=enabled?data.requirements.filter(r=>r.executionSummary&&!['已验收','已上线'].includes(r.stage)):[]
+  const candidates=enabled?data.requirements.filter(r=>r.stage!=='已上线'&&!r.executionSummary).flatMap(req=>req.tasks.flatMap(task=>{
     const delivery=task.rounds?.at(-1)
     return delivery&&previewURL(delivery.preview)&&delivery.build===task.build?[{req,task,delivery}]:[]
   })):[]
-  const now=useExpiry(candidates.map(c=>c.delivery.expiresAt))
+  const now=useExpiry([...candidates.map(c=>c.delivery.expiresAt),...orders.map(req=>req.executionSummary?.expiresAt)])
   if(!enabled)return []
 
   const alerts:ProgressAlert[]=[]
   const delegate=allowedPage('agents')
   const active=delegate?execution.all.filter(a=>a.tab===12||a.tab===13):[]
+  const alertedRunIds=new Set<string>()
   for(const a of active.filter(a=>a.tab===13||a.run.risk||a.reason)){
+    alertedRunIds.add(a.run.id)
     alerts.push({
       key:'risk/'+a.run.id,
-      title:a.agent+' · '+activityText(a),
-      meta:a.run.risk||a.reason||undefined,
-      badge:'需关注',
+      code:a.run.workId,
+      title:a.agent+' · '+a.state,
+      time:a.time,
+      meta:[...new Set([a.run.risk,a.reason,a.progress,a.next&&'下一步 '+a.next].filter(Boolean))].join(' · '),
+      badge:a.tab===13?'待接管':'需关注',
       tone:'red',
       onClick:()=>go('agents',a.run.id)
     })
@@ -55,6 +61,43 @@ export function useProgressAlerts(enabled:boolean):ProgressAlert[]{
       badge:task.pendingImpact?'影响待核对':'需复验',
       tone:'amber',
       onClick:()=>open({kind:'task',req,task})
+    })
+  }
+  for(const req of orders){
+    const s=req.executionSummary!
+    if(s.notice&&!alertedRunIds.has(s.notice.runId)){
+      alerts.push({
+        key:'order-notice/'+req.id+'/'+s.notice.runId,
+        code:s.notice.workId,
+        title:req.title,
+        meta:s.notice.reason,
+        badge:'需核对',
+        tone:'red',
+        time:req.updated,
+        onClick:()=>delegate?go('agents',s.notice!.runId):show(req)
+      })
+    }
+    if(!s.verified&&!s.active&&(s.missing.length>0||s.independent===false||(s.state&&/上限|超限|未核实|未核清|变化|暂停/.test(s.state)))){
+      const detail=s.missing.length?'缺少'+s.missing.map(role=>({plan:'协调',develop:'开发',verify:'测试'}[role])).join('、')+'授权':
+        s.independent===false?'还需独立的测试端':s.state
+      alerts.push({
+        key:'order-stop/'+req.id,
+        code:req.id,
+        title:req.title,
+        meta:detail,
+        badge:'自主受阻',
+        tone:'amber',
+        time:req.updated,
+        onClick:()=>isAutomationManager(user)&&delegate&&/上限|超限|未核实|暂停/.test(detail)?go('agents','policy:requirement:'+req.id):show(req)
+      })
+    }
+    if(s.verified&&s.preview&&!previewExpired(s,now)&&can('accept'))alerts.push({
+      key:'candidate/'+req.id,code:req.id,title:req.title,meta:'组合版本 '+s.build+' · '+s.checks+' 条已回归',
+      badge:'可体验',tone:'jade',time:req.updated,onClick:()=>open({kind:'preview',req})
+    })
+    else if(s.verified&&previewExpired(s,now)&&can('accept'))alerts.push({
+      key:'candidate-expired/'+req.id,code:req.id,title:req.title,meta:'组合版本 '+s.build+' 预览已过期，可查看验证记录',
+      badge:'预览过期',tone:'amber',time:req.updated,onClick:()=>show(req)
     })
   }
   const previews=candidates.filter(({delivery,task})=>(!delivery.expiresAt||Date.parse(delivery.expiresAt)>now)&&

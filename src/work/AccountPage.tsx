@@ -1,5 +1,7 @@
-import {useState,type FormEvent} from 'react'
-import {ArrowLeft,ArrowUpRight,Bell,Blocks,BookOpen,Clock3,Files,Folder,History,LockKeyhole,LogOut,Plus,ShieldCheck,SlidersHorizontal,UserPlus,UserRound,Users} from 'lucide-react'
+import {customRole,roleNames,hasDuty} from '../roles'
+import {useRef,useState,type FormEvent} from 'react'
+import {ArrowLeft,ArrowUpRight,Bell,Blocks,BookOpen,Clock3,Files,Folder,History,LockKeyhole,LogOut,Plus,Rocket,ShieldCheck,SlidersHorizontal,UserPlus,UserRound,Users} from 'lucide-react'
+import {canManageHours,canWh} from '../workHours'
 import {PendingReceipts} from '../ReceiptStatus'
 import {useDevflow} from '../client'
 import {appUrl} from '../basePath'
@@ -7,24 +9,31 @@ import {Alert,Avatar,Input} from '../ui'
 import {AppearanceSettings} from './appearance/AppearancePage'
 import {Btn,Count,Link,Who} from './controls'
 import {useWork} from './context'
-import {roles} from './model'
+import {inTab,roles} from './model'
 import {UserGuide} from './UserGuide'
+import {PlatformChangelog} from './PlatformChangelog'
+import {PLATFORM_NAME,PLATFORM_RELEASES,PLATFORM_VERSION} from './changelogData'
 
-type Section='overview'|'guide'|'appearance'|'security'|'project'|'admin'
+type Section='overview'|'guide'|'appearance'|'security'|'project'|'admin'|'changelog'
 
 export function AccountPage(){
-  const {project,user,data,items,version,id,loading,error,open,go,navigate,logout,changePassword,confirmLeave,notify,allowedPage}=useWork()
-  const {data:projectData}=useDevflow()
+  const {project,user,data,items,version,id,loading,error,open,openMineGroup,go,navigate,logout,changePassword,confirmLeave,notify,allowedPage,inbox}=useWork()
+  const {data:projectData,origin,returnLabel,back}=useDevflow()
   const skills=projectData.skills??[]
-  const unread=project&&!loading&&!error?data.requirements.reduce((n,r)=>n+r.unread,0):0
+  const unread=project&&!loading&&!error?inbox.unread:0
+  const notices=project&&!loading&&!error?inbox.total:0
   const isPlatformAdmin=user.platformAdmin===true
   const isProjectAdmin=!!project&&user.role==='admin'
-  const editable=project?data.members.filter(m=>m.kind==='human'&&!m.example&&!m.disabled&&!m.profileId&&m.role!=='admin'):[]
+  const editable=project?data.members.filter(m=>m.kind==='human'&&!m.example&&!m.disabled&&!customRole(m)&&m.role!=='admin'):[]
   const editableIds=new Set(editable.map(m=>m.id))
+  const rootRef=useRef<HTMLElement>(null)
   const rawSection=(id||'overview') as Section
-  const allowed=new Set<Section>(['overview','guide','appearance','security',...(project?['project' as const]:[]),...(isPlatformAdmin?['admin' as const]:[])])
+  const allowed=new Set<Section>(['overview','guide','appearance','security','changelog',...(project?['project' as const]:[]),...(isPlatformAdmin?['admin' as const]:[])])
   const section:Section=allowed.has(rawSection)?rawSection:'overview'
-  const select=(next:Section)=>navigate('account',next==='overview'?'':next)
+  const select=(next:Section)=>{
+    if(next!==section)rootRef.current?.closest('.canvas')?.scrollTo({top:0,behavior:'instant'})
+    navigate('account',next==='overview'?'':next)
+  }
 
   const [current,setCurrent]=useState('')
   const [password,setPassword]=useState('')
@@ -55,7 +64,7 @@ export function AccountPage(){
     if(confirmLeave())void logout().catch((e:Error)=>notify(e.message))
   }
 
-  const roleLabel=user.profileName||roles[user.role]
+  const roleLabel=roleNames(user,roles)
   const navGroups=[
     {group:'个人',items:[
       {key:'overview' as Section,label:'概览与资料',icon:UserRound,badge:null as number|null},
@@ -64,21 +73,24 @@ export function AccountPage(){
       {key:'security' as Section,label:'账号与安全',icon:LockKeyhole,badge:null as number|null},
     ]},
     ...(project?[{group:'当前项目',items:[
-      {key:'project' as Section,label:'项目、成员与通知',icon:Users,badge:unread||null},
+      {key:'project' as Section,label:'项目、成员与通知',icon:Users,badge:notices||null},
     ]}]:[]),
     ...(isPlatformAdmin?[{group:'平台治理',items:[
-      {key:'admin' as Section,label:'平台管理',icon:ShieldCheck,badge:null as number|null},
+      {key:'admin' as Section,label:'平台管理',icon:ShieldCheck,badge:null as number|null,tag:null as string|null},
     ]}]:[]),
+    {group:'关于平台',items:[
+      {key:'changelog' as Section,label:'更新记录',icon:Rocket,badge:null as number|null,tag:'平台 v'+PLATFORM_VERSION},
+    ]},
   ]
 
-  return <main className="workspace df-account df-appearance" data-account-page={section}>
+  return <main ref={rootRef} className="workspace df-account df-appearance" data-account-page={section}>
     <div className="heading">
       <div>
         <h1>个人中心</h1>
         <small>将个人资料、外观与音效、账号安全、当前项目协作与平台治理清晰分区，按角色显示可用入口。</small>
       </div>
       <div className="row wrap">
-        <Btn icon={ArrowLeft} onClick={()=>go('board')}>返回工作区</Btn>
+        <Btn icon={ArrowLeft} onClick={()=>{if(!back())go('board',undefined,true)}}>{origin?.id ? returnLabel : '返回工作区'}</Btn>
       </div>
     </div>
 
@@ -93,6 +105,7 @@ export function AccountPage(){
               <Icon size={16} strokeWidth={1.75} aria-hidden/>
               <span>{item.label}</span>
               {item.badge!=null&&<Count n={item.badge}/>}
+              {'tag' in item&&item.tag&&<span className="df-ac-ver">{item.tag}</span>}
             </button>
           })}
         </div>)}
@@ -111,7 +124,7 @@ export function AccountPage(){
                 </div>
                 <div className="df-ac-sub">
                   <span>当前项目：{project?.name??'尚未加入项目'}</span>
-                  {project&&version&&<><span>·</span><span>版本 {version.name}</span></>}
+                  {project&&version&&<><span>·</span><span>项目版本 {version.name}</span></>}
                 </div>
               </div>
               <div className="row wrap">
@@ -120,11 +133,11 @@ export function AccountPage(){
               </div>
             </div>
             {project&&!loading&&!error&&<div className="df-ac-stats">
-              <button type="button" className="df-ac-stat" onClick={()=>open({kind:'notifications'})}>
+              <button type="button" className="df-ac-stat" data-return-id="account-unread" onClick={()=>open({kind:'notifications'})}>
                 <span>未读讨论</span><strong>{unread}</strong>
               </button>
-              <button type="button" className="df-ac-stat" onClick={()=>go('mine')}>
-                <span>我的待办</span><strong>{items.length}</strong>
+              <button type="button" className="df-ac-stat" data-return-id="account-todos" onClick={()=>openMineGroup(0)}>
+                <span>我的待办</span><strong>{items.filter(item=>inTab(item,0)).length}</strong>
               </button>
               <button type="button" className="df-ac-stat" onClick={()=>go('skills')}>
                 <span>项目与全局 Skill</span><strong>{skills.length}</strong>
@@ -152,7 +165,7 @@ export function AccountPage(){
                   <span className="tile blue"><SlidersHorizontal size={18}/></span>
                   <div>
                     <b>外观与音效设置</b>
-                    <small>显示模式、自由主题色与渐变质感、组件圆角、界面动效及 9 项音效试听</small>
+                    <small>显示模式、自由主题色与渐变质感、{isPlatformAdmin&&project?'组件圆角、':''}界面动效及 9 项音效试听</small>
                   </div>
                 </button>
                 <button type="button" className="df-ac-cardbtn" onClick={()=>select('security')}>
@@ -216,9 +229,24 @@ export function AccountPage(){
               </div>
             </div>
           </section>}
+          <section className="panel">
+            <div className="df-ac-pad">
+              <div className="df-ac-line">
+                <div className="df-ac-linelabel">
+                  <b>{PLATFORM_NAME} v{PLATFORM_VERSION}</b>
+                  <small>更新于 {PLATFORM_RELEASES[0].date} · 查看平台历次功能更新记录</small>
+                </div>
+                <div className="df-ac-lineval">
+                  <Link icon={ArrowUpRight} onClick={()=>select('changelog')}>更新记录</Link>
+                </div>
+              </div>
+            </div>
+          </section>
         </div>}
 
         {section==='guide'&&<UserGuide/>}
+
+        {section==='changelog'&&<PlatformChangelog/>}
 
         {section==='appearance'&&<section className="panel df-appearance-surface">
           <AppearanceSettings/>
@@ -278,13 +306,14 @@ export function AccountPage(){
                 </div>
                 <div className="df-ac-lineval">
                   <Link icon={ArrowUpRight} onClick={()=>go('board')}>前往需求看板</Link>
-                  <Link icon={Clock3} onClick={()=>go('wh-people')}>查看工时统计</Link>
+                  {canWh(user,'wh_summary')&&<Link icon={Clock3} onClick={()=>go('wh-people')}>查看工时统计</Link>}
+                  {canManageHours(user)&&<Link icon={SlidersHorizontal} onClick={()=>go('wh-plan-settings')}>工时开关</Link>}
                 </div>
               </div>
               <div className="df-ac-line">
                 <div className="df-ac-linelabel">
                   <b>通知与未读讨论</b>
-                  <small>当前有 {unread} 条未读讨论，可查看提测改期、需求否决、待确认答复与项目动态</small>
+                  <small>共 {notices} 条未读，其中 {unread} 条讨论。可直接回复讨论、核对提测改期和处理决定。</small>
                 </div>
                 <div className="df-ac-lineval">
                   <Btn icon={Bell} onClick={()=>open({kind:'notifications'})}>未读讨论与项目动态</Btn>
@@ -307,15 +336,17 @@ export function AccountPage(){
               <h3>项目成员与角色</h3>
               <Count n={data.members.length}/>
               <span className="grow"/>
-              {isProjectAdmin&&editable.length>0&&<Btn icon={Users} onClick={()=>open({kind:'access'})}>管理项目成员</Btn>}
-              {isProjectAdmin&&<Btn variant="primary" icon={UserPlus} onClick={()=>open({kind:'member'})}>添加成员</Btn>}
+              {isProjectAdmin&&<div className="row wrap df-member-actions">
+                {editable.length>0&&<Btn icon={Users} onClick={()=>open({kind:'access'})}>管理项目成员</Btn>}
+                <Btn variant="primary" icon={UserPlus} onClick={()=>open({kind:'member'})}>添加成员</Btn>
+              </div>}
               {!isProjectAdmin&&<small>仅项目管理员可增减成员与调整角色</small>}
             </div>
             {isProjectAdmin&&editable.length===0&&<div className="df-ac-hint">
               <small>当前列表仅有管理员、演示样例或外部执行端。点击「添加成员」加入新成员后，可直接在对应行调整角色或移出项目。</small>
             </div>}
             <div className="tableScroll">
-              <table className="data df-ac-table">
+              <table className="data df-ac-table df-role-table df-members">
                 <thead><tr><th>成员</th><th>身份与状态</th><th>项目角色</th><th>操作</th></tr></thead>
                 <tbody>
                   {data.members.map(m=><tr key={m.id}>
@@ -325,17 +356,17 @@ export function AccountPage(){
                         {m.id===user.id&&<span className="pill blue">本人</span>}
                         {m.example&&<span className="pill gray">样例</span>}
                         {m.disabled&&<span className="pill red">已停用</span>}
-                        {(m.profileId||m.disabled)&&<small>由平台管理员管理</small>}
-                        {m.id!==user.id&&!m.example&&!m.disabled&&!m.profileId&&<small>{m.kind==='agent'?'外部执行端':'项目成员'}</small>}
+                        {(customRole(m)||m.disabled)&&<small>由平台管理员管理</small>}
+                        {m.id!==user.id&&!m.example&&!m.disabled&&!customRole(m)&&<small>{m.kind==='agent'?'外部执行端':'项目成员'}</small>}
                       </div>
                     </td>
-                    <td className="df-ac-nowrap"><span className={'pill '+(m.role==='admin'||m.role==='pm'?'blue':'gray')}>{m.profileName||roles[m.role]}</span></td>
+                    <td className="df-ac-roles"><span className={'pill '+(hasDuty(m,'pm')?'blue':'gray')}>{roleNames(m,roles)}</span></td>
                     <td className="df-ac-nowrap">
                       {isProjectAdmin&&editableIds.has(m.id)?<div className="row df-ac-ops">
                         <Link onClick={()=>open({kind:'access',memberId:m.id,remove:false})}>调整角色</Link>
                         <button type="button" className="link df-ac-danger-link" onClick={()=>open({kind:'access',memberId:m.id,remove:true})}>移出项目</button>
                       </div>:m.kind==='agent'?(allowedPage('agents')?<Link onClick={()=>go('agents')}>管理授权</Link>:<small>外部执行端</small>):
-                      (m.profileId||m.disabled)?(isPlatformAdmin?<Link onClick={()=>go('admin')}>平台管理</Link>:<small>由平台管理员管理</small>):
+                      (customRole(m)||m.disabled)?(isPlatformAdmin?<Link onClick={()=>go('admin')}>平台管理</Link>:<small>由平台管理员管理</small>):
                       m.id===user.id?<small>当前本人</small>:
                       m.example?<small>演示样例</small>:
                       m.role==='admin'?(isPlatformAdmin?<Link onClick={()=>go('admin')}>平台管理</Link>:<small>项目管理员</small>):
@@ -383,11 +414,11 @@ export function AccountPage(){
                   <span className="tile blue"><Users size={18}/></span>
                   <div><b>用户管理</b><small>创建或停用平台账号、重置密码并配置所属项目成员身份</small></div>
                 </button>
-                <button type="button" className="df-ac-cardbtn" onClick={()=>go('admin')}>
+                <button type="button" className="df-ac-cardbtn" onClick={()=>go('admin','roles')}>
                   <span className="tile violet"><ShieldCheck size={18}/></span>
-                  <div><b>角色与权限</b><small>维护基础职责模板与细粒度许可，区分人类审批与自动执行范围</small></div>
+                  <div><b>角色与权限</b><small>新建或调整自定义角色，查看项目权限和可委托的 Agent 能力</small></div>
                 </button>
-                <button type="button" className="df-ac-cardbtn" onClick={()=>go('admin')}>
+                <button type="button" className="df-ac-cardbtn" onClick={()=>go('admin','audit')}>
                   <span className="tile gray"><History size={18}/></span>
                   <div><b>管理审计记录</b><small>按时间核对账号启停、角色变更与跨项目授权操作记录</small></div>
                 </button>

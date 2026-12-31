@@ -1,8 +1,10 @@
+import { readMaterials } from './awf/materials.ts'
+import { runnerSignals } from './runner.ts'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
-import { ApiError, api, config, unknownOutcome, type Config, type Json } from './api.ts'
+import { ApiError, api, checkedReceipt, config, definitiveRejection, unknownOutcome, type Config, type Json } from './api.ts'
 
 type Channel = { client: Client, transport: StdioClientTransport, ready: Promise<void> }
 const disconnected = () => new ApiError(0,'MCP_DISCONNECTED','本机 MCP 连接中断')
@@ -12,6 +14,7 @@ export async function connect(options: Config = config(), shutdown?:AbortSignal)
   const env = {DEVFLOW_URL:options.url,DEVFLOW_PROJECT:options.project,DEVFLOW_TOKEN:options.token}
   let active: Channel | undefined
   let closed = false
+  const lifetime=new AbortController()
   // One replacement child per connection, even when multiple callers notice a
   // disconnect. A late close on the old process must not retire its successor.
   async function channel() {
@@ -64,13 +67,13 @@ export async function connect(options: Config = config(), shutdown?:AbortSignal)
   async function write(name:string,p:Json,operationId:string=randomUUID()) {
     const input = {...structuredClone(p),operationId}
     for (let attempt=0;;attempt++) {
-      try { return (await call(name,input)).result }
+      try { return checkedReceipt(await call(name,input)).result }
       catch (error) {
         if (shutdown?.aborted && error===shutdown.reason) throw error
-        if (error instanceof ApiError && error.status && error.status < 500 && error.code!=='OUTCOME_UNKNOWN') throw error
+        if (error instanceof ApiError && definitiveRejection(error)) throw error
         // A missing receipt may race the original transaction. Replay at most
         // once after disconnect, with the original operation id and payload.
-        try { return (await invoke('get_operation_result',{operationId},true)).result }
+        try { return checkedReceipt(await invoke('get_operation_result',{operationId},true)).result }
         catch (lookup) {
           if (!shutdown?.aborted && attempt===0 && error instanceof ApiError && error.code==='MCP_DISCONNECTED' &&
               lookup instanceof ApiError && lookup.status===404) continue
@@ -81,12 +84,14 @@ export async function connect(options: Config = config(), shutdown?:AbortSignal)
   }
   async function close() {
     closed = true
+    lifetime.abort()
     const c = active
     active = undefined
     if (c) await c.client.close()
   }
   await channel()
-  return { call, write, list:()=>request(client=>client.listTools(undefined,{signal:shutdown}),true), close,
+  return { call, write, readMaterials:(materials:Json,signal:AbortSignal)=>readMaterials(options,materials,signal), list:()=>request(client=>client.listTools(undefined,{signal:shutdown}),true), close,
+    runner:(profile:Json,signal:AbortSignal)=>runnerSignals(options,profile,AbortSignal.any([signal,lifetime.signal])),
     get pid(){ return active?.transport.pid ?? null } }
 }
 export type Session = Awaited<ReturnType<typeof connect>>

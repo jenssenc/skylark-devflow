@@ -24,6 +24,7 @@ test('PG · 全局技能只共享公开定义，按项目授权，切换、回�
   const listed=await act('skill.list',{scope:'全局'},dev)
   assert.deepEqual(listed.items.filter(s=>!s.builtin),[shared])
   assert.equal(listed.total,7)
+  assert.equal(listed.items.filter(s=>s.builtin).length,6)
   assert.ok(!('authorId' in shared)&&!('history' in shared)&&!('suggestions' in shared))
   assert.ok(!JSON.stringify(shared).includes(admin.json.id))
   await command('skill.disable',ref(shared),pm,403)
@@ -161,7 +162,7 @@ test('PG · 转交、补证与推迟只改变待决定事项，不能用合并�
   assert.equal((await view()).revision,before)
 })
 
-test('基础 Skill · 新旧项目直接可见六份说明，协作空间旧授权和本项目资料分别保留',async t=>{
+test('内置 Skill · 新旧项目可见六份内置说明，协作空间旧授权和本项目资料分别保留',async t=>{
   const {act,pm,call,grant,view,projects,project,db}=await fixture(t,{sample:true})
   const slugs=['branch-preview','workspace','docs-sync','review-helper','test-review','release-check']
   const defaults=async id=>{
@@ -184,7 +185,7 @@ test('基础 Skill · 新旧项目直接可见六份说明，协作空间旧授�
   assert.match(s.instructions.join(' '),/询问开发人员/)
   assert.equal((await act('skill.list',{scope:'全局',q:'轮询'})).items.some(s=>s.slug==='workspace'),true)
   const local=await act('skill.create',{...skill,scope:'项目',slug:'company-internal',desc:'仅本项目内部约定'})
-  assert.equal((await view()).data.skills.length,7)
+  assert.equal((await view()).data.skills.length,slugs.length+1)
   const agent=await grant('接入核对',['develop'])
   const oldGrant=await act('skill.grant',{...approval(old),agentId:agent.agent.id,maxUses:2})
   const snapshot=async()=> (await view(agent.headers)).data

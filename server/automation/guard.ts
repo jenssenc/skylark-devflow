@@ -21,12 +21,22 @@ export function guard(ctx: Context, type: string, p: any): void {
     permits.delete(p)
     return
   }
-  if (!p || !['requirement.deliver','requirement.claim','requirement.testDate','task.create','task.claim','task.deliver','task.integrate','task.verify',
+  if (!p || !['requirement.assist','requirement.resume','requirement.deliver','requirement.finish','requirement.claim','requirement.testDate','task.create','task.edit','task.claim','task.plan','task.resume','task.deliver','task.integrate','task.verify',
     'bug.claim','bug.fix','bug.retest'].includes(type)) return
   const key = type === 'task.create' ? workKey('requirement',p.req) : workKey(type.split('.')[0],p.id)
-  const current = lastRuns(ctx).get(key)
-  if (!current) return
-  if (current.state === running || frozen.includes(current.state)) conflict('工作存在未交回的执行权，请先核对并接管')
+  const reason=executionConflict(ctx,type,lastRuns(ctx).get(key))
+  if(reason)conflict(reason)
+}
+function executionConflict(ctx:Context,type:string,current?:Row){
+  if (!current) return ''
+  if (current.state === running || frozen.includes(current.state)) return '工作存在未交回的执行权，请先核对并接管'
   if (current.state === '已接管' && current.action === 'verify' && ['bug.retest','task.verify','task.integrate'].includes(type)
-      && ctx.actor.name !== current.takenBy && takenOver(current,findWork(ctx,current).item,ctx.data.events)) conflict('此轮验证已被其他成员接管')
+      && ctx.actor.name !== current.takenBy && takenOver(current,findWork(ctx,current).item,ctx.data.events)) return '此轮验证已被其他成员接管'
+  return ''
+}
+
+// Feedback is already authorized by its own command. Checking the lease must
+// not consume another dispatch permit or give a product agent integration rights.
+export function feedbackWait(ctx:Context,task:Row,runs=lastRuns(ctx)){
+  return task.state==='已完成'?'':executionConflict(ctx,'task.integrate',runs.get(workKey('task',task.id)))
 }

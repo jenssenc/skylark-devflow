@@ -1,5 +1,6 @@
+import {Section} from './Section'
 import {useState} from 'react'
-import {Alert,Select} from '../ui'
+import {Alert,Input,Select} from '../ui'
 import {Checks,Fact,Reference,Sheet,useFields} from './controls'
 import {useWork} from './context'
 import {basisImpact,basisKinds,basisRows,kinds,overrideKey,withFallback,type Basis,type BasisChange,type Kind,type Proof} from './coverage'
@@ -7,17 +8,20 @@ import {stamp,type Task,type Requirement} from './model'
 import {executionHeld,relations,reviewCriteria} from './relations'
 import {useRevision} from './revision'
 
-export function BasisFields({fields,terms}:{fields:ReturnType<typeof useFields>,terms:string[]}) {
+export function BasisFields({fields,terms,id}:{fields:ReturnType<typeof useFields>,terms:string[],id:string}) {
   const {field}=fields
-  return <details className="work-more"><summary>按条款记录交付依据</summary><div className="fields">
+  return <Section id={id} title="按条款记录交付依据"><div className="fields">
     <div className="pair">{field('api','接口版本','如 export-v2')}{field('schema','数据结构版本','如 fields-v2')}</div>
     {field('extraCriteria','补充验收条款','每行一条，交付时一并核验','area')}
     <small>默认使用共同的接口版本、数据结构版本和测试环境。仅需为有差异的条款填写下列内容。</small>
-    {withFallback(terms).map(term=><details key={term} className="work-basis-line">
-      <summary>{term}</summary>
-      <div className="fields">{basisKinds.map(kind=>field(overrideKey(kind,term),kinds[kind]+' · '+term,fields.values[kind]||'沿用共同依据'))}</div>
-    </details>)}
-  </div></details>
+    {withFallback(terms).map(term=><Section key={term} className="work-basis-line" title={term}>
+      <div className="df-triple">{basisKinds.map(kind=>{
+        const key=overrideKey(kind,term)
+        return <Input key={key} label={kinds[kind]} aria-label={kinds[kind]+' · '+term} value={fields.values[key]??''}
+          placeholder={fields.values[kind]||'沿用共同依据'} onChange={e=>fields.set(key,e.target.value)}/>
+      })}</div>
+    </Section>)}
+  </div></Section>
 }
 export function BasisLine({row}:{row:Basis}){
   return <div className="work-basis-line"><b>{row.criterion}</b>
@@ -26,8 +30,8 @@ export function BasisLine({row}:{row:Basis}){
   </div>
 }
 export function BasisList({rows,title='条款依据'}:{rows?:Basis[],title?:string}){
-  return rows?.length?<details className="work-basis"><summary>{title} · {rows.length}</summary>
-    {rows.map(b=><BasisLine row={b} key={b.criterion}/>)}</details>:null
+  return rows?.length?<Section className="work-basis" title={<>{title} · {rows.length}</>}>
+    {rows.map(b=><BasisLine row={b} key={b.criterion}/>)}</Section>:null
 }
 export function BasisHistory({round:d}:{round:Proof}){
   return <><BasisList rows={d.basis} title="本轮条款依据"/>

@@ -1,3 +1,4 @@
+import {Section} from './Section'
 import {useEffect,useRef,useState,type RefObject} from 'react'
 import {Alert} from '../ui'
 import {Btn,Link} from './controls'
@@ -39,17 +40,19 @@ export function CaptureScenario({frame,source}:{frame:RefObject<HTMLIFrameElemen
     finally{setBusy(false)}
   }
   if(saved)return <div className="row wrap"><small>已保存场景 · {saved.build}</small>{can('bug')&&<Link onClick={()=>go('bugs','new-case-'+saved.id)}>用此场景报 Bug</Link>}</div>
-  if(!open)return <Link onClick={()=>start(true)}>记录操作场景</Link>
   return <section className="ref">
+    <div className="row wrap"><b>操作场景</b><small role="status">{open?'记录中 · '+steps.length+' / 20 步':'未开始记录'}</small></div>
     <small>只记录预览主动提供的步骤名称。保存前可核对内容。</small>
     {route.success&&<small>当前路径 · {route.data}</small>}
-    {steps.length>0?<ol>{steps.map((s,i)=><li key={i}>{stepText(s)}</li>)}</ol>:<p>{route.success?'还没有步骤，可只保存路径。':'等待预览提供步骤。未接入时可直接提交关联 Bug。'}</p>}
+    {open&&(steps.length>0?<ol>{steps.map((s,i)=><li key={i}>{stepText(s)}</li>)}</ol>:<p>{route.success?'还没有步骤，可只保存路径。':'等待预览提供步骤。未接入时可直接提交关联 Bug。'}</p>)}
     {steps.length===20&&<small>已记录前 20 步。</small>}
     {source.term&&<small>验收条件 · {source.term}</small>}
     {error&&<Alert tone="warning" title={error}/>}
-    <div className="row wrap"><Btn size="sm" loading={busy} disabled={!source.term||(!steps.length&&!route.success)} onClick={commit}>保存场景</Btn>
+    <div className="row wrap">
+      {!open&&<Btn size="sm" onClick={()=>start(true)}>记录操作场景</Btn>}
+      <Btn size="sm" loading={busy} disabled={!open||!source.term||(!steps.length&&!route.success)} onClick={commit}>保存场景</Btn>
       {!intent.current&&!!steps.length&&<Link onClick={()=>stepsTo(rows=>rows.slice(0,-1))}>撤销上一步</Link>}
-      {!intent.current&&<Link onClick={()=>{stepsTo([]);start(false)}}>取消记录</Link>}</div>
+      {open&&!intent.current&&<Link onClick={()=>{stepsTo([]);start(false)}}>取消记录</Link>}</div>
   </section>
 }
 
@@ -58,7 +61,7 @@ export function ScenarioList({r,task}:{r:Requirement,task?:Task}){
   const source=r.sourceScenario?data.requirements.flatMap(row=>row.scenarios??[]).find(s=>s.id===r.sourceScenario):undefined
   const rows=(r.scenarios??[]).filter(s=>!task||s.task===task.id)
   if(!rows.length&&(!source||task))return null
-  return <details className="work-more"><summary>操作场景 · {rows.length+(source&&!task?1:0)}</summary>
+  return <Section title={<>操作场景 · {rows.length+(source&&!task?1:0)}</>}>
     {!task&&source&&<p className="noteText">沿用场景 · {source.criterion}　<Link onClick={()=>{const parent=data.requirements.find(x=>x.id===source.req);if(parent)show(parent)}}>来源 {source.req} · {source.build}</Link></p>}
     {rows.toReversed().map(s=><section key={s.id} className="ref"><b>{s.criterion}</b>
       <small>{s.task} · {s.build} · 第 {s.round} 轮 · {s.by} · {stamp(s.time)}</small>
@@ -68,12 +71,12 @@ export function ScenarioList({r,task}:{r:Requirement,task?:Task}){
         {can('request')&&<Link onClick={()=>open({kind:'create',scenario:s})}>用于新需求</Link>}
       </div>
     </section>)}
-  </details>
+  </Section>
 }
 export function Differences({r}:{r:Requirement}){
   const {data,open}=useWork()
   const rows=differences(r,data.bugs)
-  return rows.length>0&&<details className="work-more"><summary>实现与验证待核对 · {rows.length}</summary>
+  return rows.length>0&&<Section title={<>实现与验证待核对 · {rows.length}</>}>
     {rows.map(({task,reason},i)=><p key={i}><Link onClick={()=>open({kind:'task',req:r,task})}>{task.id}</Link> · {reason}</p>)}
-  </details>
+  </Section>
 }

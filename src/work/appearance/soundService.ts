@@ -3,7 +3,7 @@ import { soundPreferences } from "./soundPreferences.ts";
 import { resolveSoundPack, type InteractionSound, type NotificationSound, type SoundName } from "./soundPacks.ts";
 
 export interface SoundScope { key: string; epoch: number }
-export interface SoundEvent extends SoundScope { id: string; type: NotificationSound }
+export interface SoundEvent extends SoundScope { id: string; type: NotificationSound; mention?: boolean }
 let scope: SoundScope | null = null;
 let lastNotificationAt = -Infinity;
 const seen = new Map<string, number>();
@@ -34,7 +34,7 @@ export async function playInteractionSound(name: InteractionSound): Promise<bool
 }
 export function unlockSoundFromGesture(): void {
   const preferences = soundPreferences.getSnapshot();
-  if (preferences.volume > 0 && (preferences.interactionEnabled || preferences.notificationEnabled)) void unlockAudio();
+  if (preferences.volume > 0 && (preferences.interactionEnabled || preferences.notificationEnabled || preferences.mentionEnabled)) void unlockAudio();
 }
 
 function focused(): boolean {
@@ -54,7 +54,7 @@ export async function emitSoundEvent(event: SoundEvent): Promise<boolean> {
   // 即使关闭/未解锁也登记本页已见事件，不在以后开启时补响。
   const eligible = () => {
     const preferences = soundPreferences.getSnapshot();
-    return scope === expectedScope && preferences.notificationEnabled && preferences.volume > 0 && isAudioReady();
+    return scope === expectedScope && (event.mention ? preferences.mentionEnabled : preferences.notificationEnabled) && preferences.volume > 0 && isAudioReady();
   };
   if (!eligible()) return false;
 

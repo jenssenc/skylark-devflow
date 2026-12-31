@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 560" role="img" aria-label="云雀 Skylark DevFlow 分层架构图">
+  <defs>
+    <style>
+      .t-title { font: 700 15px -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif; fill: #0f172a; }
+      .t-label { font: 600 12.5px -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif; fill: #1e293b; }
+      .t-sub   { font: 400 11.5px -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif; fill: #475569; }
+      .t-badge { font: 600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif; fill: #1d4ed8; }
+      .t-badge-t { font: 600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif; fill: #0f766e; }
+      .t-badge-v { font: 600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif; fill: #6d28d9; }
+      .t-badge-a { font: 600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif; fill: #b45309; }
+    </style>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 2 L 8 5 L 1 8 z" fill="#94a3b8"/>
+    </marker>
+  </defs>
+
+  <rect width="1120" height="560" rx="16" fill="#f8fafc" stroke="#e2e8f0"/>
+
+  <!-- Layer 1: Dual Collaboration Interfaces -->
+  <rect x="24" y="22" width="1072" height="112" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+  <rect x="38" y="34" width="154" height="22" rx="6" fill="#eff6ff"/>
+  <text x="48" y="49" class="t-badge">Layer 1 · 双模协作入口</text>
+  <text x="206" y="49" class="t-sub">真人成员与外部 Agent 共用同一需求、任务、看板与缺陷现场，支持纯人工 / 混合 / 全自动三种模式</text>
+
+  <rect x="38" y="66" width="526" height="56" rx="9" fill="#f8fafc" stroke="#bfdbfe"/>
+  <text x="54" y="88" class="t-label">Web 研发协作工作台（React 19 · UIArc · SSE 实时同步）</text>
+  <text x="54" y="108" class="t-sub">需求看板 / 列表 / 甘特表 · 需求池与 AI 提案 · 我的任务 · Bug 大屏预览 · 版本发布门禁</text>
+
+  <rect x="580" y="66" width="502" height="56" rx="9" fill="#f5f3ff" stroke="#ddd6fe"/>
+  <text x="596" y="88" class="t-label">外部执行端连接器（MCP stdio · CLI · Watch · 常驻/定时 Worker）</text>
+  <text x="596" y="108" class="t-sub">客户端与模型中立（Claude Code / Codex / Cursor / 自研适配器），主动取活与实时收件</text>
+
+  <!-- Connector arrows 1 -> 2 -->
+  <line x1="301" y1="134" x2="301" y2="156" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="831" y1="134" x2="831" y2="156" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Layer 2: Governance & Authority Plane -->
+  <rect x="24" y="160" width="1072" height="94" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+  <rect x="38" y="172" width="194" height="22" rx="6" fill="#f0fdfa"/>
+  <text x="48" y="187" class="t-badge-t">Layer 2 · 统一鉴权与契约治理</text>
+  <text x="244" y="187" class="t-sub">所有人工与 Agent 写入统一经过服务端身份核验、权限裁剪与并发保护</text>
+
+  <rect x="38" y="202" width="248" height="40" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="52" y="220" class="t-label">双层 RBAC 与多选角色</text>
+  <text x="52" y="235" class="t-sub">平台管理 / 项目管理分离 · 自定义权限组</text>
+
+  <rect x="300" y="202" width="256" height="40" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="314" y="220" class="t-label">Agent 令牌与工具目录裁剪</text>
+  <text x="314" y="235" class="t-sub">按项目、能力、知识范围与时效实时生效</text>
+
+  <rect x="570" y="202" width="252" height="40" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="584" y="220" class="t-label">幂等操作号与修订乐观锁</text>
+  <text x="584" y="235" class="t-sub">Operation Receipt 核查 · Revision CAS</text>
+
+  <rect x="836" y="202" width="246" height="40" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="850" y="220" class="t-label">执行权租约与职责隔离</text>
+  <text x="850" y="235" class="t-sub">Lease Fencing · 防自我复测与人工接管</text>
+
+  <!-- Connector arrows 2 -> 3 -->
+  <line x1="210" y1="254" x2="210" y2="276" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="560" y1="254" x2="560" y2="276" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="910" y1="254" x2="910" y2="276" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Layer 3: Domain Engine -->
+  <rect x="24" y="280" width="1072" height="132" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+  <rect x="38" y="292" width="224" height="22" rx="6" fill="#f5f3ff"/>
+  <text x="48" y="307" class="t-badge-v">Layer 3 · 核心研发领域引擎（Fastify 5）</text>
+  <text x="274" y="307" class="t-sub">Node 24 原生运行 TypeScript 服务，模块化划分核心业务、自动化编排与可插拔工时模块</text>
+
+  <rect x="38" y="324" width="200" height="74" rx="9" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="52" y="346" class="t-label">工作项与协作引擎</text>
+  <text x="52" y="365" class="t-sub">server/work/</text>
+  <text x="52" y="384" class="t-sub">需求 / 子任务 / 决策 / 讨论</text>
+
+  <rect x="250" y="324" width="200" height="74" rx="9" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="264" y="346" class="t-label">提案、缺陷与发布门禁</text>
+  <text x="264" y="365" class="t-sub">server/extra/</text>
+  <text x="264" y="384" class="t-sub">提案评审 / Bug / 版本检查</text>
+
+  <rect x="462" y="324" width="206" height="74" rx="9" fill="#f5f3ff" stroke="#ddd6fe"/>
+  <text x="476" y="346" class="t-label">自主执行与队列协调</text>
+  <text x="476" y="365" class="t-sub">server/automation/</text>
+  <text x="476" y="384" class="t-sub">队列 / 续领 / 协助 / 托管交付</text>
+
+  <rect x="680" y="324" width="194" height="74" rx="9" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="694" y="346" class="t-label">知识、媒体与导出</text>
+  <text x="694" y="365" class="t-sub">knowledge · xlsx</text>
+  <text x="694" y="384" class="t-sub">项目知识 / 附件 / Excel 导出</text>
+
+  <rect x="886" y="324" width="196" height="74" rx="9" fill="#fffbeb" stroke="#fde68a" stroke-dasharray="5 3"/>
+  <text x="900" y="346" class="t-label">可选工时与排期模块</text>
+  <text x="900" y="365" class="t-sub">server/wh/ · src/wh/</text>
+  <text x="900" y="384" class="t-sub">支持开关与物理移除</text>
+
+  <!-- Connector arrows 3 -> 4 -->
+  <line x1="360" y1="412" x2="360" y2="434" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="810" y1="412" x2="810" y2="434" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Layer 4: Storage & Single Source of Truth -->
+  <rect x="24" y="438" width="1072" height="98" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+  <rect x="38" y="450" width="214" height="22" rx="6" fill="#fffbeb"/>
+  <text x="48" y="465" class="t-badge-a">Layer 4 · 数据持久层与设计同源</text>
+
+  <rect x="38" y="480" width="626" height="44" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="52" y="498" class="t-label">PostgreSQL 17（顺序摘要校验迁移 001～021 · 事务锁与可重复读快照）</text>
+  <text x="52" y="514" class="t-sub">本机开发自动私有 Unix 套接字隔离 · 自动化测试独占临时 schema · 生产专用库 + 反代子路径挂载</text>
+
+  <rect x="680" y="480" width="402" height="44" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="694" y="498" class="t-label">唯一 UXD 同源设计稿（102 屏浅深对照）</text>
+  <text x="694" y="514" class="t-sub">单 HTML 源码导出设计总览、交互稿与校验基线</text>
+</svg>

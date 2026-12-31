@@ -1,73 +1,251 @@
-# 云雀 Skylark（`skylark-devflow`）
+<div align="center">
 
-云雀（Skylark，Git 仓库名 `skylark-devflow`，代码与环境兼容标识沿用 `DevFlow` / `devflow`）是给产品、研发和测试共用的项目工作区。PM 把目标、版本与验收条件写在需求里，成员和获授权的外部 Agent 在同一张看板领取、协作、返工和交付。没有 Agent 时可以走完人工流程。项目无需配置推理模型。
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/media/skylark-bilingual-dark.svg">
+  <img src=".github/media/skylark-bilingual-light.svg" alt="云雀 Skylark（Skylark DevFlow）" width="220">
+</picture>
 
-[GitHub 仓库（skylark-devflow）](https://github.com/jenssenc/skylark-devflow) · [专项导航](docs/文档导航.md) · [技术架构](docs/DF-研发协作平台/DF-研发协作平台-开发任务.md#architecture) · [验收与边界](docs/DF-研发协作平台/DF-研发协作平台-开发记录.md#local) · [接入外部执行端](connector/README.md) · [设计总览](docs/UXD-前端设计与工作体验/设计稿/DevFlow-设计总览.html)
+# 云雀研发平台（Skylark DevFlow）
 
-```sh
-git clone https://github.com/jenssenc/skylark-devflow.git
-cd skylark-devflow
-npm ci && npm run dev
+**面向团队与多 Agent 协同的自动化研发工作台**
+
+[![Version](https://img.shields.io/badge/Version-v0.2.3-0F766E.svg)](package.json)
+[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D24.12-339933.svg)](package.json)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6.svg)](package-lock.json)
+[![Fastify](https://img.shields.io/badge/Fastify-5-000000.svg)](server/api.ts)
+[![React](https://img.shields.io/badge/React-19-61DAFB.svg)](src/App.tsx)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17-4169E1.svg)](server/migrations/)
+[![MCP](https://img.shields.io/badge/MCP-stdio-7C3AED.svg)](connector/README.md)
+
+**简体中文** · [English](README.en.md)
+
+[核心定位](#core-positioning) · [实机工作流](#live-workflows) · [系统架构](#architecture) · [工程不变量](#invariants) · [快速启动](#quick-start) · [接入外部 Agent](#agent-connector)
+
+</div>
+
+---
+
+<a id="core-positioning"></a>
+
+## 为什么是云雀研发平台？
+
+> **编程 Agent 解决代码生成；云雀（Skylark DevFlow）解决团队与多 Agent 如何安全、受控、可核验地完成从需求到上线的真实研发交付。**
+
+传统研发管理工具只面向人工点选，很难接住高并发的自主执行端；零散的 Agent 脚本与对话工具擅长写代码，却缺少项目级权限边界、验收门禁、版本追溯与人工接管现场。**云雀（Skylark DevFlow）** 是一套 **客户端与模型中立的多人多 Agent 研发协作工作台**：真人 PM、研发、测试与获授权的外部 Agent（MCP / CLI / Worker）在同一张需求看板、任务队列、缺陷流转与版本发布门禁上协作；项目无需配置模型密钥，不接入任何 Agent 也可完整走完人工研发流程。
+
+| 维度 | 传统研发管理工具 | 零散编程 Agent 脚本 | **云雀（Skylark DevFlow）** |
+| :--- | :--- | :--- | :--- |
+| **协作范式** | 人工逐项点选状态与手工同步进度 | 对话框 + 命令行孤岛，缺少全局看板与交接记录 | **Web 工作台 + 外部执行端（MCP / CLI / Worker）双模同台协作** |
+| **模型与客户端** | 无原生 Agent 执行契约 | 绑定单一模型或厂商私有运行时 | **客户端与模型完全中立**，接入 Claude Code / Codex / Cursor 或自研适配器 |
+| **权限与写库安全** | 仅校验人工界面操作 | 易越权改单、重复提交或覆盖他人成果 | **统一服务端 RBAC、按主体裁剪工具目录、修订乐观锁、租约与幂等回执** |
+| **质量与人工兜底** | 纯人工推进，缺少自动化提效 | 缺少独立复测、产品验收与发布门禁 | **纯人工 / 混合 / 全自动渐进演进；交付与复验分离，随时暂停或人工接管** |
+
+### 一库双态：同一套项目事实同时为人与外部 Agent 服务
+
+| 视角 | 平台提供的正式能力 | 治理与运行边界 |
+| :--- | :--- | :--- |
+| **面向外部 Agent · 标准化执行契约** | 通过 **MCP stdio / CLI / Watch / 常驻或定时 Worker** 主动获取项目知识、需求上下文、任务队列与实时收件（`devflow://inbox`），按授权完成拆分、开发、求助、修复、独立复验与托管交付核对 | 服务端按项目、职责、知识范围、执行时限与并发预算实时裁剪工具目录；绝不拉起桌面会话、不代调模型；交付者不可自行完成独立复验 |
+| **面向团队成员 · 完整研发工作台 GUI** | 覆盖需求池、AI 提案矩阵、需求看板（看板拖拽 / 列表 / 甘特表 / 放大窗口）、提测时间范围筛选与 `.xlsx` 导出、子任务编辑、Bug 大屏缩放预览、版本发布检查与可选工时模块 | 随时监督执行队列、答复决策、调整排期或人工接管；零 Agent 亦可作为完整人工研发管理平台独立运行 |
+
+---
+
+<a id="live-workflows"></a>
+
+## 实机研发工作流
+
+以下界面均截取自本地真实运行的工作区（内置「协作空间」样例项目，覆盖需求、提案、甘特表、多 Agent 授权与版本门禁）。
+
+### 1. 需求看板、提测时间检索与一键导出 Excel
+
+看板视图支持空白区按住鼠标左键左右拖拉、持久化记忆 **看板 / 列表 / 甘特表** 视图与一键放大窗口；工具栏提供 **提测时间区间筛选**（支持本周 / 下周 / 本月 / 自定义起止日期与跨全部版本查询）并一键导出真实 `.xlsx`（自动携带版本排期、预计/实际提测日、预估与实际工时及子任务明细）。
+
+<p align="center">
+  <img src=".github/media/skylark-board-overview.png" alt="云雀研发平台需求看板、提测时间筛选与 Excel 导出" width="100%">
+</p>
+
+### 2. 从需求拆解、排期追踪到多 Agent 授权与版本发布
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <p><strong>需求详情、原型规则与子任务协作</strong></p>
+      <p>支持 Markdown 富文本、<code>@</code> 提醒与 <code>#</code> 引用跳转、HTML 交互原型与规则对照、验收条款覆盖核查，以及子任务拆分与编辑（创建人、项目管理员或平台管理员可随时维护）。</p>
+      <img src=".github/media/skylark-req-detail.png" alt="云雀需求详情、验收条款与右侧子任务协作" width="100%">
+    </td>
+    <td width="50%" valign="top">
+      <p><strong>需求甘特表与提测排期追踪</strong></p>
+      <p>按版本或跨全部版本查看预计提测日、实际提测节点与逾期/晚于发布风险，支持窗口放大与只看风险聚焦，并与可选工时排期模块松耦合联动。</p>
+      <img src=".github/media/skylark-gantt.png" alt="云雀需求甘特表与提测风险排期视图" width="100%">
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <p><strong>多 Agent 细粒度授权与执行队列</strong></p>
+      <p>按项目签发独立执行端令牌，细粒度配置能力范围、项目知识可见层级、托管分支与并发限制，实时监控活跃运行、离线预检与人工接管入口。</p>
+      <img src=".github/media/skylark-agent-auth.png" alt="云雀 Agent 授权、执行队列与接入配置" width="100%">
+    </td>
+    <td width="50%" valign="top">
+      <p><strong>版本发布须知、检查门禁与上线登记</strong></p>
+      <p>集中维护版本发布须知与多人签收、执行发布前检查（验收、独立验证、阻塞缺陷与回退核对）、运行只读版本预演与提交号反查，仅登记真实已发生的上线事实。</p>
+      <img src=".github/media/skylark-versions.png" alt="云雀版本管理、发布须知与发布检查门禁" width="100%">
+    </td>
+  </tr>
+</table>
+
+---
+
+<a id="architecture"></a>
+
+## 系统架构
+
+云雀采用四层清晰解耦架构：顶层双模协作入口共享统一的鉴权与契约治理平面，核心领域引擎由 Node 24 直接运行 TypeScript/Fastify 服务，工时模块支持按项目开关或物理移除，前端实页与 102 屏 UXD 设计总览同源校验。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/media/skylark-devflow-arch-dark.svg">
+    <img src=".github/media/skylark-devflow-arch-light.svg" alt="云雀 Skylark DevFlow 分层架构图" width="100%">
+  </picture>
+</p>
+
+---
+
+<a id="invariants"></a>
+
+## 核心工程不变量
+
+| 工程不变量 | 具体实现与强制边界 |
+| :--- | :--- |
+| **人机同一业务规则** | 人工页面、MCP、CLI 与 Worker 全部走同一套服务端命令与权限检查；前端状态、模型输出与缓存绝不授予权限。项目无需配置模型密钥，无 Agent 时仍可完整走完人工流程。 |
+| **严格职责分离与防自审** | 草稿、排期、开发交付、独立复测、产品验收与生产发布登记严格分离；同一主体（含同一签发人下的关联执行端）不可自交自验；关键决策与上线批准保留真人确认边界。 |
+| **幂等回执与修订乐观锁** | 所有状态变更绑定 `operationId` 与载荷摘要，结合实体 `revision` 乐观锁与执行权租约（Lease Fencing）；网络断线、撤权或超时后按原操作号查询回执，禁止换键盲目重发。 |
+| **双层治理与最小知识暴露** | 平台管理员与项目管理员权限分离（如项目级组件圆角仅平台管理员可设）；支持多选项目角色与自定义角色；外部 Agent 仅可读取获准范围内的项目知识、Skill 与媒体附件，凭据永不入库或回传日志。 |
+| **工时可移除与设计同源** | 工时与排期模块（`server/wh/`、`src/wh/`）支持项目级关闭、`DEVFLOW_WH=off` 整实例停用或物理移除，核心领取、交付与手动提测日零依赖；102 屏 [设计总览](docs/UXD-前端设计与工作体验/设计稿/DevFlow-设计总览.html) 由单一源码导出并自动化比对。 |
+
+---
+
+## 仓库结构与技术栈
+
+**Node.js 24.12+ · TypeScript 5.9 · Fastify 5 · React 19 · Vite 8 · TanStack Query · UIArc · Zod 4 · PostgreSQL 17 · MCP SDK**
+
+```text
+src/
+  work/            # 需求看板、列表、甘特表、需求池、迭代记录、我的任务、讨论、个人中心与 Excel 导出
+  extra/           # AI 提案、Bug 管理（富文本与大屏缩放图片预览）、版本管理、Skill 与 Agent 授权
+  wh/              # 可选研发工时、按事项估时/实报、预排与报表（可独立关闭或移除）
+  ImageZoomStage.tsx / MediaPreviewDialog.tsx / ui.tsx / client.tsx   # 共享交互、UIArc 桥接与 SSE 客户端
+server/
+  work/            # 需求、子任务（含拆分与编辑）、决策、讨论与交付依据引擎
+  extra/           # 提案评审、缺陷全流程、版本检查门禁、发布预演与 Skill
+  automation/      # Agent 队列、租约保护、自主拆分/协作/续领、托管交付与维护故障转修复
+  wh/              # 可选工时与排期服务端（通过 optional-hours.ts 隔离）
+  migrations/      # 顺序摘要校验 SQL 迁移（001～021）
+  xlsx.ts / requirement-export.ts / knowledge.ts / permissions.ts / projects.ts
+connector/
+  mcp.ts / cli.ts / watch.ts / worker.ts / awf/   # 外部执行端 MCP stdio、CLI、监听与常驻/定时 Worker
+docs/
+  DF-* / UXD-* / WH-* / AWF-*                     # 四册专项文档与 102 屏唯一 UXD 设计总览
+tests/
+  *.test.mjs / *.e2e.mjs                          # 隔离 PG 集成测试、RBAC、连接器契约与 Playwright E2E
 ```
 
-## 本机团队工作区
+> **品牌与兼容约定**：仓库与产品品牌统一为 **云雀（Skylark）** / `skylark-devflow`；内部包名、环境变量前缀（`DEVFLOW_*`）、数据库表前缀（`df_*`）与既有存储键保持 `devflow` / `DevFlow` 兼容，保障存量数据与配置无缝升级。
 
-[进入团队工作区](http://127.0.0.1:5200/) 使用专用 PostgreSQL 库 `devflow_team`。首次初始化生成的账号清单在本机 `.devflow/团队账号.md`，仅文件所有者可读写。密码变更后以本人设置为准。不要把清单放进仓库、截图或交付包。
+---
 
-用 `admin` 登录，从个人中心进入「平台管理」。在「用户管理」创建或停用账号、配置项目成员身份，在「角色与权限」选择基础职责并调整许可，在「管理记录」核对变更。项目管理权限与平台管理权限分别授予。可分别以 `manager`、`product`、`developer`、`tester`、`release`、`member` 登录核对当前项目可见的操作。
+<a id="quick-start"></a>
 
-本机已有私有集群时，构建后用 `node server/main.ts --web --team` 启动。5196 开发入口与 5198 样例核对入口独立于团队库。团队入口不开放免密切换身份。
+## 快速启动
 
-## 开专项与接续
+前置依赖：**Node.js >= 24.12** · **npm** · **PostgreSQL 17**（macOS 或 Linux；若 PG 工具不在 `PATH`，通过 `DEVFLOW_PG_BIN` 指定）。
 
-所有开发助手共用 [AGENTS.md](AGENTS.md#product-governance)。先查[现有专项及原任务](docs/文档导航.md#project-codes)，按[立项规则](AGENTS.md#new-project)决定补充原项或开新专项。已有专项直接读需求、开发任务和协作接续，按编号查证据。
+### 1. 本机一键开发体验
 
-新专项用 `npm run docs:new -- 代码 "专项名称"` 创建[四册](templates/project/)并登记索引。末尾加 `--dry-run` 只预览。`npm run docs:check` 离线核对代码、命名、四册、导航、现行文档的本地链接及画面定位，已接入 `test:all`。检查不访问网络，也不判定需求归属和业务完成度。
+```bash
+git clone https://github.com/jenssenc/skylark-devflow.git
+cd skylark-devflow
+npm ci
+npm run dev
+```
 
-## 本机体验
+开发服务自动在 `.devflow/db17` 初始化项目私有 PostgreSQL 集群（Unix 套接字连接，不开启 TCP 监听），无需手动建库：
 
-[新版样例详情](http://localhost:5198/#detail/PM-84) 可直接核对多页导出、列顺序、空结果和权限变化四行示例。它在独立的本机数据库 schema 中保存账号和项目，原工作区保留已有修改。两者均可写入，测试另用一次性数据。核对范围见 [需求验收对照](docs/DF-研发协作平台/DF-研发协作平台-开发记录.md#coverage)。
+- **产品工作区**：http://127.0.0.1:5196/（API 服务运行于 `127.0.0.1:5197`，仅监听 `127.0.0.1`）
+- **静态设计总览**：http://127.0.0.1:5196/design/index.html#board&mode=both
 
-本机开发入口为 [工作区](http://127.0.0.1:5196/)，[设计总览](http://127.0.0.1:5196/design/index.html#board&mode=both) 只使用静态样例。演示库首次进入选择「进入本地工作区」。在「协作空间」打开 PM-84 可查看列表导出需求，沿 P-018、PM-118、BUG-03 和 1.7.0 查看关联。想从空白开始，可在顶栏选择「新项目」。
+首次进入点击 **「进入本地工作区」** 即可体验预置的「协作空间」样例（推荐打开 `PM-84` 沿 `P-018`、`PM-118`、`BUG-03` 与 `1.7.0` 走一遍完整研发链路），也可在顶栏切换到 **「新项目」** 从空白开始。修改 `demo` 密码后会自动关闭免密入口。
 
-- **产品**　在需求池创建需求，或在 AI 提案中采纳入池，安排版本，给出验收条件。到「我的任务」查看待决策问题，个人中心可回查决定、交付与复盘。
-- **研发和测试**　从迭代记录拆分、领取、求助、提交构建，在不同身份下复核。按需求产品验收，按整版检查阻塞与签收。版本管理只登记已发生的发布事实。
-- **外部 Agent**　在顶栏「Agent 授权」（位于「Skill 管理」前）按项目、能力和期限分别授权。默认纯人工。混合模式可按编号领取，全自动模式由运行中的客户端持续取活。连接器当前只访问本机 HTTP(S) 服务，平台不启动桌面会话。交付者不能自行完成独立复测。可按工作项收紧权限，并对单轮时长、重试、并发与已回报的费用设限。费用未知时不会按零计费。
+### 2. 本机团队多账号与隔离样例模式
 
-本机演示写入会保留。样例中的成员与助手只用于展示。修改 demo 密码会关闭免密入口。新项目用于隔离业务数据，需要独立账户体系时应使用单独的空库。
+```bash
+# 团队多账号联调（端口 5200，独立库 devflow_team，关闭免密登录）
+npm run team
 
-## 工程环境
+# 隔离样例核对（端口 5198，独立本机 schema，拒绝外接库及生产模式）
+npm run review
+```
 
-使用 Node.js 24.12+、npm、PostgreSQL 17 和 macOS 或 Linux。Node 直接运行 TypeScript 服务。安装使用锁文件，前端构建在 `dist/client/`。数据库程序目录可通过 DEVFLOW_PG_BIN 指定。配置见 [.env.example](.env.example)，密钥应由进程环境提供，不入库。
+团队模式首次初始化会将各测试角色账号清单写入 `.devflow/团队账号.md`（仅文件所有者可读写，切勿入库或截图外传），可分别用 `admin`、`manager`、`product`、`developer`、`tester`、`release`、`member` 登录核验权限差异。
+
+### 3. 生产部署与数据边界
+
+完整配置模板见 [.env.example](.env.example)。正式环境运行前先构建，再以单进程启动（默认关闭免密登录）：
+
+```bash
+npm ci
+npm run build
+NODE_ENV=production npm start
+```
+
+生产上线边界清单：
+- **数据库与引导**：通过 `DEVFLOW_DATABASE_URL` 连接专用 PostgreSQL 17 库（库名以 `devflow` / `devflow_` / `devflow-` 开头，不带查询参数）；首次空库通过进程环境提供 `DEVFLOW_ADMIN_USER`、`DEVFLOW_ADMIN_PASSWORD`（10～128 位）初始化管理员后立即移除引导密码。
+- **HTTPS 与子路径反代**：配置 HTTPS 的 `DEVFLOW_ORIGIN`（如需挂载子路径如 `/skylark`，同步设置 `DEVFLOW_BASE_PATH=/skylark`）；同机反向代理终止 TLS、透传外部 `Host`、关闭 `/api/projects/` 下 SSE 流缓冲；健康检查接口为 `GET /api/health`。
+- **精简运行包与迁移**：按 [服务端运行清单](scripts/runtime-files.mjs) 打包服务端与 `dist/client/`；服务启动顺序校验 [server/migrations/](server/migrations/) 摘要，升级前先备份专用库并在隔离库演练迁移，禁止将演示库直接转为正式团队库。
+- **可选模块与保留策略**：启动前设 `DEVFLOW_WH=off` 可整实例停用工时与排期；可通过 `DEVFLOW_UNUSED_UPLOAD_DAYS` 设定未引用附件的定时清理周期（默认永久保留）。
+
+---
+
+<a id="agent-connector"></a>
+
+## 接入外部 Agent 执行端
+
+在顶栏 **「Agent 授权」** 为每个外部执行端分别签发本项目独立令牌，并在需要时于「Skill 管理 → 项目知识」维护业务规则与「Agent 视角」预览：
+
+1. **配置协作模式**：项目默认纯人工；混合模式允许执行端按编号领取；全自动模式允许常驻或定时 Worker 持续主动取活。
+2. **接入 MCP 客户端（推荐）**：在 Claude Code、Codex、Cursor 等客户端添加 stdio MCP 服务，启动命令为 `node`，参数为 `connector/mcp.ts` 的绝对路径，并通过安全环境注入 `DEVFLOW_PROJECT`、`DEVFLOW_TOKEN` 与 `DEVFLOW_URL`（远端服务强制 HTTPS）。
+3. **CLI 检查与监听**：
+   ```bash
+   node connector/cli.ts tools
+   node connector/cli.ts get_project_context
+   node connector/cli.ts listen
+   ```
+4. **常驻 / 定时 Worker**：配合已审查的本地适配器运行 `node connector/worker.ts`（或加 `--once` 配合外部定时器单轮执行），支持默认 `sandbox` 沙箱与受控 `trusted` 模式。
+
+详细协议参数、实时收件、沙箱边界、托管交付与联验说明见 **[connector/README.md](connector/README.md)**（[项目知识读取](connector/README.md#project-knowledge) · [自主执行与预检](connector/README.md#awf-planning) · [双 MCP 并发基准](connector/README.md#agent-bench)）。
+
+---
+
+## 验证、工程命令与文档治理
+
+### 常用工程命令
 
 | 命令 | 用途 |
-|---|---|
-| `npm ci` | 从 package-lock.json 安装固定依赖 |
-| `npm run dev` | 开发服务与 API。默认端口 5196、5197，仅监听 127.0.0.1。新建本机库会放入样例 |
-| `npm run review` | 构建并启动 localhost:5198 的隔离样例，拒绝外接库及生产模式 |
-| `npm run build` | 输出浏览器包和 Sites 静态资源 Worker |
-| `npm start` | 用一个 Fastify 进程提供构建后的产品与 API。使用 DEVFLOW_API_PORT，默认 5197。此命令默认关闭免密登录 |
-| `npm run db:stop` | 关闭当前项目私有 PostgreSQL 集群。只在本项目所有服务和测试停止后使用 |
-| `npm run test:all` | 类型检查、设计源校验、构建、项目测试、浏览器回归、服务冷启动。需系统 Chrome 或已安装的 Playwright Chromium。运行后打开 .runtime/qa/index.html 逐项对比 45 个画面、浅深设计、四档尺寸与手机实拍 |
-| `npm run test:sites` | 在构建后检查静态托管契约。Sites Worker 只处理资源请求，完整产品还需要 Node 服务和数据库 |
-| `node --test tests/production.check.mjs` | 构建后在独立目录离线安装运行依赖，以非超级用户连接专用 PG 库。用 OpenSSL 临时证书验证本机 HTTPS 同源登录、跨窗口实时同步和重启。需要现有 npm 缓存与浏览器 |
-| `npm run design` | 从 UXD 同一份源生成画册、交互页、逐屏索引和新库样例，原始参考与现有数据库保持原样 |
+| :--- | :--- |
+| `npm run check` | TypeScript 全量类型检查（`tsc --noEmit`） |
+| `npm run build` | 构建浏览器产物 `dist/client/` 与静态资源托管契约（`dist/server/index.js`、`dist/.openai/hosting.json`） |
+| `npm run test:unit` | 运行服务端、RBAC、工时、导出、连接器等单元与集成测试（隔离临时 PG schema） |
+| `npm run test:sites` | 校验构建产物与 Sites 静态资源 Worker 契约 |
+| `npm run test:design` | 校验 102 屏设计稿浅深主题、多档宽度与交互回归 |
+| `npm run test:all` | 全量验收流水线：文档校验、类型、设计源、构建、全部单测与浏览器 E2E、45 画面对照报告（`.runtime/qa/index.html`） |
+| `node --test tests/production.check.mjs` | 独立目录离线生产安装、非超级用户专用 PG、本机 HTTPS 登录、跨窗实时同步与重启验证 |
+| `npm run benchmark` | 本地基准测试（加 `-- --agents` 测双 MCP 并发与快照对账） |
+| `npm run design` / `npm run check:source` | 从唯一 UXD 源生成画册、交互稿与逐屏索引并核对一致性 |
+| `npm run docs:new -- 代码 "专项名称"` | 按 [四册模板](templates/project/) 初始化新专项并登记索引（加 `--dry-run` 预览） |
+| `npm run docs:check` | 离线校验专项代码、四册完整度、相对链接、显式锚点与设计画面编号 |
+| `npm run db:stop` | 关闭本项目私有 PostgreSQL 集群（确保所有服务与测试停止后使用） |
 
-### 数据与上线边界
+### 协作规范与文档入口
 
-1. 开发环境默认将集群放在 `.devflow/db17`，用项目目录内的 Unix 套接字连接，编号 55497。未启用 PostgreSQL TCP 监听。操作系统用户需能运行 initdb、pg_ctl、psql 和 createdb。自动化测试使用独立临时 schema，冷启动另建临时集群。不要把正式连接交给测试进程。
-2. 正式模式需 NODE_ENV=production、DEVFLOW_DATABASE_URL 和 HTTPS 的 DEVFLOW_ORIGIN。专用库名用 devflow 或 devflow_、devflow- 开头的名称，连接地址不带查询参数。首次空库以 DEVFLOW_ADMIN_USER、DEVFLOW_ADMIN_PASSWORD 初始化，显示名可设 DEVFLOW_ADMIN_NAME。密码长度 10～128。完成首次初始化后移除引导密码。禁止对外暴露免密开发服务。
-3. 部署时按[服务端运行清单](scripts/runtime-files.mjs)保留 server/、scripts/database.mjs、src/types.ts、src/work/scenario-data.ts、package.json 和 package-lock.json，安装锁定的生产依赖并带上 dist/client/。由同机反向代理终止 TLS，保留外部 Host，允许 /api/projects/ 下的事件流持续传输。健康检查 GET /api/health 同时访问数据库。构建和 CI 本机验收见 [记录](docs/DF-研发协作平台/DF-研发协作平台-开发记录.md#local)。
-4. 数据库升级前备份专用库，在隔离库演练恢复与迁移。服务启动会依次执行 [迁移](server/migrations/)，已执行文件有摘要校验。新增改动用新序号。恢复时同时核对账号、项目、事件和操作回执，禁止把演示库直接切成团队共用库。
-
-## 代码与设计
-
-| 目录 | 责任 |
-|---|---|
-| [src/work](src/work/)、[src/extra](src/extra/) | 八个业务入口、协作和授权。共用 [请求与实时更新](src/client.tsx) 和 [ZELO 组件入口](src/ui.tsx) |
-| [server](server/) | 身份、项目、事务和 HTTP。业务规则分为 [工作项](docs/DF-研发协作平台/DF-研发协作平台-开发任务.md#work)、[提案与质量](docs/DF-研发协作平台/DF-研发协作平台-开发任务.md#extra)、[自动化](docs/DF-研发协作平台/DF-研发协作平台-开发任务.md#automation) |
-| [connector](connector/) | MCP stdio、CLI、常驻或定时客户端，适配器由执行方提供 |
-| [tests](tests/) | 真实数据库、跨角色、进程中断、产物与浏览器测试，前端单元和工作台回归也在 src 下 |
-| [UXD 设计稿](docs/UXD-前端设计与工作体验/设计稿/DevFlow-设计总览.html) | 01～89 共用原画册，含 39 个人中心重设计、76～87 与 89 [工时专项](docs/WH-研发工时与投入分析/WH-研发工时与投入分析-需求.md)及 88 [外部 Agent 与接入说明](docs/UXD-前端设计与工作体验/UXD-前端设计与工作体验-需求.md#agent-connect)，按[画面索引](docs/UXD-前端设计与工作体验/设计稿/画面索引.md)定位。生成方式见[导出与验收](docs/UXD-前端设计与工作体验/UXD-前端设计与工作体验-开发任务.md#criteria) |
-
-项目使用独立 Git 仓库 `skylark-devflow`（`https://github.com/jenssenc/skylark-devflow`），默认分支 `main`。依赖、数据库、环境文件、日志和浏览器证据均保存在 Git 之外。组件来源和许可见 [尺寸与映射](docs/UXD-前端设计与工作体验/UXD-前端设计与工作体验-开发任务.md#components) 和 [vendor/zelo](vendor/zelo/)。
+- **治理规则**：所有协作者与 AI 开发助手共用 [AGENTS.md](AGENTS.md#product-governance)（[CLAUDE.md](CLAUDE.md) 同步引用）；新开专项与交接遵循 [立项规则](AGENTS.md#new-project) 与 [更新记录维护规范](AGENTS.md#platform-changelog)。
+- **专项文档**：全部四册索引见 [docs/文档导航.md](docs/文档导航.md#project-codes)，涵盖 [DF · 研发协作平台](docs/DF-研发协作平台/DF-研发协作平台-需求.md)、[UXD · 前端设计与工作体验](docs/UXD-前端设计与工作体验/UXD-前端设计与工作体验-需求.md)、[WH · 研发工时与投入分析](docs/WH-研发工时与投入分析/WH-研发工时与投入分析-需求.md) 与 [AWF · 外部 Agent 自主协作工作流](docs/AWF-外部%20Agent%20自主协作工作流/AWF-外部%20Agent%20自主协作工作流-需求.md)。
+- **设计总览与验收证据**：[102 屏设计总览](docs/UXD-前端设计与工作体验/设计稿/DevFlow-设计总览.html) · [逐屏画面索引](docs/UXD-前端设计与工作体验/设计稿/画面索引.md) · [本机验收与边界](docs/DF-研发协作平台/DF-研发协作平台-开发记录.md#local) · [需求验收对照](docs/DF-研发协作平台/DF-研发协作平台-开发记录.md#coverage)。
+- **组件来源与许可**：界面复用 UIArc / ZELO 组件体系，映射与原许可见 [组件尺寸与映射](docs/UXD-前端设计与工作体验/UXD-前端设计与工作体验-开发任务.md#components) 与 [vendor/zelo/LICENSE](vendor/zelo/LICENSE)。

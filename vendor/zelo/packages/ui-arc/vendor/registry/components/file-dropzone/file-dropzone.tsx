@@ -29,6 +29,8 @@ export type FileDropzoneProps = {
   onItemPreview?: (item: FileDropzoneItem) => void;
   /** "dialog" also accepts clipboard image/video pastes and fallback drops anywhere inside the enclosing dialog. */
   pasteScope?: "target" | "dialog";
+  /** Associate accepted clipboard/drop files with their original target before uploading. */
+  onDialogFiles?: (files: File[], target: EventTarget | null) => void;
   /** Files above this many bytes fail with a size reason and never upload. */
   maxSize?: number;
   /** Render the file list under the drop target or inside its edge. */
@@ -211,7 +213,7 @@ function FileRow({ item, reduce, delay, fresh, canRetry, onRemove, onRetry, onPr
   </motion.li>;
 }
 
-export function FileDropzone({ accept, multiple = true, maxFiles = 5, onFilesChange, label = "Add files", description = "Drop files here or choose from your device", defaultItems, onUpload, validateFile, onItemRemove, onItemPreview, pasteScope = "target", maxSize, listPlacement = "below", note, dropLabel, compactAt }: FileDropzoneProps) {
+export function FileDropzone({ accept, multiple = true, maxFiles = 5, onFilesChange, label = "Add files", description = "Drop files here or choose from your device", defaultItems, onUpload, validateFile, onItemRemove, onItemPreview, pasteScope = "target", onDialogFiles, maxSize, listPlacement = "below", note, dropLabel, compactAt }: FileDropzoneProps) {
   const [items, setItems] = useState<FileDropzoneItem[]>(() => defaultItems ?? []);
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState("");
@@ -312,7 +314,7 @@ export function FileDropzone({ accept, multiple = true, maxFiles = 5, onFilesCha
     }).finally(() => { if (controllers.current.get(item.id) === controller) controllers.current.delete(item.id); });
   }
 
-  function addFiles(incoming: FileList | File[]) {
+  function addFiles(incoming: FileList | File[], origin?: EventTarget | null) {
     const list = Array.from(incoming);
     const accepted = accept?.split(",").map(value => value.trim().toLowerCase()).filter(Boolean) ?? [];
     const matching = list.filter(file => accepted.length === 0 || accepted.some(type => type.startsWith(".") ? file.name.toLowerCase().endsWith(type) : type.endsWith("/*") ? file.type.startsWith(type.slice(0, -1)) : file.type === type));
@@ -342,7 +344,9 @@ export function FileDropzone({ accept, multiple = true, maxFiles = 5, onFilesCha
     onFilesChange?.(filesOf(next));
     const failed = added.filter(item => item.status === "failed");
     setAnnouncement(`${added.length} ${added.length === 1 ? "file" : "files"} added.${failed.length ? ` ${failed.map(item => `${item.name}: ${item.error}`).join(". ")}.` : ""}`);
-    added.filter(item => item.status === "uploading").forEach(startUpload);
+    const uploads = added.filter(item => item.status === "uploading");
+    if (origin && uploads.length) onDialogFiles?.(filesOf(uploads), origin);
+    uploads.forEach(startUpload);
   }
 
   // Focus stays in the list: the next row's remove button, else the previous one, else the drop target.
@@ -429,7 +433,7 @@ export function FileDropzone({ accept, multiple = true, maxFiles = 5, onFilesCha
       const target = clipboardEvent.target as HTMLElement | null;
       if (pasteScope !== "dialog" && target?.closest("input:not([type=file]), textarea, [contenteditable='true']")) return;
       clipboardEvent.preventDefault();
-      addRef.current(files);
+      addRef.current(files, clipboardEvent.target);
     };
     pasteHost.addEventListener("paste", onPaste);
     if (!dialog) return () => pasteHost.removeEventListener("paste", onPaste);
@@ -446,7 +450,7 @@ export function FileDropzone({ accept, multiple = true, maxFiles = 5, onFilesCha
       if (zoneRef.current?.contains(dragEvent.target as Node | null)) return;
       dragEvent.preventDefault();
       const files = dragEvent.dataTransfer?.files;
-      if (files?.length) addRef.current(files);
+      if (files?.length) addRef.current(files, dragEvent.target);
     };
     dialog.addEventListener("dragover", onDialogDragOver);
     dialog.addEventListener("drop", onDialogDrop);

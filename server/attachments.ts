@@ -1,8 +1,9 @@
+import { fileResponse } from './conditional.ts'
 import { createHash } from 'node:crypto'
 import type { FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { fail, uid, type Context } from './core.ts'
-import { transaction, type Connection, type Database } from './db.ts'
+import { readConnection, transaction, type Connection, type Database } from './db.ts'
 import { authorize } from './permissions.ts'
 import * as automation from './automation/index.ts'
 import { scope } from './projects.ts'
@@ -165,15 +166,26 @@ export function detectAttachment(buf: Buffer, fileName: string, declaredMime = '
   return { name, mime: rule.mime, ext }
 }
 
+type RequirementFiles = {
+  attachments?: {url?:string}[]; desc?:string
+  prototypes?: {url?:string}[]; prototypeBody?:string
+}
+function linkedFiles(row: RequirementFiles): string[] {
+  return [...(row.attachments ?? []), ...(row.prototypes ?? [])].flatMap(a => a.url ? [a.url.toLowerCase()] : [])
+    .concat(extractInlineAttachmentUrls(row.desc), extractInlineAttachmentUrls(row.prototypeBody))
+}
+
 function isAttachmentReferenced(data: Context['data'], url: string): boolean {
   const lower = url.toLowerCase()
   for (const req of data.requirements ?? []) {
-    if (req.attachments?.some((a: { url?: string }) => a.url?.toLowerCase() === lower)) return true
-    if (typeof req.desc === 'string' && req.desc.toLowerCase().includes(lower)) return true
-    if (req.history?.some((h: { desc?: string; attachments?: { url?: string }[] }) =>
-      h.attachments?.some(a => a.url?.toLowerCase() === lower) ||
-      (typeof h.desc === 'string' && h.desc.toLowerCase().includes(lower)),
-    )) return true
+    if (linkedFiles(req).includes(lower) || req.history?.some((h: RequirementFiles) => linkedFiles(h).includes(lower))) return true
+    if (req.comments?.some((comment: {body:string}) => extractInlineAttachmentUrls(comment.body).includes(lower))) return true
+  }
+  for (const prop of data.proposals ?? []) {
+    if (linkedFiles(prop).includes(lower)) return true
+    for (const field of [prop.desc, prop.observation, prop.suggestion, prop.evidence]) {
+      if (typeof field === 'string' && field.toLowerCase().includes(lower)) return true
+    }
   }
   return false
 }
@@ -193,11 +205,18 @@ export async function uploadAttachment(db: Database, req: FastifyRequest): Promi
   const sha256 = createHash('sha256').update(body).digest('hex')
   const id = uid()
   return transaction(db, async conn => {
-    const { project, user } = await scope(conn, req)
+    const { project, user } = await scope(conn, req, 'access')
     if (user.kind !== 'human' || user.disabled || user.example) {
       fail(403, '仅在职项目成员可上传需求附件', 'FORBIDDEN')
     }
-    authorize(user, 'requirement.create')
+    if (req.headers['x-attachment-purpose'] === 'discussion') authorize(user, 'requirement.comment')
+    else {
+      try {
+        authorize(user, 'requirement.create')
+      } catch {
+        authorize(user, 'proposal.create')
+      }
+    }
     await conn.query(
       'INSERT INTO df_attachment(id,project_id,principal_id,name,mime,size,sha256,bytes) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
       [id, project.id, user.id, detected.name, detected.mime, body.length, sha256, body],
@@ -208,29 +227,43 @@ export async function uploadAttachment(db: Database, req: FastifyRequest): Promi
 
 export async function readAttachment(db: Database, req: FastifyRequest, reply: FastifyReply) {
   const { attachmentId } = attachmentParams.parse(req.params)
-  const row = await transaction(db, async conn => {
-    const { project, user, ctx } = await scope(conn, req)
+  const row = await readConnection(db, async conn => {
+    const { project, user, ctx } = await scope(conn, req, 'file', db)
     const targetUrl = attachmentUrl(project.id, attachmentId)
     if (user.kind === 'agent') {
       const view = { ...ctx, data: structuredClone(ctx.data) }
       automation.publicData(view)
       const visibleIds = new Set((view.data.requirements ?? []).map((r: { id: string }) => r.id))
+      const visiblePropIds = new Set((view.data.proposals ?? []).map((p: { id: string }) => p.id))
+      const unread = new Map<string, Set<string>>()
+      for (const { id, comment } of view.data.mentions ?? []) {
+        const messages = unread.get(id) ?? new Set<string>()
+        messages.add(comment)
+        unread.set(id, messages)
+      }
       const lowerUrl = targetUrl.toLowerCase()
-      const accessible = (ctx.data.requirements ?? []).some((r: { id: string; desc?: string; attachments?: { url?: string }[] }) =>
+      // Prototype files are available only during this agent's live autonomous execution.
+      const activeOrders = new Set(view.data.runs.filter(r=>r.orderId && r.agentId===user.id && r.state==='运行中' &&
+        Date.parse(r.expiresAt)>Date.parse(ctx.now)).map(r=>r.orderId))
+      const accessible = (ctx.data.requirements ?? []).some((r: RequirementFiles & { id: string; comments?: { id: string; body: string }[] }) =>
         visibleIds.has(r.id) && (
           r.attachments?.some(a => a.url?.toLowerCase() === lowerUrl) ||
-          (typeof r.desc === 'string' && r.desc.toLowerCase().includes(lowerUrl))
+          (activeOrders.has(r.id) && (r.prototypes?.some(a=>a.url?.toLowerCase()===lowerUrl) ||
+            extractInlineAttachmentUrls(r.prototypeBody).includes(lowerUrl))) ||
+          (typeof r.desc === 'string' && r.desc.toLowerCase().includes(lowerUrl)) ||
+          (unread.has(r.id) && r.comments?.some(comment => unread.get(r.id)?.has(comment.id) &&
+            extractInlineAttachmentUrls(comment.body).includes(lowerUrl)))
+        )) || (ctx.data.proposals ?? []).some((p: { id: string; desc?: string; observation?: string; suggestion?: string; evidence?: string; attachments?: { url?: string }[] }) =>
+        visiblePropIds.has(p.id) && (
+          p.attachments?.some(a => a.url?.toLowerCase() === lowerUrl) ||
+          [p.desc, p.observation, p.suggestion, p.evidence].some(f => typeof f === 'string' && f.toLowerCase().includes(lowerUrl))
         ))
       if (!accessible) return null
     }
-    const { rows: [found] } = await conn.query(
-      'SELECT id,name,mime,size,bytes FROM df_attachment WHERE id=$1 AND project_id=$2',
-      [attachmentId, project.id],
-    )
-    return found ?? null
+    return fileResponse(conn,req,reply,'df_attachment',attachmentId,project.id)
   })
   if (!row) fail(404, '附件不存在或无权访问', 'NOT_FOUND')
-  const buf: Buffer = Buffer.isBuffer(row.bytes) ? row.bytes : Buffer.from(row.bytes)
+  if (row.status===304) return reply.code(304).send()
   const dot = String(row.name).lastIndexOf('.')
   const ext = dot > 0 ? String(row.name).slice(dot + 1).toLowerCase() : 'bin'
   const forceDownload = (req.query as Record<string, unknown> | undefined)?.download === '1'
@@ -238,15 +271,14 @@ export async function readAttachment(db: Database, req: FastifyRequest, reply: F
   return reply
     .code(200)
     .header('Content-Type', row.mime)
-    .header('Content-Length', buf.length)
+    .header('Content-Length', row.length)
     .header('X-Content-Type-Options', 'nosniff')
     .header('Content-Security-Policy', "default-src 'none'; sandbox")
-    .header('Cache-Control', 'private, no-store')
     .header(
       'Content-Disposition',
       `${disposition}; filename="${asciiFallbackName(row.name, ext)}"; filename*=UTF-8''${encodeURIComponent(row.name)}`,
     )
-    .send(buf)
+    .send(row.bytes??undefined)
 }
 
 export async function deleteAttachment(db: Database, req: FastifyRequest) {
@@ -269,16 +301,27 @@ export async function deleteAttachment(db: Database, req: FastifyRequest) {
 
 const resolvedAttachmentsByCtx = new WeakMap<Context, Map<string, AttachmentRef>>()
 
+const ATTACHMENT_COMMANDS = new Set([
+  'requirement.comment',
+  'requirement.create',
+  'requirement.edit',
+  'requirement.prototype',
+  'proposal.create',
+  'proposal.import',
+  'proposal.adopt',
+  'proposal.batch',
+])
+
 export async function resolveRequirementAttachments(
   conn: Connection,
   ctx: Context,
   type: string,
   payload: Record<string, unknown>,
 ): Promise<void> {
-  if (type !== 'requirement.create' && type !== 'requirement.edit') return
-  const raw = payload.attachments
+  if (!ATTACHMENT_COMMANDS.has(type)) return
   const localIds: string[] = []
-  if (Array.isArray(raw)) {
+  const collectAttachments = (raw: unknown) => {
+    if (!Array.isArray(raw)) return
     if (raw.length > MAX_ATTACHMENTS_PER_REQUIREMENT) fail(400, '附件数量超出上限', 'INVALID_INPUT')
     for (const item of raw) {
       const url = typeof (item as { url?: unknown })?.url === 'string' ? (item as { url: string }).url.trim() : ''
@@ -289,26 +332,71 @@ export async function resolveRequirementAttachments(
       localIds.push(parsed.attachmentId)
     }
   }
-  const inlineUrls = typeof payload.desc === 'string' ? extractInlineAttachmentUrls(payload.desc) : []
-  if (inlineUrls.length > MAX_ATTACHMENTS_PER_REQUIREMENT) fail(400, '正文图片引用数量超出上限', 'INVALID_INPUT')
-  for (const url of inlineUrls) {
-    const parsed = parseLocalAttachmentUrl(url)
-    if (!parsed) fail(400, '正文图片地址无效', 'INVALID_ATTACHMENT')
-    if (parsed.projectId !== ctx.projectId.toLowerCase()) fail(403, '不能在需求正文中引用其他项目的图片', 'FORBIDDEN')
-    localIds.push(parsed.attachmentId)
-  }
-  const uniqueIds = [...new Set(localIds)]
-  if (!uniqueIds.length) return
-  const existingUrls = new Set<string>()
-  if (type === 'requirement.edit' && typeof payload.id === 'string') {
-    const target = ctx.data.requirements?.find((r: { id: string }) => r.id === payload.id)
-    for (const a of target?.attachments ?? []) if (typeof a?.url === 'string') existingUrls.add(a.url.toLowerCase())
-    for (const u of extractInlineAttachmentUrls(target?.desc)) existingUrls.add(u)
-    for (const h of target?.history ?? []) {
-      for (const a of h?.attachments ?? []) if (typeof a?.url === 'string') existingUrls.add(a.url.toLowerCase())
-      for (const u of extractInlineAttachmentUrls(h?.desc)) existingUrls.add(u)
+  const collectInline = (rawText: unknown) => {
+    const inlineUrls = typeof rawText === 'string' ? extractInlineAttachmentUrls(rawText) : []
+    if (inlineUrls.length > MAX_ATTACHMENTS_PER_REQUIREMENT) fail(400, '正文图片引用数量超出上限', 'INVALID_INPUT')
+    for (const url of inlineUrls) {
+      const parsed = parseLocalAttachmentUrl(url)
+      if (!parsed) fail(400, '正文图片地址无效', 'INVALID_ATTACHMENT')
+      if (parsed.projectId !== ctx.projectId.toLowerCase()) fail(403, '不能在正文中引用其他项目的图片', 'FORBIDDEN')
+      localIds.push(parsed.attachmentId)
     }
   }
+  const existingUrls = new Set<string>()
+  const collectProposalExisting = (prop: any) => {
+    if (!prop) return
+    for (const a of [...(prop.attachments ?? []), ...(prop.prototypes ?? [])]) {
+      if (typeof a?.url === 'string') {
+        existingUrls.add(a.url.toLowerCase())
+        collectAttachments([a])
+      }
+    }
+    for (const field of [prop.desc, prop.observation, prop.suggestion, prop.evidence]) {
+      for (const u of extractInlineAttachmentUrls(field)) {
+        existingUrls.add(u)
+        const parsed = parseLocalAttachmentUrl(u)
+        if (parsed && parsed.projectId === ctx.projectId.toLowerCase()) localIds.push(parsed.attachmentId)
+      }
+    }
+  }
+
+  const prototype = type === 'requirement.prototype'
+  if (type === 'requirement.comment') collectInline(payload.body)
+  else {
+    collectAttachments(prototype ? payload.prototypes : payload.attachments)
+    collectInline(prototype ? payload.prototypeBody : payload.desc)
+  }
+  if (type === 'proposal.create') {
+    collectAttachments(payload.prototypes)
+    collectInline(payload.observation)
+    collectInline(payload.suggestion)
+    collectInline(payload.evidence)
+  } else if (type === 'proposal.import' && Array.isArray(payload.items)) {
+    for (const item of payload.items) {
+      if (!item || typeof item !== 'object') continue
+      const rec = item as Record<string, unknown>
+      collectAttachments(rec.attachments)
+      collectInline(rec.desc)
+      collectInline(rec.observation)
+      collectInline(rec.suggestion)
+      collectInline(rec.evidence)
+    }
+  } else if (type === 'proposal.adopt' && typeof payload.id === 'string') {
+    collectProposalExisting(ctx.data.proposals?.find((p: { id: string }) => p.id === payload.id))
+  } else if (type === 'proposal.batch' && payload.action === 'adopt' && Array.isArray(payload.items)) {
+    for (const item of payload.items) {
+      const id = typeof (item as { id?: unknown })?.id === 'string' ? (item as { id: string }).id : ''
+      if (id) collectProposalExisting(ctx.data.proposals?.find((p: { id: string }) => p.id === id))
+    }
+  } else if ((type === 'requirement.edit' || prototype) && typeof payload.id === 'string') {
+    const target = ctx.data.requirements?.find((r: { id: string }) => r.id === payload.id)
+    if (target) for (const revision of [target, ...target.history ?? []]) {
+      for (const url of linkedFiles(revision)) existingUrls.add(url)
+    }
+  }
+
+  const uniqueIds = [...new Set(localIds)]
+  if (!uniqueIds.length) return
   const { rows } = await conn.query(
     'SELECT id,principal_id,name,mime,size FROM df_attachment WHERE project_id=$1 AND id = ANY($2::uuid[])',
     [ctx.projectId, uniqueIds],

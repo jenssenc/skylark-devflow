@@ -22,6 +22,31 @@ async function endpoint(t,handle) {
   return api({url:'http://127.0.0.1:'+server.address().port,project:'receipt-test',token:'local-test-token'})
 }
 
+test('只读提醒仅复用服务端确认的同一结果，失联或标签不匹配时拒绝沿用',async t=>{
+  const received=[]
+  const tag='"watch-1"'
+  const view={view:'watch',project:{id:'pilot'},user:{kind:'agent'},data:{alerts:[],agents:[],policies:[]}}
+  const server=createServer((request,response)=>{
+    received.push(request.headers['if-none-match'])
+    switch(received.length){
+      case 2:return response.writeHead(304,{etag:tag}).end()
+      case 3:return response.writeHead(304,{etag:'"other"'}).end()
+      case 5:return response.writeHead(503,{'content-type':'application/json'}).end('{}')
+      default:return response.writeHead(200,{etag:tag,'content-type':'application/json'}).end(JSON.stringify(view))
+    }
+  })
+  server.listen(0,'127.0.0.1')
+  await once(server,'listening')
+  t.after(async()=>{const closed=once(server,'close');server.close();server.closeAllConnections();await closed})
+  const client=api({url:'http://127.0.0.1:'+server.address().port,project:'pilot',token:'local-test-token'})
+  for(let index=0;index<2;index++)assert.deepEqual(await client.snapshot('watch'),view)
+  await assert.rejects(client.snapshot('watch'),{code:'TRANSPORT'})
+  assert.deepEqual(await client.snapshot('watch'),view)
+  await assert.rejects(client.snapshot('watch'),{status:503})
+  assert.deepEqual(await client.snapshot('watch'),view)
+  assert.deepEqual(received,[undefined,tag,tag,undefined,tag,undefined])
+})
+
 test('连接器拒绝无有效项目修订的回执，保留明确的空结果',async t=>{
   const responses=[{result:null},{revision:0,result:null},{revision:-1,result:null},
     {revision:1.5,result:null},{revision:'2',result:null},
@@ -30,6 +55,22 @@ test('连接器拒绝无有效项目修订的回执，保留明确的空结果',
   for(let index=0;index<10;index++)await assert.rejects(client.operation('receipt-'+index),{code:'TRANSPORT'})
   const confirmed=await endpoint(t,()=>({revision:2,result:null}))
   assert.deepEqual(await confirmed.operation('empty-result'),{revision:2,result:null})
+})
+
+test('项目知识是只读命令，响应丢失后重读相同请求，不查写入回执',async t=>{
+  const requests=[]
+  const client=await endpoint(t,(path,body)=>{
+    requests.push({path,body})
+    return requests.length===1 ? null : {revision:7,result:{items:[],total:0}}
+  })
+  const payload={phase:'live',q:'字段'}
+  const result=await client.command('knowledge.read',payload)
+  assert.deepEqual(result,{revision:7,result:{items:[],total:0}})
+  assert.equal(requests.length,2)
+  assert.deepEqual(requests[0],requests[1])
+  assert.equal(requests[0].path,'/api/projects/receipt-test/commands')
+  assert.equal(requests[0].body.type,'knowledge.read')
+  assert.deepEqual(requests[0].body.payload,payload)
 })
 
 test('写入回包修订不明时查询原回执，确认后不重复提交',async t=>{

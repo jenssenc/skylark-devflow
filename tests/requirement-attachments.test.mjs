@@ -24,6 +24,74 @@ async function upload(url, base, headers, fileName, buf, mime = 'application/oct
   return { status: res.status, json }
 }
 
+test('PG · 讨论图文与工作项引用同项目验证，拒绝错位和未获授权的文件，已发布的图片不能删除',async t=>{
+  const app=await fixture(t)
+  const dev=await app.newUser('discussion-dev','讨论研发','dev')
+  const req=await app.act('requirement.create',{title:'讨论退款'})
+  const other=await app.act('requirement.create',{title:'退款明细'})
+  const issue=await app.act('bug.create',{title:'金额重复',desc:'重复展示',expect:'只展示一次'})
+  const saved=await upload(app.url,app.base,{...dev,'x-attachment-purpose':'discussion'},'金额.png',PNG_1X1,'image/png')
+  assert.equal(saved.status,200)
+  const image='![金额]('+saved.json.url+')'
+  const body='**核对** #'+other.id+'\n'+image+'\n#'+issue.id
+  const references=[other,issue].map(({id})=>({id,start:body.indexOf('#'+id),end:body.indexOf('#'+id)+1+id.length}))
+  const data={...ref(req),body,references}
+  await app.command('requirement.comment',data,app.pm,403)
+  await app.command('requirement.comment',{...data,body:body.replace(app.project,randomUUID())},dev,403)
+  await app.command('requirement.comment',{...data,body:body.replace(saved.json.id,randomUUID())},dev,400)
+  await app.command('requirement.comment',{...data,references:[{...references[0],start:0}]},dev,400)
+  await app.command('requirement.comment',{...data,body:'#BUG-unknown',references:[{id:'BUG-unknown',start:0,end:12}]},dev,400)
+  assert.equal((await app.view()).data.requirements.find(row=>row.id===req.id).comments.length,0)
+  const result=await app.act('requirement.comment',data,dev)
+  assert.equal(result.comments[0].body,body)
+  assert.deepEqual(result.comments[0].references,references)
+  assert.equal(result.comments[0].mentions,undefined)
+  await app.call(app.base+'/attachments/'+saved.json.id,undefined,dev,409,'DELETE')
+})
+
+test('PG · 讨论配图仅对收到该条点名且仍有权限的 Agent 开放，签收或撤权即收回',async context=>{
+  const app=await fixture(context)
+  const recipient=await app.grant('核对助手',['develop'])
+  const other=await app.grant('另一助手',['develop'])
+  const version=await app.act('version.create',{name:'2.1',date:'2031-05-01'})
+  const initial=await app.act('requirement.create',{title:'核对清单',version:version.name,ends:['前端']})
+  await app.act('automation.policy',{id:'default',mode:'mixed',revision:0})
+  const attach=async name=>{
+    const saved=await upload(app.url,app.base,{...app.pm,'x-attachment-purpose':'discussion'},name,PNG_1X1,'image/png')
+    assert.equal(saved.status,200)
+    return saved.json.url
+  }
+  const shared=await attach('核对.png'),internal=await attach('原始.png')
+  const ordinary=await app.act('requirement.comment',{...ref(initial),body:'![原始]('+internal+')'})
+  const tell=previous=>app.act('requirement.comment',{...ref(previous),body:'@核对助手 **核对差异** ![清单]('+shared+')',
+    mentions:[{id:recipient.agent.id,start:0,end:5}]})
+  const read=(url,headers=recipient.headers)=>fetch(app.url+url,{headers})
+  assert.equal((await read(shared)).status,404)
+  const first=await tell(ordinary)
+  const photo=await read(shared)
+  assert.equal(photo.status,200)
+  assert.deepEqual(Buffer.from(await photo.arrayBuffer()),PNG_1X1)
+  const tag=photo.headers.get('etag')
+  assert.match(tag,/^"[a-f0-9]{64}"$/)
+  const conditional={...recipient.headers,'if-none-match':tag}
+  const meta=await fetch(app.url+shared,{method:'HEAD',headers:app.pm})
+  assert.equal(meta.headers.get('content-length'),String(PNG_1X1.length))
+  assert.equal(meta.headers.get('etag'),tag)
+  assert.equal((await read(shared,conditional)).status,304)
+  assert.equal((await read(shared,{...other.headers,'if-none-match':tag})).status,404)
+  assert.equal((await read(internal)).status,404)
+  assert.equal((await read(shared,other.headers)).status,404)
+  await app.act('agent.ackMention',{id:first.id,comment:first.comments.at(-1).id},recipient.headers)
+  assert.equal((await read(shared,conditional)).status,404)
+  assert.equal((await read(shared)).status,404)
+  await tell(first)
+  assert.equal((await read(shared)).status,200)
+  await app.act('automation.itemPolicy',{kind:'requirement',id:first.id,revision:0,agentIds:[other.agent.id]})
+  assert.equal((await read(shared)).status,404)
+  assert.equal((await read(shared,other.headers)).status,404)
+  assert.equal((await read(shared,app.pm)).status,200)
+})
+
 test('PG · 需求本地附件上传、安全校验、跨项目隔离、删除保护与 Agent 范围下载', async t => {
   const f = await fixture(t)
   const dev = await f.newUser('attach-dev', '附件研发', 'dev')
@@ -75,6 +143,8 @@ test('PG · 需求本地附件上传、安全校验、跨项目隔离、删除�
 
   // 2. Permission checks: custom role without `request` cannot upload; agent cannot upload.
   const roDenied = await upload(f.url, f.base, ro, '不允许.md', mdBytes, 'text/markdown')
+  const roDiscussion = await upload(f.url,f.base,{...ro,'x-attachment-purpose':'discussion'},'讨论说明.md',mdBytes,'text/markdown')
+  assert.equal(roDiscussion.status,200)
   assert.equal(roDenied.status, 403)
   const readAgent = (await f.call(f.base + '/agents', { name: '只读端', capabilities: ['read'], expiresAt: new Date(Date.now() + 3600000).toISOString() }, f.pm)).json
   const agentAuth = { authorization: 'Bearer ' + readAgent.token }

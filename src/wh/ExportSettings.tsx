@@ -1,18 +1,19 @@
+import {targetCode} from './plan'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, CalendarDays, Check, Clock3, Download, Eye, LockKeyhole, Save, Table2 } from 'lucide-react'
 import { Alert, Checkbox, Input, Segmented, Select } from '../ui'
-import { useDevflow } from '../client'
+import { useDevflow, usePageState } from '../client'
 import { Btn, Count, Empty, Link, Tool, options } from '../work/controls'
 import {
   DETAIL_SHEETS,
   WH_DAYS,
   WH_SHEETS,
   currentMonthStr,
-  fmtHours,
+  fmtNum,
   monthLabel,
   nextMonths,
-  recentMonths,
+  reportMonths,
   shortDate,
   whDownloadExcel,
   whGetReport,
@@ -32,20 +33,23 @@ export function WhExport({
   filters: WhReportFilters
   onGoWh: (page: string, arg?: string) => void
 }) {
-  const { user, notify } = useDevflow()
+  const { user } = useDevflow()
+  const qc = useQueryClient()
   const [entire, setEntire] = useState(false)
   const [includeNotes, setIncludeNotes] = useState(true)
   const [sheets, setSheets] = useState<SheetName[]>([...WH_SHEETS])
   const [activeSheet, setActiveSheet] = useState<SheetName>('月度汇总')
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [result, setResult] = useState<{ error?: string; file?: string }>({})
 
   const query = useQuery({
     queryKey: ['wh', 'export-preview', user?.id, filters, entire],
     queryFn: ({ signal }) =>
       whGetReport(
         {
+          preview: '1',
           month: filters.month,
+          requestOrder: filters.requestOrder,
           projectId: filters.projectId,
           version: filters.version || undefined,
           personId: filters.personId || undefined,
@@ -96,10 +100,11 @@ export function WhExport({
     filters.workKind && `类型：${filters.workKind}`,
   ].filter(Boolean) as string[]
 
+  const projectScope = filters.projectId === 'all' ? '全部授权项目' : r.scopedProjects[0].name
   const scopeLabel = entire
-    ? '整月 · 全部授权范围'
+    ? '整月 · ' + projectScope
     : [
-        filters.projectId === 'all' ? '全部项目' : r.scopedProjects[0]?.name || '',
+        projectScope,
         filters.version,
         filters.personId ? r.filterOptions.people.find(p => p.id === filters.personId)?.name || '' : '',
         filters.direction,
@@ -109,7 +114,7 @@ export function WhExport({
   async function download() {
     if (!r || !sheets.length || !r.kpis.entryCount || busy) return
     setBusy(true)
-    setError('')
+    setResult({})
     try {
       const expectedReportVersions = Object.fromEntries(
         Object.entries(r.reportVersions).map(([pid, info]) => [pid, info.reportVersion]),
@@ -119,6 +124,7 @@ export function WhExport({
       )
       const name = await whDownloadExcel({
         month: filters.month,
+        requestOrder: filters.requestOrder,
         projectId: filters.projectId,
         version: filters.version || undefined,
         personId: filters.personId || undefined,
@@ -130,10 +136,15 @@ export function WhExport({
         expectedReportVersions,
         expectedLocked,
       })
-      notify(`已导出 ${name}`)
+      setResult({ file: name })
     } catch (e: any) {
-      setError(e.message)
-      if (e.code === 'REPORT_VERSION_CHANGED') void query.refetch()
+      setResult({ error: e.message })
+      if (e.code === 'REPORT_VERSION_CHANGED') {
+        // 核对后返回统计、切换导出范围，都应重新读取这次已变化的项目列表。
+        qc.removeQueries({ queryKey: ['wh', 'report', user?.id], type: 'inactive' })
+        qc.removeQueries({ queryKey: ['wh', 'export-preview', user?.id], type: 'inactive' })
+        await query.refetch()
+      }
     } finally {
       setBusy(false)
     }
@@ -141,6 +152,8 @@ export function WhExport({
 
   const reworkPreview = r.detailEntries.filter(e => ['缺陷修复', '验收返工', '需求变更'].includes(e.workKind))
   const isDetailSheet = DETAIL_SHEETS.has(activeSheet)
+  const previewRows = (activeSheet === 'Bug 与返工' ? reworkPreview : r.detailEntries).slice(0, 6)
+  const roundedPreview = isDetailSheet && previewRows.some(row => row.rawPersonDays !== row.personDays)
   const hasDetailSelected = sheets.some(s => DETAIL_SHEETS.has(s))
   const previewStamp = query.dataUpdatedAt
     ? new Intl.DateTimeFormat('zh-CN', { timeZone: r.timezone, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(query.dataUpdatedAt))
@@ -159,19 +172,12 @@ export function WhExport({
               className="segments"
               options={options(['当前筛选', '整月'])}
               value={entire ? '整月' : '当前筛选'}
-              onValueChange={v => setEntire(v === '整月')}
+              onValueChange={v => { if (!busy) { setResult({}); setEntire(v === '整月') } }}
             />
             <Btn icon={ArrowLeft} onClick={() => onGoWh(returnPage || 'wh-people')}>返回统计</Btn>
           </>
         }
       />
-
-      {error && <Alert tone="danger" title={error} />}
-      {entire && removedFilters.length > 0 && (
-        <Alert tone="info" title="整月导出将移除当前筛选">
-          已移除：{removedFilters.join('；')}（仍仅限所选已授权项目与 {monthLabel(r.month)}）。
-        </Alert>
-      )}
 
       <div className="whExport">
         <WhCard title="选择工作表" more={<Count n={sheets.length} />}>
@@ -182,9 +188,10 @@ export function WhExport({
                 <div key={name} className="row">
                   <Checkbox
                     label={disabled ? `${name}（需明细权）` : name}
-                    disabled={disabled}
+                    disabled={disabled || busy}
                     checked={!disabled && sheets.includes(name)}
                     onCheckedChange={checked => {
+                      setResult({})
                       const next = WH_SHEETS.filter(s => (s === name ? checked === true : sheets.includes(s)))
                       setSheets(next)
                       if (next.length && !next.includes(activeSheet)) setActiveSheet(next[0])
@@ -204,10 +211,18 @@ export function WhExport({
               <Checkbox
                 label="明细表包含「工作说明」列"
                 checked={includeNotes}
-                onCheckedChange={v => setIncludeNotes(v === true)}
+                disabled={busy}
+                onCheckedChange={v => { setResult({}); setIncludeNotes(v === true) }}
               />
             )}
-            <small>按所选范围导出全部匹配行，用户输入以纯文本写入，保留数值单元格、冻结表头、自动筛选与导出说明。</small>
+            <div className="whExportScope" aria-live="polite">
+              <span className="pill blue">{scopeLabel}</span>
+              <small>{monthLabel(r.month)} · {r.scopedProjects.length} 个项目 · {r.kpis.entryCount} 笔</small>
+              {entire && removedFilters.length > 0 && <small>已取消筛选　{removedFilters.join('、')}</small>}
+              {!sheets.length && <small>请至少选择一张工作表。</small>}
+              {result.file && <small role="status" className="green">已导出 {result.file}</small>}
+            </div>
+            {result.error && <Alert tone="danger" title={result.error} />}
             <Btn
               variant="primary"
               icon={Download}
@@ -224,8 +239,7 @@ export function WhExport({
           <WhCard title={filename} more={<span className="pill gray"><Table2 size={13} />工作簿预览</span>}>
             <div className="whPad whStack">
               <div className="row wrap">
-                <span className="pill blue">{scopeLabel}</span>
-                <span>{r.kpis.entryCount} 笔 · {r.kpis.totalHours} 小时 · {r.kpis.totalDays} 人天</span>
+                <span>{r.kpis.entryCount} 笔 · {r.kpis.totalDays} 人天</span>
                 <span className="grow" />
                 <small>
                   {r.scopedProjects.map(p => `${p.name} v${r.reportVersions[p.id]?.reportVersion ?? 1}`).join(' · ')}
@@ -238,7 +252,7 @@ export function WhExport({
               <h3>{activeSheet}</h3>
               <span className="pill gray">{sheets.includes(activeSheet) ? '已选' : '未选'}</span>
               <span className="grow" />
-              <small>{isDetailSheet ? '最多预览前 6 行' : '按当前范围预览'}</small>
+              <small>{isDetailSheet ? '最多预览前 6 行' : '按当前范围预览'}{roundedPreview && ' · 预览取两位小数，下载保留原换算精度'}</small>
             </div>
 
             <div className="whSample">
@@ -246,21 +260,21 @@ export function WhExport({
                 <div className="tableScroll">
                   <table className="data whNumbers">
                     <thead>
-                      <tr><th>成员</th><th>方向</th>{r.activeKinds.map(k => <th key={k}>{k}</th>)}<th>总工时</th><th>人天</th><th>未填工作日</th></tr>
+                      <tr><th>成员</th><th>方向</th>{r.activeKinds.map(k => <th key={k}>{k}</th>)}<th>合计（人天）</th><th>未填工作日</th></tr>
                     </thead>
                     <tbody>
                       {r.peopleRows.map(p => (
                         <tr key={p.principalId}>
                           <td>{p.personName}</td><td>{p.direction}</td>
-                          {r.activeKinds.map(k => <td key={k}>{fmtHours(p.byKindMinutes[k] ?? 0) || '—'}</td>)}
-                          <td><b>{p.totalHours}</b></td><td>{p.personDays}</td>
+                          {r.activeKinds.map(k => <td key={k}>{p.byKindDays[k] || '—'}</td>)}
+                          <td><b>{p.personDays}</b></td>
                           <td>{unfilteredExport ? (missingByPerson.get(p.principalId) ?? 0) : '—'}</td>
                         </tr>
                       ))}
                       <tr className="whTotal">
                         <td>合计</td><td />
-                        {r.activeKinds.map(k => <td key={k}>{fmtHours(r.peopleTotalsByKind[k] ?? 0)}</td>)}
-                        <td>{r.kpis.totalHours}</td><td>{r.kpis.totalDays}</td>
+                        {r.activeKinds.map(k => <td key={k}>{r.peopleTotalsByKindDays[k] ?? 0}</td>)}
+                        <td>{r.kpis.totalDays}</td>
                         <td>{unfilteredExport ? r.peopleRows.reduce((acc, p) => acc + (missingByPerson.get(p.principalId) ?? 0), 0) : '—'}</td>
                       </tr>
                     </tbody>
@@ -272,7 +286,7 @@ export function WhExport({
                 <div className="tableScroll">
                   <table className="data whCalendar">
                     <thead>
-                      <tr><th>成员</th>{r.calendarDates.map(d => <th key={d.date}>{d.day}<small>{WH_DAYS[d.weekday - 1]}</small></th>)}<th>合计</th></tr>
+                      <tr><th>成员</th>{r.calendarDates.map(d => <th key={d.date}>{d.day}<small>{WH_DAYS[d.weekday - 1]}</small></th>)}<th>合计（人天）</th></tr>
                     </thead>
                     <tbody>
                       {r.calendarRows.map(row => (
@@ -280,10 +294,10 @@ export function WhExport({
                           <td>{row.personName}</td>
                           {row.cells.map(c => (
                             <td key={c.date}>
-                              {c.status === 'filled' ? c.hours : c.status === 'zero' ? 0 : c.status === 'weekend' ? '休' : c.status === 'missing' ? '未填' : ''}
+                              {c.status === 'filled' ? c.personDays : c.status === 'zero' ? 0 : c.status === 'weekend' ? '休' : c.status === 'missing' ? '未填' : ''}
                             </td>
                           ))}
-                          <td><b>{row.totalHours}</b></td>
+                          <td><b>{row.personDays}</b></td>
                         </tr>
                       ))}
                     </tbody>
@@ -295,14 +309,15 @@ export function WhExport({
                 <div className="tableScroll">
                   <table className="data whNumbers">
                     <thead>
-                      <tr><th>需求 / 工作事项</th><th>版本</th><th>参与人数</th><th>本月工时</th><th>累计工时</th><th>预估工时</th><th>累计偏差</th></tr>
+                      <tr><th>需求 / 工作事项</th><th>工作日期</th><th>版本</th><th>参与人数</th><th>本月（人天）</th><th>累计工时</th><th>预估工时</th><th>累计偏差</th></tr>
                     </thead>
                     <tbody>
                       {r.requestRows.map(row => (
                         <tr key={`${row.projectId}|${row.reqId}`}>
                           <td><b>{row.title}</b><small>{row.reqId || '非需求工作'}</small></td>
-                          <td>{row.versionName}</td><td>{row.memberCount}</td><td>{row.monthHours}</td>
-                          <td>{row.cumulativeHours ?? '—'}</td><td>{row.estimateHours === null ? '未估时' : row.estimateHours === 0 ? '0 h' : row.estimateHours}</td>
+                          <td>{shortDate(row.workStart)}{row.workEnd !== row.workStart && ' – ' + shortDate(row.workEnd)}</td>
+                          <td>{row.versionName}</td><td>{row.memberCount}</td><td>{row.monthDays}</td>
+                          <td>{row.cumulativeDays ?? '—'}</td><td>{row.estimateDays === null ? '未估时' : fmtNum(row.estimateDays)}</td>
                           <td>{row.reqId ? <WhDiff deviation={row.deviation} /> : '—'}</td>
                         </tr>
                       ))}
@@ -312,17 +327,17 @@ export function WhExport({
               )}
 
               {(activeSheet === '工时明细' || activeSheet === 'Bug 与返工') && (
-                (activeSheet === '工时明细' ? r.detailEntries : reworkPreview).length ? (
+                previewRows.length ? (
                   <div className="tableScroll">
                     <table className="data">
                       <thead>
-                        <tr><th>编号</th><th>日期</th><th>成员</th><th>事项</th><th>类型</th><th>工时（h）</th>{includeNotes && <th>说明</th>}</tr>
+                        <tr><th>编号</th><th>日期</th><th>成员</th><th>事项</th><th>类型</th><th>工时（人天）</th>{includeNotes && <th>说明</th>}</tr>
                       </thead>
                       <tbody>
-                        {(activeSheet === '工时明细' ? r.detailEntries : reworkPreview).slice(0, 6).map(e => (
+                        {previewRows.map(e => (
                           <tr key={e.id}>
                             <td>{e.id}</td><td>{shortDate(e.workDate)}</td><td>{e.personName}</td>
-                            <td>{e.targetId} · {e.targetTitle}</td><td>{e.workKind}</td><td><b>{e.hours}</b></td>
+                            <td>{targetCode(e.targetId)} · {e.targetTitle}</td><td>{e.workKind}</td><td><b>{e.personDays}</b></td>
                             {includeNotes && <td className="whMemo">{e.note}</td>}
                           </tr>
                         ))}
@@ -338,14 +353,14 @@ export function WhExport({
                 <div className="tableScroll">
                   <table className="data whNumbers">
                     <thead>
-                      <tr><th>项目</th><th>版本</th><th>需求数</th><th>参与人数</th><th>开发</th><th>联调测试</th><th>变更</th><th>修复与返工</th><th>其他</th><th>合计（h）</th></tr>
+                      <tr><th>项目</th><th>版本</th><th>需求数</th><th>参与人数</th><th>开发</th><th>联调测试</th><th>变更</th><th>修复与返工</th><th>其他</th><th>合计（人天）</th></tr>
                     </thead>
                     <tbody>
                       {r.versionRows.map(v => (
                         <tr key={`${v.projectId}|${v.versionName}`}>
                           <td>{v.projectName}</td><td><b>{v.versionName}</b></td><td>{v.reqCount}</td><td>{v.memberCount}</td>
-                          <td>{fmtHours(v.devMinutes)}</td><td>{fmtHours(v.testMinutes)}</td><td>{fmtHours(v.changeMinutes)}</td>
-                          <td>{fmtHours(v.reworkMinutes)}</td><td>{fmtHours(v.otherMinutes)}</td><td><b>{v.totalHours}</b></td>
+                          <td>{v.devDays}</td><td>{v.testDays}</td><td>{v.changeDays}</td>
+                          <td>{v.reworkDays}</td><td>{v.otherDays}</td><td><b>{v.personDays}</b></td>
                         </tr>
                       ))}
                     </tbody>
@@ -362,19 +377,16 @@ export function WhExport({
 
 export function WhSettings({
   filters,
-  setFilters,
   onGoWh,
 }: {
   filters: WhReportFilters
-  setFilters: (patch: Partial<WhReportFilters>) => void
-  onGoWh: (page: string, arg?: string) => void
+  onGoWh: (page: string, arg?: string, projectId?: string) => void
 }) {
-  const { project, user, notify } = useDevflow()
+  const { project, user, notify, origin, back, returnLabel } = useDevflow()
   const qc = useQueryClient()
-  const [projectId, setProjectId] = useState(filters.projectId !== 'all' ? filters.projectId : project?.id || '')
-  const [month, setMonth] = useState(filters.month)
+  const [projectId, setProjectId] = usePageState('wh.rules.project', filters.projectId !== 'all' ? filters.projectId : project?.id || '')
+  const [month, setMonth] = usePageState('wh.rules.month', filters.month)
   const [mpd, setMpd] = useState('480')
-  const [step, setStep] = useState('15')
   const [workdaysKey, setWorkdaysKey] = useState('1,2,3,4,5')
   const [requireOnDeliver, setRequire] = useState(false)
   const [allowNonReq, setAllowNonReq] = useState(true)
@@ -396,7 +408,6 @@ export function WhSettings({
   useEffect(() => {
     if (!s) return
     setMpd(String(s.rule.minutesPerDay))
-    setStep(String(s.rule.stepMinutes))
     setWorkdaysKey(s.rule.workdays.length ? s.rule.workdays.join(',') : 'none')
     setRequire(s.rule.requireOnDeliver)
     setAllowNonReq(s.rule.allowNonReq)
@@ -418,7 +429,7 @@ export function WhSettings({
           operationId: ruleOp.current,
           revision: s.rule.revision,
           minutesPerDay: Number(mpd) as 420 | 450 | 480,
-          stepMinutes: Number(step) as 15 | 30,
+          stepMinutes: s.rule.stepMinutes, // 兼容原分钟接口，保留该项目已有步长。
           workdays: workdaysKey === 'none' ? [] : workdaysKey.split(',').map(Number).filter(n => n >= 1 && n <= 7),
           requireOnDeliver,
           allowNonReq,
@@ -486,8 +497,8 @@ export function WhSettings({
           icon={LockKeyhole}
           title="无权配置工时规则"
           detail={(query.error as Error)?.message || '需要项目工时管理权限。'}
-          action="返回我的工时"
-          onClick={() => onGoWh('wh-week')}
+          action={returnLabel || '返回我的工时'}
+          onClick={() => { if (!back()) onGoWh('wh-week') }}
         />
       </main>
     )
@@ -496,7 +507,7 @@ export function WhSettings({
   const locked = s.monthStatus.locked
   const actionLabel = locked ? '重新开放' : '封存本月'
   const nowMonth = currentMonthStr(s.rule.timezone)
-  const months = [...new Set([month, nowMonth, ...recentMonths(nowMonth, 12)])].sort().reverse()
+  const months = reportMonths(nowMonth, month, s.months)
   const ruleMonths = [...new Set([...nextMonths(nowMonth, 2), ...months, ...(effectiveMonth ? [effectiveMonth] : [])])].sort().reverse()
 
   return (
@@ -516,8 +527,11 @@ export function WhSettings({
                 />
               </div>
             )}
-            <Btn icon={ArrowLeft} onClick={() => onGoWh(s.canSummary ? 'wh-people' : s.canLog ? 'wh-week' : 'mine')}>
-              {s.canSummary ? '返回统计' : s.canLog ? '返回我的工时' : '返回我的任务'}
+            {s.project.id === project?.id && (
+              <Btn icon={CalendarDays} onClick={() => onGoWh('wh-plan-settings')}>工作日历与开关</Btn>
+            )}
+            <Btn icon={ArrowLeft} onClick={() => { if (!back()) onGoWh(s.canSummary ? 'wh-people' : s.canLog ? 'wh-week' : 'mine') }}>
+              {origin && !['wh-people','wh-calendar','wh-requests','wh-versions','wh-analysis'].includes(origin.page) ? returnLabel : s.canSummary ? '返回统计' : s.canLog ? '返回我的工时' : '返回我的任务'}
             </Btn>
           </>
         }
@@ -530,25 +544,19 @@ export function WhSettings({
           <div className="whPad whStack">
             <div className="whPair">
               <Select
-                label="标准人天"
+                label="旧记录折算基准（每人天）"
                 options={[
-                  { value: '420', label: '7 小时' },
-                  { value: '450', label: '7.5 小时' },
-                  { value: '480', label: '8 小时' },
+                  { value: '420', label: '420 分钟' },
+                  { value: '450', label: '450 分钟' },
+                  { value: '480', label: '480 分钟' },
                 ]}
                 value={mpd}
                 onValueChange={setMpd}
               />
-              <Select
-                label="最小填报单位"
-                options={[
-                  { value: '15', label: '0.25 小时' },
-                  { value: '30', label: '0.5 小时' },
-                ]}
-                value={step}
-                onValueChange={setStep}
-              />
+              <Input label="最小填报单位" value="0.01 人天" readOnly />
             </div>
+
+            <small>此基准仅用于将历史分钟记录折算为人天，新填报的工时按原人天数保留。</small>
 
             <Select
               label="规则生效月份"
@@ -606,11 +614,11 @@ export function WhSettings({
               <span className={'pill ' + (locked ? 'gray' : 'blue')}>{locked ? '已封存' : '填报中'}</span>
             </div>
 
-            <WhLine name="已登记" value={`${s.monthSummary.hours} h（${s.monthSummary.entryCount} 笔）`} />
+            <WhLine name="已登记" value={`${s.monthSummary.personDays} 人天（${s.monthSummary.entryCount} 笔）`} />
             <WhLine name="核对范围" value={`${s.project.name} · ${s.monthSummary.memberCount} 人`} />
             <WhLine
               name="报表版本"
-              value={`v${s.monthStatus.reportVersion}${locked && s.monthStatus.frozenMinutesPerDay ? ` · 冻结 ${fmtHours(s.monthStatus.frozenMinutesPerDay)} h/人天` : ''}`}
+              value={`v${s.monthStatus.reportVersion}${locked && s.monthStatus.frozenMinutesPerDay ? ` · 冻结 1 人天为 ${s.monthStatus.frozenMinutesPerDay} 分钟` : ''}`}
             />
 
             <p>
@@ -622,10 +630,7 @@ export function WhSettings({
             {s.canSummary && (
               <Link
                 icon={CalendarDays}
-                onClick={() => {
-                  setFilters({ month, projectId: s.project.id, version: '', personId: '', direction: '', workKind: '' })
-                  onGoWh('wh-calendar')
-                }}
+                onClick={() => onGoWh('wh-calendar', month, s.project.id)}
               >
                 查看完整日历
               </Link>
@@ -664,7 +669,7 @@ export function WhSettings({
                 <small><b>封存与重开记录</b></small>
                 {s.monthStatus.history.map((h, i) => (
                   <small key={i}>
-                    v{h.reportVersion} · {h.action === 'lock' ? '封存' : '重开'} · {h.by} · {fmtHours(h.minutesPerDay)} h/天{h.reason ? ` · ${h.reason}` : ''}
+                    v{h.reportVersion} · {h.action === 'lock' ? '封存' : '重开'} · {h.by} · 1 人天按 {h.minutesPerDay} 分钟折算{h.reason ? ` · ${h.reason}` : ''}
                   </small>
                 ))}
               </div>

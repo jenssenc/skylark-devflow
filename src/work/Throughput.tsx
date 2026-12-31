@@ -1,14 +1,16 @@
+import {Section} from './Section'
 import {useEffect,useMemo,useRef,useState} from 'react'
 import {Link,External} from './controls'
 import {useWork} from './context'
-import {isPM,ref,stamp,type Entity,type Requirement,type Task} from './model'
+import {isPM,ref,requirementStatus,stamp,type Entity,type Requirement,type Task} from './model'
 import {brief,signalText} from './brief'
 import {mergeUpdates} from './updates'
+import {markdownPlainSummary} from './RequirementMarkdown'
 
 // The bookmark contains an opaque event ID only. It is distinct from a read
 // receipt and never advances for a background tab or an unopened project.
 export function Changes({req}:{req?:Requirement}){
-  const {data,project,user,show,open,go,items}=useWork()
+  const {data,project,user,show,open,go,items,execution}=useWork()
   const scope='devflow.last.'+project!.id+'.'+user.id+'.'+(req?.id??'mine')
   const latest=data.events.at(-1)?.id
   const prior=useMemo(()=>{try{return localStorage.getItem(scope)??latest}catch{return latest}},[scope])
@@ -19,12 +21,12 @@ export function Changes({req}:{req?:Requirement}){
     return ()=>{clearTimeout(timer);document.removeEventListener('visibilitychange',save)}
   },[latest,scope])
   const start=data.events.findIndex(e=>e.id===prior)
-  const relevant=new Set(items.map(x=>x.id))
+  const relevant=useMemo(()=>new Set(items.map(x=>x.id)),[items])
   const changes=prior?data.events.slice(start+1).flatMap(e=>{
     if(e.actorId===user.id||!e.subject||['automation.renew','agent.heartbeat','requirement.read','decision.ack'].includes(e.type))return []
     const id=data.runs.find(a=>a.id===e.subject)?.workId??e.subject
-    const d=data.decisions.find(d=>d.id===id),b=data.bugs.find(b=>b.id===id),v=data.versions.find(v=>v.id===id)
-    const r=data.requirements.find(r=>r.id===(d?.req||b?.req||id)||r.tasks.some(t=>t.id===id))
+    const d=data.decisions.find(d=>d.id===id),b=execution.bugs.get(id),v=data.versions.find(v=>v.id===id)
+    const r=execution.reqs.get(d?.req||b?.req||id)??execution.tasks.get(id)?.req
     // Shared requirement history stays available, but the personal change
     // summary should not offer a teammate's assigned work as my next action.
     if(!req&&!relevant.has(id)&&r?.tasks.some(t=>t.id===id&&t.owner&&t.owner!==user.name))return []
@@ -34,13 +36,12 @@ export function Changes({req}:{req?:Requirement}){
   }):[]
   const rows=mergeUpdates(changes)
   if(!rows.length)return null
-  return <details className="work-more work-changes">
-    <summary>上次查看后有 {rows.length} 项变化{start<0&&' · 仅显示近期变化'}</summary>
+  return <Section className="work-changes" title={<>上次查看后有 {rows.length} 项变化{start<0&&' · 仅显示近期变化'}</>}>
     <div className="fields">
       {rows.map(({event:e,count})=>{
         const {r,d,b,v,subject:id}=e,t=r?.tasks.find(x=>x.id===id)
         const state=d?.answer||d?.state||b?.state||v?.state||(e.original==='task.signal'&&t?.signals?.length?signalText(t.signals.at(-1)):t?.state)||
-          (e.original==='requirement.comment'?r?.comments.at(-1)?.body:r?.stage)
+          (e.original==='requirement.comment'?markdownPlainSummary(r?.comments.at(-1)?.body):r&&requirementStatus(r))
         return <div className="row wrap" key={id}><Link onClick={()=>{
           if(b)go('bugs',b.id);else if(v)go('versions',v.id);else if(r){
             if(t)open({kind:'task',req:r,task:t});else if(d)open({kind:'resolve',req:r,decision:d});else show(r,e.original==='requirement.comment'?1:0)
@@ -48,7 +49,7 @@ export function Changes({req}:{req?:Requirement}){
         }}>{v?.name||id} · {t?.title||b?.title||d?.title||r?.title} · {state}</Link><small>{count>1?'合并 '+count+' 条 · ':''}{stamp(e.time)}</small></div>
       })}
     </div>
-  </details>
+  </Section>
 }
 
 type Handle={getFile:()=>Promise<File>}
@@ -89,11 +90,11 @@ export function ActivityFeed({req,task,editable}:{req:Requirement,task:Task,edit
     return ()=>{cancelled=true;clearInterval(timer)}
   },[file,editable,task.id,task.revision])
   if(!editable&&!summary.lines.length&&!sources.length&&!summary.waiting.length)return null
-  return <details className="work-more"><summary>{facts.length?'开发记录 · '+signalText(facts.at(-1)!):'交接摘要'}{editable&&!facts.length?'与开发记录':''}</summary>
+  return <Section title={<>{facts.length?'开发记录 · '+signalText(facts.at(-1)!):'交接摘要'}{editable&&!facts.length?'与开发记录':''}</>}>
     <div className="fields">{summary.lines.map((s,i)=><small key={i}>{s}</small>)}<b>下一步 · {summary.next}</b>
       {sources.map(({c,l})=><Link key={c.id+l.kind} onClick={()=>show(req,1)}>{l.kind} · {l.build} {c.by} · {c.body}</Link>)}
-      {facts.toReversed().map(s=><div key={s.event.key}>{signalText(s)}　<small>{s.by} · {stamp(s.time)}</small> {s.event.preview&&s.event.status==='passed'&&<External url={s.event.preview}>打开预览</External>}</div>)}
       {editable&&<>{file&&picker?<Link onClick={()=>watch(undefined)}>停止同步</Link>:picker?<Link onClick={async()=>{try{watch((await picker({multiple:false}))[0])}catch(e:any){if(e.name!=='AbortError')say('无法打开文件')}}}>同步本机开发记录</Link>:<input type="file" aria-label="导入开发记录" accept=".ndjson,.jsonl,.json" onChange={e=>{const f=e.target.files?.[0];if(f)watch({getFile:async()=>f})}}/>}
         <small>仅读取所选任务的事件文件。{picker?'打开任务期间自动同步更新。':'更新后可重新选择文件。'}不自动交付或登记上线。</small>{message&&<small role="status">{message}</small>}</>}
-    </div></details>
+      {facts.toReversed().map(s=><div key={s.event.key}>{signalText(s)}　<small>{s.by} · {stamp(s.time)}</small> {s.event.preview&&s.event.status==='passed'&&<External url={s.event.preview}>打开预览</External>}</div>)}
+    </div></Section>
 }

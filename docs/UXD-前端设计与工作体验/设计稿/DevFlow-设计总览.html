@@ -51,7 +51,7 @@
     "review",
     "AI 提案",
     "提案审核",
-    "区分观察和建议，评审后可转为待调研、退回或采纳。"
+    "查看提案详情和分步原型，评审后可转待调研、退回或采纳。采纳后同步展示关联需求的原型与规则。"
   ],
   [
     "adopt",
@@ -69,13 +69,13 @@
     "pool",
     "需求池",
     "未排期需求",
-    "区分提出人和来源，查看被否决的需求。"
+    "按标签一起查看或导出相关需求，区分提出人、来源和评估状态。"
   ],
   [
     "poolitem",
     "需求池",
     "需求评估",
-    "评估范围与验收条件，再决定排期或否决。"
+    "评估范围与验收条件，采纳入池后可补充原型与规则，再决定排期或否决。"
   ],
   [
     "schedule",
@@ -93,13 +93,13 @@
     "detail",
     "迭代记录",
     "需求详情",
-    "展示涉及范围、导出验收清单、需求附件与验收条款，支持顺手定提测日。"
+    "查看提出人、来源和负责人。点「投入」就地查看，配图可放大，关闭后回到原处。"
   ],
   [
     "discussion",
     "迭代记录",
     "讨论",
-    "按时间阅读协作意见，可在本次预览中补充回复。"
+    "图文混排，搜索并引用需求、Bug 和子任务。可在本次预览中补充回复。"
   ],
   [
     "history",
@@ -111,7 +111,7 @@
     "edit",
     "迭代记录",
     "编辑需求",
-    "保留原编号和来源，结构化修改标题、涉及范围、验收条款、参考资料与附件。"
+    "在正文光标处插入或粘贴图片，预览图文排版。可修改标题、涉及范围、验收条款、参考资料与附件。"
   ],
   [
     "split",
@@ -207,7 +207,7 @@
     "skills",
     "Skill 管理",
     "技能目录",
-    "在项目技能和全局技能间筛选并查看维护者。"
+    "筛选项目与全局 Skill，点「项目知识」查阅当前项目的规则。"
   ],
   [
     "skill",
@@ -501,7 +501,7 @@
     "pm-cost",
     "决策工具",
     "插单的机会成本",
-    "按相同容量与依赖比较四个选项，不改排期。",
+    "按同一成员的可用人天与依赖比较四个选项，不改排期。",
     "versions",
     "决策工具",
     "R31·PM-02"
@@ -551,20 +551,33 @@
     "离线工作",
     "R32"
   ],
-  ["wh-week","我的工时","我的工时周表","按事项填一周，核对每天与本周合计。","mine","我的工时","WH-R01"],
-  ["wh-entry","我的工时","登记工时","复用交付说明，追加本次实际投入。","mine","我的工时","WH-R02"],
-  ["wh-draft","我的工时","工作记录补录","逐项核对活动，只有本人确认的时长才计入。","mine","我的工时","WH-R03"],
-  ["wh-people","工时统计","月度人员统计","按月看成员投入，点击工时追溯原记录。","mine","工时统计","WH-R04"],
-  ["wh-calendar","工时统计","月度工时日历","分辨未填、休息、零工时和超出参考时长。","mine","工时统计","WH-R05"],
-  ["wh-requests","工时统计","需求投入表","区分当月与累计投入，核对估时偏差。","mine","工时统计","WH-R06"],
-  ["wh-detail","工时统计","需求投入明细","沿需求追溯子任务、变更与返工记录。","mine","工时统计","WH-R07"],
+  ["wh-week","我的工时","我的工时周表","按事项填写人天，核对每天与本周合计。","mine","我的工时","WH-R01"],
+  ["wh-entry","我的工时","登记工时","按人天登记本次实际投入，保存后返回来源。","mine","我的工时","WH-R02"],
+  ["wh-draft","我的工时","工作记录补录","逐项核对活动，只计本人确认的人天。","mine","我的工时","WH-R03"],
+  ["wh-people","工时统计","月度人员统计","按月看成员投入的人天，点击数字追溯原记录。","mine","工时统计","WH-R04"],
+  ["wh-calendar","工时统计","月度工时日历","分辨未填、休息、零投入和超过 1 人天的日期。","mine","工时统计","WH-R05"],
+  ["wh-requests","工时统计","需求投入表","按人天核对当月投入、累计投入与估时偏差。","mine","工时统计","WH-R06"],
+  ["wh-detail","工时统计","需求投入明细","从统计表追溯子任务和返工，返回时保留筛选和刚才展开的明细。","mine","工时统计","WH-R07"],
   ["wh-versions","工时统计","项目与版本投入","按实际工作日期核算版本与非需求工作。","mine","工时统计","WH-R08"],
-  ["wh-analysis","工时统计","投入流向与 Agent","分解返工投入，单列运行时长、费用与人工复核。","mine","工时统计","WH-R09"],
+  ["wh-analysis","工时统计","投入流向与 Agent","按人天核对人工投入，单列 Agent 运行分钟数和费用。","mine","工时统计","WH-R09"],
   ["wh-estimate","工时统计","历史估时参考","参考相似需求的投入中位数，保留人工判断。","mine","工时统计","WH-R10"],
-  ["wh-export","工时管理","导出 Excel","按筛选范围预览工作表、列与合计。","mine","工时管理","WH-R11"],
+  ["wh-export","工时管理","导出 Excel","按筛选范围预览工作表、列与合计人天。","mine","工时管理","WH-R11"],
   ["wh-settings","工时管理","工时规则与月度封存","设定填报规则，核对后封存，重开需留理由。","mine","工时管理","WH-R12"],
   ["agents","Agent 授权","外部 Agent 与接入说明","全角色按账号权限上限签发与管理外部 Agent，支持原地轮换令牌及 MCP / CLI / Worker 接入说明。","agents","Agent 授权","UXD-R13"],
-  ["wh-gantt","需求看板","需求甘特表","按领取日和提测日查看全部版本的需求排期，筛出逾期和晚于发版的需求。","board","开发排期","WH-R14"]
+  ["wh-gantt","需求看板","需求甘特表","按领取日和提测日查看全部版本的需求排期，筛出逾期和晚于发版的需求。","board","开发排期","WH-R14"],
+  ["knowledge","项目知识","项目知识概览","从 Skill 管理进入项目知识，区分 RIMO 现行业务和仅供评审的门市规划。","knowledge","项目知识","UXD-R14"],
+  ["knowledge-rule","项目知识","业务规则详情","用租车券取消后重订的场景核对规则、例外和原文。","knowledge","项目知识","UXD-R14"],
+  ["knowledge-sources","项目知识","来源与版本","按来源定位章节，查阅历史版本，恢复为草稿。","knowledge","项目知识","UXD-R14"],
+  ["knowledge-edit","项目知识","编辑与发布规则","先保存草稿，发布前对照变更和 Agent 可读范围。","knowledge","项目知识","UXD-R14"],
+  ["knowledge-preview","项目知识","Agent 读取预览","切换外部 Agent，核对首次接入、领取任务与规划评审时能读到的内容。","knowledge","项目知识","UXD-R14"],
+  ["prototype","迭代记录","原型与规则","切换电脑端和手机端，按步骤试用导出流程，查看交互规则、界面文案和业务说明。","detail","需求详情","UXD-R04"],
+  ["prototype-add","迭代记录","补充原型与规则","在需求详情添加 HTML 原型或链接，按需补充交互规则、界面文案和图文说明。","detail","需求详情","UXD-R04"],
+  ["wh-plan","工时排期","月度排期表","点岗位格填自己预计投入的人天，自动保存并合计。","mine","工时排期","WH-R15"],
+  ["wh-plan-edit","工时排期","岗位估时与排期","展开一行查看分工和日期。切换「试填」可模拟不同成员。","mine","工时排期","WH-R16"],
+  ["wh-plan-other","工时排期","运维与其他事项","点「新增事项」，选择运维或其他，直接在表里填。","mine","工时排期","WH-R17"],
+  ["wh-plan-year","工时排期","半年与全年排期","按月查看预排与目标，点月份核对事项，支持上半年、下半年和全年。","mine","工时排期","WH-R18"],
+  ["wh-plan-export","工时排期","排期表导出","预览月度汇总与事项明细，按需包含岗位工时并下载 Excel 样表。","mine","工时排期","WH-R19"],
+  ["wh-plan-settings","工时排期","工作日历与开关","调整每月目标人天、工作日和假期。可分别关闭提测联动、预排或全部工时。","mine","工时排期","WH-R20"]
 ];
 </script><script>window.albumIcons={"PanelLeft":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-panel-left lucide-sidebar\" aria-hidden=\"true\"><rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"></rect><path d=\"M9 3v18\"></path></svg>","Sun":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-sun\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"4\"></circle><path d=\"M12 2v2\"></path><path d=\"M12 20v2\"></path><path d=\"m4.93 4.93 1.41 1.41\"></path><path d=\"m17.66 17.66 1.41 1.41\"></path><path d=\"M2 12h2\"></path><path d=\"M20 12h2\"></path><path d=\"m6.34 17.66-1.41 1.41\"></path><path d=\"m19.07 4.93-1.41 1.41\"></path></svg>","Moon":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-moon\" aria-hidden=\"true\"><path d=\"M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401\"></path></svg>","Columns2":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-columns-2 lucide-columns\" aria-hidden=\"true\"><rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"></rect><path d=\"M12 3v18\"></path></svg>","ArrowUpRight":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-arrow-up-right\" aria-hidden=\"true\"><path d=\"M7 7h10v10\"></path><path d=\"M7 17 17 7\"></path></svg>","Search":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-search\" aria-hidden=\"true\"><path d=\"m21 21-4.34-4.34\"></path><circle cx=\"11\" cy=\"11\" r=\"8\"></circle></svg>","ChevronLeft":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-chevron-left\" aria-hidden=\"true\"><path d=\"m15 18-6-6 6-6\"></path></svg>","ChevronRight":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-chevron-right\" aria-hidden=\"true\"><path d=\"m9 18 6-6-6-6\"></path></svg>","ZoomOut":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-zoom-out\" aria-hidden=\"true\"><circle cx=\"11\" cy=\"11\" r=\"8\"></circle><line x1=\"21\" x2=\"16.65\" y1=\"21\" y2=\"16.65\"></line><line x1=\"8\" x2=\"14\" y1=\"11\" y2=\"11\"></line></svg>","ZoomIn":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-zoom-in\" aria-hidden=\"true\"><circle cx=\"11\" cy=\"11\" r=\"8\"></circle><line x1=\"21\" x2=\"16.65\" y1=\"21\" y2=\"16.65\"></line><line x1=\"11\" x2=\"11\" y1=\"8\" y2=\"14\"></line><line x1=\"8\" x2=\"14\" y1=\"11\" y2=\"11\"></line></svg>","Maximize":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-maximize\" aria-hidden=\"true\"><path d=\"M8 3H5a2 2 0 0 0-2 2v3\"></path><path d=\"M21 8V5a2 2 0 0 0-2-2h-3\"></path><path d=\"M3 16v3a2 2 0 0 0 2 2h3\"></path><path d=\"M16 21h3a2 2 0 0 0 2-2v-3\"></path></svg>"}</script>
 <script>

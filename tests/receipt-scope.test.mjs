@@ -51,7 +51,7 @@ for(const shape of ['顶层运行','嵌套运行'])test('内存回执在其他�
     if(['BEGIN','COMMIT','ROLLBACK'].includes(sql))return {rows:[]}
     if(sql.startsWith('SELECT p.id,p.name,p.kind'))return {rows:[{...beta,project_id:project}]}
     if(sql.startsWith('SELECT p.id,p.name,p.prefix'))return {rows:[{id:project,name:'内存回执项目',prefix:'DF',
-      state:structuredClone(data),revision:9,role:'agent'}]}
+      state:JSON.stringify(data),stamp:'snapshot-9',read_marks:{},revision:9,role:'agent'}]}
     if(sql.startsWith('SELECT o.fingerprint'))return {rows:[{result:structuredClone(saved),revision:7,allowed:true}]}
     throw Error('未预期的查询')
   },release(){}}

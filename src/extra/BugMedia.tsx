@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, Download, ExternalLink, Film, Image as ImageIcon, Play } from 'lucide-react'
 import { appUrl } from '../basePath'
-import { Dialog, DialogContent, FileDropzone, formatFileSize, type FileDropzoneItem } from '../ui'
+import { FileDropzone, formatFileSize, type FileDropzoneItem } from '../ui'
+import { MediaPreviewDialog } from '../MediaPreviewDialog'
+import { ImageZoomStage, ImageZoomToolbar, useImageZoom } from '../ImageZoomStage'
 import { useDevflow } from '../client'
 import { Btn } from './common'
 import type { BugMedia } from './model'
@@ -97,27 +99,40 @@ type PreviewMedia = {
 export function BugMediaField({
   label = '截图或录屏',
   compact = false,
-  mediaIds,
-  onMediaIdsChange,
+  media,
+  onMediaChange,
   onUploadingChange,
+  onInlineImage,
+  onRemoveImage,
+  preserveInitial = false,
 }: {
   label?: string
   compact?: boolean
-  mediaIds: string[]
-  onMediaIdsChange: (ids: string[]) => void
+  media: BugMedia[]
+  onMediaChange: (media: BugMedia[]) => void
   onUploadingChange?: (uploading: boolean) => void
+  onInlineImage?: (saved: BugMedia) => void
+  onRemoveImage?: (saved: BugMedia) => void
+  preserveInitial?: boolean
 }) {
   const { project } = useDevflow()
   const projectId = project?.id ?? ''
-  const uploadedMap = useRef(new Map<string, BugMedia>())
-  const orderRef = useRef<string[]>([])
+  // Cancelling a handoff remounts this control. Restore the saved rows and
+  // their order from the same draft used for submitting the repair.
+  const [initial] = useState(() => media.map(m => ({
+    ...m, status: 'uploaded' as const, preview: mediaUrl(projectId, m.id),
+  })))
+  const initialIds = useRef(new Set(initial.map(m => m.id)))
+  const uploadedMap = useRef(new Map(initial.map(m => [m.id, m] as [string, BugMedia])))
+  const inlineFiles = useRef(new WeakSet<File>())
+  const orderRef = useRef(initial.map(m => m.id))
   const uploadingIds = useRef(new Set<string>())
   const [previewItem, setPreviewItem] = useState<PreviewMedia | null>(null)
 
-  const syncIds = useCallback(() => {
-    const ids = orderRef.current.map(itemId => uploadedMap.current.get(itemId)?.id).filter((id): id is string => !!id)
-    onMediaIdsChange(ids)
-  }, [onMediaIdsChange])
+  const syncMedia = useCallback(() => {
+    const saved = orderRef.current.map(id => uploadedMap.current.get(id)).filter((m): m is BugMedia => !!m)
+    onMediaChange(saved)
+  }, [onMediaChange])
 
   const syncUploading = useCallback(() => {
     onUploadingChange?.(uploadingIds.current.size > 0)
@@ -136,12 +151,13 @@ export function BugMediaField({
       const saved = await uploadBugMedia(projectId, item.file, options)
       if (options.signal.aborted) return
       uploadedMap.current.set(item.id, saved)
-      syncIds()
+      syncMedia()
+      if (saved.kind === 'image' && inlineFiles.current.has(item.file)) onInlineImage?.(saved)
     } finally {
       uploadingIds.current.delete(item.id)
       syncUploading()
     }
-  }, [projectId, syncIds, syncUploading])
+  }, [projectId, syncMedia, syncUploading, onInlineImage])
 
   const handleRemove = useCallback((item: FileDropzoneItem) => {
     uploadingIds.current.delete(item.id)
@@ -150,10 +166,11 @@ export function BugMediaField({
     const saved = uploadedMap.current.get(item.id)
     if (saved) {
       uploadedMap.current.delete(item.id)
-      syncIds()
-      if (projectId) deleteUnattachedMedia(projectId, saved.id)
+      syncMedia()
+      if (saved.kind === 'image') onRemoveImage?.(saved)
+      if (projectId && !(preserveInitial && initialIds.current.has(saved.id))) deleteUnattachedMedia(projectId, saved.id)
     }
-  }, [projectId, syncIds, syncUploading])
+  }, [projectId, syncMedia, syncUploading, onRemoveImage, preserveInitial])
 
   const handlePreview = useCallback((item: FileDropzoneItem) => {
     const saved = uploadedMap.current.get(item.id)
@@ -174,14 +191,20 @@ export function BugMediaField({
   return <div className={`bug-media-field${compact ? ' is-compact' : ''}`}>
     <div className="bug-media-head">
       <span className="bug-media-label">{label}</span>
-      <small>{mediaIds.length ? `已上传 ${mediaIds.length} / ${MAX_BUG_MEDIA_FILES}` : '可选 · 支持粘贴与拖拽'}</small>
+      <small>{media.length ? `已上传 ${media.length} / ${MAX_BUG_MEDIA_FILES}` : '可选 · 支持粘贴与拖拽'}</small>
     </div>
     <FileDropzone
+      defaultItems={initial}
       accept={ACCEPT_BUG_MEDIA}
       multiple
       maxFiles={MAX_BUG_MEDIA_FILES}
       maxSize={MAX_VIDEO_BYTES}
       pasteScope="dialog"
+      onDialogFiles={(files, target) => {
+        if (onInlineImage && target instanceof Element && target.closest('.work-md-surface')) {
+          files.forEach(file => inlineFiles.current.add(file))
+        }
+      }}
       compactAt={compact ? 0 : 1}
       label={compact ? '添加截图或录屏' : '拖拽、点击选择或直接粘贴截图 / 录屏'}
       description={compact ? '支持拖拽图片/视频至此，或按 Ctrl/⌘ + V 粘贴' : '在弹窗内任意位置按 Ctrl/⌘ + V 可直接粘贴剪贴板截图'}
@@ -250,6 +273,8 @@ function BugMediaLightbox({
 }) {
   const item = items[index] ?? items[0]
   const multi = items.length > 1
+  const isImage = Boolean(item && item.kind !== 'video')
+  const zoom = useImageZoom(item?.id ?? '', isImage)
 
   useEffect(() => {
     if (!multi) return
@@ -267,27 +292,33 @@ function BugMediaLightbox({
   }, [index, items.length, multi, onIndexChange])
 
   if (!item) return null
-  return <Dialog open onOpenChange={open => { if (!open) onClose() }}>
-    <DialogContent aria-describedby={undefined} title={item.name} className="modal bug-lightbox">
+  return <MediaPreviewDialog title={item.name} className="modal bug-lightbox df-image-dialog" onClose={onClose}>
       <div className="bug-lightbox-meta row wrap">
         <span className="row">
           {item.kind === 'video' ? <Film size={14} aria-hidden="true" /> : <ImageIcon size={14} aria-hidden="true" />}
           <small>{item.kind === 'video' ? '视频' : '图片'} · {formatFileSize(item.size)}{multi ? ` · ${index + 1} / ${items.length}` : ''}</small>
         </span>
         <span className="grow" />
+        {isImage && <ImageZoomToolbar controls={zoom.controls} />}
         <a className="link bug-lightbox-action" href={item.src} target="_blank" rel="noreferrer"><ExternalLink size={14} aria-hidden="true" />新窗口打开</a>
         {item.downloadHref && <a className="link bug-lightbox-action" href={item.downloadHref} download={item.name}><Download size={14} aria-hidden="true" />下载</a>}
       </div>
-      <div className="bug-lightbox-stage">
-        {item.kind === 'video'
-          ? <video key={item.id} src={item.src} controls autoPlay playsInline preload="metadata" className="bug-lightbox-media" />
-          : <img key={item.id} src={item.src} alt={item.name} className="bug-lightbox-media" />}
-      </div>
+      {item.kind === 'video'
+        ? <div className="bug-lightbox-stage">
+            <video key={item.id} src={item.src} controls autoPlay playsInline preload="metadata" className="bug-lightbox-media" />
+          </div>
+        : <ImageZoomStage
+            key={item.id}
+            src={item.src}
+            alt={item.name}
+            stageClassName="bug-lightbox-stage"
+            imgClassName="bug-lightbox-media"
+            zoom={zoom}
+          />}
       {multi && <div className="bug-lightbox-nav row">
         <Btn size="sm" icon={ChevronLeft} onClick={() => onIndexChange((index - 1 + items.length) % items.length)}>上一个</Btn>
         <small>{index + 1} / {items.length}</small>
         <Btn size="sm" icon={ChevronRight} onClick={() => onIndexChange((index + 1) % items.length)}>下一个</Btn>
       </div>}
-    </DialogContent>
-  </Dialog>
+  </MediaPreviewDialog>
 }

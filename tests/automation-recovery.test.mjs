@@ -25,7 +25,7 @@ async function interruptedSession(t, config) {
   let cut, session
   const relay=createServer(async(req,res)=>{
     try {
-      if (![path,path+'/commands'].includes(req.url) && !req.url.startsWith(path+'/operations/')) {
+      if (req.url.split('?')[0]!==path && req.url!==path+'/commands' && !req.url.startsWith(path+'/operations/')) {
         res.writeHead(404).end();return
       }
       let body=''
@@ -44,6 +44,7 @@ async function interruptedSession(t, config) {
       }
       if (interrupt('before')) return
       const answer=await fetch(url+req.url,{method:req.method,headers:{authorization:req.headers.authorization,
+        ...(req.headers['x-devflow-view']&&{'x-devflow-view':req.headers['x-devflow-view']}),
         ...(body?{'content-type':'application/json'}:{})},body:body||undefined,redirect:'error'})
       const payload=await answer.text()
       if (answer.ok && interrupt('after')) return

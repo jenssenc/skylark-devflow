@@ -1,43 +1,66 @@
-import {useLayoutEffect,useRef,useState} from 'react'
-import {Alert,Checkbox} from '../ui'
+import {permitsDuty} from '../roles'
+import {Section,SectionLinks} from './Section'
+import {useId,useLayoutEffect,useRef,useState} from 'react'
+import {Alert,Checkbox,Textarea} from '../ui'
 import {Checks,Fact,Link,Reference,Sheet,Status,useFields} from './controls'
 import {useWork} from './context'
 import {decisionImpact} from './relations'
 import {DecisionReceipts} from './DecisionReceipts'
 import {useExpiry} from './expiry'
-import {canDecide,canDiscussRequirement,closed,decisionAssignedTo,decisionContext,isPM,lines,needsTransfer,permits,stamp,type Entity,type Requirement,type Task} from './model'
+import {canDecide,canDiscussRequirement,closed,decisionAssignedTo,decisionContext,lines,needsTransfer,permits,stamp,type Entity,type Requirement,type Task} from './model'
 import {iso,useRevision} from './revision'
 
 export function Decision({r,task,previous}:{r:Requirement,task?:Task,previous?:Entity}) {
   const {user,data,act,close,notify}=useWork()
   const rev=useRevision(r,data.requirements.find(x=>x.id===r.id),false,true)
-  const {values:v,field}=useFields({title:previous?.title||'',options:previous?.options?.join('\n')||''})
+  const {values:v,field,set}=useFields({title:previous?.title||'',options:previous?.options?.join('\n')||''})
   const choices=rev.base.tasks.filter(t=>t.state!=='已完成'&&(canDiscussRequirement(user,rev.base)||t.owner===user.name))
   const [ids,setIds]=useState<string[]>(task?[task.id]:choices.filter(t=>previous?.tasks?.includes(t.id)).map(t=>t.id))
   const [whole,setWhole]=useState(!!previous&&!previous.tasks?.length&&!previous.informational)
+  const scopeId=useId(),optionsId=useId()
+  const optionsField=useRef<HTMLTextAreaElement>(null)
+  const [checked,setChecked]=useState(false)
+  const options=lines(v.options)
   const informational=!ids.length&&!whole
   async function submit(){
-    if(lines(v.options).length===1)throw Error('可留空直接提问，提供备选时请填写至少两个不同方案')
-    await act('decision.create',{req:r.id,revision:rev.base.revision,title:v.title,tasks:ids,informational,options:lines(v.options),reason:v.reason,against:v.against,evidence:v.evidence,dueAt:iso(v.dueAt),supersedes:previous?.id})
+    if(options.length===1){
+      setChecked(true)
+      requestAnimationFrame(()=>{
+        optionsField.current?.focus({preventScroll:true})
+        optionsField.current?.scrollIntoView({block:'center'})
+      })
+      return
+    }
+    await act('decision.create',{req:r.id,revision:rev.base.revision,title:v.title,tasks:ids,informational,options,reason:v.reason,against:v.against,evidence:v.evidence,dueAt:iso(v.dueAt),supersedes:previous?.id})
     close();notify('已提交产品决策请求')
   }
   return <Sheet title={previous?'重新提请决策':'请求决策'} close={close} label="提交决策请求" submit={submit} disabled={rev.changed||(informational&&(!canDiscussRequirement(user,r)||!!previous))}>
-    {rev.notice}<Reference item={rev.base}/>{previous&&<Fact label="原决定">{previous.id} · {previous.answer}</Fact>}
-    {field('title','需要决定什么','描述需要裁决的产品问题','text',true)}
-    <details className="work-more"><summary>{whole?'整条需求等待答复':ids.length?'仅 '+ids.join('、')+' 等待答复':'不暂停开发 · 验收前需答复'} · 调整范围</summary>
-      <div className="fields">
+    {rev.notice}
+    <div className="work-decision">
+      <Reference item={rev.base}/>
+      {previous&&<Fact label="原决定">{previous.id} · {previous.answer}</Fact>}
+      {field('title','需要决定什么','描述需要裁决的产品问题','text',true)}
+      {!!choices.length&&<SectionLinks items={[[scopeId,'等待范围'],[optionsId,'备选方案、依据与期限']]}/>}
+      <Section id={scopeId} title="等待范围" hint={<span role="status">{whole?'答复前暂停整条需求':ids.length?'仅 '+(ids.length>2?ids.length+' 个任务':ids.join('、'))+' 等待答复':previous||!canDiscussRequirement(user,r)?'请选择需要等待的范围':'不暂停开发 · 验收前需答复'}</span>}>
         {canDiscussRequirement(user,r)&&<Checkbox label="整条需求等待答复" checked={whole} onCheckedChange={v=>{setWhole(v===true);setIds([])}}/>}
-        {!whole&&<Checks label="等待此决定的任务" items={choices.map(t=>({id:t.id,label:t.id+' · '+t.title}))} value={ids} onChange={setIds}/>}
-      </div>
-    </details>
-    {informational&&(!canDiscussRequirement(user,r)||previous)&&<small>请选择需要等待的范围。</small>}
-    <details className="work-more" open={previous?true:undefined}><summary>备选方案、依据与期限</summary><div className="fields">
-    {field('options','备选方案','可留空直接提问，或每行一个方案','area')}
-    {field('reason','背景与目标')}{field('against','反对意见')}{field('evidence','依据与证据版本')}{field('dueAt','最晚答复时间（北京时间）','','datetime-local')}</div></details>
+        {!!choices.length&&<><small>等待此决定的任务</small><div className="work-waiting" role="group" aria-label="等待此决定的任务">
+          {choices.map(t=><Checkbox key={t.id} disabled={whole} label={t.id+' · '+t.title} checked={whole||ids.includes(t.id)}
+            onCheckedChange={checked=>setIds(list=>checked===true?[...list,t.id]:list.filter(id=>id!==t.id))}/>)}
+        </div></>}
+      </Section>
+      <Section id={optionsId} title="补充信息" hint="选填">
+        <Textarea ref={optionsField} label="备选方案" rows={2} value={v.options} onChange={e=>set('options',e.target.value)} placeholder="每行一个方案，提供备选时至少填写两项"
+          error={checked&&options.length===1?'请填写至少两个不同方案，或留空直接提问':undefined}/>
+        <div className="df-columns">
+          {field('reason','背景与目标')}{field('against','反对意见')}
+          {field('evidence','依据与证据版本')}{field('dueAt','最晚答复时间（北京时间）','','datetime-local')}
+        </div>
+      </Section>
+    </div>
   </Sheet>
 }
 export function Resolve({r,decision}:{r:Requirement,decision:Entity}) {
-  const {user,data,act,close,notify,open,show,can,execution}=useWork()
+  const {user,data,act,close,dismiss,notify,open,show,can,execution}=useWork()
   const members=data.members.filter(m=>!m.example&&!m.disabled)
   const live=data.requirements.find(x=>x.id===r.id)??r
   const rev=useRevision(decision,data.decisions.find(d=>d.id===decision.id))
@@ -91,8 +114,8 @@ export function Resolve({r,decision}:{r:Requirement,decision:Entity}) {
   const recipients=members.filter(m=>m.kind==='human'&&(action==='请补证'?permits(m,'discuss'):canDecide(m)&&m.id!==d.assignedId))
   const actionValid=actions.includes(action)&&!!v['reason'+action]?.trim()&&
     (!['转交','请补证'].includes(action)||recipients.some(m=>m.name===v['person'+action]))
-  return <Sheet title={resolve?'等待我决策':'产品决策'} close={close} submit={resolve||action?submit:close} label={action?'确认'+action:resolve?(selected.length?'一并答复 '+(selected.length+1)+' 条':'确认答复'):'完成'} disabled={action?rev.changed||!actionValid:resolve&&(rev.changed||stale||group.length>=50)}
-    other={isPM(user)&&can('discuss')&&solved&&!d.supersededBy&&!closed(live)&&<Link onClick={()=>open({kind:'decision',req:live,decision:d})}>重新提请决策</Link>}>
+  return <Sheet title={resolve?'等待我决策':'产品决策'} close={dismiss} submit={resolve||action?submit:dismiss} label={action?'确认'+action:resolve?(selected.length?'一并答复 '+(selected.length+1)+' 条':'确认答复'):'完成'} disabled={action?rev.changed||!actionValid:resolve&&(rev.changed||stale||group.length>=50)}
+    other={permitsDuty(user,'discuss','pm')&&solved&&!d.supersededBy&&!closed(live)&&<Link onClick={()=>open({kind:'decision',req:live,decision:d})}>重新提请决策</Link>}>
     {!solved&&rev.notice}<Reference item={{id:d.id,title:d.title}}><Status s={d.state}/></Reference>
     <Fact label="所属需求"><Link onClick={()=>show(live)}>{r.id} · {live.title}</Link></Fact>
     <Fact label="发起人">{d.by} · {stamp(d.time,true)}</Fact>
@@ -133,7 +156,7 @@ export function Resolve({r,decision}:{r:Requirement,decision:Entity}) {
         </Fact>)}
         {d.options.length?choice('answer','选择方案',d.options):field('answer','直接答复','写下结论','area',true)}
         {field('reason','裁决理由',group.length?'说明共同裁决理由':'可选','text',!!group.length)}
-        <details className="work-more"><summary>证据与复看条件</summary><div className="fields">{field('resolutionEvidence','证据版本')}{field('review','复看条件')}</div></details></>}
+        <Section title="证据与复看条件" hint="选填"><div className="df-columns">{field('resolutionEvidence','证据版本')}{field('review','复看条件')}</div></Section></>}
     </>}
   </Sheet>
 }

@@ -1,7 +1,11 @@
+export {hasWhPermission} from '../../src/roles.ts'
+import {round2,isoToLocalTime,isoToLocalDate} from '../run-metrics.ts'
+export {round2,isoToLocalTime,isoToLocalDate,todayInTimezone,aggregateAgentRuns,medianNumber,type AgentRunRow} from '../run-metrics.ts'
 import type { Actor, ProjectData } from '../core.ts'
+import { shareOwner, type PlanRow } from '../../src/wh/plan.ts'
 
-export const WH_CORE_KINDS = ['需求开发', '联调测试', '需求变更', '缺陷修复', '验收返工', '技术维护', '其他'] as const
-export const WH_ALL_KINDS = ['需求开发', '联调测试', '需求变更', '缺陷修复', '验收返工', '技术维护', '人工复核', '其他'] as const
+export const WH_CORE_KINDS = ['需求开发', '需求分析', '联调测试', '需求变更', '缺陷修复', '验收返工', '技术维护', '其他'] as const
+export const WH_ALL_KINDS = ['需求开发', '需求分析', '联调测试', '需求变更', '缺陷修复', '验收返工', '技术维护', '人工复核', '其他'] as const
 export type WorkKind = (typeof WH_ALL_KINDS)[number]
 export type TargetKind = 'requirement' | 'task' | 'bug' | 'maintenance' | 'other'
 export const WH_SHEETS = ['月度汇总', '每日工时', '需求投入', '工时明细', 'Bug 与返工', '项目与版本'] as const
@@ -75,6 +79,7 @@ export interface WorkEntry {
   direction: string
   workKind: WorkKind
   minutes: number
+  centidays?: number | null
   hours: number
   note: string
   sourceRef: string
@@ -88,7 +93,9 @@ export interface WorkEntry {
 export interface EstimateRecord {
   projectId: string
   reqId: string
+  contributions?: PlanRow['entries']
   minutes: number
+  centidays?: number | null
   basis: string
   samples: string[]
   revision: number
@@ -97,11 +104,30 @@ export interface EstimateRecord {
   history: Array<{
     revision: number
     minutes: number
+    centidays?: number | null
     basis: string
     samples: string[]
     by: string
     time: string
   }>
+}
+
+// 改派只影响当前估时，原成员已经登记的实际投入按原账号保留。
+export function currentShares(data: ProjectData) {
+  const members = new Map(data.members.map(member => [member.name, member.id]))
+  const owners = new Map<string, string>()
+  for (const requirement of data.requirements) {
+    for (const task of requirement.tasks ?? []) {
+      const owner = members.get(task.owner)
+      if (owner && !task.direct) owners.set(task.id, owner)
+    }
+  }
+  return (entries: PlanRow['entries']) => entries.map(values => Object.fromEntries(
+    Object.entries(values).filter(([key]) => {
+      const { taskId, personId } = shareOwner(key)
+      return !taskId || owners.get(taskId) === personId
+    }),
+  ))
 }
 
 export interface CatalogItem {
@@ -118,44 +144,8 @@ export interface CatalogItem {
   stage: string
 }
 
-export function round2(n: number): number {
-  return Math.round((n + Number.EPSILON) * 100) / 100
-}
-
 export function minutesToHours(minutes: number): number {
   return round2(minutes / 60)
-}
-
-export function todayInTimezone(tz = 'Asia/Shanghai', now = new Date()): string {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: tz,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(now)
-  const get = (type: string) => parts.find(p => p.type === type)?.value ?? ''
-  return `${get('year')}-${get('month')}-${get('day')}`
-}
-
-export function isoToLocalDate(iso: string | undefined | null, tz = 'Asia/Shanghai'): string {
-  if (!iso) return ''
-  const parsed = Date.parse(iso)
-  if (!Number.isFinite(parsed)) return ''
-  return todayInTimezone(tz, new Date(parsed))
-}
-
-export function isoToLocalTime(iso: string | undefined | null, tz = 'Asia/Shanghai'): string {
-  if (!iso) return ''
-  const parsed = Date.parse(iso)
-  if (!Number.isFinite(parsed)) return ''
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: tz,
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).formatToParts(new Date(parsed))
-  const get = (type: string) => parts.find(p => p.type === type)?.value ?? ''
-  return `${get('hour')}:${get('minute')}`
 }
 
 export function daysInMonth(month: string): number {
@@ -212,17 +202,10 @@ export function effectiveStepMinutes(rule: WorkRule, monthRow?: MonthStatus | nu
   return rule.stepMinutes || 15
 }
 
-export function hasWhPermission(actor: Actor, key: 'wh_log' | 'wh_summary' | 'wh_detail' | 'wh_export' | 'wh_admin'): boolean {
-  if (actor.kind !== 'human') return false
-  if (actor.role === 'admin') return true
-  if (actor.profileId) return actor.permissions?.includes(key) === true
-  if (key === 'wh_log') return true
-  return actor.role === 'pm'
-}
-
 export function buildProjectCatalog(projectId: string, projectName: string, data: ProjectData, allowNonReq: boolean): CatalogItem[] {
   const items: CatalogItem[] = []
   const reqMap = new Map<string, any>()
+  const taskMap = new Map<string,{parent:any,task:any}>()
   for (const r of data.requirements || []) {
     reqMap.set(r.id, r)
     items.push({
@@ -235,10 +218,11 @@ export function buildProjectCatalog(projectId: string, projectName: string, data
       reqTitle: r.title,
       versionName: r.version || '未排期',
       direction: r.ends?.[0] || '',
-      defaultKind: '需求开发',
+      defaultKind: r.version ? '需求开发' : '需求分析',
       stage: r.version ? (r.stage || '待领取') : (r.state || '待评估'),
     })
     for (const t of r.tasks || []) {
+      taskMap.set(t.id,{parent:r,task:t})
       items.push({
         projectId,
         projectName,
@@ -255,16 +239,9 @@ export function buildProjectCatalog(projectId: string, projectName: string, data
     }
   }
   for (const b of data.bugs || []) {
-    let parent = b.req ? reqMap.get(b.req) : undefined
-    let task: any
-    if (!parent && b.task) {
-      for (const r of data.requirements || []) {
-        const hit = (r.tasks || []).find((t: any) => t.id === b.task)
-        if (hit) { parent = r; task = hit; break }
-      }
-    } else if (parent && b.task) {
-      task = (parent.tasks || []).find((t: any) => t.id === b.task)
-    }
+    const linked = taskMap.get(b.task)
+    const parent = reqMap.get(b.req) ?? linked?.parent
+    const task = linked && linked.parent === parent ? linked.task : undefined
     items.push({
       projectId,
       projectName,
@@ -314,18 +291,6 @@ export function buildProjectCatalog(projectId: string, projectName: string, data
   return items
 }
 
-export function resolveTarget(
-  projectId: string,
-  projectName: string,
-  data: ProjectData,
-  allowNonReq: boolean,
-  targetKind: TargetKind,
-  targetId: string,
-): CatalogItem | null {
-  const catalog = buildProjectCatalog(projectId, projectName, data, allowNonReq)
-  return catalog.find(item => item.targetKind === targetKind && item.targetId === targetId) ?? null
-}
-
 const EVENT_LABEL: Record<string, { label: string; kind: WorkKind }> = {
   'task.claim': { label: '领取任务', kind: '需求开发' },
   'task.deliver': { label: '提交联调', kind: '需求开发' },
@@ -366,10 +331,15 @@ export function buildDailySuggestions(
   dateStr: string,
   entriesForDay: WorkEntry[],
   tz = 'Asia/Shanghai',
+  catalog = buildProjectCatalog(projectId, projectName, data, true),
 ): ActivitySuggestion[] {
-  const catalog = buildProjectCatalog(projectId, projectName, data, true)
   const byId = new Map<string, CatalogItem>()
   for (const item of catalog) byId.set(item.targetId, item)
+  const minutesByTarget=new Map<string,number>()
+  for(const entry of entriesForDay){
+    const key=entry.targetKind+':'+entry.targetId
+    minutesByTarget.set(key,(minutesByTarget.get(key)??0)+entry.minutes)
+  }
 
   const merged = new Map<string, ActivitySuggestion>()
   const push = (
@@ -384,9 +354,7 @@ export function buildDailySuggestions(
     if (isoToLocalDate(iso, tz) !== dateStr) return
     const key = `${item.targetKind}:${item.targetId}`
     const time = isoToLocalTime(iso, tz) || '09:00'
-    const loggedMinutes = entriesForDay
-      .filter(e => e.targetKind === item.targetKind && e.targetId === item.targetId)
-      .reduce((s, e) => s + e.minutes, 0)
+    const loggedMinutes = minutesByTarget.get(key) ?? 0
     const prev = merged.get(key)
     if (!prev || time >= prev.time) {
       merged.set(key, {
@@ -445,176 +413,55 @@ export function buildDailySuggestions(
   return [...merged.values()].sort((a, b) => a.time.localeCompare(b.time))
 }
 
-export interface AgentRunRow {
-  projectId: string
-  projectName: string
-  runId: string
-  round: number
-  agent: string
-  workId: string
-  reqId: string
-  versionName: string
-  state: string
-  durationMinutes: number | null
-  wallMinutes: number | null
-  cost: number | null
-  costUnit: string | null
-  startedAt: string
-  crossMonth: boolean
+type DayEntry = Pick<WorkEntry, 'projectId' | 'month' | 'minutes' | 'centidays'>
+type Rules = Map<string,WorkRule>
+type Months = Map<string,MonthStatus>
+
+// Newly entered amounts are exact hundredths. Only legacy durations use the project's monthly divisor.
+export function rawDays(row:DayEntry,rules:Rules,months:Months) {
+  if (row.centidays != null) return row.centidays / 100
+  const {projectId,month}=row
+  return row.minutes / effectiveMinutesPerDay(rules.get(projectId) ?? defaultRule(projectId), months.get(projectId+'|'+month), month)
+}
+export function withDays<T extends DayEntry>(row:T,rules:Rules,months:Months) {
+  const rawPersonDays=rawDays(row,rules,months)
+  return {...row,rawPersonDays,personDays:round2(rawPersonDays)}
+}
+export function historyDays(h:{project_id:string; before_data:any; after_data:any},rules:Rules,months:Months) {
+  const value = (row:any) => row == null ? null : withDays({...row, projectId:h.project_id, month:row.workDate.slice(0,7)},rules,months)
+  return {before:value(h.before_data),after:value(h.after_data)}
+}
+export function estimateDays(est:Pick<EstimateRecord,'projectId'|'updatedAt'|'minutes'|'centidays'>,rules:Rules,months:Months) {
+  const month=isoToLocalDate(est.updatedAt,rules.get(est.projectId)?.timezone).slice(0,7)
+  return rawDays({...est,month},rules,months)
+}
+export function estimateHistory(est:EstimateRecord,rules:Rules,months:Months) {
+  return est.history.map(row=>({...row,personDays:round2(estimateDays({...row,projectId:est.projectId,updatedAt:row.time},rules,months))}))
+}
+export function personDaysForEntries(entries:DayEntry[], rules:Rules, months:Months, round=true): number {
+  // Convert once per project-month. Rounding each historical entry would lose fractions on every row.
+  let centidays=0
+  const legacy=new Map<string,DayEntry>()
+  for(const row of entries){
+    if(row.centidays!=null){centidays+=row.centidays;continue}
+    const key=row.projectId+'|'+row.month
+    const group=legacy.get(key)
+    if(group)group.minutes+=row.minutes
+    else legacy.set(key,{projectId:row.projectId,month:row.month,minutes:row.minutes})
+  }
+  let days=centidays/100
+  for(const group of legacy.values())days+=rawDays(group,rules,months)
+  return round?round2(days):days
 }
 
-export function aggregateAgentRuns(
-  projects: Array<{ id: string; name: string; data: ProjectData }>,
-  month: string,
-  filters: { projectId?: string; version?: string; reqId?: string },
-  tz = 'Asia/Shanghai',
-) {
-  const seen = new Map<string, AgentRunRow & { _interval?: [number, number] }>()
-
-  for (const proj of projects) {
-    if (filters.projectId && filters.projectId !== proj.id) continue
-    const reqByWork = new Map<string, { reqId: string; version: string }>()
-    for (const r of proj.data.requirements || []) {
-      reqByWork.set(r.id, { reqId: r.id, version: r.version || '未排期' })
-      for (const t of r.tasks || []) reqByWork.set(t.id, { reqId: r.id, version: r.version || '未排期' })
-    }
-    for (const b of proj.data.bugs || []) {
-      const parent = b.req ? reqByWork.get(b.req) : b.task ? reqByWork.get(b.task) : undefined
-      reqByWork.set(b.id, { reqId: parent?.reqId || '', version: parent?.version || '未关联' })
-    }
-
-    for (const run of proj.data.runs || []) {
-      // DevFlow automation runs store `updated` / `checkedAt` (not `updatedAt`).
-      const stamp = run.startedAt || run.createdAt || run.updated || run.updatedAt || run.endedAt
-      const localDate = isoToLocalDate(stamp, tz)
-      if (!localDate || !localDate.startsWith(month)) continue
-      const info = reqByWork.get(run.workId) ?? { reqId: '', version: '未关联' }
-      if (filters.version && info.version !== filters.version) continue
-      if (filters.reqId && info.reqId !== filters.reqId) continue
-
-      const round = Number(run.round || 1)
-      const dedupKey = `${proj.id}:${run.id}:${round}`
-      const startMs = run.startedAt ? Date.parse(run.startedAt) : NaN
-      const endIso = run.endedAt || run.checkedAt || run.updated || run.updatedAt || run.heartbeatAt
-      const endMs = endIso ? Date.parse(endIso) : NaN
-      let durationMinutes: number | null = null
-      let interval: [number, number] | undefined
-      if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs) {
-        durationMinutes = Math.round((endMs - startMs) / 60000)
-        interval = [startMs, endMs]
-      }
-      const endLocalDate = isoToLocalDate(endIso, tz)
-      const crossMonth = Boolean(endLocalDate && endLocalDate.slice(0, 7) !== localDate.slice(0, 7))
-
-      const cost = typeof run.cost === 'number' && Number.isFinite(run.cost) ? run.cost : null
-      const costUnit = cost !== null && typeof run.costUnit === 'string' && run.costUnit.trim() ? run.costUnit.trim() : null
-
-      const prev = seen.get(dedupKey)
-      // Keep the latest revision / highest reported cumulative cost for the same run + round
-      if (!prev || (cost !== null && (prev.cost === null || cost >= prev.cost))) {
-        seen.set(dedupKey, {
-          projectId: proj.id,
-          projectName: proj.name,
-          runId: run.id,
-          round,
-          agent: run.agent || '外部执行端',
-          workId: run.workId || '',
-          reqId: info.reqId,
-          versionName: info.version,
-          state: run.state || '未知',
-          durationMinutes,
-          wallMinutes: durationMinutes,
-          cost,
-          costUnit,
-          startedAt: stamp || '',
-          crossMonth,
-          _interval: interval,
-        })
-      }
-    }
+export function deviationFor(cumulativeMinutes:number,estimateMinutes:number|null,cumulativeDays=cumulativeMinutes/480,estimatedDays:number|null=estimateMinutes===null?null:estimateMinutes/480){
+  if(estimateMinutes===null || estimatedDays===null){
+    return {status:'unestimated' as const,diffMinutes:null,diffHours:null,diffDays:null,pct:null}
   }
-
-  const deduped = [...seen.values()].sort((a, b) => b.startedAt.localeCompare(a.startedAt))
-  // Compute merged wall-clock duration strictly from deduplicated runs
-  const intervals = deduped.flatMap(r => (r._interval ? [r._interval] : []))
-  intervals.sort((a, b) => a[0] - b[0])
-  let wallMs = 0
-  let curStart = -1
-  let curEnd = -1
-  for (const [s, e] of intervals) {
-    if (curStart < 0) { curStart = s; curEnd = e }
-    else if (s <= curEnd) { curEnd = Math.max(curEnd, e) }
-    else { wallMs += curEnd - curStart; curStart = s; curEnd = e }
-  }
-  if (curStart >= 0) wallMs += curEnd - curStart
-
-  const rows: AgentRunRow[] = deduped.map(({ _interval: _, ...rest }) => rest)
-
-  const costByUnit = new Map<string, { unit: string; total: number; runs: number; zeroRuns: number }>()
-  let missingCostRuns = 0
-  let totalExecMinutes = 0
-  let unknownDurationRuns = 0
-  for (const r of rows) {
-    if (r.durationMinutes === null) unknownDurationRuns++
-    else totalExecMinutes += r.durationMinutes
-    if (r.cost === null || !r.costUnit) {
-      missingCostRuns++
-    } else {
-      const bucket = costByUnit.get(r.costUnit) ?? { unit: r.costUnit, total: 0, runs: 0, zeroRuns: 0 }
-      bucket.total = round2(bucket.total + r.cost)
-      bucket.runs++
-      if (r.cost === 0) bucket.zeroRuns++
-      costByUnit.set(r.costUnit, bucket)
-    }
-  }
-
-  return {
-    rows,
-    totalRuns: rows.length,
-    totalExecMinutes,
-    wallMinutes: Math.round(wallMs / 60000),
-    unknownDurationRuns,
-    missingCostRuns,
-    costByUnit: [...costByUnit.values()],
-  }
-}
-
-export function medianNumber(values: number[]): number | null {
-  if (!values.length) return null
-  const sorted = [...values].sort((a, b) => a - b)
-  const mid = Math.floor(sorted.length / 2)
-  return sorted.length % 2 ? sorted[mid] : round2((sorted[mid - 1] + sorted[mid]) / 2)
-}
-
-export function personDaysForEntries(
-  entries: WorkEntry[],
-  rulesByProject: Map<string, WorkRule>,
-  monthsByKey: Map<string, MonthStatus>,
-): number {
-  const grouped = new Map<string, number>()
-  for (const e of entries) {
-    const key = `${e.projectId}|${e.month}`
-    grouped.set(key, (grouped.get(key) ?? 0) + e.minutes)
-  }
-  let days = 0
-  for (const [key, minutes] of grouped) {
-    const [projectId, month] = key.split('|')
-    const rule = rulesByProject.get(projectId) ?? defaultRule(projectId)
-    const mpd = effectiveMinutesPerDay(rule, monthsByKey.get(key), month)
-    days += minutes / mpd
-  }
-  return round2(days)
-}
-
-export function deviationFor(cumulativeMinutes: number, estimateMinutes: number | null) {
-  if (estimateMinutes === null) {
-    return { status: 'unestimated' as const, diffMinutes: null, diffHours: null, pct: null }
-  }
-  const diffMinutes = cumulativeMinutes - estimateMinutes
-  const diffHours = minutesToHours(diffMinutes)
-  if (estimateMinutes === 0) {
-    return { status: 'zero_estimate' as const, diffMinutes, diffHours, pct: null }
-  }
-  const pct = Math.round((diffMinutes * 1000) / estimateMinutes) / 10
-  return { status: 'estimated' as const, diffMinutes, diffHours, pct }
+  const diffMinutes=cumulativeMinutes-estimateMinutes
+  const diffHours=minutesToHours(diffMinutes)
+  const diffDays=round2(cumulativeDays-estimatedDays)
+  if(estimatedDays===0)return {status:'zero_estimate' as const,diffMinutes,diffHours,diffDays,pct:null}
+  const pct=Math.round((cumulativeDays-estimatedDays)*1000/estimatedDays)/10
+  return {status:'estimated' as const,diffMinutes,diffHours,diffDays,pct}
 }

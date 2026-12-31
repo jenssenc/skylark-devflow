@@ -1,0 +1,25 @@
+/* Long project and member names must leave room for row actions. */
+.wpHome .wpSubject small{overflow:hidden;text-overflow:ellipsis}
+.wpHome .wpNotice,.wpSettings .wpNotice,.wpExport .wpNotice,.wpByWriter,.wpHome .wpSave{overflow-wrap:anywhere}
+.wpSettings .whHead .pill{max-width:64%;white-space:normal;height:auto;overflow-wrap:anywhere}
+.wpHome .wpOptions>:has(>button[role=combobox]){max-width:256px}
+.wpHome .wpActions{flex-wrap:wrap;justify-content:flex-end}
+.wpHome .wpMonths button{overflow-wrap:anywhere}
+.wpHome .wpSubject button{white-space:nowrap}
+.wpHome .wpDone{display:inline-flex;gap:4px;align-items:center}
+.wpHome span.wpGoalLink:hover{color:var(--text-secondary)}
+.wpHome .wpPreview,.wpHome .wpHistory{overflow-wrap:anywhere}
+@media(min-width:761px) and (max-width:1130px){
+  .wpHome .wpRange button{white-space:normal;max-width:108px;text-align:left;line-height:1.5}
+  .wpHome .wpTable .wpAmount small{white-space:normal}
+}
+@media(min-width:761px) and (max-width:1000px),(max-width:374px){
+  .wpHome .wpCell .wpLongNumber{font-size:11px;letter-spacing:-.025em}
+}
+@media(max-width:760px){
+  .wpHome .wpSubject button,.wpHome .wpSubject small{white-space:normal;overflow-wrap:anywhere}
+  .wpHome .wpMonths button b{overflow-wrap:normal}
+  .wpHome .wpMonths button small{font-size:11px}
+  .wpHome .wpCell input{font-size:14px}
+  .wpHome .wpGoals{white-space:normal}
+}

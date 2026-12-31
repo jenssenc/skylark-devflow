@@ -1,5 +1,6 @@
 import {executionHeld} from './relations.ts'
-import {canWork,dependencies,isPM,scheduled,onHold,pendingDecisions,type Person,type Requirement,type Snapshot,type Task,type Entity} from './model.ts'
+import {blockerIndex,dependencyLookup} from './blockers.ts'
+import {canWork,isPM,scheduled,onHold,pendingDecisions,type Person,type Requirement,type Snapshot,type Task,type Entity} from './model.ts'
 
 export const signalNames:Record<string,string>={git:'提交',pr:'PR',ci:'CI',build:'构建',release:'发布事件'}
 export const testNames:Record<string,string>={passed:'通过',failed:'失败',pending:'进行中',unknown:'未知'}
@@ -23,16 +24,19 @@ export function suggestions(source:ReturnType<typeof candidate>,edits:Record<str
   const {code,build,preview,evidence}=source
   return {code,build,preview,evidence}
 }
-export function waits(data:Snapshot,r:Requirement,t:Task){
-  const missing=dependencies(r,t).map(id=>{
-    const dep=r.tasks.find(x=>x.id===id)
-    return id+' · '+(dep?.owner||'待领取')+(dep?.pendingDecisions?.length?' 等待 '+dep.pendingDecisions.join('、'):'')
-  })
+export function waits(data:Snapshot,r:Requirement,t:Task,blocks=blockerIndex(data.bugs),lookup=dependencyLookup<Task>()){
+  if(!r.hold&&!t.helper&&!t.pendingImpact&&!r.pendingDecisions?.length&&!t.pendingDecisions?.length&&
+    !t.dependsOn?.length&&!blocks.has(r.id,t.id))return []
+  const missing:string[]=[]
+  for(const id of t.dependsOn??[]){
+    const dep=lookup(r.tasks,id)
+    if(dep?.state!=='已完成')missing.push(id+' · '+(dep?.owner||'待领取')+(dep?.pendingDecisions?.length?' 等待 '+dep.pendingDecisions.join('、'):''))
+  }
   const decisions=[...(r.pendingDecisions??[]),...(t.pendingDecisions??[])].map(id=>{
     const d=data.decisions.find(q=>q.id===id)
     return id+' · '+(d?.assignedName||'产品负责人')+' 答复'
   })
-  const bugs=data.bugs.filter(b=>b.block&&!['已关闭','已撤销'].includes(b.state)&&(b.task?b.task===t.id:!b.req||b.req===r.id)).map(b=>b.id+' · '+(b.owner||'待领取')+' '+b.state)
+  const bugs=blocks.forTask(r.id,t.id).map(b=>b.id+' · '+(b.owner||'待领取')+' '+b.state)
   return [r.hold&&r.hold.owner+' · '+r.hold.stage,t.helper&&t.helper+' 协助',t.pendingImpact&&'复核影响',...decisions,...missing,...bugs].filter(Boolean) as string[]
 }
 export function brief(data:Snapshot,r:Requirement,t:Task){
@@ -51,15 +55,19 @@ export function brief(data:Snapshot,r:Requirement,t:Task){
 }
 export function parallel(data:Snapshot,user:Person,only?:Requirement){
   const blocked:{r:Requirement,t:Task,reason:string}[]=[],available:{r:Requirement,t:Task}[]=[]
+  const blocks=blockerIndex(data.bugs)
+  const lookup=dependencyLookup<Task>()
+  const latest=new Map(data.runs.map(run=>[run.workId,run]))
+  const pm=isPM(user),worker=canWork(user)
   for(const r of only?[only]:data.requirements){
-    if(!scheduled(r)||['已上线','已验收'].includes(r.stage))continue
+    if(!scheduled(r)||['待领取','已上线','已验收'].includes(r.stage))continue
     for(const t of r.tasks){
       if(t.state==='已完成')continue
-      const reasons=waits(data,r,t)
+      const reasons=waits(data,r,t,blocks,lookup)
       if(reasons.length){
-        if(isPM(user)||r.owner===user.name||t.owner===user.name)blocked.push({r,t,reason:reasons.join('、')})
-      }else if(canWork(user)&&['待领取','进行中','待返工'].includes(t.state)&&(!t.owner||t.owner===user.name)&&
-          !onHold(r)&&!executionHeld(data.runs.findLast(a=>a.workId===t.id),user.name))available.push({r,t})
+        if(pm||r.owner===user.name||t.owner===user.name)blocked.push({r,t,reason:reasons.join('、')})
+      }else if(worker&&['待领取','进行中','待返工'].includes(t.state)&&(!t.owner||t.owner===user.name)&&
+          !onHold(r)&&!executionHeld(latest.get(t.id),user.name))available.push({r,t})
     }
   }
   return {blocked,available}

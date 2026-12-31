@@ -1,26 +1,21 @@
-import test from 'node:test'
+import { hasWhSource, testModel, testHours as test } from './wh-mode.mjs'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { inflateRawSync } from 'node:zlib'
+import { unzipEntries } from './wh-workbook.mjs'
 import { fixture } from './fixture.mjs'
+const { defaultRule, personDaysForEntries, round2 } = hasWhSource ? await import('../server/wh/model.ts') : {}
 
-function unzipEntries(buf) {
-  const entries = new Map()
-  let offset = 0
-  while (offset + 30 <= buf.length && buf.readUInt32LE(offset) === 0x04034b50) {
-    const compMethod = buf.readUInt16LE(offset + 8)
-    const compSize = buf.readUInt32LE(offset + 18)
-    const nameLen = buf.readUInt16LE(offset + 26)
-    const extraLen = buf.readUInt16LE(offset + 28)
-    const name = buf.subarray(offset + 30, offset + 30 + nameLen).toString('utf8')
-    const dataStart = offset + 30 + nameLen + extraLen
-    const raw = buf.subarray(dataStart, dataStart + compSize)
-    const content = compMethod === 8 ? inflateRawSync(raw) : raw
-    entries.set(name, content.toString('utf8'))
-    offset = dataStart + compSize
-  }
-  return entries
-}
+testModel('WH-04 · 人天按项目及月份合计后折算，交错、封存和生效前的规则不混用',()=>{
+  const rules=new Map([['alpha',{...defaultRule('alpha'),minutesPerDay:420,effectiveMonth:'2026-02'}]])
+  const locked=new Map([['alpha|2026-03',{locked:true,frozenMinutesPerDay:360}]])
+  const calc=rows=>personDaysForEntries(rows,rules,locked)
+  const entry=(month,minutes,projectId='alpha')=>({projectId,month,minutes})
+  assert.equal(calc([]),0)
+  assert.equal(calc([entry('2026-03',0)]),0)
+  assert.equal(calc([entry('2026-02',15),entry('2026-02',15)]),round2(30/420))
+  assert.equal(calc([entry('2026-02',15),entry('2026-01',45),entry('2026-03',90),entry('2026-02',45,'beta'),
+    entry('2026-02',15),entry('2026-03',30)]),round2(30/420+45/480+120/360+45/480))
+})
 
 function isoTodayBeijing() {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -195,10 +190,17 @@ test('WH-04 · 跨月归集、PM-84 验收样例（38h/36h/+58.3%）与 Bug 双�
   assert.equal(reqRow.monthHours, 38)
   assert.equal(reqRow.cumulativeHours, 38)
   assert.equal(reqRow.cumulativeDays, 4.75)
+  assert.equal(reqRow.monthDays, 4.75)
+  assert.equal(reqRow.estimateDays, 3)
+  assert.equal(reqRow.deviation.diffDays, 1.75)
   assert.equal(reqRow.estimateHours, 24)
   assert.equal(reqRow.deviation.diffHours, 14)
   assert.equal(reqRow.deviation.pct, 58.3)
   assert.equal(rep1.detail.bars.find(b => b.kind === '缺陷修复').hours, 3)
+  assert.equal(rep1.detail.bars.find(b => b.kind === '缺陷修复').personDays, 0.38)
+  assert.equal(rep1.detail.scopeDays, 4.75)
+  assert.equal(rep1.detail.estimateDays, 3)
+  assert.equal(rep1.detail.deviation.diffDays, 1.75)
 
   // Move the 2h dev entry to previous month -> current month becomes 36h, cumulative stays 38h!
   const twoHour = created[2]
@@ -213,17 +215,88 @@ test('WH-04 · 跨月归集、PM-84 验收样例（38h/36h/+58.3%）与 Bug 双�
   }, twoHour.actor)
 
   const rep2 = (await f.call(`/wh/report?month=${month}&projectId=${f.project}`, undefined, f.pm)).json
+  const compactPath='/wh/report?month='+month+'&projectId='+f.project+'&includeEntries=0'
+  const compact=(await f.call(compactPath,undefined,f.pm)).json
+  assert.ok(rep2.detailEntries.some(entry=>entry.note==='周会评审'))
+  assert.deepEqual(compact,{...rep2,detailEntries:[]})
+  const bugEntry=rep2.detailEntries.find(entry=>entry.targetId===bug.id)
+  const query=new URLSearchParams({projectId:f.project,month,version:bugEntry.versionName,direction:bugEntry.direction,
+    workKind:bugEntry.workKind,targetKind:'bug',targetId:bug.id,includeHistory:'1'})
+  const drilled=(await f.call('/wh/entries?'+query,undefined,f.pm)).json
+  assert.deepEqual(drilled.entries,[bugEntry])
+  assert.deepEqual(Object.keys(drilled.historyByEntry),[bugEntry.id])
+  const detailPath='/wh/entries?projectId='+f.project+'&month='+month+'&includeHistory=1'
+  for(const [filter,match] of [
+    ['&onlyUnattributed=1',entry=>!entry.reqId],
+    ['&groupKinds=缺陷修复,验收返工',entry=>['缺陷修复','验收返工'].includes(entry.workKind)],
+    ['&groupKinds=技术维护,人工复核,其他&workKind=其他',entry=>entry.workKind==='其他'],
+    ['&groupKinds=技术维护,人工复核,其他&workKind=需求开发',()=>false],
+  ]){
+    const rows=rep2.detailEntries.filter(match)
+    const selected=(await f.call(detailPath+filter,undefined,f.pm)).json
+    assert.deepEqual(selected.entries,rows)
+    assert.deepEqual(Object.keys(selected.historyByEntry).sort(),rows.map(row=>row.id).sort())
+    assert.equal(selected.totalMinutes,rows.reduce((sum,row)=>sum+row.minutes,0))
+  }
+  await f.call(detailPath+'&groupKinds=不存在',undefined,f.pm,400)
+  await f.call(detailPath+'&onlyUnattributed=1&reqId='+req.id,undefined,f.pm,400)
+  for(const key of ['direction','version','targetId','targetKind','workKind']){
+    const different=new URLSearchParams(query)
+    different.set(key,key==='workKind'?'需求开发':key==='targetKind'?'task':'不同条件')
+    const empty=(await f.call('/wh/entries?'+different,undefined,f.pm)).json
+    assert.deepEqual(empty.entries,[])
+    assert.deepEqual(empty.historyByEntry,{})
+  }
   const reqRow2 = rep2.requestRows.find(r => r.reqId === req.id)
   assert.equal(reqRow2.monthHours, 36)
+  assert.equal(reqRow2.monthDays, 4.5)
+  assert.equal(reqRow2.cumulativeDays, 4.75)
   assert.equal(reqRow2.cumulativeHours, 38)
   assert.equal(reqRow2.deviation.diffHours, 14)
   assert.equal(reqRow2.deviation.pct, 58.3)
   const rep2Detail = (await f.call(`/wh/report?month=${month}&projectId=${f.project}&reqId=${req.id}&allTime=1`, undefined, f.pm)).json
+  const compactDetail=(await f.call(compactPath+'&reqId='+req.id+'&allTime=1',undefined,f.pm)).json
+  assert.deepEqual(compactDetail,{...rep2Detail,detailEntries:[]})
+  assert.deepEqual(compactDetail.filterOptions,compact.filterOptions)
+  assert.deepEqual(compactDetail.activeKinds,compact.activeKinds)
+  assert.equal(compactDetail.detail.bars.reduce((sum,row)=>sum+row.minutes,0),compactDetail.detail.scopeMinutes)
+  const before=await f.view()
+  const position=before.data.requirements.findIndex(row=>row.id===req.id)
+  assert.ok(position>=0)
+  await f.db.query("UPDATE df_project SET state=jsonb_set(state,ARRAY['requirements',$3::text,'title'],to_jsonb($1::text)) WHERE id=$2 AND state->'requirements'->$3::int->>'id'=$4",['修订不变的标题更新',f.project,position,req.id])
+  const refreshed=(await f.call(compactPath,undefined,f.pm)).json
+  assert.equal(refreshed.requestRows.find(row=>row.reqId===req.id).title,'修订不变的标题更新')
+  const freshView=await f.view()
+  assert.equal(freshView.revision,before.revision)
+  assert.equal(freshView.data.requirements.find(row=>row.id===req.id).title,'修订不变的标题更新')
   assert.ok(rep2Detail.detail.historyByEntry[twoHour.entry.id]?.length >= 2, '单需求投入明细应携带修订历史以查看前后值')
   // Unsplit req and non-req row both preserved and accounted in total
   assert.equal(rep2.requestRows.find(r => r.reqId === unsplit.id).monthHours, 1)
   assert.equal(rep2.requestRows.find(r => r.reqId === '').monthHours, 1)
   assert.equal(rep2.kpis.totalHours, 38) // 36 + 1 + 1
+  await f.db.query(
+    "UPDATE df_work_hour SET direction='外包', version_name='补录版本', work_kind='人工复核' WHERE project_id=$1 AND req_id=$2",
+    [f.project,unsplit.id],
+  )
+  const all=(await f.call(compactPath,undefined,f.pm)).json
+  const filtered=(await f.call(compactPath+'&reqId='+req.id+'&allTime=0&workKind=缺陷修复',undefined,f.pm)).json
+  assert.deepEqual(filtered.filterOptions,all.filterOptions)
+  assert.ok(filtered.filterOptions.versions.includes('补录版本'))
+  assert.ok(filtered.filterOptions.directions.includes('外包'))
+  assert.ok(filtered.activeKinds.includes('人工复核'))
+  assert.deepEqual(filtered.detail.entries,[bugEntry])
+  assert.deepEqual(Object.keys(filtered.detail.historyByEntry),[bugEntry.id])
+  assert.equal(filtered.detail.cumulativeHours,38)
+  assert.equal(filtered.detail.scopeHours,3)
+  assert.equal(filtered.detail.scopeDays,0.38)
+  assert.equal(filtered.detail.cumulativeDays,4.75)
+  assert.equal(filtered.detail.members[0].personDays,0.38)
+  const whole=(await f.call(compactPath+'&reqId='+req.id+'&entire=1',undefined,f.pm)).json
+  assert.deepEqual(whole.kpis,all.kpis)
+  assert.equal(whole.detail.cumulativeHours,38)
+  const both=(await f.call(compactPath+'&reqId='+req.id+'&targetReqId='+unsplit.id,undefined,f.pm)).json
+  assert.deepEqual(both.detail,whole.detail)
+  assert.equal(both.estimate.targetReqId,unsplit.id)
 })
 
 test('WH-01/05/07 · 规则边界、零工时、跨项目 24h 上限（不泄露他项）与封存冻结折算', async t => {
@@ -250,6 +323,7 @@ test('WH-01/05/07 · 规则边界、零工时、跨项目 24h 上限（不泄露
   const dayNum = Number(prevDay.slice(-2))
   const zeroCell = calRep.calendarRows[0].cells.find(c => c.day === dayNum)
   assert.equal(zeroCell.status, 'zero')
+  assert.equal(zeroCell.personDays, 0)
 
   // Cross-project 24h cap: 16h in project A, then 9h in project B -> rejected without leaking project A name
   await f.call('/wh/entries', { action: 'create', projectId: f.project, operationId: randomUUID(), workDate: today, targetKind: 'requirement', targetId: reqA.id, workKind: '需求开发', minutes: 16 * 60 }, f.pm)
@@ -269,6 +343,123 @@ test('WH-01/05/07 · 规则边界、零工时、跨项目 24h 上限（不泄露
   assert.equal(lockedRep.kpis.totalDays, 1) // frozen at 8h/day
   const openRep = (await f.call(`/wh/report?month=${curMonth}&projectId=${f.project}`, undefined, f.pm)).json
   assert.equal(openRep.kpis.totalDays, Number((16 / 7).toFixed(2))) // 7h/day for current open month
+  for(const scope of [f.project,'all']){
+    const path='/wh/report?month='+curMonth+'&projectId='+scope
+    const full=(await f.call(path,undefined,f.pm)).json
+    const reduced=(await f.call(path+'&includeEntries=0',undefined,f.pm)).json
+    assert.deepEqual(reduced,{...full,detailEntries:[]})
+    assert.equal(reduced.requestRows.find(row=>row.reqId===reqA.id && row.projectId===f.project).cumulativeDays,3.29)
+  }
+})
+
+test('WH-04/05/07 · 旧分钟与新百分之一人天混合时，封存、跨项目、明细和导出按原值复算', async t => {
+  const f = await fixture(t)
+  const projectId = f.project
+  const other = f.projects.find(p => p.id !== projectId).id
+  const req = await f.act('requirement.create', { title: '混合记录的累计投入' })
+  const today = isoTodayBeijing()
+  const month = today.slice(0, 7)
+  const priorDate = prevMonthDay(today)
+  const priorMonth = priorDate.slice(0, 7)
+  const write = async (path, data) => (await f.call('/wh/' + path, { projectId, operationId: randomUUID(), ...data }, f.pm)).json.result
+  const log = data => write('entries', { action: 'create', workDate: today, targetKind: 'requirement', targetId: req.id, workKind: '需求开发', ...data })
+  const read = async (scope, suffix = '') => (await f.call(`/wh/report?month=${month}&projectId=${scope}${suffix}`, undefined, f.pm)).json
+
+  // 上月封存时 60 / 480 + 2 × 0.01 = 0.145。与本月同一需求，不能把百分之一人天再从兼容分钟折回。
+  const moved = await log({ minutes: 60 })
+  await write('entries', { action: 'update', id: moved.id, revision: moved.revision, workDate: priorDate })
+  for (let i = 0; i < 2; i++) await log({ workDate: priorDate, personDays: 0.01 })
+  await write('months', { month: priorMonth, action: 'lock', revision: 0 })
+  await write('rules', { revision: 0, minutesPerDay: 420, stepMinutes: 15, requireOnDeliver: false, allowNonReq: true })
+  const prior = (await f.call(`/wh/report?month=${priorMonth}&projectId=${projectId}`, undefined, f.pm)).json
+  assert.equal(prior.reportVersions[projectId].minutesPerDay, 480)
+  assert.equal(prior.kpis.totalDays, 0.15)
+
+  // 本月 A 项目 210 / 420 + 3 × 0.01 + 0.23 = 0.76，另一个项目同日 120 / 480 = 0.25。
+  await log({ minutes: 210 })
+  for (let i = 0; i < 3; i++) await log({ personDays: 0.01 })
+  await log({ workKind: '验收返工', personDays: 0.23 })
+  await log({ projectId: other, targetKind: 'other', targetId: 'MEETING', workKind: '其他', minutes: 120 })
+  await write('estimates', { reqId: req.id, revision: 0, personDays: 0.58 })
+  const report = await read('all')
+  assert.deepEqual(await read('all', '&includeEntries=0'), { ...report, detailEntries: [] })
+  assert.deepEqual(await read('all', '&preview=1'), report)
+  assert.equal(report.kpis.totalDays, 1.01)
+  assert.equal(report.kpis.totalMinutes, 439)
+  assert.equal(report.kpis.totalHours, 7.32)
+  assert.equal(report.kpis.reworkDays, 0.23)
+  assert.equal(report.kpis.reworkPct, 22.8)
+  assert.equal(report.peopleRows[0].byKindDays['需求开发'], 0.53)
+  assert.equal(report.peopleTotalsByKindDays['其他'], 0.25)
+  assert.equal(report.peopleRows[0].personDays, 1.01)
+  const cell = report.calendarRows[0].cells.find(c => c.date === today)
+  assert.equal(cell.personDays, 1.01)
+  assert.equal(cell.overStandard, true)
+  assert.equal(report.versionTotal.personDays, 1.01)
+  assert.equal(report.versionRows.find(v => v.projectId === projectId).personDays, 0.76)
+  assert.deepEqual(report.detailEntries.map(e => e.rawPersonDays).sort((a,b) => a-b), [0.01, 0.01, 0.01, 0.23, 0.25, 0.5])
+
+  const row = report.requestRows.find(r => r.projectId === projectId)
+  assert.equal(row.monthDays, 0.76)
+  assert.equal(row.cumulativeDays, 0.91)
+  assert.equal(row.cumulativeMinutes, 389)
+  assert.equal(row.estimateDays, 0.58)
+  assert.equal(row.deviation.diffDays, 0.33)
+  assert.equal(row.deviation.pct, 56) // 以 0.905 计算，不能先取成 0.91。
+  const single = await read(projectId, '&reqId=' + req.id + '&allTime=1')
+  assert.deepEqual(single.requestRows[0], row)
+  assert.equal(single.detail.scopeDays, 0.91)
+  assert.deepEqual(single.detail.deviation, row.deviation)
+  assert.equal(single.detail.historyByEntry[moved.id][0].before.personDays, 0.14)
+  assert.equal(single.detail.historyByEntry[moved.id][0].after.personDays, 0.13)
+  const filtered = await read(projectId, '&reqId=' + req.id + '&allTime=0&workKind=验收返工')
+  assert.equal(filtered.detail.scopeDays, 0.23)
+  assert.deepEqual(filtered.detail.deviation, row.deviation)
+
+  const res = await fetch(f.url + '/api/wh/export', {
+    method: 'POST', headers: { ...f.pm, 'content-type': 'application/json' },
+    body: JSON.stringify({ month, projectId: 'all', sheets: ['需求投入', '工时明细', 'Bug 与返工'] }),
+  })
+  assert.equal(res.status, 200)
+  const files = unzipEntries(Buffer.from(await res.arrayBuffer()))
+  const requests = files.get('xl/worksheets/sheet1.xml')
+  assert.match(requests, /r="F2" t="n"[^>]*><v>0\.76<\/v>/)
+  assert.match(requests, /r="G2" t="n"[^>]*><v>0\.91<\/v>/)
+  assert.match(requests, /r="H2" t="n"[^>]*><v>0\.58<\/v>/)
+  assert.match(requests, /\+0\.33 人天 \(\+56%\)/)
+  const detail = files.get('xl/worksheets/sheet2.xml')
+  assert.equal(detail.match(/r="J\d+" t="n"[^>]*><v>0\.01<\/v>/g)?.length, 3)
+  assert.match(files.get('xl/worksheets/sheet3.xml'), /r="H2" t="n"[^>]*><v>0\.23<\/v>/)
+})
+
+test('WH-07 · 预览独立取前六笔与前六笔返工，汇总、筛选、空月与更正保持一致',async t=>{
+  const app=await fixture(t)
+  const owner=(await app.view()).user
+  const path='/wh/report?month=2026-01&projectId='+app.project
+  const read=async suffix=>(await app.call(path+suffix,undefined,app.pm)).json
+  const previews=async suffix=>{
+    const all=await read(suffix)
+    const preview=await read(suffix+'&preview=1')
+    const first=all.detailEntries.slice(0,6)
+    const rework=all.detailEntries.filter(row=>['需求变更','验收返工','缺陷修复'].includes(row.workKind)).slice(0,6)
+    assert.deepEqual(preview,{...all,detailEntries:[...new Set([...first,...rework])]})
+    return preview
+  }
+  assert.equal((await previews('')).kpis.entryCount,0)
+  await app.db.query(`INSERT INTO df_work_hour(id,project_id,principal_id,person_name,work_date,target_kind,target_id,target_title,work_kind,minutes,note)
+    SELECT 'p-'||num,$1,$2,$3,date '2026-01-01'+num,'other','test','测试',
+    CASE WHEN num < 9 THEN '验收返工' ELSE '其他' END,15,'明细-'||num FROM generate_series(0,15) num`,[app.project,owner.id,owner.name])
+  const first=await previews('')
+  assert.equal(first.detailEntries.length,12)
+  assert.equal(first.kpis.entryCount,16)
+  assert.equal((await previews('&workKind=验收返工')).detailEntries.length,6)
+  assert.deepEqual((await read('&preview=1&includeEntries=0')).detailEntries,[])
+  await app.db.query("UPDATE df_work_hour SET minutes=0, note='更正' WHERE id='p-15'")
+  const latest=await previews('&entire=1&workKind=验收返工')
+  assert.equal(latest.kpis.totalMinutes,225)
+  assert.equal(latest.detailEntries[0].note,'更正')
+  await app.call('/wh/report?month=0000-01&projectId='+app.project,undefined,app.pm,400)
+  await app.call('/wh/entries?dateFrom=2026-02-01&dateTo=2026-01-01&projectId='+app.project,undefined,app.pm,400)
 })
 
 test('WH-01/04/05/07 · 多身份、自定义细粒度授权、撤权即时生效与外部 Agent 拒绝', async t => {
@@ -310,8 +501,42 @@ test('WH-01/04/05/07 · 多身份、自定义细粒度授权、撤权即时生�
   // Summary-only PM sees aggregate hours, zero detailEntries, and 403 on /entries & /export
   const sumRes = (await f.call(`/wh/report?month=${month}&projectId=${f.project}`, undefined, summaryOnly.headers)).json
   assert.equal(sumRes.kpis.totalHours, 2)
+  assert.equal(sumRes.kpis.totalDays, 0.25)
   assert.equal(sumRes.permissions.detail, false)
   assert.deepEqual(sumRes.detailEntries, [])
+  const preview=(await f.call('/wh/report?month='+month+'&projectId='+f.project+'&preview=1',undefined,summaryOnly.headers)).json
+  assert.deepEqual(preview,sumRes)
+  const aggregate=(await f.call('/wh/report?month='+month+'&projectId='+f.project+'&reqId='+req.id,undefined,summaryOnly.headers)).json
+  assert.equal(aggregate.detail.scopeHours,2)
+  assert.deepEqual(aggregate.detail.entries,[])
+  assert.deepEqual(aggregate.detail.historyByEntry,{})
+  const prefix=f.projects.find(project=>project.id===f.project).prefix
+  const second=(await f.call('/projects',{name:'同编号另一项目',prefix},f.pm)).json
+  const secondReq=(await f.call('/projects/'+second.id+'/commands',{
+    type:'requirement.create',payload:{title:'另一项目的工时'},operationId:randomUUID(),
+  },f.pm)).json.result
+  assert.equal(secondReq.id,req.id)
+  const estimatePath='/wh/report?month='+month+'&projectId='+second.id+'&targetReqId='+req.id+'&detailProjectId='
+  const estimate=(await f.call(estimatePath+second.id,undefined,f.pm)).json.estimate
+  assert.deepEqual(estimate.targets,[{id:secondReq.id,title:secondReq.title}])
+  await f.call(estimatePath+f.project,undefined,f.pm,404)
+  await f.call('/admin',{action:'access',id:summaryOnly.userId,projectId:second.id,previous:null,
+    next:{role:'pm',profileId:exportPm.profileId,profileRevision:1}},f.pm)
+  await f.call('/wh/entries',{action:'create',projectId:second.id,operationId:randomUUID(),workDate:today,
+    targetKind:'requirement',targetId:secondReq.id,workKind:'需求开发',minutes:45,note:'另一项目可见说明'},f.pm)
+  const sharedPath='/wh/report?month='+month+'&projectId=all&includeEntries=0&allTime=0&reqId='+req.id+'&detailProjectId='
+  const visible=(await f.call(sharedPath+second.id,undefined,summaryOnly.headers)).json
+  assert.equal(visible.permissions.detail,false)
+  assert.equal(visible.kpis.totalMinutes,165)
+  assert.deepEqual(visible.detailEntries,[])
+  assert.deepEqual(visible.detail.entries.map(entry=>entry.note),['另一项目可见说明'])
+  assert.deepEqual(Object.keys(visible.detail.historyByEntry),[visible.detail.entries[0].id])
+  assert.doesNotMatch(JSON.stringify(visible),/私密明细说明/)
+  const restricted=(await f.call(sharedPath+f.project,undefined,summaryOnly.headers)).json
+  assert.equal(restricted.detail.scopeMinutes,120)
+  assert.deepEqual(restricted.detail.entries,[])
+  assert.deepEqual(restricted.detail.historyByEntry,{})
+  assert.doesNotMatch(JSON.stringify(restricted),/私密明细说明|另一项目可见说明/)
   await f.call(`/wh/entries?projectId=${f.project}`, undefined, summaryOnly.headers, 403)
   await f.call('/wh/export', { month, projectId: f.project, sheets: ['月度汇总'] }, summaryOnly.headers, 403)
 
@@ -379,14 +604,28 @@ test('WH-05/07 · 真实六表 Excel (.xlsx) 生成、公式前缀纯文本安�
   assert.ok(detailXml.includes('=SUM(A1:A9) + 特殊字符 &lt;&amp;&gt;'))
   assert.ok(detailXml.includes('+1+1 @IMPORTXML'))
 
-  // Recalculate numeric hours in detail sheet (2.5 + 1.5 = 4) and verify summary sheet contains 4 + 未填工作日 + footer outside autoFilter
+  // 旧记录逐笔保留未截断的人天，复算后与按人、日期、需求和版本的合计相符。
+  const sheets = Array.from({length: 6}, (_,i) => files.get(`xl/worksheets/sheet${i+1}.xml`))
+  for (const sheet of sheets) {
+    assert.match(sheet, /人天/)
+    assert.doesNotMatch(sheet, /小时|（h）|\d\s*h\b|undefined|NaN/)
+  }
   const numericVals = [...detailXml.matchAll(/<c r="[A-Z]+\d+" t="n"[^>]*><v>([^<]+)<\/v><\/c>/g)].map(m => Number(m[1]))
-  assert.equal(numericVals.reduce((a, b) => a + b, 0), 4)
+  assert.deepEqual(numericVals.sort((a,b) => a-b), [90/480, 150/480])
+  assert.equal(numericVals.reduce((a, b) => a + b, 0), 0.5)
   const summaryXml = files.get('xl/worksheets/sheet1.xml')
-  assert.ok(summaryXml.includes('<v>4</v>'))
+  assert.ok(summaryXml.includes('<v>0.5</v>'))
+  assert.match(summaryXml, /r="J2" t="n"[^>]*><v>0\.5<\/v>/)
+  assert.match(summaryXml, /r="J3" t="n"[^>]*><v>0\.5<\/v>/)
+  assert.equal(sheets[1].match(/<v>0\.5<\/v>/g)?.length, 2)
+  assert.match(sheets[2], /r="F2" t="n"[^>]*><v>0\.5<\/v>/)
+  assert.match(sheets[2], /r="F3" t="n"[^>]*><v>0\.5<\/v>/)
+  assert.match(sheets[4], /r="H2" t="n"[^>]*><v>0\.1875<\/v>/)
+  assert.match(sheets[5], /r="J2" t="n"[^>]*><v>0\.5<\/v>/)
+  assert.match(sheets[5], /r="J3" t="n"[^>]*><v>0\.5<\/v>/)
   assert.ok(summaryXml.includes('未填工作日'))
   assert.ok(summaryXml.includes('报表版本'))
-  assert.ok(summaryXml.includes('<autoFilter ref="A1:L2"/>'), '合计行不应被包含在自动筛选范围内')
+  assert.ok(summaryXml.includes('<autoFilter ref="A1:K2"/>'), '合计行不应被包含在自动筛选范围内')
   const reqSheetXml = files.get('xl/worksheets/sheet3.xml')
   assert.ok(reqSheetXml.includes('合计'))
 
@@ -553,6 +792,8 @@ test('WH-08/09 · 外部 Agent 多币种/未知费用分析与历史估时中位
   assert.equal(rep.estimate.samples.length, 3)
   assert.deepEqual(rep.estimate.samples.map(s => s.totalHours).sort((a, b) => a - b), [32, 38, 40])
   assert.equal(rep.estimate.excluded.length, 1)
+  assert.deepEqual(rep.estimate.samples.map(s => s.totalDays).sort((a,b) => a-b), [4, 4.75, 5])
+  assert.ok(rep.estimate.samples.every(s => s.reworkDays === 0 && s.devDays === s.totalDays))
 
   const ar = rep.analysis.agentRuns
   assert.equal(ar.totalRuns, 4) // RUN-A deduplicated!
@@ -565,6 +806,8 @@ test('WH-08/09 · 外部 Agent 多币种/未知费用分析与历史估时中位
   assert.equal(rmb.zeroRuns, 1)
   assert.equal(usd.total, 1.5)
   assert.equal(rep.analysis.humanReviewHours, 1)
+  assert.equal(rep.analysis.humanReviewDays, 0.13)
+  assert.equal(rep.kpis.totalDays, 0.13)
   assert.equal(rep.analysis.humanReviewWithRunCount, 1)
   assert.equal(rep.kpis.totalHours, 1) // human review counted once, agent hours NOT mixed into human total!
 
@@ -574,4 +817,13 @@ test('WH-08/09 · 外部 Agent 多币种/未知费用分析与历史估时中位
   const e2 = (await f.call('/wh/estimates', { projectId: f.project, operationId: randomUUID(), reqId: targetReq.id, minutes: 35 * 60, basis: '剔除 40h 异常样本后重算', revision: 1 }, f.pm)).json.result
   assert.equal(e2.revision, 2)
   assert.equal(e2.history.length, 2)
+  const saved = (await f.call('/wh/report?month=' + month + '&projectId=' + f.project + '&targetReqId=' + targetReq.id + '&reqId=' + targetReq.id, undefined, f.pm)).json
+  assert.equal(saved.estimate.currentEstimate.personDays, 4.38)
+  assert.deepEqual(saved.estimate.currentEstimate.history.map(h => h.personDays), [4.38, 4.75])
+  assert.deepEqual(saved.detail.estimateHistory, saved.estimate.currentEstimate.history)
+  assert.equal(saved.detail.estimateDays, 4.38)
+  assert.equal(saved.detail.scopeDays, 0.13)
+  assert.equal(saved.detail.deviation.diffDays, -4.25)
+  assert.equal(saved.detail.deviation.pct, -97.1)
+  assert.deepEqual(saved.requestRows[0].deviation, saved.detail.deviation)
 })

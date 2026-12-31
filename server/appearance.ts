@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { fail, type Context } from './core.ts'
 import { transaction, type Database } from './db.ts'
 import { session } from './identity.ts'
+import { authorize } from './permissions.ts'
 import type { AccountAppearance } from '../src/types.ts'
 
 const revision=z.int().nonnegative()
@@ -37,7 +38,7 @@ export function saveAccountAppearance(db:Database,req:FastifyRequest):Promise<Ac
 
 // Use the project transaction for receipt replay, event logging and SSE.
 export function saveProjectRadii(ctx:Context,payload:unknown){
-  if(ctx.actor.kind!=='human'||ctx.actor.role!=='admin')fail(403,'仅项目管理员可修改组件圆角','FORBIDDEN')
+  authorize(ctx.actor,'project.radii')
   const {expectedRevision,...values}=groups.parse(payload)
   if(expectedRevision!==(ctx.data.radii?.revision??0))fail(409,'圆角已在其他页面更新，请重新读取后再保存','REVISION_CONFLICT')
   ctx.data.radii={...values,revision:expectedRevision+1}

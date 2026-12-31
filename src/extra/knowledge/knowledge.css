@@ -1,0 +1,50 @@
+/* Keep the original 90–94 layouts, adding only controls for real topics, drafts and conflicts. */
+.kbNavItem{width:100%;min-height:38px;height:auto;padding-block:8px;overflow-wrap:anywhere}
+.kbNavItem>span:first-of-type,.kbRowLead>span,.kbTaskSelect>*,.kbIdentity>*{min-width:0}
+.kbNavItem svg,.kbRowLead svg,.kbPaper .kbDoc svg,.kbNavItem .pill,.kbRuleRow .pill,.kbPath svg{flex:none}
+.kb .kbGridTable button>span:nth-child(3){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.kb .kbMeta,.kb .kbDoc,.kb .kbPath,.kb .kbSourceRow,.kb .kbRuleRow,.kb .kbIdentity,.kbModal{overflow-wrap:anywhere}
+.kb .kbDoc,.kbPaper .textbtn{white-space:normal;text-align:left}
+.kb .kbPath .link{flex:none;white-space:nowrap}
+.kb .kbRuleRow>small{white-space:normal;max-width:32%}
+.kb .kbHead .pick{flex:none}
+.kb .kbPaper .kbBottom .link{height:auto}
+.kb .kbTaskSelect{display:grid;gap:12px}
+.kb .kbTaskSelect .search{width:100%}
+.kb :is(.kbIdentity,.kbTaskSelect,.kbJump,.kbEditor) [role=combobox]{width:100%;max-width:100%;min-width:0}
+.kb .kbTopicFields{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:14px}
+.kbTopicFields>div{min-width:0;display:grid;align-content:start;gap:6px;font-size:13px}
+.kb .kbEditor .kbPair{margin-top:0}
+.kb .kbCondition{grid-template-columns:2fr 3fr auto;align-items:end;margin-bottom:8px}
+.kb .kbActions{display:grid;gap:8px;font-size:13px}
+.kb .kbActions .row{gap:8px}
+.kb .kbEditor .fields{min-inline-size:0}
+.kb :is(.kbEditor,.kbIdentity,.kbTaskSelect) [role=combobox] span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.kbExcerpt{white-space:pre-line}
+.ex-modal.modal[role=dialog]:has(.kbModal){width:min(680px,calc(100vw - 24px));max-width:none}
+.kbModal .kbImpact{line-height:1.7}
+.kbModal .kbDiff>div,.kbModal .kbCompare{min-width:0}
+@media(max-width:600px){
+  .skillDirectory .heading{flex-wrap:wrap}
+  .skillDirectory .heading>.row{flex-wrap:wrap}
+  .kb .kbGridTable button{grid-template-columns:minmax(0,1fr) max-content 16px}
+  .kb .kbEditor .kbTopicFields{grid-template-columns:minmax(0,1fr);gap:10px}
+  .kb .kbEditor .kbCondition{grid-template-columns:minmax(0,1fr) auto;gap:6px}
+  .kbCondition>button{grid-column:2;grid-row:1 / span 2;align-self:center}
+  .kb .kbPaper .kbHead.kbLong .kbName h2{grid-column:1/-1;text-wrap:pretty}
+  .kb .kbPaper .kbHead.kbLong button{grid-row:2}
+  .kb .kbPaper .kbHead.kbLong .kbName>:is(.row,.kbMeta){grid-column:1}
+  .kb .kbActions .row{gap:5px}
+  .kb .kbPaper .kbDoc{max-width:100%}
+  .kb .kbIdentity>div{max-width:100%}
+  .kb .kbEditor .footer button{padding-inline:8px}
+  .kb .kbTopicFields .segments{width:fit-content}
+  .kb .kbRuleRow .kbRowLead{gap:6px}
+}
+@media(max-width:390px){
+  .kb .heading{gap:4px}
+  .kb .heading h1{gap:3px}
+  .kb .heading .row{gap:4px}
+  .kb .heading button:not(.iconbtn) svg{display:none}
+  .kb .kbReadSwitch .segments button{padding-inline:5px}
+}

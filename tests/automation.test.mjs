@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { emptyData } from '../server/core.ts'
 import * as automation from '../server/automation/index.ts'
+import { workDetail } from '../server/automation/task-list.ts'
 import { handle as bugCommand } from '../server/extra/index.ts'
 import { handle as work } from '../server/work/index.ts'
 
@@ -223,6 +224,45 @@ function split(f) {
   assert.equal(f.view(a).queue.find(x=>x.id===result[1].id).reason,'前置任务未完成')
   return result
 }
+test('按需求读取进度只汇总已展示的任务，保留最新轮次和任务顺序',()=>{
+  const task={kind:'task',workId:'T1',id:'old',progress:'旧轮次'}
+  const data={requirements:[{id:'R',tasks:[{id:'T2'},{id:'T1'},{id:'T3'}]}],queue:[],decisions:[],handoffs:[],runs:[
+    task,{...task,id:'latest',progress:'新轮次',internal:'不可见字段'},
+    {...task,kind:'bug',id:'bug'},{...task,workId:'T2',id:'other'},{...task,workId:'hidden'},
+  ]}
+  const read=()=>workDetail(data,'requirement','R')
+  assert.deepEqual(Object.keys(read().taskRuns),['T2','T1'])
+  assert.equal(read().taskRuns.T1.id,'latest')
+  assert.equal(read().taskRuns.T1.progress,'新轮次')
+  assert.equal(read().taskRuns.T1.internal,undefined)
+  data.runs=[]
+  assert.ok(!Object.hasOwn(read(),'taskRuns'))
+})
+
+test('Agent 的前置明细沿用父任务顺序，每次按当前单项授权裁剪并隐藏缺失项',()=>{
+  const f=fixture()
+  split(f)
+  const root=f.data.requirements[0]
+  const [first,child]=root.tasks
+  const other={...first,id:'前置二',evidence:'只在开放时出现',state:'已完成'}
+  root.tasks.push(other,{...other,id:'无关的工作项'})
+  first.state='已完成'
+  child.dependsOn=[other.id,first.id,'不存在',other.id]
+  const read=()=>f.view(a).requirements[0].tasks.find(item=>item.id===child.id)
+  assert.deepEqual(read().dependencies.map(item=>item.id),[first.id,other.id])
+  assert.deepEqual(read().dependsOn,[other.id,first.id,other.id])
+  assert.equal(read().hiddenDependencies,1)
+  f.data.itemPolicies=[{kind:'task',id:other.id,revision:1,agentIds:[b.id]}]
+  const restricted=read()
+  assert.deepEqual(restricted.dependencies.map(item=>item.id),[first.id])
+  assert.deepEqual(restricted.dependsOn,[first.id])
+  assert.equal(restricted.hiddenDependencies,3)
+  assert.doesNotMatch(JSON.stringify(restricted),/前置二|只在开放时出现|不存在/)
+  f.data.itemPolicies.length=0
+  root.tasks.reverse()
+  assert.deepEqual(read().dependencies.map(item=>item.id),[other.id,first.id])
+})
+
 test('真实工作项处理器，整条拆分、依赖、交付、独立验证、连续取下一项与 PM 签收分离',()=>{
   const f=fixture(); const items=split(f)
   for (const item of items) {
@@ -984,4 +1024,38 @@ test('已到期进入状态未知的运行不能被暂停改写，本人签发�
   f.data.members.push(qaVerify); f.data.agents.push(qaVerify)
   const claimed=f.act(qaVerify,'automation.claim',{kind:'task',...ref(delivered)})
   assert.equal(claimed.run.agentId,qaVerify.id)
+})
+
+test('缺陷重开后补充复现不应误解除本轮接管，可正常核对交回',()=>{
+  const f=fixture()
+  const original=f.act(qa,'bug.create',bug)
+  const canceled=f.act(qa,'bug.cancel',{...ref(original),reason:'旧版本不再维护'})
+  f.act(qa,'bug.reopen',{...ref(canceled),reason:'新版本复现'})
+  const run=f.next(a).run
+  const taken=f.act(dev,'automation.takeover',{...ref(run),checked:true,reason:'改由人工修复'})
+  for(const detail of ['补充环境','补充第二条路径','补充第三条路径']){
+    f.act(qa,'bug.observe',{...ref(f.data.bugs[0]),detail})
+    assert.equal(f.view(admin).runs.at(-1).state,'已接管')
+  }
+  f.act(dev,'automation.requeue',{...ref(taken),checked:true,reason:'原进程已停止'})
+  assert.equal(f.next(b).item.id,original.id)
+})
+
+test('缺陷接管人必须有能力完成本轮，纯管理角色仍能核对交回',()=>{
+  const f=fixture()
+  const manager={id:'p2',name:'管理者',kind:'human',role:'pm'}
+  f.data.members.push(manager)
+  f.act(qa,'bug.create',bug)
+  const first=f.next(a)
+  const checked=run=>({...ref(run),checked:true,reason:'已核对现场'})
+  assert.throws(()=>f.act(manager,'automation.takeover',checked(first.run)),code(403))
+  f.act(manager,'automation.requeue',checked(first.run))
+  const fix=f.next(a)
+  f.exec(a,fix,'bug.fix',{...ref(fix.item),fix:'修复过滤',build:'b',code:'c',evidence:'自测通过'})
+  const verify=f.next(b)
+  assert.throws(()=>f.act(manager,'automation.takeover',checked(verify.run)),code(403))
+  f.act(manager,'automation.requeue',checked(verify.run))
+  const review=f.next(b)
+  f.act(qa,'automation.takeover',checked(review.run))
+  assert.equal(f.act(qa,'bug.retest',{...ref(review.item),pass:true,verdict:'验证通过'}).state,'已关闭')
 })

@@ -1,5 +1,7 @@
+import {permitsDuty} from '../../src/roles.ts'
 import type { Actor, Context } from '../core.ts'
-import { activeAgent, candidates, frozen, lastRuns, liveReason, policy, running, samePersonOrIssuer, takenOver, workKey } from '../automation/queue.ts'
+import { activeAgent, candidates, frozen, lastRuns, liveReason, policy, running, takenOver, workKey } from '../automation/queue.ts'
+import {independentTaskTester} from '../automation/autonomy.ts'
 import { blockers, dependencies, type Requirement, type Task } from '../work/model.ts'
 import { eligibleHuman, invalid, type Row } from './shared.ts'
 
@@ -12,7 +14,7 @@ function inactiveOwner(ctx: Context, name: string, verification: boolean) {
   if (!member || member.example) return '原负责人不可用，需核对并交接' + action
   if (member.disabled) return '原负责人已停用，需核对并交接' + action
   if (!eligibleHuman(member, verification ? 'task.verify' : 'task.deliver') ||
-      (verification && !['admin','qa'].includes(member.role))) return '原负责人没有' + action + '权限，需核对并交接'
+      (verification && !permitsDuty(member,'verify','qa'))) return '原负责人没有' + action + '权限，需核对并交接'
   return ''
 }
 
@@ -58,17 +60,17 @@ function options(ctx: Context, person: Actor, slots: Slot[], busy: Set<string>) 
   const queue = agent && new Map(candidates({ ...ctx, actor: { ...person, capabilities: agent.capabilities, expiresAt: agent.expiresAt } })
     .filter(c => c.kind === 'task').map(c => [c.item.id, c]))
   const reasons = new Set<string>()
-  const eligible = slots.filter(({ task, action }) => {
+  const eligible = slots.filter(({ req, task, action }) => {
     const verify = action === '验证'
     let reason = ''
-    if (verify && samePersonOrIssuer(ctx, task, person.id, person.name)) reason = '不能验证本人的交付'
+    if (verify && !independentTaskTester(ctx, req, task, person)) reason = '不能验证本人的交付或关联修复'
     else if (!verify && task.owner && task.owner !== person.name) reason = '已有指定负责人'
     else if (queue) {
       const offer = queue.get(task.id)
       if (!offer || offer.action !== (verify ? 'verify' : 'develop')) reason = '授权能力、项目范围或单项策略不匹配'
       else if (offer.reason) reason = offer.reason
       else if (offer.autoAfter && offer.rules.mode === 'auto') reason = '等待自动领取间隔结束'
-    } else if (verify && !['admin','qa'].includes(person.role)) reason = '任务与当前角色不匹配'
+    } else if (verify && !permitsDuty(person,'verify','qa')) reason = '任务与当前角色不匹配'
     else if (!eligibleHuman(person,verify ? 'task.verify' : 'task.claim')) reason = '当前角色未获该任务权限'
     if (reason) reasons.add(reason)
     return !reason

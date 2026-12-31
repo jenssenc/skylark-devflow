@@ -4,12 +4,12 @@ import {hit,type Snapshot,type Entity,type Requirement,type Task} from './model.
 
 export type Entry = {
   category: string, id:string, title:string, label:string, details:string[], date?:string,
-  route?:string, req?:Requirement, task?:Task, decision?:Entity, links?:string[], tab?:number
+  route?:string, req?:Requirement, task?:Task, decision?:Entity, links?:string[], tab?:number, commentId?:string
 }
 const notes=(...values:unknown[])=>values.flatMap(v=>typeof v==='number'?[String(v)]:typeof v==='string'&&v.trim()?[v]:[])
-// Build this index from the current member's detached project view only. A
-// switch of project destroys the whole view, including the query and results.
-export function projectHistory(data:Snapshot,query:string,related=''){
+// Built only from the current member's project snapshot. Searching another
+// term reuses these entries, but a new snapshot always replaces them.
+export function projectEntries(data:Snapshot){
   const rows:Entry[]=[]
   const requirements=new Map(data.requirements.map(r=>[r.id,r]))
   for(const p of data.proposals){
@@ -29,10 +29,14 @@ export function projectHistory(data:Snapshot,query:string,related=''){
     for(const old of req.history??[])rows.push({category:'历史修订',id:req.id,title:old.title,label:'修订 '+old.revision,req,date:old.time,tab:2,
       details:notes(old.desc,old.version,old.design,old.baseline,...(old.criteria??[]),old.guide?.why,old.guide?.heading,old.guide?.change,...(old.guide?.points??[]),...(old.guide?.cases??[]).flat(),old.guide?.acceptance)})
     for(const comment of req.comments)rows.push({category:'讨论',id:req.id,title:req.title,label:comment.by,req,date:comment.time,tab:1,
-      details:notes(comment.body)})
+      commentId:comment.id,details:notes(comment.body)})
     for(const s of req.scenarios??[])rows.push({category:'操作场景',id:s.task,title:s.criterion,label:s.build,req,date:s.time,
       task:req.tasks.find(t=>t.id===s.task),details:notes(req.id,s.code,s.build,scenarioText(s))})
     for(const task of req.tasks){
+      // A task can be found before the first commit. Direct execution is
+      // already represented by the requirement itself.
+      if(!task.direct)rows.push({category:'子任务',id:task.id,title:task.title,label:task.state,date:task.updated,req,task,
+        details:notes(req.id,task.end,task.owner,task.desc,...(task.criteria??[]))})
       for(const s of task.signals??[])rows.push({category:'开发记录',id:task.id,title:task.title,label:s.event.kind,date:s.time,req,task,
         details:notes(req.id,s.event.code,s.event.build,s.event.pr,s.event.status,s.by)})
       for(const round of task.rounds??[])rows.push({category:'交付与验证',id:task.id,title:task.title,label:'第 '+round.round+' 轮',date:round.time,req,task,
@@ -57,6 +61,20 @@ export function projectHistory(data:Snapshot,query:string,related=''){
   }
   for(const v of data.releases)rows.push({category:'发布',id:v.id,title:v.version,label:v.build,route:'versions',date:v.time||v.releasedAt,
     links:v.requirements,details:notes(...(v.requirements??[]),v.audience,v.flags,v.note,v.migration,v.rollbackEvidence)})
-  return rows.filter(row=>(!related||row.req?.id===related||row.links?.includes(related))&&hit(query,row.id,row.title,row.label,row.category,...row.details))
-    .sort((a,b)=>(Date.parse(b.date||'')||0)-(Date.parse(a.date||'')||0))
+  return rows.sort((a,b)=>(Date.parse(b.date||'')||0)-(Date.parse(a.date||'')||0))
+}
+
+export function searchEntries(rows:Entry[],query:string,related=''){
+  const key=query.trim().toLowerCase()
+  const exact:Entry[]=[],others:Entry[]=[]
+  for(const row of rows){
+    if(related&&row.req?.id!==related&&!row.links?.includes(related))continue
+    if(key&&row.id.toLowerCase()===key)exact.push(row)
+    else if(!key||hit(key,row.id,row.title,row.label,row.category,...row.details))others.push(row)
+  }
+  return exact.concat(others)
+}
+
+export function projectHistory(data:Snapshot,query:string,related=''){
+  return searchEntries(projectEntries(data),query,related)
 }

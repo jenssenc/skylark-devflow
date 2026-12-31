@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {web,session} from '../src/work/workspace.fixture.mjs'
-import {testDay} from '../src/wh/testDate.ts'
+import {testDay} from '../src/work/testDate.ts'
 import {ref} from './fixture.mjs'
 
 const button=(p,name)=>p.getByRole('button',{name,exact:typeof name==='string'})
@@ -12,7 +12,7 @@ const save=async (p,name,type)=>{
   assert.equal(res.status(),200)
 }
 test('WH-10 · 开发选择日期、PM 跨窗口收到通知、列表改期和手机清除', {
-  timeout:120000,skip:process.env.DEVFLOW_DATABASE_URL?'本机专用项目':false
+  timeout:120000
 },async t=>{
   const open=await web(t), f=await session(t)
   const account={username:'date-dev',name:'陈扬',role:'dev',password:crypto.randomUUID()}
@@ -47,6 +47,7 @@ test('WH-10 · 开发选择日期、PM 跨窗口收到通知、列表改期和�
   await button(pm,/通知，/).waitFor()
   assert.equal(await button(pm,/提测日期通知/).count(),0)
   await button(p,/我的任务/).first().click()
+  await p.getByRole('tab',{name:/^我进行中/}).click()
   await p.locator('.taskTable').getByText(/预计提测 明天/).first().waitFor()
   await button(p,'需求看板').click()
   await p.locator('.cardbody').getByText(/预计提测 明天/).waitFor()
@@ -66,11 +67,16 @@ test('WH-10 · 开发选择日期、PM 跨窗口收到通知、列表改期和�
   await capture(p,'mobile')
   assert.ok(await table.evaluate(e=>e.scrollWidth<=e.clientWidth+1))
   assert.ok(await target.locator('.wh-plan-link').evaluate(e=>e.getBoundingClientRect().right<=innerWidth))
-  await target.locator('.wh-plan-link').click()
-  await p.getByRole('region',{name:'预计提测日 日历'}).waitFor()
+  await target.locator('.wh-plan-link').press('Enter')
+  const picker=p.getByRole('region',{name:'预计提测日 日历'})
+  await picker.waitFor()
+  await button(picker,'今天').and(p.locator(':focus')).waitFor()
+  assert.equal(await picker.getByRole('button',{name:/^(今天|Today)/}).count(),1)
+  assert.equal(await target.locator('.wh-plan-link').getAttribute('aria-controls'),await picker.getAttribute('id'))
   await capture(p,'calendar')
   await p.keyboard.press('Escape')
   await p.getByRole('region',{name:'预计提测日 日历'}).waitFor({state:'hidden'})
+  await target.locator('.wh-plan-link:focus').waitFor()
   await target.locator('.wh-plan-link').click()
   await p.getByRole('region',{name:'预计提测日 日历'}).waitFor()
   const day=today.endsWith('-01')?'02':'01'

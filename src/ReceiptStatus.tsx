@@ -4,7 +4,7 @@ import {CopyButton} from '@arc/copy-button/copy-button'
 import {Button} from './ui'
 import {useDevflow} from './client'
 import {pendingReceipts,rememberReceipt} from './pendingReceipts'
-import {whGetOperation} from './wh/api'
+import {whOperation,canManageHours} from './workHours'
 
 export function OperationNumber({id}:{id:string}){
   return <div className="row wrap receipt-number">
@@ -31,8 +31,8 @@ function Receipt({id}:{id:string}){
         result=(await receipt(id)).result
       }catch(first:any){
         // WH writes store idempotent receipts in df_work_hour_op rather than df_operation.
-        if(first?.status===404&&first?.code==='NOT_FOUND'){
-          result=(await whGetOperation(activeProject.id,id)).result
+        if(whOperation&&(activeUser.workHours?.enabled||canManageHours(activeUser))&&first?.status===404&&first?.code==='NOT_FOUND'){
+          result=(await whOperation(activeProject.id,id)).result
           rememberReceipt(activeUser.id,activeProject.id,id,false)
           await qc.invalidateQueries({queryKey:['wh']})
         }else{

@@ -11,10 +11,19 @@
 .wh .data td{height:52px;color:var(--foreground)}
 .wh .data .whTotal td{background:var(--ux-head);font-weight:600}
 .wh .whNumbers :is(td,th):not(:first-child){text-align:right}
+.wh .whSort{display:inline-flex;align-items:center;justify-content:flex-end;gap:4px;white-space:nowrap;font:inherit;color:inherit}
+.whSort .whUp{transform:rotate(180deg)}
+.wh .whSort:hover,.wh th:is([aria-sort=ascending],[aria-sort=descending]) .whSort{color:var(--accent-strong,var(--blue))}
+.wh .whItems tr>:first-child,.wh .whRequests tr>:first-child{max-width:min(30vw,380px);overflow:hidden;text-overflow:ellipsis}
+.wh .whRequests tr>:first-child .whSubject{width:100%;white-space:normal;overflow-wrap:anywhere}
+.wh .whRequests tr>th:first-child,.wh .whItems tr>th:first-child{position:sticky;left:0;background:var(--ux-head);z-index:1}
+.whMemberPlan>summary{padding:12px var(--wh-gap);border-top:1px solid var(--border-subtle);font-size:13px;cursor:pointer}
+.whMemberPlan>summary:hover{color:var(--accent-strong,var(--blue))}
 .wh .whNumbers tr>td:first-child,.wh .whCalendar tr>td:first-child,.wh .whCalendar tr>th:first-child,.wh .whGrid tr>:first-child{position:sticky;left:0;z-index:1;background:var(--surface)}
 .wh .whGrid tr>th:first-child,.wh .whCalendar tr>th:first-child{background:var(--ux-head)}
 .wh .whGrid tr>:not(:first-child),.wh .whCalendar tr>:not(:first-child){text-align:center;border-left:1px solid var(--border-subtle)}
 .wh .whGrid{table-layout:fixed;min-width:940px}
+.wh .whShortDates{display:none}
 .wh .whGrid tr>:first-child{width:clamp(248px,24vw,380px)}
 .wh .whGrid td{height:63px;padding:6px 10px}
 .wh .whGrid th{padding:9px 5px}
@@ -38,6 +47,9 @@
 .whPair{grid-template-columns:repeat(2,minmax(0,1fr))}
 .whSplit{grid-template-columns:minmax(0,1.65fr) minmax(320px,1fr)}
 .whExport{grid-template-columns:268px minmax(0,1fr)}
+.whExportScope{display:grid;justify-items:start;gap:6px;border-top:1px solid var(--border-subtle);padding-top:12px;overflow-wrap:anywhere}
+.whExportScope .pill{max-width:100%;white-space:normal;height:auto;text-align:start}
+.whExport .whPad small{max-width:100%;overflow-wrap:anywhere}
 .whLine{padding-block:12px;border-bottom:1px solid var(--border-subtle);font-size:13px}
 .whLine:last-child{border:0}
 .whLine b{text-align:right}
@@ -53,8 +65,26 @@
 .whMetrics>div{padding-inline:20px}
 .whMetrics>div+div{border-left:1px solid var(--border)}
 .whMetrics strong{display:block;margin:4px 0;font-size:21px}
+.wh .whMetrics strong .whDifference{display:inline-flex;flex-wrap:wrap;line-height:1.4}
+.wh .whMetrics .whDifference>span{white-space:nowrap}
 .whMemo{white-space:normal;min-width:220px}
 .whDialog[role=dialog]{width:min(1040px,calc(100% - 24px));max-width:none;max-height:90dvh;overflow:auto}
+.modal.whQuick[role=dialog]{display:flex;flex-direction:column;width:min(840px,calc(100% - 24px));max-width:none;max-height:90dvh;overflow:hidden}
+.whQuickBody{overflow:auto;overscroll-behavior:contain;min-height:0}
+.whQuickBody .whStack,.whQuickBody .whPair{min-width:0}
+.whQuickTitle{gap:10px}
+.whQuickTitle>b{flex:1 1 240px;min-width:0;overflow-wrap:anywhere}
+.whQuick .whMetrics{border-bottom:1px solid var(--border-subtle);padding-block:14px}
+.whQuick .whMetrics strong{font-size:18px;line-height:1.4;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.whQuick .whMetrics>div{padding-inline:12px}
+.whQuick .whLine{padding-block:7px}
+.whQuick .whLine:first-child{padding-top:0}
+.whQuick .whLine:last-child{padding-bottom:0}
+.whQuick .whBar{grid-template-columns:64px minmax(20px,1fr) auto 48px}
+.whQuickRecords summary{cursor:pointer;font-weight:500;font-size:14px;padding:6px 0}
+.whQuickRecords .tableScroll{max-height:40dvh}
+.whQuickEmpty{display:block;text-align:center;padding:12px}
+.whQuick .footer{margin-top:16px}
 .whDialog .tableScroll,.whSample .tableScroll{max-height:50vh}
 .whSample .data th,.whDialog .data th{position:sticky;top:0;z-index:2}
 .whSample .whFoot{display:none}
@@ -71,7 +101,22 @@
  .wh .whMetrics{grid-template-columns:1fr 1fr;row-gap:14px}
  .wh .whMetrics>div{padding-inline:12px}
  .wh .whMetrics>div:nth-child(3){border:0}
+ .wh .whMetrics strong .whDifference{font-size:15px}
+ .wh .whMemberPlan .whNumbers{table-layout:fixed;width:100%;min-width:0}
+ .wh .whMemberPlan .whNumbers tr>:is(th,td){padding-inline:4px;white-space:normal;overflow-wrap:anywhere;font-size:12px;line-height:1.45}
+ .wh .whMemberPlan .whNumbers tr>:first-child{position:static;width:24%}
+ .wh .whMemberPlan .whNumbers tr>:last-child{width:22%}
+ .wh .whRequests :is(th,td),.wh .whItems :is(th,td){padding-inline:9px}
+ .wh .whRequests tr>:first-child,.wh .whItems tr>:first-child{min-width:110px;max-width:33vw;white-space:normal;overflow-wrap:anywhere}
+ .wh[data-wh=wh-requests] .whFoot small{line-height:1.45}
+ .wh[data-wh=wh-detail] .whHead small{line-height:1.45}
  .wh .whGrid{min-width:780px}
+ .wh .whWeekNav{width:100%;gap:4px;flex-wrap:nowrap}
+ .wh .whWeekNav b{flex:1;text-align:center;font-size:13px;line-height:1.35}
+ .wh .whWeekNav .whFullDates{display:none}
+ .wh .whWeekNav .whShortDates,.wh .whWeekNav small{display:block;white-space:nowrap}
+ .wh .whWeekNav small{font-size:11px;font-weight:400}
+ .wh .whWeekNav button:last-child{padding-inline:10px}
  .wh .whGrid tr>:first-child{width:148px;white-space:normal}
  .wh .whGrid :is(th,td):first-child{padding-inline:10px}
  .wh .whGrid small{font-size:11px}

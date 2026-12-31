@@ -1,3 +1,4 @@
+import {hasDuty} from '../../src/roles.ts'
 import { fail, type Actor, type Context } from '../core.ts'
 import { authorize } from '../permissions.ts'
 
@@ -15,13 +16,13 @@ export function conflict(message: string): never {
   return fail(409, message, 'STATE_CONFLICT')
 }
 export function human(ctx: Context, ...roles: string[]) {
-  if (ctx.actor.kind !== 'human' || (roles.length && ctx.actor.role !== 'admin' && !roles.includes(ctx.actor.role))) denied()
+  if (ctx.actor.kind !== 'human' || (roles.length && !hasDuty(ctx.actor,...roles))) denied()
 }
 // Check the proposed recipient against the same custom role policy as dispatch.
 // The caller still checks the domain role, ownership and current work state.
 export function eligibleHuman(member: Actor, command: string) {
   if (member.kind !== 'human' || member.disabled || member.example) return false
-  if (!member.profileId) return true
+  if (!member.profileId && !member.roles) return true
   try { authorize(member, command); return true }
   catch (error) {
     if ((error as { code?: string }).code === 'ROLE_PERMISSION') return false

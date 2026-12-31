@@ -74,11 +74,18 @@ test('Web · 新建/编辑需求结构化录入、本地附件上传下载与导
   })
   await d.getByRole('link', { name: '补充验收清单.md', exact: true }).waitFor()
 
-  // Add a structured external link too.
-  await d.getByRole('button', { name: '添加外链', exact: true }).click()
+  // Link fields stay visible, and clearing a draft leaves uploaded files intact.
+  const links = d.getByRole('group', { name: '外部链接' })
+  await links.getByLabel('附件名称').fill('临时名称')
+  await links.getByRole('button', { name: '添加外链' }).click()
+  await links.getByText('请填写有效的 HTTPS 链接').waitFor()
+  await links.getByRole('button', { name: '清空外链' }).click()
+  assert.equal(await links.getByLabel('附件名称').inputValue(), '')
+  await d.getByRole('link', { name: '补充验收清单.md', exact: true }).waitFor()
   await d.getByLabel('附件名称', { exact: true }).fill('原型设计说明')
   await d.getByLabel('链接地址', { exact: true }).fill('https://example.com/proto')
-  await d.getByRole('button', { name: '确认添加', exact: true }).click()
+  await d.getByRole('button', { name: '添加外链', exact: true }).click()
+  assert.equal(await links.getByLabel('链接地址').inputValue(), '')
   await d.getByRole('link', { name: '原型设计说明', exact: true }).waitFor()
 
   // Mobile layout check inside dialog before submitting.

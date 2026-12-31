@@ -91,9 +91,22 @@ test('Bug 媒体附件：图片/视频校验、Range 播放、项目隔离、权
   assert.match(fullRes.headers.get('content-security-policy') ?? '', /sandbox/)
   assert.equal(fullRes.headers.get('accept-ranges'), 'bytes')
   assert.deepEqual(Buffer.from(await fullRes.arrayBuffer()), MP4)
+  const tag = fullRes.headers.get('etag')
+  assert.match(tag, /^"[a-f0-9]{64}"$/)
+  assert.match(fullRes.headers.get('cache-control'), /private, no-cache/)
+  const mediaUrl = f.url + '/api' + f.base + '/media/' + vidMp4.id
+  const head = await fetch(mediaUrl, {method:'HEAD',headers:dev})
+  assert.equal(head.headers.get('content-length'), String(MP4.length))
+  assert.equal(await head.text(), '')
+  const cached = await fetch(mediaUrl,{headers:{...dev,'if-none-match':'W/'+tag}})
+  assert.equal(cached.status,304)
+  assert.equal(await cached.text(),'')
+  const miss = await fetch(mediaUrl,{headers:{...dev,'if-range':'"older"',range:'bytes=1-3'}})
+  assert.equal(miss.status,200)
+  assert.deepEqual(Buffer.from(await miss.arrayBuffer()),MP4)
 
   const rangeRes = await fetch(`${f.url}/api/projects/${f.project}/media/${vidMp4.id}`, {
-    headers: { ...dev, range: 'bytes=0-7' },
+    headers: { ...dev, range: 'bytes=0-7', 'if-range': tag },
   })
   assert.equal(rangeRes.status, 206)
   assert.equal(rangeRes.headers.get('content-range'), `bytes 0-7/${MP4.length}`)
@@ -103,6 +116,15 @@ test('Bug 媒体附件：图片/视频校验、Range 播放、项目隔离、权
     headers: { ...dev, range: 'bytes=99999-' },
   })
   assert.equal(badRangeRes.status, 416)
+  for (const [range, expected] of [
+    ['bytes=-7', MP4.subarray(-7)], ['bytes=9-', MP4.subarray(9)], ['bytes=0-0', MP4.subarray(0, 1)],
+    ['bytes=5-9999', MP4.subarray(5)], ['bytes=-9999', MP4], ['bytes=9-5'], ['bytes=-0'], ['bytes=0-1,3-5'], ['bytes=-'],
+  ]) {
+    const response = await fetch(f.url+'/api'+f.base+'/media/'+vidMp4.id, {headers:{...dev,range}})
+    assert.equal(response.status, expected ? 206 : 416, range)
+    if (expected) assert.deepEqual(Buffer.from(await response.arrayBuffer()), expected, range)
+    else assert.equal(response.headers.get('content-range'), 'bytes */'+MP4.length)
+  }
 
   const dlRes = await fetch(`${f.url}/api/projects/${f.project}/media/${imgPng.id}?download=1`, { headers: qa })
   assert.equal(dlRes.status, 200)

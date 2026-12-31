@@ -1,8 +1,9 @@
+import {Section} from './Section'
 import {useState} from 'react'
-import {Alert,Checkbox} from '../ui'
+import {Alert,Checkbox,Select} from '../ui'
 import {useWork} from './context'
 import {Fact,Reference,Sheet,useFields} from './controls'
-import {canHandoff,dependencies,stamp,type Entity,type Requirement,type Task} from './model'
+import {canHandoff,canRedirect,canWork,dependencies,stamp,type Entity,type Requirement,type Task} from './model'
 import {useExpiry} from './expiry'
 import {brief} from './brief'
 import {useRevision} from './revision'
@@ -20,8 +21,35 @@ export function HandoffNotes({task}:{task:Task}){
   const {data}=useWork()
   const entries=data.handoffs.filter(h=>h.kind==='task'&&h.workId===task.id&&!h.runId).reverse()
   if(!entries.length)return null
-  return <details className="work-more" open={task.state==='待领取'}><summary>人工交接 · {entries.length}</summary>
-    {entries.map(h=><HandoffNote key={h.id} entry={h}/>)}</details>
+  return <Section title={<>人工交接 · {entries.length}</>}>
+    {entries.map(h=><HandoffNote key={h.id} entry={h}/>)}</Section>
+}
+export function RedirectDialog({req,task,back}:{req:Requirement,task:Task,back:()=>void}){
+  const {data,members,user,act,close,notify}=useWork()
+  const rev=useRevision(task,req.tasks.find(t=>t.id===task.id))
+  const [target,setTarget]=useState(task.owner?'pool':'')
+  const [checked,confirm]=useState(false)
+  const {field,values}=useFields()
+  const choices=members.filter(m=>canWork(m)&&m.name!==task.owner)
+  const next=choices.find(m=>m.id===target)
+  const pool=target==='pool'&&!!task.owner
+  const waiting=dependencies(req,task).length>0
+  const available=canRedirect(data,user,req,rev.base)&&rev.base.owner===task.owner
+  async function submit(){
+    const saved=await act('task.reassign',{...rev.ref,owner:pool?'':next?.name,checked,reason:values.reason})
+    close();notify(saved.id+(pool?' 已撤回指派，待领取':' 已指派给 '+saved.owner))
+  }
+  return <Sheet title={task.owner?'撤回或改派':'指派子任务'} close={back} submit={submit}
+    disabled={!available||rev.changed||!!task.owner&&!checked||!pool&&!next} label={pool?'撤回指派':task.owner?'确认改派':'确认指派'}>
+    {rev.notice}<Reference item={task}/>
+    {!available&&<Alert title="任务归属或执行状态已变化，请重新打开" tone="warning"/>}
+    <Fact label="原负责人">{task.owner||'未指派'}</Fact>
+    <Select label="交给谁" placeholder="选择成员" value={target} onValueChange={setTarget}
+      options={[...(task.owner?[{label:'公开待领取',value:'pool'}]:[]),...choices.map(m=>({value:m.id,label:m.name+(m.id===user.id?'（我）':'')}))]}/>
+    <small>{waiting?'前置任务完成后才可领取。':pool?'撤回后，项目成员均可领取。':'指派后直接进入对方的「我进行中」。'}保留原任务、依赖和记录。</small>
+    {task.owner&&<>{field('reason','交接说明','选填，说明进度或需要保留的工作')}
+      <Checkbox label="已核对原负责人的工作和未提交成果" checked={checked} onCheckedChange={v=>confirm(v===true)}/></>}
+  </Sheet>
 }
 export function HandoffDialog({req,task,back}:{req:Requirement,task:Task,back:()=>void}) {
   const {data,user,close,notify,act}=useWork()

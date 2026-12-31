@@ -1,5 +1,26 @@
 import type {Task} from './model'
 
+// A text reference can identify a parent clause only when it is unique.
+// Keep the original row numbers so a PM can correct a draft without losing it.
+export function repeatedCriteria(rows?:readonly string[]|null){
+  const indices=new Map<string,number>(),duplicates=new Set<number>()
+  rows?.forEach((row,index)=>{
+    const term=row.trim()
+    if(!term)return
+    const previous=indices.get(term)
+    if(previous){duplicates.add(previous);duplicates.add(index+1)}
+    else indices.set(term,index+1)
+  })
+  return [...duplicates].sort((a,b)=>a-b)
+}
+
+// A reassignment does not erase the authors of earlier rounds. Prefer the
+// principal captured at submission, falling back to names on older records.
+export function contributed(rounds:readonly {byId?:string,by?:string}[]|undefined,name:string,id?:string,issuerId?:string,issuerName?:string){
+  return !!rounds?.some(d=>d.byId&&id?d.byId===id||d.byId===issuerId:
+    !!d.by&&(d.by===name||d.by===issuerName))
+}
+
 export const kinds={api:'接口',schema:'数据结构',environment:'环境'}
 export type Kind=keyof typeof kinds
 export const basisKinds=Object.keys(kinds) as Kind[]
@@ -29,7 +50,7 @@ export function basisImpact(rows:Basis[],kind:Kind,from:string){
 }
 // Compare snapshots by the check order recorded in this delivery. Equal UTC
 // timestamps occur when a change and its first verification share a transaction.
-export function unchecked(t:Task,terms:string[],scope:number) {
+export function unchecked(t:Task,terms:string[],scope:number,archived=false) {
   const d=t.rounds?.at(-1)
   if(!d)return terms
   const after=new Map<string,number>()
@@ -42,6 +63,7 @@ export function unchecked(t:Task,terms:string[],scope:number) {
   for(const [index,c] of (d.checks??[]).entries()){
     if(c.scopeRevision!==scope)continue
     if(c.pass!==true||c.build!==d.build||!c.by||!c.verdict||c.by===d.by||c.by===t.owner||c.byId&&c.byId===d.byId)return terms
+    if(!archived&&contributed(t.rounds,c.by,c.byId,c.issuedBy))continue
     for(const term of c.criteria??[]){
       if(index<(after.get(term)??0))continue
       const row=current.get(term)

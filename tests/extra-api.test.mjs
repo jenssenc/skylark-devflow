@@ -269,6 +269,8 @@ test('PG · 设计场景与页面模型实际对接，文件原文、复测、�
   assert.equal((await view()).revision, revision)
   const sample = data.bugs.find(b => b.id === 'BUG-03')
   assert.ok(bugRights(sample, user.role, user.name).retest)
+  const liveBlocks = () => act('bug.list', { blocking: true, task: sample.task })
+  assert.ok((await liveBlocks()).items.some(b => b.id === sample.id))
   const current = sample.rounds.at(-1)
   const fixed = await act('bug.retest', { ...ref(sample), code: current.code, build: current.build, round: current.round,
     pass: true, verdict: '实际文件未出现隐藏列' })
@@ -294,6 +296,8 @@ test('PG · 设计场景与页面模型实际对接，文件原文、复测、�
   ])
   assert.deepEqual(ideas.items.map(i => i.id), imported.file.ids)
   assert.ok(bugs.items.some(b => b.id === sample.id))
+  assert.ok(!(await liveBlocks()).items.some(b => b.id === sample.id))
+  assert.ok((await act('bug.list', { block: true, blocking: false, state: '已关闭' })).items.some(b => b.id === sample.id))
   assert.equal(versions.items.length, 1)
   assert.equal(versions.total, data.versions.length)
   assert.equal(Object.values(skills.groups).reduce((sum, value) => sum + value, 0), skills.total)

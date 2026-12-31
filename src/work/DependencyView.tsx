@@ -1,3 +1,4 @@
+import {Section} from './Section'
 import {useState} from 'react'
 import {ArrowRight} from 'lucide-react'
 import {Alert, Select} from '../ui'
@@ -18,7 +19,7 @@ export function DependencyView({req}:{req:Requirement}) {
   const task=req.tasks.find(t=>t.id===selected)??req.tasks.find(t=>t.dependsOn?.length)??req.tasks[0]
   if(!task)return null
   const graph=relations(req.tasks,task.id)
-  return <details className="work-relations work-more"><summary>依赖与工作范围</summary><div className="fields">
+  return <Section className="work-relations" title="依赖与工作范围"><div className="fields">
     <Select label="查看任务关系" options={req.tasks.map(t=>({value:t.id,label:t.id+' · '+t.title}))} value={task.id} onValueChange={v=>{if(v)setSelected(v)}}/>
     <div className="work-graph">
       <div><small>直接前置</small>{graph.prerequisites.length?graph.prerequisites.map(t=><Node key={t.id} task={t} select={setSelected}/>):<small>无</small>}</div>
@@ -29,5 +30,5 @@ export function DependencyView({req}:{req:Requirement}) {
       <small>含间接依赖，前置 {graph.before.size} 项，后续 {graph.after.size} 项。{graph.recheck.length>0&&'当前交付退回后需复验 '+graph.recheck.map(t=>t.id).join('、')}</small>}
     <ScopeSummary req={req} task={task}/>
     <Link onClick={()=>open({kind:'task',req,task})}>查看 {task.id} 任务详情</Link>
-  </div></details>
+  </div></Section>
 }

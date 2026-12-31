@@ -13,7 +13,7 @@ const technical = new Map<string, string[]>([
   ['requirement.claim', ['plan', 'develop']], ['requirement.testDate', ['plan', 'schedule']],
   ['requirement.accept', ['accept']], ['requirement.move', ['accept']],
   ['task.create', ['plan']], ['task.claim', ['develop']],
-  ['task.deliver', ['develop']], ['task.assist', ['develop']], ['task.resume', ['develop']],
+  ['task.deliver', ['develop']], ['task.assist', ['develop']], ['task.resume', ['develop','plan']],
   ['task.integrate', ['verify']], ['task.verify', ['verify']], ['task.feedback', ['accept']],
   ['decision.create', ['plan', 'develop']],
   ['requirement.comment', ['plan', 'develop', 'verify', 'fix', 'request', 'schedule', 'accept']],

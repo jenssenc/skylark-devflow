@@ -1,13 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {web, session} from '../src/work/workspace.fixture.mjs'
-import {testDay} from '../src/wh/testDate.ts'
-import {shiftDay} from '../src/wh/ganttModel.ts'
+import {testDay} from '../src/work/testDate.ts'
+import {shiftDay} from '../src/work/ganttModel.ts'
 import {ref} from './fixture.mjs'
 
 test('WH-11 · 需求看板甘特表视图切换、跨版本对照、风险筛选、返回还原与窄屏', {
   timeout: 120000,
-  skip: process.env.DEVFLOW_DATABASE_URL ? '本机专用项目' : false,
 }, async t => {
   const open = await web(t), f = await session(t)
   const today = testDay(Date.now())
@@ -113,10 +112,12 @@ test('WH-11 · 需求看板甘特表视图切换、跨版本对照、风险筛�
   await page.goto(page.url().split('#')[0] + '#wh-gantt')
   await page.locator('main[data-wh="wh-gantt"]').waitFor()
   assert.equal(await page.locator('.gx-days > div').count(), 7)
-  const filterToggle = page.locator('.gx-filter-toggle')
-  assert.equal(await filterToggle.getAttribute('aria-expanded'), 'false')
-  await filterToggle.click()
-  assert.equal(await filterToggle.getAttribute('aria-expanded'), 'true')
+  const tools = page.locator('main>.toolbar')
+  await tools.getByRole('searchbox').waitFor()
+  for(const name of ['选择版本','全部方向','全部标签','负责人'])await tools.getByRole('combobox',{name,exact:true}).waitFor()
+  await tools.getByRole('button',{name:'只看加急'}).click()
+  await page.getByRole('button',{name:'清除筛选'}).click()
+  assert.equal(await rows().count(), 4)
   assert.ok(await page.locator('.canvas').evaluate(el => el.scrollWidth <= el.clientWidth + 1))
   await page.getByRole('button', { name: '切换深色' }).click()
   assert.ok(await page.locator('.canvas').evaluate(el => el.scrollWidth <= el.clientWidth + 1))

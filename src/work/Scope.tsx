@@ -1,3 +1,4 @@
+import {Section} from './Section'
 import {Alert} from '../ui'
 import {useWork} from './context'
 import {Btn,Fact,Link,Reference,Sheet,useFields} from './controls'
@@ -16,10 +17,10 @@ export function scopeInput(v:Fields['values'],t?:Task){
   const until=v.resourceUntil&&v.resourceUntil===localDeadline(t?.resourceUntil)?t?.resourceUntil:iso(v.resourceUntil)
   return {worktree:v.worktree?.trim()||'',resources:lines(v.resources),resourceUntil:until||''}
 }
-export function ScopeFields({fields:{field}}:{fields:Fields}){
-  return <>{field('worktree','工作树别名','使用项目内的别名，不填本机路径')}
+export function ScopeFields({fields:{field},simple=false}:{fields:Fields,simple?:boolean}){
+  return <>{!simple&&field('worktree','工作树别名','使用项目内的别名，不填本机路径')}
     {field('resources','工作范围','每行一项，如 规则/导出权限、表/字段、接口/导出、组件/列表','area')}
-    {field('resourceUntil','预计占用截止（北京时间）','','datetime-local')}</>
+    {!simple&&field('resourceUntil','预计占用截止（北京时间）','','datetime-local')}</>
 }
 function useScopeTime(){
   const {data}=useWork()
@@ -38,16 +39,21 @@ export type ScopeAction={kind:'update'|'release'}|{kind:'negotiate',peer:Task}
 function manages(r:Requirement,t:Task,user:ReturnType<typeof useWork>['user']){
   return !closed(r)&&t.state!=='已完成'&&(canPlan(user,r)||canDevelop(user)&&t.owner===user.name)
 }
+export function ScopeActions({req,task,edit}:{req:Requirement,task:Task,edit:(action:ScopeAction)=>void}) {
+  const {user,data}=useWork()
+  if(!manages(req,task,user)||executionHeld(data.runs.findLast(x=>x.workId===task.id),user.name))return null
+  return <><Btn size="sm" onClick={()=>edit({kind:'update'})}>更新工作范围</Btn>
+    {!!scopeLabels(task).length&&<Btn size="sm" onClick={()=>edit({kind:'release'})}>释放占用</Btn>}</>
+}
 export function ScopeSummary({req,task:t,edit}:{req:Requirement,task:Task,edit?:(action:ScopeAction)=>void}) {
   const {user,data,open}=useWork()
   const now=useScopeTime()
   const labels=scopeLabels(t)
-  const history=t.resourceHistory??[],records=t.negotiations??[]
+  const history=t.resourceHistory??[]
   const conflicts=scopeConflicts(data.requirements,t,now)
   const active=conflicts.filter(c=>c.agreement?.state!=='已解除')
   const resolved=conflicts.filter(c=>c.agreement?.state==='已解除')
   const involved=manages(req,t,user)
-  const canEdit=edit&&involved&&!executionHeld(data.runs.findLast(x=>x.workId===t.id),user.name)
   const ended=t.state==='已完成'||closed(req)
   function row({task:peer,common,agreement}:typeof conflicts[number]) {
     const parent=selectItem(data.requirements,peer.id).req!
@@ -65,10 +71,13 @@ export function ScopeSummary({req,task:t,edit}:{req:Requirement,task:Task,edit?:
       {!!labels.length&&<small>{ended?'任务已结束，不再占用':expired(t,now)?'占用已到期':!t.owner?'待领取后占用':t.resourceUntil?'预计占用至':'未设占用截止'} {!ended&&stampIf(t.resourceUntil)}</small>}
     </Fact>}
     {active.length>0&&<Alert title="工作范围重叠" tone="warning">{active.map(row)}<small>双方可约定先后顺序、共定接口或确认互不影响。</small></Alert>}
-    {resolved.length>0&&<details className="work-more"><summary>已解除的重叠 · {resolved.length}</summary>{resolved.map(row)}</details>}
-    {canEdit&&<div className="row wrap"><Link onClick={()=>edit({kind:'update'})}>更新工作范围</Link>
-      {!!labels.length&&<Link onClick={()=>edit({kind:'release'})}>释放占用</Link>}</div>}
-    {!!(records.length||history.length)&&<details className="work-more"><summary>占用与协商记录</summary>
+    {resolved.length>0&&<Section title={<>已解除的重叠 · {resolved.length}</>}>{resolved.map(row)}</Section>}
+    {!edit&&<ScopeHistory task={t}/>}
+  </>
+}
+export function ScopeHistory({task:t}:{task:Task}) {
+  const history=t.resourceHistory??[],records=t.negotiations??[]
+  return records.length||history.length?<Section title="占用与协商记录">
       {records.toReversed().map(a=><div className="work-overlap" key={a.id}>
         <b>{a.state} · {a.left.id} {a.left.owner} ↔ {a.right.id} {a.right.owner}</b>
         <small>{a.common.join('、')} · {a.by} · {stamp(a.time,true)}</small><span>{a.reason}</span>
@@ -77,8 +86,7 @@ export function ScopeSummary({req,task:t,edit}:{req:Requirement,task:Task,edit?:
         <b>{h.reason} · {h.by} · {stamp(h.time,true)}</b>
         <small>{h.owner||'未指派'} · {scopeLabels(h).join('、')||'已释放'} {stampIf(h.resourceUntil)}</small>
       </div>)}
-    </details>}
-  </>
+    </Section>:null
 }
 const stampIf=(s?:string)=>s?stamp(s,true):''
 

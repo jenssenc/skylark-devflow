@@ -1,7 +1,11 @@
+import {permitsDuty} from '../../src/roles.ts'
 import {lookupScenario} from '../work/scenarios.ts'
+import {resumeAfterRepair} from '../work/evidence.ts'
+import {saveBodyLinks} from '../work/body-links.ts'
 import {scenarioText} from '../../src/work/scenario-data.ts'
 import { nextId, uid, type Context } from '../core.ts'
 import { readResolvedMedia } from '../media.ts'
+import { commitId,distinctBuild } from '../automation/contract.ts'
 import { activeAgent, frozen, lastRuns, reviewStatus, running, samePersonOrIssuer, takenOver, workKey } from '../automation/queue.ts'
 import { bool, change, choice, conflict, denied, eligibleHuman, entity, event, expected, human, invalid, isSelf, optional, required, stamp, state, unsupported, type Row } from './shared.ts'
 
@@ -9,14 +13,23 @@ const capabilities = new Map([
   ['bug.create', 'report'], ['bug.claim', 'fix'], ['bug.fix', 'fix'], ['bug.retest', 'verify'],
 ])
 
-function canRetest(ctx: Context, bug: Row) {
+export function canRetest(ctx: Context, bug: Row) {
   if (samePersonOrIssuer(ctx, bug, ctx.actor.id, ctx.actor.name)) return false
   return ctx.actor.kind === 'agent' || (eligibleHuman(ctx.actor,'bug.retest') &&
-    (['qa', 'admin'].includes(ctx.actor.role) || isSelf(ctx, bug.authorId, bug.author)))
+    (permitsDuty(ctx.actor,'verify','qa') || isSelf(ctx, bug.authorId, bug.author)))
 }
 
-function canRepair(actor: Context['actor']) {
-  return ['dev','admin'].includes(actor.role) && eligibleHuman(actor,'bug.claim') && eligibleHuman(actor,'bug.fix')
+export function canRepair(actor: Context['actor']) {
+  return permitsDuty(actor,'develop','dev') && eligibleHuman(actor,'bug.claim') && eligibleHuman(actor,'bug.fix')
+}
+
+// A distinct label alone cannot turn the reported delivery into a repair.
+function failedInput(ctx:Context,bug:Row,code:string,build:string){
+  if(!bug.block||!bug.reportedBuild)return false
+  if(build===bug.reportedBuild)return true
+  const req=ctx.data.requirements.find(r=>r.id===bug.req)
+  const task=req?.tasks.find((t:Row)=>t.id===bug.task)
+  return task?.rounds?.some((d:Row)=>d.build===bug.reportedBuild&&d.code===code)
 }
 
 // A completed repair can require manual handoff if the assigned agent loses
@@ -134,8 +147,10 @@ function create(ctx: Context, p: Row) {
   const bug = {
     ...fields, ...assigned, ...(scenario&&{scenario:scenario.id}), ...(media.length && { media }), id: nextId(data, 'BUG'), author: actor.name, authorId: actor.id, state: '待领取',
     revision: 1, created: now, updated: now, fix: '', verdict: '', round: 0, rounds: [],
-    logs: [{ ...stamp(ctx), action: 'bug.create', from: '', to: '待领取', reason: '' }],
+    logs: [{ ...stamp(ctx), action: 'bug.create', revision: 1, from: '', to: '待领取', reason: '' }],
   }
+  const bodyMarks=saveBodyLinks(ctx,'bug',bug,p.bodyMarks)
+  if(bodyMarks)Object.assign(bug,{bodyMarks})
   data.bugs.unshift(bug)
   return event(ctx, 'bug.create', bug, { req, task, block: bug.block })
 }
@@ -164,9 +179,75 @@ export function bugCommand(ctx: Context, type: string, p: Row) {
     const observations:Row[]=bug.observations??[]
     if(observations.some(x=>x.byId===actor.id&&x.build===build&&x.detail===detail&&x.scenario===scenario?.id&&((x.media??[]).map((m:Row)=>m.id).join(',')===mediaKey)))return bug
     if(observations.length>=100)conflict('此缺陷已有 100 条复现记录')
+    const bodyMarks=saveBodyLinks(ctx,'bug',bug,p.bodyMarks,undefined,{index:observations.length,detail})
     // Advancing the issue revision protects an open retest draft. The build,
     // independent verdict and original issue state are left unchanged.
-    return change(ctx,type,bug,{observations:[...observations,{...stamp(ctx),build,detail,...(scenario&&{scenario:scenario.id}),...(media.length&&{media})}]})
+    const log={...stamp(ctx),action:type,revision:bug.revision+1,from:bug.state,to:bug.state,reason:''}
+    return change(ctx,type,bug,{logs:[...(bug.logs??[]),log],observations:[...observations,{...stamp(ctx),build,detail,...(bodyMarks&&{bodyMarks}),...(scenario&&{scenario:scenario.id}),...(media.length&&{media})}]})
+  }
+  if (type === 'bug.edit') {
+    if (agent) denied('仅项目成员可编辑缺陷')
+    if (!permitsDuty(actor, 'bug', 'pm', 'qa') && !isSelf(ctx, bug.authorId, bug.author)) {
+      denied('仅提报人、产品负责人或测试人员可编辑缺陷')
+    }
+    state(bug, '待领取', '修复中', '待复测', '复测驳回', '已挂起')
+    const run = data.runs.findLast(r => r.kind === 'bug' && r.workId === bug.id)
+    if (locked(ctx, bug, run)) conflict('请先核对并交回当前执行权')
+    let req = p.req === undefined ? (bug.req ?? '') : optional(p.req, '需求编号', 128)
+    let task = p.task === undefined ? (req === (bug.req ?? '') ? (bug.task ?? '') : '') : optional(p.task, '任务编号', 128)
+    if (task) {
+      const parent = data.requirements.find(r => r.tasks?.some((t: Row) => t.id === task))
+      if (!parent || (req && req !== parent.id)) invalid('关联任务不存在或不属于该需求')
+      req = parent.id
+    }
+    if (req) entity(data.requirements, req, '关联需求')
+    const patch: Row = {
+      title: p.title === undefined ? bug.title : required(p.title, '缺陷标题', 240),
+      desc: p.desc === undefined ? bug.desc : required(p.desc, '复现步骤和实际表现'),
+      expect: p.expect === undefined ? bug.expect : required(p.expect, '预期结果'),
+      req, task,
+      priority: p.priority === undefined ? bug.priority : choice(p.priority, '优先级', ['高', '中', '低']),
+      block: p.block === undefined ? !!bug.block : bool(p.block, '阻塞标记'),
+      reportedBuild: p.build === undefined ? (bug.reportedBuild ?? '') : optional(p.build, '报告构建', 256),
+      reportEvidence: p.evidence === undefined ? (bug.reportEvidence ?? '') : optional(p.evidence, '报告依据'),
+    }
+    const nextMedia = p.mediaIds === undefined ? (bug.media ?? []) : readResolvedMedia(ctx, p.mediaIds)
+    const prevMedia = bug.media ?? []
+    const mediaChanged = nextMedia.length !== prevMedia.length || nextMedia.some((m: Row, i: number) => m.id !== prevMedia[i]?.id)
+    if (p.mediaIds !== undefined) patch.media = nextMedia
+    let ownerChanged = false
+    if (p.owner !== undefined) {
+      const requestedOwner = optional(p.owner, '预指派修复人', 128)
+      if (requestedOwner !== (bug.owner ?? '')) {
+        const hasHistory = !!bug.claimedAt || !!bug.round || !!(bug.rounds?.length) || data.runs.some(r => r.kind === 'bug' && r.workId === bug.id)
+        if (bug.state !== '待领取' || hasHistory) conflict('仅可在待领取且未开始修复时调整预指派修复人')
+        if (!requestedOwner) {
+          human(ctx, 'pm')
+          Object.assign(patch, { owner: '', assignedTo: '', assignedToId: '' })
+        } else {
+          Object.assign(patch, reservation(ctx, requestedOwner))
+        }
+        ownerChanged = true
+      }
+    }
+    if (bug.scenario && (patch.req !== (bug.req ?? '') || patch.task !== (bug.task ?? '') || patch.reportedBuild !== (bug.reportedBuild ?? ''))) {
+      patch.scenario = undefined
+    }
+    const fieldKeys = ['title', 'desc', 'expect', 'req', 'task', 'priority', 'block', 'reportedBuild', 'reportEvidence'] as const
+    const changed = fieldKeys.some(k => patch[k] !== (k === 'block' ? !!bug[k] : (bug[k] ?? '')))
+    const nextBug = { ...bug, ...patch }
+    const bodyMarks = p.bodyMarks !== undefined || patch.desc !== bug.desc
+      ? saveBodyLinks(ctx, 'bug', nextBug, p.bodyMarks, { desc: bug.desc, bodyMarks: bug.bodyMarks })
+      : bug.bodyMarks
+    const linksChanged = JSON.stringify(bodyMarks) !== JSON.stringify(bug.bodyMarks)
+    if (!changed && !mediaChanged && !ownerChanged && !linksChanged) invalid('缺陷内容没有变化')
+    const log = { ...stamp(ctx), action: type, revision: bug.revision + 1, from: bug.state, to: bug.state, reason: '' }
+    const released=bug.block&&(!patch.block||patch.task!==bug.task)?{req:bug.req,task:bug.task}:null
+    const result=change(ctx, type, bug, { ...patch, bodyMarks, logs: [...(bug.logs ?? []), log] }, {
+      req: patch.req, task: patch.task, block: patch.block,
+    })
+    if(released)resumeAfterRepair(ctx,released.req,released.task)
+    return result
   }
   if (['bug.suspend', 'bug.resume', 'bug.cancel', 'bug.reopen'].includes(type)) {
     human(ctx, 'pm', 'qa')
@@ -177,7 +258,7 @@ export function bugCommand(ctx: Context, type: string, p: Row) {
   const rounds: Row[] = bug.rounds ?? []
   const last = rounds.at(-1)
   function transition(next: string, patch: Row = {}, reason = '', handoffId?: string) {
-    const log = { ...stamp(ctx), action: type, from: bug.state, to: next, reason, ...(handoffId ? { handoffId } : {}) }
+    const log = { ...stamp(ctx), action: type, revision: bug.revision + 1, from: bug.state, to: next, reason, ...(handoffId ? { handoffId } : {}) }
     return change(ctx, type, bug, { ...patch, state: next, reason, logs: [...(bug.logs ?? []), log] }, {
       req: bug.req, task: bug.task, state: next, round: patch.round ?? bug.round ?? rounds.length,
     })
@@ -212,15 +293,21 @@ export function bugCommand(ctx: Context, type: string, p: Row) {
       const fix = required(p.fix, '修复变更和自测说明')
       const code = optional(p.code, '修复提交', 240)
       const build = optional(p.build, '修复构建', 240) || code
+      const autonomous=!!data.requirements.find(r=>r.id===bug.req)?.autonomy
+      if(autonomous&&(!commitId.safeParse(code).success||!distinctBuild(code,build)))invalid('自主单修复请提供试验仓的完整提交号和独立构建标识')
+      if(autonomous&&failedInput(ctx,bug,code,build))conflict('请提交修复后的源码和构建，不能沿用报告缺陷时的交付')
       const evidence = p.evidence === undefined ? fix : required(p.evidence, '修复依据')
       const media = readResolvedMedia(ctx, p.mediaIds)
       const round = rounds.length + 1
-      const submission = { round, fix, code, build, evidence, ...(media.length && { media }), ...stamp(ctx) }
+      const submission = { round, fix, code, build, evidence, ...(media.length && { media }), ...stamp(ctx),
+        ...(autonomous&&!agent&&{manualSubmission:true}) }
       return transition('待复测', { fix, code, build, evidence, round, verdict: '', tester: '', rounds: [...rounds, submission] })
     }
     case 'bug.retest': {
       if (!canRetest(ctx, bug)) denied('请由修复人之外的报告人或测试人员复测')
       state(bug, '待复测')
+      const autonomous=!!data.requirements.find(r=>r.id===bug.req)?.autonomy
+      if(autonomous&&(!p.build||!p.round))invalid('自主单复测需要当前构建和修复轮次')
       if (!last || last.pass !== undefined || !last.by || !last.fix || !last.evidence) conflict('当前轮次缺少修复证据或已复测')
       for (const key of ['round', 'code', 'build']) {
         if ((p[key] !== undefined && p[key] !== last[key]) || (bug[key] !== undefined && bug[key] !== last[key])) {
@@ -228,10 +315,14 @@ export function bugCommand(ctx: Context, type: string, p: Row) {
         }
       }
       const pass = bool(p.pass, '复测结论')
+      if(pass&&autonomous&&!distinctBuild(last.code,last.build))invalid('需要独立的构建标识，请先重新提交修复')
+      if(pass&&autonomous&&failedInput(ctx,bug,last.code,last.build))conflict('仍是报告缺陷时的交付，请退回重新修复')
       const verdict = required(p.verdict, '复测结果与依据')
       const retestMedia = readResolvedMedia(ctx, p.mediaIds)
       const tested = { ...last, pass, verdict, ...(retestMedia.length && { retestMedia }), tester: by, testerId: actor.id, testedAt: now, testerIssuedBy: stamp(ctx).issuedBy }
-      return transition(pass ? '已关闭' : '复测驳回', { verdict, tester: by, rounds: [...rounds.slice(0, -1), tested] })
+      const result=transition(pass ? '已关闭' : '复测驳回', { verdict, tester: by, rounds: [...rounds.slice(0, -1), tested] })
+      if(autonomous&&pass&&bug.block)resumeAfterRepair(ctx,bug.req,bug.task)
+      return result
     }
     case 'bug.suspend':
       state(bug, '待领取', '修复中', '待复测', '复测驳回')
@@ -239,9 +330,12 @@ export function bugCommand(ctx: Context, type: string, p: Row) {
     case 'bug.resume':
       state(bug, '已挂起')
       return transition(choice(bug.previousState, '原状态', ['待领取', '修复中', '待复测', '复测驳回']), { previousState: '' })
-    case 'bug.cancel':
+    case 'bug.cancel': {
       state(bug, '待领取', '修复中', '待复测', '复测驳回', '已挂起')
-      return transition('已撤销', {}, required(p.reason, '撤销原因'))
+      const result=transition('已撤销', {}, required(p.reason, '撤销原因'))
+      if(bug.block)resumeAfterRepair(ctx,bug.req,bug.task)
+      return result
+    }
     case 'bug.reopen':
       state(bug, '已关闭', '已撤销')
       return transition('待领取', { owner: '', claimedAt: '', previousState: '', fix: '', code: '', build: '',

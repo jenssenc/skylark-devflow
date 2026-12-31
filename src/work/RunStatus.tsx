@@ -1,7 +1,8 @@
 import {Select} from '../ui'
 import {useWork} from './context'
-import {activityText,visibleActivity,type Activity} from './execution'
-import {stamp,type Requirement} from './model'
+import {activityText,executionState,visibleActivity,type Activity} from './execution'
+import {useExpiry} from './expiry'
+import {previewExpired,stamp,type Requirement} from './model'
 
 export function AgentFilter({rows,value,onChange}:{rows:Activity[],value?:string,onChange:(key:string)=>void}){
   const agents=new Map(rows.filter(a=>a.agentId).map(a=>[a.agentId,a.agent]))
@@ -13,9 +14,22 @@ export function AgentFilter({rows,value,onChange}:{rows:Activity[],value?:string
 }
 export function CardActivity({req}:{req:Requirement}){
   const {execution,boardFilters:f}=useWork()
+  const now=useExpiry([req.executionSummary?.expiresAt])
   const rows=visibleActivity(execution.byRequirement.get(req.id)??[],f.agent,f.takeover)
   const current=rows.filter(row=>row.tab)
   const visible=current.length?current:rows.slice(0,1)
+  if(!current.length&&req.executionSummary&&!f.agent&&!f.takeover&&!['已验收','已上线'].includes(req.stage)){
+    const s=req.executionSummary
+    const expired=previewExpired(s,now)
+    const alert=!!s.notice||s.missing.length>0||s.independent===false||expired||/上限|超限|未核实|未核清|变化|暂停/.test(s.state)
+    const text=s.verified
+      ?(s.preview?(expired?'组合版本预览已失效':'组合版本可体验'):'组合版本待验收')
+      :s.notice?s.notice.workId+' · '+s.notice.reason
+      :s.coordination?'等待协调 · '+s.coordination.task:executionState(req,now)
+    return <div className="work-activity"><small className={'work-clamp'+(alert?' orange':'')} title={text}>
+      {text}
+    </small></div>
+  }
   if(!visible.length)return null
   return <div className="work-activity" title={visible.map(row=>row.agent+' · '+activityText(row)).join('\n')}>
     {visible.slice(0,2).map(row=><small className={'work-clamp'+(row.tab===13?' orange':'')} key={row.run.id}>
