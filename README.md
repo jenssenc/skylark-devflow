@@ -98,7 +98,7 @@
 
 ## 系统架构
 
-云雀采用四层清晰解耦架构：顶层双模协作入口共享统一的鉴权与契约治理平面，核心领域引擎由 Node 24 直接运行 TypeScript/Fastify 服务，工时模块支持按项目开关或物理移除，前端实页与 102 屏 UXD 设计总览同源校验。
+云雀采用四层清晰解耦架构：顶层双模协作入口共享统一的鉴权与契约治理平面，核心领域引擎由 Node 24 直接运行 TypeScript/Fastify 服务，工时模块支持按项目开关或物理移除，底层由 PostgreSQL 17 提供顺序迁移与事务一致性保障。
 
 <p align="center">
   <picture>
@@ -119,7 +119,7 @@
 | **严格职责分离与防自审** | 草稿、排期、开发交付、独立复测、产品验收与生产发布登记严格分离；同一主体（含同一签发人下的关联执行端）不可自交自验；关键决策与上线批准保留真人确认边界。 |
 | **幂等回执与修订乐观锁** | 所有状态变更绑定 `operationId` 与载荷摘要，结合实体 `revision` 乐观锁与执行权租约（Lease Fencing）；网络断线、撤权或超时后按原操作号查询回执，禁止换键盲目重发。 |
 | **双层治理与最小知识暴露** | 平台管理员与项目管理员权限分离（如项目级组件圆角仅平台管理员可设）；支持多选项目角色与自定义角色；外部 Agent 仅可读取获准范围内的项目知识、Skill 与媒体附件，凭据永不入库或回传日志。 |
-| **工时可移除与设计同源** | 工时与排期模块（`server/wh/`、`src/wh/`）支持项目级关闭、`DEVFLOW_WH=off` 整实例停用或物理移除，核心领取、交付与手动提测日零依赖；102 屏 [设计总览](docs/UXD-前端设计与工作体验/设计稿/DevFlow-设计总览.html) 由单一源码导出并自动化比对。 |
+| **工时模块可独立关闭与移除** | 工时与排期模块（`server/wh/`、`src/wh/`）支持项目级关闭、`DEVFLOW_WH=off` 整实例停用或物理移除，核心需求领取、交付、缺陷修复与手动提测日零依赖。 |
 
 ---
 
@@ -132,18 +132,17 @@ src/
   work/            # 需求看板、列表、甘特表、需求池、迭代记录、我的任务、讨论、个人中心与 Excel 导出
   extra/           # AI 提案、Bug 管理（富文本与大屏缩放图片预览）、版本管理、Skill 与 Agent 授权
   wh/              # 可选研发工时、按事项估时/实报、预排与报表（可独立关闭或移除）
+  styles/          # 界面基础样式、甘特表与工时模块样式
   ImageZoomStage.tsx / MediaPreviewDialog.tsx / ui.tsx / client.tsx   # 共享交互、UIArc 桥接与 SSE 客户端
 server/
   work/            # 需求、子任务（含拆分与编辑）、决策、讨论与交付依据引擎
   extra/           # 提案评审、缺陷全流程、版本检查门禁、发布预演与 Skill
   automation/      # Agent 队列、租约保护、自主拆分/协作/续领、托管交付与维护故障转修复
   wh/              # 可选工时与排期服务端（通过 optional-hours.ts 隔离）
-  migrations/      # 顺序摘要校验 SQL 迁移（001～021）
+  migrations/      # 顺序摘要校验 SQL 迁移（001～024）
   xlsx.ts / requirement-export.ts / knowledge.ts / permissions.ts / projects.ts
 connector/
   mcp.ts / cli.ts / watch.ts / worker.ts / awf/   # 外部执行端 MCP stdio、CLI、监听与常驻/定时 Worker
-docs/
-  DF-* / UXD-* / WH-* / AWF-*                     # 四册专项文档与 102 屏唯一 UXD 设计总览
 tests/
   *.test.mjs / *.e2e.mjs                          # 隔离 PG 集成测试、RBAC、连接器契约与 Playwright E2E
 ```
@@ -170,7 +169,6 @@ npm run dev
 开发服务自动在 `.devflow/db17` 初始化项目私有 PostgreSQL 集群（Unix 套接字连接，不开启 TCP 监听），无需手动建库：
 
 - **产品工作区**：http://127.0.0.1:5196/（API 服务运行于 `127.0.0.1:5197`，仅监听 `127.0.0.1`）
-- **静态设计总览**：http://127.0.0.1:5196/design/index.html#board&mode=both
 
 首次进入点击 **「进入本地工作区」** 即可体验预置的「协作空间」样例（推荐打开 `PM-84` 沿 `P-018`、`PM-118`、`BUG-03` 与 `1.7.0` 走一遍完整研发链路），也可在顶栏切换到 **「新项目」** 从空白开始。修改 `demo` 密码后会自动关闭免密入口。
 
@@ -224,9 +222,7 @@ NODE_ENV=production npm start
 
 ---
 
-## 验证、工程命令与文档治理
-
-### 常用工程命令
+## 验证与常用命令
 
 | 命令 | 用途 |
 | :--- | :--- |
@@ -234,18 +230,12 @@ NODE_ENV=production npm start
 | `npm run build` | 构建浏览器产物 `dist/client/` 与静态资源托管契约（`dist/server/index.js`、`dist/.openai/hosting.json`） |
 | `npm run test:unit` | 运行服务端、RBAC、工时、导出、连接器等单元与集成测试（隔离临时 PG schema） |
 | `npm run test:sites` | 校验构建产物与 Sites 静态资源 Worker 契约 |
-| `npm run test:design` | 校验 102 屏设计稿浅深主题、多档宽度与交互回归 |
-| `npm run test:all` | 全量验收流水线：文档校验、类型、设计源、构建、全部单测与浏览器 E2E、45 画面对照报告（`.runtime/qa/index.html`） |
+| `npm run test:all` | 全量验收流水线：类型检查、构建、全部单测与浏览器 E2E 回归 |
 | `node --test tests/production.check.mjs` | 独立目录离线生产安装、非超级用户专用 PG、本机 HTTPS 登录、跨窗实时同步与重启验证 |
 | `npm run benchmark` | 本地基准测试（加 `-- --agents` 测双 MCP 并发与快照对账） |
-| `npm run design` / `npm run check:source` | 从唯一 UXD 源生成画册、交互稿与逐屏索引并核对一致性 |
-| `npm run docs:new -- 代码 "专项名称"` | 按 [四册模板](templates/project/) 初始化新专项并登记索引（加 `--dry-run` 预览） |
-| `npm run docs:check` | 离线校验专项代码、四册完整度、相对链接、显式锚点与设计画面编号 |
 | `npm run db:stop` | 关闭本项目私有 PostgreSQL 集群（确保所有服务与测试停止后使用） |
 
-### 协作规范与文档入口
+### 更多参考与组件许可
 
-- **治理规则**：所有协作者与 AI 开发助手共用 [AGENTS.md](AGENTS.md#product-governance)（[CLAUDE.md](CLAUDE.md) 同步引用）；新开专项与交接遵循 [立项规则](AGENTS.md#new-project) 与 [更新记录维护规范](AGENTS.md#platform-changelog)。
-- **专项文档**：全部四册索引见 [docs/文档导航.md](docs/文档导航.md#project-codes)，涵盖 [DF · 研发协作平台](docs/DF-研发协作平台/DF-研发协作平台-需求.md)、[UXD · 前端设计与工作体验](docs/UXD-前端设计与工作体验/UXD-前端设计与工作体验-需求.md)、[WH · 研发工时与投入分析](docs/WH-研发工时与投入分析/WH-研发工时与投入分析-需求.md) 与 [AWF · 外部 Agent 自主协作工作流](docs/AWF-外部%20Agent%20自主协作工作流/AWF-外部%20Agent%20自主协作工作流-需求.md)。
-- **设计总览与验收证据**：[102 屏设计总览](docs/UXD-前端设计与工作体验/设计稿/DevFlow-设计总览.html) · [逐屏画面索引](docs/UXD-前端设计与工作体验/设计稿/画面索引.md) · [本机验收与边界](docs/DF-研发协作平台/DF-研发协作平台-开发记录.md#local) · [需求验收对照](docs/DF-研发协作平台/DF-研发协作平台-开发记录.md#coverage)。
-- **组件来源与许可**：界面复用 UIArc / ZELO 组件体系，映射与原许可见 [组件尺寸与映射](docs/UXD-前端设计与工作体验/UXD-前端设计与工作体验-开发任务.md#components) 与 [vendor/zelo/LICENSE](vendor/zelo/LICENSE)。
+- **外部执行端接入文档**：[connector/README.md](connector/README.md)
+- **组件来源与许可**：界面复用 UIArc 组件体系，许可说明见 [vendor/zelo/LICENSE](vendor/zelo/LICENSE)。

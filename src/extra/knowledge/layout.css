@@ -1,33 +1,133 @@
-/* Product layout for installations with an earlier design bundle. */
-.kbLayout{display:grid;grid-template-columns:minmax(215px,24%) minmax(0,1fr);gap:16px;align-items:start}
-.kbLayout>.panel{min-width:0;padding:20px}
-.kbLayout :is(.kbPaper,.kbIdentity,.kbRail,.kbBlock,.kbRights,.kbReadItem,.kbCompare){display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
-.kbRail .search{width:100%}
-.kbJump{display:none}
-.kb :is(.kbNavItem,.kbRuleRow,.kbHead,.kbPath,.kbBottom,.kbMeta,.kbRowLead,.kbReadTitle,.kbEvidence,.kbDoc,.kbRights>div){
-  display:flex;align-items:center;gap:8px;min-width:0
+/* 33 → 90～94 · 从 Skill 管理进入当前项目的知识工作区。 */
+.kb .heading h1 .iconbtn{padding:0}
+@media(max-width:460px){
+ .skillDirectory .heading>.row{width:100%;flex-wrap:wrap}
+ .skillDirectory .heading>.row button{flex:1 1 auto}
 }
-.kb :is(.kbBottom,.kbReadTitle,.kbEvidence,.kbHead,.kbMeta,.kbPath){flex-wrap:wrap}
-.kb :is(.kbNavItem,.kbRuleRow,.kbGridTable button){text-align:left;color:inherit;padding:10px;overflow-wrap:anywhere}
-.kb :is(.kbNavItem.on,.kbNavItem:hover,.kbRuleRow:hover,.kbGridTable button:hover){background:var(--surface-muted)}
-.kb :is(.kbNavItem>span:first-of-type,.kbRowLead,.kbName){flex:1;min-width:0}
-.kb :is(.kbBottom,.kbReadItem,.kbRuleRow,.kbGridTable button,.kbSourceRow){border-top:1px solid var(--border);padding-block:12px}
-.kb :is(.kbMeta,.kbGridLabels,.kbBottom,.kbPath,.kbHint){font-size:13px;color:var(--text-secondary)}
-.kbText,.kbReadItem p,.kbDiff{white-space:pre-wrap;line-height:1.75;overflow-wrap:anywhere}
-.kbGridTable>*,.kbSourceRow,.kbCases>div,.kbPair{display:grid;align-items:center;gap:12px;min-width:0;width:100%}
-.kbGridTable>*{grid-template-columns:minmax(0,1fr) 90px minmax(0,2fr) 16px}
-.kbSourceRow{grid-template-columns:minmax(0,2fr) 1fr 1fr 96px}
-.kbPair,.kbCases>div{grid-template-columns:repeat(2,minmax(0,1fr))}
-.kbCases>div{padding-block:8px}
-.kb :is(.kbSourceRow,.kbGridTable>*,.kbPair)>*{min-width:0;overflow-wrap:anywhere}
-@media(max-width:800px){
-  .kbLayout{grid-template-columns:minmax(0,1fr);gap:10px}
-  .kbLayout>.panel{padding:12px}
-  .kbMenu,.kbSourceRow.kbGridLabels,.kbGridTable .kbGridLabels{display:none}
-  .kbJump{display:block}
-  .kbSourceRow,.kbPair,.kbCases>div{grid-template-columns:minmax(0,1fr);gap:6px}
-  .kbHead .kbName{flex-basis:180px}
+.kb{width:100%;max-width:1360px;margin-inline:auto;--kb-space:24px}
+.kbLayout{display:grid;grid-template-columns:242px minmax(0,1fr);gap:18px;align-items:start}
+.kbRail,.kbIdentity{position:sticky;top:10px;min-width:0;max-height:calc(100dvh - 102px);overflow:auto}
+.kbRail{padding:10px}
+.kbRail>.search{width:auto;margin:3px 2px 10px;min-width:0}
+.kbRail>.search>div{min-width:0;width:100%}
+.kbRail input{min-width:0}
+.kbJump{display:none}
+.kbMenu{display:grid;gap:3px;grid-template-columns:minmax(0,1fr)}
+.kbMenu h4{font-size:12px;font-weight:500;padding:13px 10px 5px;border-top:1px solid var(--border-subtle);margin-top:8px}
+.kbNavItem{display:flex;align-items:center;gap:10px;height:38px;padding-inline:11px;border-radius:var(--control);font-size:14px;text-align:left;color:var(--text-secondary)}
+.kbNavItem>span:first-of-type{flex:1}
+.kbNavItem:hover,.kbRuleRow:hover,.kbGridTable button:hover{background:var(--ux-hover);color:var(--foreground)}
+.kbNavItem.on{color:var(--brand);background:var(--accent-soft);font-weight:600}
+.kbNavItem.on small{color:inherit}
+.kbNavItem>.pill{font-size:11px;line-height:16px;padding:1px 6px}
+.kbPaper{padding:var(--kb-space) var(--kb-space) 0;overflow-wrap:anywhere;min-width:0}
+.kbHead,.kbPath,.kbEvidence,.kbReadTitle,.kbBottom,.kbReadSwitch,.kbRuleRow,.kbRowLead,.kbMeta,.kbRights>div,.kbName h2,.kbHint,.kbScopeBox,.kbScope{display:flex;align-items:center;gap:8px;min-width:0}
+.kbHead,.kbReadSwitch,.kbReadTitle,.kbRuleRow,.kbEvidence{justify-content:space-between}
+.kbHead{align-items:flex-start;gap:14px;margin-bottom:18px}
+.kbHead button,.kb .link,.kbModal .link,.kb .footer button{font-size:13px}
+.kbHead>button{flex:none}
+.kbName{min-width:0;display:grid;gap:7px}
+.kbName h2,.kbReader h2{font-size:19px;line-height:1.45;flex-wrap:wrap}
+.kbMeta{font-size:12px;color:var(--text-muted);gap:9px;flex-wrap:wrap}
+.kbMeta i{width:1px;height:12px;background:var(--border)}
+.kbText,.kbReadItem p{line-height:1.85;white-space:pre-line;overflow-wrap:anywhere;color:var(--text-secondary);font-size:14px}
+.kbPath{color:var(--text-muted);font-size:13px;margin-bottom:20px}
+.kbPath button{color:var(--text-secondary)}
+.kbBlock{margin-top:24px}
+.kbBlock h3{margin-bottom:10px}
+.kbGridTable,.kbCases{border:1px solid var(--border);border-radius:9px;overflow:hidden}
+.kbGridTable>*,.kbCases>div,.kbSourceRow{display:grid;width:100%;align-items:center;text-align:left;column-gap:16px;padding:13px 16px;font-size:13px;color:var(--text-secondary)}
+.kbGridTable>*{grid-template-columns:minmax(96px,14%) minmax(90px,13%) minmax(0,1fr) 16px}
+.kbGridTable b,.kbCases b{font-weight:500;color:var(--foreground);font-size:14px}
+.kbGridTable button,.kbCases>div+div,.kbSourceRow+.kbSourceRow,.kbRuleRow+.kbRuleRow,.kbBottom,.kbReadItem+.kbReadItem{border-top:1px solid var(--border-subtle)}
+.kbGridLabels{min-height:36px;background:var(--surface-muted);padding-block:9px;color:var(--text-muted);font-size:12px}
+.kbRuleRow{width:100%;min-height:49px;padding:11px 6px;text-align:left;gap:12px}
+.kbRuleRow:hover .kbRowLead{color:var(--brand)}
+.kbRuleRow>small{white-space:nowrap}.kbRowLead{flex:1;gap:10px}
+.kbRowLead>svg,.kbRuleRow>svg,.kbGridTable button>svg{color:var(--text-muted)}
+.kbRowLead small{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;margin-top:5px}
+.kbBottom{flex-wrap:wrap;gap:10px;font-size:13px;min-height:56px;margin-top:12px;padding-block:15px;color:var(--text-muted)}
+.kbBottom+.kbBlock{margin-top:14px}
+.kbBottom .kbDoc,.kbEvidence .kbDoc,.kbSourceRow .kbDoc{color:var(--text-secondary)}
+.kbPaper .kbDoc:hover{color:var(--brand)}
+.kbDoc{max-width:100%;overflow-wrap:anywhere}
+.kbCases>div{grid-template-columns:minmax(0,36fr) minmax(0,64fr);line-height:1.65}
+.kbCases b{font-size:13px}
+.kbHint{margin-top:20px;font-size:13px;line-height:1.7;color:var(--text-muted);background:var(--surface-muted);padding:12px;border-radius:8px}
+.kbSourceRow{grid-template-columns:minmax(0,1fr) 76px 104px 84px;padding-inline:10px;min-height:38px}
+.kbSourceRow .textbtn{font-weight:500;font-size:14px;overflow-wrap:anywhere}
+.kbSourceRow .kbDoc{margin-top:6px;color:var(--text-muted);font-size:12px}
+.kbSourceRow>div:last-child{text-align:right}.kbSourceRow>:last-child{text-align:right}
+.kbScopeBox,.kbScope{align-items:stretch;flex-direction:column;gap:10px}
+.kbScopeBox{padding-block:12px;border-block:1px solid var(--border-subtle)}
+.kbScope>.row{gap:12px}
+.kbScope>.row>*{white-space:nowrap}
+.kbPair{display:grid;grid-template-columns:2fr 3fr;gap:10px;margin-top:8px}
+.kbPair>*{min-width:0}
+.kbEditor .footer{padding-bottom:18px}
+.kbEditor .fields{gap:18px}
+.kbEditor .fields b,.kbEditor .fields>.row{font-size:13px}
+.kbEditor textarea{line-height:1.7}
+.kbModal.modal[role=dialog]{width:min(680px,calc(100% - 24px));max-width:none}
+.kbCompare{margin-top:8px;border-radius:9px;background:var(--surface-muted);padding:14px;display:grid;gap:8px}
+.kbCompare .kbCases{background:var(--surface)}.kbCompare .kbCases>div{padding:8px 10px}
+.kbIdentity{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding:18px}
+.kbRights{display:grid;gap:14px;border-block:1px solid var(--border-subtle);padding-block:16px;font-size:13px;color:var(--text-secondary)}
+.kbReader{padding-bottom:8px}.kbReader .kbText{margin-block:12px 22px}
+.kbReadSwitch{margin-bottom:20px}
+.kbTaskSelect{max-width:500px}
+.kbReadTitle{margin-top:24px}
+.kbReadTitle .counter{vertical-align:middle}
+.kbReadItem{padding-block:16px}.kbReadItem p{margin-top:6px}
+.kbReadItem .kbCases,.kbEvidence{margin-top:12px}
+.kbEvidence .kbDoc{font-size:12px}.kbEvidence small{flex:none}
+@media(max-width:1060px){
+ .kb{--kb-space:18px}.kbLayout{grid-template-columns:208px minmax(0,1fr);gap:12px}
+ .kbRail,.kbIdentity{max-height:calc(100dvh - 134px)}
+ .kbNavItem{padding-inline:8px;font-size:13px}.kbGridTable>*{column-gap:10px;padding-inline:12px}
+ .kbSourceRow{grid-template-columns:minmax(0,1fr) 46px 80px 64px;column-gap:10px}
+}
+@media(max-width:820px){
+ .kbLayout{grid-template-columns:minmax(0,1fr)}.kb{--kb-space:16px;gap:12px}
+ .kbRail,.kbIdentity{position:static;max-height:none;overflow:visible}
+ .kbRail{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,46%);align-items:center;gap:8px;padding:0;background:transparent;border:none;box-shadow:none}
+ .kbJump{display:block;min-width:0}.kbJump [role=combobox]{width:100%;max-width:100%;font-size:13px}.kbJump label,.kbIdentity label[for]{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+ .kbRail>.search{margin:0}.kbRail input{font-size:13px}.kbRail kbd,.kbMenu{display:none}
+ .kbIdentity{display:flex;align-items:center;flex-wrap:wrap;padding:12px;gap:10px}.kbIdentity>b,.kbIdentity>.row small{display:none}
+ .kbIdentity [role=combobox]{min-width:112px;font-size:13px}.kbIdentity>.link{margin-left:auto}
+ .kbRights{order:1;width:100%;display:flex;flex-wrap:wrap;padding:10px 0 0;gap:8px;border-bottom:0;font-size:12px}.kbRights>div{gap:4px}.kbRights h4{display:none}
 }
 @media(max-width:600px){
-  .kbGridTable button>span:nth-child(3){grid-column:1/-1;grid-row:2}
+ .kb{--kb-space:14px}.kb h1{font-size:18px}.kb .heading button,.kbHead button{padding-inline:9px;font-size:12px;gap:5px}
+ .kbName h2,.kbReader h2{font-size:17px}.kbHead{gap:8px;margin-bottom:12px}.kbMeta{flex-wrap:wrap;gap:5px}.kbText,.kbReadItem p{line-height:1.75}
+ .kbRuleRow>small,.kbGridTable .kbGridLabels,.kbReadSwitch>small,.kbSourceRow.kbGridLabels{display:none}
+ .kbGridTable button{grid-template-columns:max-content minmax(0,1fr) 16px;row-gap:6px;padding:12px}
+ .kbGridTable button:first-of-type{border-top:0}.kbGridTable button>span:nth-child(3){grid-column:1/-1;grid-row:2;line-height:1.65}
+ .kbBlock{margin-top:20px}.kbRuleRow{padding-inline:1px}.kbBottom>.grow{display:none}.kbBottom{justify-content:space-between}
+ .kbSourceRow{grid-template-columns:auto minmax(0,1fr) auto;padding:12px 0;row-gap:6px}.kbSourceRow>div:first-child{grid-column:1/-1}
+ .kbCases>div,.kbPair{grid-template-columns:minmax(0,1fr);gap:5px;padding:10px}
+ .kbPair{padding:0}.kbEditor .fields{gap:13px}.kbEditor .footer{gap:6px}.kb .footer button{padding-inline:10px}
+ .kbCompare{padding:10px}.kbReadSwitch{margin-bottom:14px}.kbReadSwitch .segments{width:100%;min-width:0}.kbReadSwitch button{font-size:12px;padding-inline:8px}
+ .kbTaskSelect [role=combobox],.kbEditor [role=combobox]{max-width:100%;white-space:normal;height:auto;min-height:36px}
+ .kbTaskSelect,.kbTaskSelect>*,.kbTaskSelect [role=combobox] span{min-width:0;overflow-wrap:anywhere;text-align:left}
 }
+@media(max-width:360px){.kb .heading button:not(.iconbtn) svg{display:none}.kb .heading button{padding-inline:7px}.kb .heading .row{gap:5px}.kb .heading h1{font-size:16px}.kbReadSwitch button{padding-inline:5px}.kbReadSwitch .segments{max-width:100%}}
+.kbDiff{display:grid;gap:8px}.kbDiff>div{display:grid;grid-template-columns:46px minmax(0,1fr);gap:8px;line-height:1.7;font-size:13px;align-items:baseline}
+.kbDiff>div:last-child{background:var(--surface-muted);padding:9px 10px;border-radius:8px}.kbDiff>div:last-child small{color:var(--brand)}
+.kbEditor .footer{position:sticky;bottom:0;background:var(--surface);z-index:1;padding-top:14px}
+.kbEditor :is(input,textarea,button){scroll-margin-block:32px 98px}
+.kbName h2{text-wrap:pretty}
+.kbReader .segments{display:inline-flex;max-width:100%}.kbReader .segments button{flex:1 1 auto;white-space:nowrap}
+@media(max-width:600px){
+ .kbReadSwitch .segments{width:auto}
+ .kbEditor .footer{padding-block:10px}
+ .kbName h2{text-wrap:balance}
+ .kbPaper .kbHead:has(.kbMeta){display:grid;grid-template-columns:minmax(0,1fr) max-content;align-items:start}
+ .kbHead:has(.kbMeta) .kbName{display:contents}
+ .kbHead:has(.kbMeta) .kbName h2{align-self:center;grid-row:1;grid-column:1}
+ .kbHead:has(.kbMeta) .kbName>.row,.kbHead:has(.kbMeta) .kbName>.kbMeta{grid-column:1/-1;grid-row:2}
+ .kbHead:has(.kbMeta)>button{grid-column:2;grid-row:1}
+}
+.kbModal .kbImpact,.kbModal .kbDiff,.kbModal .kbCompare,.kbModal .fields{overflow-wrap:anywhere}
+.kbModal .kbReadTitle{margin-top:0}
+.kbModal .kbDiff p,.kbCompare .kbText{white-space:pre-wrap}

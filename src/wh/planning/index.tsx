@@ -9,7 +9,7 @@ import { usePlan, usePlanWrites } from './data'
 import PlanTable from './Table'
 import Settings from './Settings'
 import Export from './Export'
-import '../../../docs/UXD-前端设计与工作体验/设计稿/设计源文件/工时排期.css'
+import '@design-wh-planning.css'
 import './planning.css'
 
 export default function WhPlanning({ page }: { page: string }) {

@@ -96,16 +96,16 @@
   <line x1="360" y1="412" x2="360" y2="434" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
   <line x1="810" y1="412" x2="810" y2="434" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
 
-  <!-- Layer 4: Storage & Single Source of Truth -->
+  <!-- Layer 4: Storage & Runtime Foundation -->
   <rect x="24" y="438" width="1072" height="98" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
-  <rect x="38" y="450" width="214" height="22" rx="6" fill="#fffbeb"/>
-  <text x="48" y="465" class="t-badge-a">Layer 4 · 数据持久层与设计同源</text>
+  <rect x="38" y="450" width="224" height="22" rx="6" fill="#fffbeb"/>
+  <text x="48" y="465" class="t-badge-a">Layer 4 · 数据持久与运行时基座</text>
 
   <rect x="38" y="480" width="626" height="44" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
-  <text x="52" y="498" class="t-label">PostgreSQL 17（顺序摘要校验迁移 001～021 · 事务锁与可重复读快照）</text>
+  <text x="52" y="498" class="t-label">PostgreSQL 17（顺序摘要校验迁移 001～024 · 事务锁与可重复读快照）</text>
   <text x="52" y="514" class="t-sub">本机开发自动私有 Unix 套接字隔离 · 自动化测试独占临时 schema · 生产专用库 + 反代子路径挂载</text>
 
   <rect x="680" y="480" width="402" height="44" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
-  <text x="694" y="498" class="t-label">唯一 UXD 同源设计稿（102 屏浅深对照）</text>
-  <text x="694" y="514" class="t-sub">单 HTML 源码导出设计总览、交互稿与校验基线</text>
+  <text x="694" y="498" class="t-label">SSE 实时同步与安全托管运行时</text>
+  <text x="694" y="514" class="t-sub">跨窗实时推送、受控附件保留策略与反代子路径挂载</text>
 </svg>

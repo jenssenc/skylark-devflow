@@ -95,14 +95,14 @@
 
   <!-- Layer 4 -->
   <rect x="24" y="438" width="1072" height="98" rx="12" fill="#161b22" stroke="#30363d"/>
-  <rect x="38" y="450" width="214" height="22" rx="6" fill="#451a03"/>
-  <text x="48" y="465" class="t-badge-a">Layer 4 · 数据持久层与设计同源</text>
+  <rect x="38" y="450" width="224" height="22" rx="6" fill="#451a03"/>
+  <text x="48" y="465" class="t-badge-a">Layer 4 · 数据持久与运行时基座</text>
 
   <rect x="38" y="480" width="626" height="44" rx="8" fill="#0d1117" stroke="#30363d"/>
-  <text x="52" y="498" class="t-label">PostgreSQL 17（顺序摘要校验迁移 001～021 · 事务锁与可重复读快照）</text>
+  <text x="52" y="498" class="t-label">PostgreSQL 17（顺序摘要校验迁移 001～024 · 事务锁与可重复读快照）</text>
   <text x="52" y="514" class="t-sub">本机开发自动私有 Unix 套接字隔离 · 自动化测试独占临时 schema · 生产专用库 + 反代子路径挂载</text>
 
   <rect x="680" y="480" width="402" height="44" rx="8" fill="#0d1117" stroke="#30363d"/>
-  <text x="694" y="498" class="t-label">唯一 UXD 同源设计稿（102 屏浅深对照）</text>
-  <text x="694" y="514" class="t-sub">单 HTML 源码导出设计总览、交互稿与校验基线</text>
+  <text x="694" y="498" class="t-label">SSE 实时同步与安全托管运行时</text>
+  <text x="694" y="514" class="t-sub">跨窗实时推送、受控附件保留策略与反代子路径挂载</text>
 </svg>

@@ -1,6 +1,6 @@
 import {useEffect, useMemo, useState, type CSSProperties, type ReactNode} from 'react'
 import {CalendarClock, ChevronLeft, ChevronRight, CircleCheck, Flag, Inbox, TriangleAlert, Zap} from 'lucide-react'
-import '../../docs/UXD-前端设计与工作体验/设计稿/设计源文件/需求甘特表.css'
+import '@design-gantt.css'
 import {Btn, Count, Empty, Link, Toggle, Tool, Who} from './controls'
 import type {Entity, Requirement} from './model'
 import {

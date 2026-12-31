@@ -128,7 +128,6 @@ npm run dev
 ```
 
 - **Workspace**: http://127.0.0.1:5196/ (API on `127.0.0.1:5197`, loopback only; automatically boots a private local PostgreSQL Unix-socket cluster under `.devflow/db17`)
-- **Static Design Book (102 Screens)**: http://127.0.0.1:5196/design/index.html#board&mode=both
 - **Multi-Account Team Mode**: `npm run team` (http://127.0.0.1:5200/, isolated `devflow_team` database, passwordless demo disabled; initial role credentials written locally to `.devflow/团队账号.md`)
 - **Production Build & Start**: `npm run build && NODE_ENV=production npm start` (see [.env.example](.env.example) for `DEVFLOW_DATABASE_URL`, `DEVFLOW_ORIGIN`, `DEVFLOW_BASE_PATH`, and initial admin bootstrap variables)
 
@@ -156,10 +155,10 @@ Full connector contract, MCP stdio configuration, sandbox vs. trusted adapter mo
 
 ---
 
-## Verification & Governance
+## Verification & License
 
 - `npm run check` — Full TypeScript type-check (`tsc --noEmit`)
 - `npm run build && npm run test:sites` — Production client build & static asset hosting check
 - `npm run test:unit` — Isolated PostgreSQL integration, RBAC, export, work-hours & connector contract tests
-- `npm run test:all` — Docs validation, type-check, 102-screen design verification, unit & Playwright E2E regression
-- Governance & documentation index: [AGENTS.md](AGENTS.md#product-governance) · [docs/文档导航.md](docs/文档导航.md) · [vendor/zelo/LICENSE](vendor/zelo/LICENSE)
+- `npm run test:all` — Full type-check, build, unit & Playwright E2E regression
+- References & License: [connector/README.md](connector/README.md) · [vendor/zelo/LICENSE](vendor/zelo/LICENSE)

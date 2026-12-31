@@ -28,5 +28,12 @@ for(const req of [...sample.requirements,...sample.pool])for(const item of [req,
 }
 for(const source of ['vendor/zelo/LICENSE','vendor/zelo/packages/ui-arc/LICENSE','vendor/zelo/packages/platform-admin/src/components/kanban-board/SOURCE.md','vendor/zelo/packages/platform-admin/src/components/kanban-board/archive/provenance.json'])assert(existsSync(resolve(root,source)),source)
 assert(read('index.html').includes('/src/main.tsx'))
-assert(read('src/main.tsx').includes(source+'页面规范.css'),'前端样式入口应沿用 UXD 设计规范')
+assert(read('src/main.tsx').includes('@design-page.css')&&read('vite.config.mjs').includes("'页面规范.css'"),'前端样式入口应沿用 UXD 设计规范')
+for(const [srcFile,destFile] of [
+  ['页面规范.css','src/styles/page-spec.css'],
+  ['需求甘特表.css','src/styles/gantt.css'],
+  ['工时.css','src/styles/wh.css'],
+  ['工时排期.css','src/styles/wh-planning.css'],
+  ['项目知识.css','src/extra/knowledge/layout.css'],
+]) match(destFile,read(source+srcFile))
 console.log('已核对本机画册、通用样例、编号、图标、组件来源文件和产品入口')

@@ -1,6 +1,6 @@
 import { useDevflow, usePageState } from '../client'
 import { useWork } from '../work/context'
-import '../../docs/UXD-前端设计与工作体验/设计稿/设计源文件/工时.css'
+import '@design-wh.css'
 import { currentMonthStr, monthLabel, nextMonths, shiftDate } from './api'
 import WhPlanning from './planning'
 import { WhWeek } from './Week'

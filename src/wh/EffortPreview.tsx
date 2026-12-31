@@ -7,7 +7,7 @@ import type { EstimateTarget } from '../workHours'
 import { canWh } from './api'
 import { QuickHoursModal } from './QuickEntryModal'
 import { RequirementEstimateModal } from './RequirementEstimate'
-import '../../docs/UXD-前端设计与工作体验/设计稿/设计源文件/工时.css'
+import '@design-wh.css'
 
 const Summary = lazy(() => import('./DetailEstimate').then(module => ({ default: module.EffortSummary })))
 
