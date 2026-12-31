@@ -1,3 +1,23 @@
+const orderLists=['retail_store_orders','retail_find']
+
+function orderSearch(sample?:string){
+  if(!sample||sample.length>4096)return
+  try{
+    const saved=JSON.parse(sample)
+    if(orderLists.includes(saved?.page))return saved
+  }catch{/* Other previews can supply plain text. */}
+}
+
+// The same search is available in two attachments, one with filters expanded.
+// Only a deliberate rail move changes the requested layout. Back keeps the original.
+export function stepSample(sample:string|undefined,view:string|undefined){
+  if(!view||!orderLists.includes(view))return sample
+  const saved=orderSearch(sample)
+  if(!saved)return sample
+  const next=JSON.stringify({...saved,page:view,more:view==='retail_find'})
+  return next.length<=4096?next:sample
+}
+
 // Observe the original Vue page without replacing its form, filters or selected record.
 const bridge=String.raw`
 const view=document.documentElement.dataset.view
@@ -15,6 +35,48 @@ if(rules){
   rules.querySelectorAll('input[role=spinbutton]').forEach(syncField)
   new MutationObserver(changes=>changes.forEach(change=>syncField(change.target)))
     .observe(rules,{subtree:true,attributeFilter:['disabled']})
+}
+// The rail can point into a mounted page. Old standalone examples still
+// navigate by file, as do independent operations such as pickup or payment.
+function inlineSteps(keys,move){
+  window.addEventListener('message',event=>{
+    const key=event.data?.inlineStep
+    if(event.source===parent&&keys.includes(key))move(key)
+  })
+  parent.postMessage({inlineSteps:keys},'*')
+}
+const report=previewStep=>parent.postMessage({previewStep},'*')
+const list=${JSON.stringify(orderLists)}
+if(list.includes(view)&&vm&&document.querySelector('.look .df-more')){
+  inlineSteps(list,key=>{
+    vm.searchPanelExpanded=key==='retail_find'
+    window.scrollTo(0,0)
+  })
+  vm.$watch(()=>vm.searchPanelExpanded,more=>report(list[Number(more)]),{immediate:true,flush:'post'})
+}
+const order=['retail_order_detail','retail_snapshot','retail_audit'].includes(view)
+const sheet=order?document.querySelector('.dossier'):view==='retail_settings'&&rules
+if(sheet&&vm?.readAt&&sheet.querySelector('.jump-line')){
+  const top=order?'retail_order_detail':'retail_settings'
+  const anchors=order?{retail_snapshot:'sheet-snap',retail_audit:'sheet-audit'}:{
+    retail_auth_rule:'store-transaction',retail_cross:'store-cross-city',retail_dispatch_rule:'store-dispatch',
+    retail_rates:'store-hourly-daily',retail_early:'store-pickup-return',retail_cancel_rule:'store-cancellation',
+  }
+  const keys=Object.keys(anchors).filter(key=>document.getElementById(anchors[key]))
+  inlineSteps([top,...keys],key=>{
+    if(order)vm.snapshotVersionDialogVisible=false
+    vm.readAt(anchors[key]||'')
+    if(key==='retail_snapshot'&&vm.billingSnapshotItems?.length)vm.openSnapshotVersion(vm.billingSnapshotItems[0])
+    report(key)
+  })
+  // readAt focuses the target before the click bubbles. Dialogs also restore
+  // focus when they close, which must not move the rail back a step.
+  sheet.addEventListener('click',event=>{
+    if(event.target.closest('.jump-top'))report(top)
+    if(event.target.closest('.jump-line button')){
+      report(keys.find(key=>anchors[key]===document.activeElement?.id)||top)
+    }
+  })
 }
 function step(){
  switch(view){
@@ -113,6 +175,22 @@ const layout=`
 html[data-view^=retail_] .prototype-workspace{display:block!important;min-width:0!important}
 html[data-view^=retail_] #app .prototype-main{flex:0 0 auto!important;min-height:100dvh!important;padding:12px!important}
 html[data-view^=retail_] #app [data-page-content]{max-width:100%;min-width:0!important}
+html[data-view^=retail_] #sheet-audit:has(+.jump-end) .el-card__header .jump-top{display:none}
+/* Hovering the last click must not pin a rule notice over the history button. */
+html[data-view^=retail_] body:has(.legacy-settings) .el-message:not(:has(button,a,.el-message__closeBtn)){pointer-events:none}
+/* Narrow order previews show a full log entry without horizontal panning. */
+@media(max-width:740px){
+  html[data-view^=retail_] #sheet-audit :is(.el-table__header-wrapper,colgroup){display:none}
+  html[data-view^=retail_] #sheet-audit :is(.el-scrollbar__view,table,tbody){display:block;width:100%!important}
+  html[data-view^=retail_] #sheet-audit tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 6px;padding:11px 12px;border-bottom:1px solid var(--skylark-border)}
+  html[data-view^=retail_] #sheet-audit td{grid-column:1/-1;border:0;padding:0;min-width:0}
+  html[data-view^=retail_] #sheet-audit td:nth-child(1){grid-area:1/2}
+  html[data-view^=retail_] #sheet-audit td:nth-child(2){grid-area:1/1}
+  html[data-view^=retail_] #sheet-audit td :is(.cell,.truncate){max-width:none;white-space:normal;overflow-wrap:anywhere;padding:0;line-height:1.5}
+  html[data-view^=retail_] #sheet-audit td:nth-child(4) .cell::before{content:'經辦人　'}
+  html[data-view^=retail_] #sheet-audit td:nth-child(5):not(:has(.truncate)){display:none}
+  html[data-view^=retail_] #sheet-audit td:nth-child(5) .truncate::before{content:'備註　'}
+}
 html[data-view] body .el-overlay-dialog .el-dialog{display:flex;flex-direction:column;max-width:calc(100vw - 20px);max-height:calc(100dvh - 20px);margin:10px auto!important}
 html[data-view] body .el-dialog>.el-dialog__body{min-height:0;overflow:auto;overscroll-behavior:contain}
 html[data-view] body .el-dialog>:is(.el-dialog__header,.el-dialog__footer){flex:none}
@@ -184,6 +262,9 @@ export function interactiveSource(source:string,view:string,plate?:string,params
   let html=source.replace(/@click=\\"window\.location\.href='([a-z_]+\.html)'\\"/g,'data-preview-page=\\"$1\\"')
     .replace(/window\.location\.href = .member_detail\.html\?id=\$\{member\.id\}./,"ElementPlus.ElMessage.info('此批原型未包含該頁面')")
     .replaceAll(' autofocus=""','')
+  // The legacy readAt helper should scroll the embedded page, not the outer dialog.
+  if(view.startsWith('retail_'))html=html.replace("target.scrollIntoView({block:'start'});target.focus({preventScroll:true})",
+    "window.scrollBy(0,target.getBoundingClientRect().top-8);target.focus({preventScroll:true})")
   // Only these verified booking screens consume the prior example during setup.
   if(sample&&sample.length<=4096&&['retail_new_order','retail_choose_group','retail_hold'].includes(view)){
     const encoded=new URLSearchParams({sample}).toString()
@@ -196,6 +277,12 @@ export function interactiveSource(source:string,view:string,plate?:string,params
       if(['id','status','action','paymentStatus','billing','clientType','amount','mode','orderId','businessType','serviceMode','postChargeStatus','postChargeCount','postChargeAmount','pickupStoreStatus','pickupStationStatus','returnStoreStatus','returnStationStatus'].includes(key)&&/^[A-Za-z0-9._-]{1,64}$/.test(value))query.set(key,value)
       if(['vehiclePlate','vehicleModel','vehicleGroup','customerName','customerLevel','corporateName','corporateShortName','dispatchStatusText','vehicleStation','pickupLocation','returnLocation','pickupStationName','returnStationName'].includes(key)&&/^[\p{L}0-9 ().-]{1,60}$/u.test(value))query.set(key,value)
       if(['scheduleStart','scheduleEnd'].includes(key)&&/^\d{4}[-/]\d\d[-/]\d\d \d\d:\d\d$/.test(value))query.set(key,value)
+    }
+    // The first log and authorization entries are created before the list can
+    // reply asynchronously. Use only the matching selection's creation time.
+    const saved=view==='retail_order_detail'?orderSearch(sample):undefined
+    if(query.has('id')&&saved?.item===query.get('id')&&typeof saved.placed==='string'&&/^\d{4}[-/]\d\d[-/]\d\d \d\d:\d\d$/.test(saved.placed)){
+      query.set('createTime',saved.placed)
     }
     if(query.size)html=html.replace('<html ','<html data-preview-query="?'+query.toString().replaceAll('&','&amp;')+'" ')
   }

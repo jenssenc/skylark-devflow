@@ -1,5 +1,5 @@
 import {prototypeScope, reviewedFiles, verifiedView, type PrototypeSource} from './prototypeAssets'
-import {interactiveSource} from './prototypeRuntime'
+import {interactiveSource,stepSample} from './prototypeRuntime'
 import {permitsDuty} from '../roles'
 import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
 import {getArcPalette} from '@admin/app/arcTokens'
@@ -109,6 +109,7 @@ function Viewer({requirement,files,index:requested,select}:{requirement:Prototyp
   const sample=useRef<string | undefined>(undefined)
   const previous=useRef<string | undefined>(undefined)
   const {frame,ref,view}=useHtmlPrototype(file,reviewed,plate,params,sample)
+  const inline=useRef<{frame:Window;steps:Set<string>} | undefined>(undefined)
   const [reported,report]=useState<string>()
   const [full,setFull]=useState(false)
   useLayoutEffect(()=>{
@@ -119,6 +120,16 @@ function Viewer({requirement,files,index:requested,select}:{requirement:Prototyp
       const {previewStep,previewTarget,previewLink,plate,previewParams,previewSample,requestSample}=event.data??{}
       const target=(key:string)=>files.find(item=>reviewed?.get(item.url)?.[0]===key)
       if(view.startsWith('retail_')){
+        // Keep a live order or rule form only for destinations offered by this
+        // frame and bound to reviewed files in the same prototype.
+        if(Array.isArray(event.data?.inlineSteps)){
+          const steps=new Set<string>()
+          for(const key of event.data.inlineSteps){
+            if(typeof key==='string'&&key.startsWith('retail_')&&target(key))steps.add(key)
+          }
+          inline.current={frame:ref.current.contentWindow,steps}
+          return
+        }
         if(requestSample===true){ref.current.contentWindow?.postMessage({sample:sample.current??''},'*');return}
         if(typeof previewSample==='string'&&previewSample.length<=4096){sample.current=previewSample;return}
         if(typeof previewTarget==='string'&&previewTarget.startsWith('retail_')){
@@ -155,8 +166,16 @@ function Viewer({requirement,files,index:requested,select}:{requirement:Prototyp
   const names=files.map(stepName)
   const compact=names.map(name=>name.replace(/^(营运端|企业端)[-－]/,''))
   const move=(i:number)=>{
-    if(!files[i]||i===index)return
+    if(!files[i])return
+    const destination=reviewed?.get(files[i].url)?.[0]
+    const activeFrame=ref.current?.contentWindow
+    if(destination&&activeFrame&&inline.current?.frame===activeFrame&&inline.current.steps.has(destination)){
+      activeFrame.postMessage({inlineStep:destination},'*')
+      return
+    }
+    if(i===index)return
     if(i===requested)reset(value=>value+1)
+    sample.current=stepSample(sample.current,destination)
     setPlate(undefined)
     setParams(undefined)
     previous.current=undefined

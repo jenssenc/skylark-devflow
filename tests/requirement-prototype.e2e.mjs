@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
+import {existsSync} from 'node:fs'
+import {chromium} from 'playwright'
+import {interactiveSource} from '../src/work/prototypeRuntime.ts'
 import {ref} from './fixture.mjs'
 import {session,web} from '../src/work/workspace.fixture.mjs'
 
@@ -8,6 +11,53 @@ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR42
 const action='requirement.prototype'
 const by=(p,name,role='button')=>p.getByRole(role,{name,exact:typeof name==='string'})
 const html=(name,title)=>({name,mimeType:'text/html',buffer:Buffer.from('<!doctype html><meta charset="utf-8"><h1>'+title+'</h1><script>document.title="脚本已执行";document.querySelector("h1").remove()</script>')})
+
+test('原型长页仅定位到现有分区，保留订单和输入，关闭快照后仍停在日志',async t=>{
+  const browser=await chromium.launch({channel:process.env.DEVFLOW_BROWSER_CHANNEL||(existsSync('/Applications/Google Chrome.app')?'chrome':undefined)})
+  t.after(()=>browser.close())
+  const page=await browser.newPage()
+  const errors=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  await page.route('http://localhost/preview',r=>r.fulfill({contentType:'text/html',body:
+    '<iframe sandbox="allow-scripts"></iframe><script>onmessage=e=>Object.assign(document.body.dataset,e.data)</script>'}))
+  const inner=page.frameLocator('iframe')
+  const mount=async(view,scope,sections)=>{
+    await page.goto('http://localhost/preview')
+    // Reproduce the legacy public page methods without depending on local RIMO files.
+    const source=`<html data-view="${view}"><head></head><body><div id="app" class="${scope}">
+      <nav class="jump-line"><button>定位</button></nav><input>
+      ${sections.map(id=>'<section tabindex="-1" style="height:320px" id="'+id+'"></section>').join('')}
+      </div><script>
+        const vm={$watch(){},billingSnapshotItems:['本单'],openSnapshotVersion(value){document.title=value},
+          readAt(id){if(id)document.getElementById(id).focus()}}
+        document.getElementById('app')._vnode={component:{proxy:vm}}
+        document.querySelector('button').onclick=()=>vm.readAt('${sections[0]}')
+      </script></body></html>`
+    await page.locator('iframe').evaluate((el,html)=>{el.srcdoc=html},interactiveSource(source,view))
+    await page.waitForFunction(()=>document.body.dataset.inlineSteps)
+    await inner.locator('input').fill('45')
+    return page.locator('body').getAttribute('data-inline-steps')
+  }
+  const move=async key=>{
+    await page.locator('iframe').evaluate((el,inlineStep)=>el.contentWindow.postMessage({inlineStep},'*'),key)
+    await page.waitForFunction(k=>document.body.dataset.previewStep===k,key)
+    assert.equal(await inner.locator('input').inputValue(),'45')
+  }
+  assert.equal(await mount('retail_settings','legacy-settings',['store-dispatch']),'retail_settings,retail_dispatch_rule')
+  await move('retail_dispatch_rule')
+  await inner.locator('#store-dispatch:focus').waitFor()
+  await move('retail_settings')
+  await inner.getByRole('button',{name:'定位'}).click()
+  await page.waitForFunction(()=>document.body.dataset.previewStep==='retail_dispatch_rule')
+  await mount('retail_order_detail','dossier',['sheet-snap','sheet-audit'])
+  await move('retail_snapshot')
+  assert.equal(await inner.locator('title').textContent(),'本单')
+  await move('retail_audit')
+  await inner.locator('#sheet-audit:focus').waitFor()
+  await inner.locator('#sheet-snap').focus()
+  assert.equal(await page.locator('body').getAttribute('data-preview-step'),'retail_audit')
+  assert.deepEqual(errors,[])
+})
 
 test('提案提交人就地补充步骤，采纳后同一标签页显示关联需求的最新规则',{timeout:90000},async t=>{
   const f=await session(t),open=await web(t)

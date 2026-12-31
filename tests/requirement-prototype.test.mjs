@@ -2,8 +2,30 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {fixture,ref} from './fixture.mjs'
+import {interactiveSource,stepSample} from '../src/work/prototypeRuntime.ts'
 
 const action='requirement.prototype'
+test('查单回到另一个筛选步骤保留关键字和所选订单，其他预览保持原样',()=>{
+  const saved={page:'retail_store_orders',filters:{keyword:'样例'},item:'MS-1',n:2,more:false}
+  const raw=JSON.stringify(saved)
+  const search=stepSample(raw,'retail_find')
+  assert.deepEqual(JSON.parse(search),{...saved,page:'retail_find',more:true})
+  assert.deepEqual(JSON.parse(stepSample(search,'retail_store_orders')),saved)
+  assert.equal(stepSample(raw,'retail_settings'),raw)
+  assert.equal(stepSample('旧版示例','retail_find'),'旧版示例')
+  assert.equal(stepSample(undefined,'retail_find'),undefined)
+})
+
+test('查单先按所选订单初始化建单时间，不把无关样例带进操作日志',()=>{
+  const html='<html data-view="retail_order_detail"><head></head><body></body></html>'
+  const open=(item,placed,page='retail_find')=>interactiveSource(html,'retail_order_detail',undefined,'id=MS-1',
+    JSON.stringify({page,item,placed})).split('<head>')[0]
+  assert.match(open('MS-1','2024-05-06 09:45'),/createTime=2024-05-06\+09%3A45/)
+  assert.doesNotMatch(open('MS-2','2024-05-06 09:45'),/createTime/)
+  assert.doesNotMatch(open('MS-1','2024-05-06 09:45','retail_new_order'),/createTime/)
+  assert.doesNotMatch(open('MS-1','未知'),/createTime/)
+})
+
 const empty={prototypeBody:'',prototypes:[]}
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR42mP8z8BQzwAEjDAGACcBA/+7X6I5AAAAAElFTkSuQmCC','base64')
 async function upload(f,user,name='方案.html',body='<!doctype html><p>方案</p>'){
