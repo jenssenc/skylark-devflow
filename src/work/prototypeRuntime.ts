@@ -175,6 +175,26 @@ const layout=`
 html[data-view^=retail_] .prototype-workspace{display:block!important;min-width:0!important}
 html[data-view^=retail_] #app .prototype-main{flex:0 0 auto!important;min-height:100dvh!important;padding:12px!important}
 html[data-view^=retail_] #app [data-page-content]{max-width:100%;min-width:0!important}
+/* 原版门市规则在内嵌预览中仍有侧栏，按规则区的实际宽度安排标签和输入框。 */
+html[data-view=retail_settings] .store-rule-section{container:store-rule / inline-size}
+@container store-rule (max-width:1040px){
+  .settings .store-rule-section .el-row>.el-col{flex:1 1 228px;min-width:0;max-width:100%}
+  .settings .store-rule-section .el-form-item{display:block;margin-bottom:14px}
+  .settings .store-rule-section .el-form-item>.el-form-item__label{width:100%!important;height:auto;line-height:1.55;margin-bottom:4px;justify-content:flex-start}
+  .settings .store-rule-section .el-form-item__content{margin-left:0!important;flex-wrap:wrap}
+  .settings .store-rule-section .el-input-number{flex-shrink:0;min-width:min(130px,100%)}
+  .settings .store-rule-section .el-switch__label{white-space:nowrap}
+}
+@container store-rule (max-width:560px){
+  .settings .store-rule-section :is(.grid-cols-2,.grid-cols-3){grid-template-columns:minmax(0,1fr)}
+  .settings .store-rule-section .flex:not(.flex-col){flex-wrap:wrap;row-gap:6px}
+  #store-cancellation table:has(.el-input-number) :is(thead,tbody){display:block}
+  #store-cancellation table:has(.el-input-number) tr{display:grid;grid-template-columns:20px minmax(0,1fr) 24px;align-items:center}
+  #store-cancellation table:has(.el-input-number) :is(th,td):first-child{grid-area:1/1/3/2}
+  #store-cancellation table:has(.el-input-number) :is(th,td):last-child{grid-area:1/3/3/4}
+  #store-cancellation table:has(.el-input-number) :is(td,th):nth-child(3){grid-column:2}
+  #store-cancellation table td .el-input-number{min-width:108px}
+}
 html[data-view^=retail_] #sheet-audit:has(+.jump-end) .el-card__header .jump-top{display:none}
 /* Hovering the last click must not pin a rule notice over the history button. */
 html[data-view^=retail_] body:has(.legacy-settings) .el-message:not(:has(button,a,.el-message__closeBtn)){pointer-events:none}

@@ -56,6 +56,28 @@ test('原型长页仅定位到现有分区，保留订单和输入，关闭快�
   await inner.locator('#sheet-audit:focus').waitFor()
   await inner.locator('#sheet-snap').focus()
   assert.equal(await page.locator('body').getAttribute('data-preview-step'),'retail_audit')
+  // The rule section shares the frame with a sidebar. Its number field needs
+  // room for both stepper buttons even when the overall frame is wide.
+  await page.locator('iframe').evaluate((frame,html)=>{
+    frame.width='1036'
+    frame.srcdoc=html
+  },interactiveSource(`<html data-view="retail_settings"><head><style>
+    .el-row,.el-form-item{display:flex}
+    .el-col{width:33%;min-width:0}
+    .el-form-item__label{width:160px;flex-shrink:0}
+    .el-input-number{width:120px;min-width:0;max-width:100%;box-sizing:border-box;padding:0 32px}
+    input{width:100%;min-width:0}
+  </style></head><body class="settings"><section class="store-rule-section" style="width:668px">
+    <div class="el-row"><div class="el-col"><div class="el-form-item">
+      <label class="el-form-item__label" for="hold">保留时长</label>
+      <div class="el-input-number"><input type="number" id="hold" value="30"></div>
+    </div></div></div>
+  </section></body></html>`,'retail_settings'))
+  const hold=inner.getByLabel('保留时长')
+  await hold.waitFor()
+  assert.ok((await hold.boundingBox()).width>=48)
+  await hold.fill('45')
+  assert.equal(await hold.inputValue(),'45')
   assert.deepEqual(errors,[])
 })
 
