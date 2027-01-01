@@ -275,7 +275,7 @@ html[data-view] .el-dialog__body>.el-form>.el-tabs>.el-tabs__header{position:sti
   html[data-view] body .el-dialog__footer>.flex{flex-wrap:wrap;gap:4px}
 }
 `
-export function interactiveSource(source:string,view:string,plate?:string,params?:string,sample?:string){
+export function interactiveSource(source:string,view:string,plate?:string,params?:string,sample?:string,steps:string[]=[]){
   const nonce=crypto.randomUUID()
   const policy="default-src 'none'; script-src 'nonce-"+nonce+"' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'"
   const script=(body:string)=>'<script nonce="'+nonce+'">(()=>{'+body+'})()</script>'
@@ -285,8 +285,11 @@ export function interactiveSource(source:string,view:string,plate?:string,params
   // The legacy readAt helper should scroll the embedded page, not the outer dialog.
   if(view.startsWith('retail_'))html=html.replace("target.scrollIntoView({block:'start'});target.focus({preventScroll:true})",
     "window.scrollBy(0,target.getBoundingClientRect().top-8);target.focus({preventScroll:true})")
-  // Only these verified booking screens consume the prior example during setup.
-  if(sample&&sample.length<=4096&&['retail_new_order','retail_choose_group','retail_hold'].includes(view)){
+  // Offer links only to the current record's reviewed retail steps. Never pass URLs.
+  const available=steps.filter(step=>/^retail_[a-z0-9_]+$/.test(step))
+  if(view.startsWith('retail_')&&available.length)html=html.replace('<html ','<html data-preview-steps="'+available.join(' ')+'" ')
+  // Related screens restore their own example before mounting the form.
+  if(sample&&sample.length<=4096&&['retail_new_order','retail_choose_group','retail_hold','retail_stations','retail_station_services','retail_workbench','retail_dispatch'].includes(view)){
     const encoded=new URLSearchParams({sample}).toString()
     html=html.replace('<html ','<html data-preview-sample="'+encoded+'" ')
   }

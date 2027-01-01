@@ -6,7 +6,6 @@ import {getArcPalette} from '@admin/app/arcTokens'
 import {ArrowDownToLine, ArrowUp, ArrowDown, ChevronLeft, ChevronRight, ExternalLink, FileCode, Image, Link2, Maximize2, Minimize2, Monitor, Plus, RotateCcw, Smartphone, Upload, X} from 'lucide-react'
 import {appUrl} from '../basePath'
 import {command} from '../client'
-import {MediaPreviewDialog} from '../MediaPreviewDialog'
 import {Alert, Input, Textarea} from '../ui'
 import {useWork} from './context'
 import {Btn, External, Link, Sheet, Strip, Tool, useTabPanel} from './controls'
@@ -34,8 +33,7 @@ function previewSource(text:string, dark:boolean, accent?:string|null){
   return marker+'class="'+theme+'" data-theme="'+theme+'" style="'+vars+'" '+text.slice(marker.length)
 }
 
-// Keep the document with the viewer when moving it into the full-screen
-// dialog. A slow request for the previous step must never replace this one.
+// A slow request for the previous step must never replace the current one.
 type ReviewedFiles=Awaited<ReturnType<typeof reviewedFiles>>
 const noScripts:ReviewedFiles=new Map()
 export function useReviewedPrototypes(requirement:PrototypeSource,enabled=true){
@@ -55,7 +53,7 @@ export function useReviewedPrototypes(requirement:PrototypeSource,enabled=true){
   return !signature?noScripts:resolved?.signature===signature?resolved.files:undefined
 }
 
-function useHtmlPrototype(file:Attachment,reviewed:ReviewedFiles|undefined,plate?:string,params?:string,sample?:{current:string|undefined}) {
+function useHtmlPrototype(file:Attachment,reviewed:ReviewedFiles|undefined,generation:number,plate?:string,params?:string,sample?:{current:string|undefined}) {
   const ref=useRef<HTMLIFrameElement>(null)
   const {dark,appearance}=useWork()
   const entry=reviewed?.get(file.url)
@@ -80,12 +78,15 @@ function useHtmlPrototype(file:Attachment,reviewed:ReviewedFiles|undefined,plate
   },[file.url,file.mime,attempt,entry,pending])
   const ready=!pending&&loaded?.url===file.url&&loaded.entry===entry
   const view=ready?loaded.view:undefined
+  const raw=loaded?.source
+  // Reset must discard an embedded draft even if the first file is already open.
+  // Zooming and entering fullscreen must keep the same document and its inputs.
   const source=useMemo(()=>{
-    if(!ready||!loaded.source)return ''
-    const html=previewSource(loaded.source,dark,appearance?.themeColor)
+    if(!ready||!raw)return ''
+    const html=previewSource(raw,dark,appearance?.themeColor)
     // A short preview can finish mounting before postMessage gets a turn.
-    return view?interactiveSource(html,view,plate,params,sample?.current):'<!doctype html>'+policy+html
-  },[ready,loaded,dark,appearance?.themeColor,view,plate,params,sample])
+    return view?interactiveSource(html,view,plate,params,sample?.current,Array.from(reviewed?.values()??[],entry=>entry[0])):'<!doctype html>'+policy+html
+  },[ready,raw,dark,appearance?.themeColor,view,plate,params,sample,reviewed,generation])
   const frame=!ready?<div className="rpEmpty" role="status">正在读取原型…</div>
     :!loaded.source?<div className="rpEmpty" role="alert">原型暂时无法预览，请检查文件或项目权限。<Link onClick={()=>retry(n=>n+1)}>重试</Link></div>
     :<iframe ref={ref} key={file.url+':'+view} className="rpFrame" sandbox={view?'allow-scripts allow-downloads':''} referrerPolicy="no-referrer" srcDoc={source} title={file.name}/>
@@ -93,13 +94,89 @@ function useHtmlPrototype(file:Attachment,reviewed:ReviewedFiles|undefined,plate
 }
 
 const stepName=(file:Attachment)=>isHtml(file)?file.name.replace(/\.html?$/i,'')||file.name:file.name
+
+// The host owns fullscreen. Neither moving nor reloading the sandbox is needed.
+function usePrototypeFullscreen(){
+  const container=useRef<HTMLDivElement>(null)
+  const pending=useRef(false)
+  const [mode,setMode]=useState<'inline'|'browser'|'window'>('inline')
+  const [message,setMessage]=useState('')
+  function restore(node:HTMLElement){
+    setMode('inline')
+    setMessage('')
+    node.scrollTo(0,0)
+    requestAnimationFrame(()=>{
+      if(!node.isConnected)return
+      window.getSelection()?.removeAllRanges()
+      const trigger=node.querySelector<HTMLButtonElement>('.rpExpand')??node.querySelector<HTMLButtonElement>('[aria-current=step]')
+      trigger?.focus({preventScroll:true})
+    })
+  }
+  async function toggle(){
+    const node=container.current
+    if(!node||pending.current)return
+    if(node.hasAttribute('popover')){
+      node.hidePopover()
+      node.removeAttribute('popover')
+      restore(node)
+      return
+    }
+    const exiting=document.fullscreenElement===node
+    pending.current=true
+    setMessage('')
+    try{
+      window.getSelection()?.removeAllRanges()
+      if(exiting)await document.exitFullscreen()
+      else await node.requestFullscreen({navigationUI:'hide'})
+    }catch{
+      if(!node.isConnected)return
+      if(exiting){setMessage('未能退出全屏，请按 Esc。');return}
+      // Embedded browsers can deny fullscreen. Keep the original frame in
+      // the top layer and distinguish window enlargement from real fullscreen.
+      try{
+        node.popover='manual'
+        node.showPopover()
+        setMode('window')
+        setMessage('浏览器未允许全屏，已在窗口内放大。')
+      }catch{
+        node.removeAttribute('popover')
+        setMessage('浏览器未允许全屏，已保留当前预览。')
+      }
+    }finally{pending.current=false}
+  }
+  useLayoutEffect(()=>{
+    const node=container.current!
+    let wasFull=false
+    const sync=()=>{
+      const active=document.fullscreenElement===node
+      if(active===wasFull)return
+      wasFull=active
+      if(active)setMode('browser')
+      else restore(node)
+    }
+    // Escape must not dismiss the underlying requirement or proposal.
+    const escape=(event:KeyboardEvent)=>{
+      if(event.key!=='Escape'||event.isComposing)return
+      if(document.fullscreenElement!==node&&!node.hasAttribute('popover'))return
+      event.preventDefault()
+      event.stopPropagation()
+      void toggle()
+    }
+    document.addEventListener('fullscreenchange',sync)
+    window.addEventListener('keydown',escape,true)
+    return ()=>{
+      document.removeEventListener('fullscreenchange',sync)
+      window.removeEventListener('keydown',escape,true)
+    }
+  },[])
+  return {container,full:mode!=='inline',toggle,message,windowOnly:mode==='window'}
+}
+
 function Viewer({requirement,files,index:requested,select}:{requirement:PrototypeSource,files:Attachment[],index:number,select:(url:string)=>void}){
   const [phone,setPhone]=useState(false)
-  const [expanded,expand]=useState(false)
+  const {container,full,toggle,message,windowOnly}=usePrototypeFullscreen()
   const [generation,reset]=useState(0)
   const active=useRef<HTMLButtonElement>(null)
-  const container=useRef<HTMLDivElement>(null)
-  const wasExpanded=useRef(false)
   const file=files[requested]
   const reviewed=useReviewedPrototypes(requirement)
   const [plate,setPlate]=useState<string>()
@@ -108,13 +185,11 @@ function Viewer({requirement,files,index:requested,select}:{requirement:Prototyp
   // persisted or passed to another requirement or to an unverified document.
   const sample=useRef<string | undefined>(undefined)
   const previous=useRef<string | undefined>(undefined)
-  const {frame,ref,view}=useHtmlPrototype(file,reviewed,plate,params,sample)
+  const {frame,ref,view}=useHtmlPrototype(file,reviewed,generation,plate,params,sample)
   const inline=useRef<{frame:Window;steps:Set<string>} | undefined>(undefined)
   const [reported,report]=useState<string>()
-  const [full,setFull]=useState(false)
   useLayoutEffect(()=>{
     report(undefined)
-    const sync=()=>setFull(!!document.fullscreenElement&&document.fullscreenElement===container.current)
     const receive=(event:MessageEvent)=>{
       if(!view||!event.source||event.source!==ref.current?.contentWindow||event.origin!=='null')return
       const {previewStep,previewTarget,previewLink,plate,previewParams,previewSample,requestSample}=event.data??{}
@@ -154,11 +229,7 @@ function Viewer({requirement,files,index:requested,select}:{requirement:Prototyp
       else if(previewTarget||previewLink)ref.current.contentWindow?.postMessage({previewMissing:true},'*')
     }
     window.addEventListener('message',receive)
-    document.addEventListener('fullscreenchange',sync)
-    return ()=>{
-      window.removeEventListener('message',receive)
-      document.removeEventListener('fullscreenchange',sync)
-    }
+    return ()=>window.removeEventListener('message',receive)
   },[view,ref,select,generation,file.url,reviewed,files])
   const current=files.findIndex(a=>a.url===reported)
   const index=current<0?requested:current
@@ -181,15 +252,6 @@ function Viewer({requirement,files,index:requested,select}:{requirement:Prototyp
     previous.current=undefined
     select(files[i].url)
   }
-  // The inline trigger unmounts while the modal owns the viewer. Restore
-  // focus to its replacement, or the selected step for external links.
-  useEffect(()=>{
-    if(wasExpanded.current&&!expanded){
-      const target=container.current?.querySelector<HTMLButtonElement>('.rpExpand')??active.current
-      target?.focus({preventScroll:true})
-    }
-    wasExpanded.current=expanded
-  },[expanded])
   useLayoutEffect(()=>{
     const button=active.current,rail=button?.parentElement
     if(!button||!rail)return
@@ -198,22 +260,19 @@ function Viewer({requirement,files,index:requested,select}:{requirement:Prototyp
     const observer=new ResizeObserver(center)
     observer.observe(rail)
     return ()=>observer.disconnect()
-  },[index,expanded,files.length])
-  const viewer=<div ref={container} className="rpViewer">
-    {html&&<div className="row rpFrameTools">
-      <div className="row rpDevices" role="group" aria-label="预览尺寸">
+  },[index,full,files.length])
+  return <div ref={container} className="rpViewer" role={full?'dialog':undefined} aria-modal={full||undefined} aria-label={full?file.name:undefined}>
+    {(html||full)&&<div className="row rpFrameTools">
+      {html&&<div className="row rpDevices" role="group" aria-label="预览尺寸">
         <Btn variant="ghost" icon={Monitor} aria-pressed={!phone} onClick={()=>setPhone(false)}>电脑端</Btn>
         <Btn variant="ghost" icon={Smartphone} aria-pressed={phone} onClick={()=>setPhone(true)}>手机端</Btn>
-      </div>
+      </div>}
       <span className="grow"/>
-      <a className="rpDownload" aria-label="下载原型" href={appUrl(files[index].url)+'?download=1'} download={files[index].name} title={view?"下载交互原型":"当前为只读预览，下载后可在浏览器操作原型"}><ArrowDownToLine size={15}/></a>
+      {html&&<a className="rpDownload" aria-label="下载原型" href={appUrl(files[index].url)+'?download=1'} download={files[index].name} title={view?"下载交互原型":"当前为只读预览，下载后可在浏览器操作原型"}><ArrowDownToLine size={15}/></a>}
       <Btn variant="ghost" className="rpReset" icon={RotateCcw} aria-label="重置" onClick={()=>{sample.current=previous.current=undefined;setParams(undefined);select(files[0].url);setPlate(undefined);setPhone(false);reset(value=>value+1)}}><span>重置</span></Btn>
-      <Btn variant="ghost" className="rpExpand" icon={expanded||full?Minimize2:Maximize2} onClick={()=>{
-        if(full)void document.exitFullscreen()
-        else if(view&&!expanded&&document.fullscreenEnabled)void container.current?.requestFullscreen().catch(()=>expand(true))
-        else expand(!expanded)
-      }}>{expanded||full?'退出全屏':'全屏'}</Btn>
+      <Btn variant="ghost" className="rpExpand" icon={full?Minimize2:Maximize2} title={windowOnly?'退出放大（Esc）':full?'退出浏览器全屏（Esc）':'浏览器全屏'} onClick={toggle}>{windowOnly?'退出放大':full?'退出全屏':'全屏'}</Btn>
     </div>}
+    {message&&<div className="rpFullscreenMessage" role="status">{message}</div>}
     {html?<div className={'rpCanvas'+(phone?' rpPhone':'')}><div className="rpStage" key={generation}>{frame}</div></div>:
       <div className="rpEmpty"><Link2 size={24}/><b>{file.name}</b><External url={file.url}>打开原型 <ExternalLink size={14}/></External></div>}
     {files.length>1&&<nav aria-label="原型步骤" className="rpNavigator">
@@ -229,7 +288,6 @@ function Viewer({requirement,files,index:requested,select}:{requirement:Prototyp
       <Tool label="下一步" icon={ChevronRight} secondary disabled={index===files.length-1} onClick={()=>move(index+1)}/>
     </nav>}
   </div>
-  return expanded?<MediaPreviewDialog title={file.name} className="modal rpLightbox" onClose={()=>expand(false)}>{viewer}</MediaPreviewDialog>:viewer
 }
 
 function Notes({r}:{r:PrototypeSource}){

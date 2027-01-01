@@ -225,9 +225,19 @@ test('正式需求详情 · 自由插图与 HTML 原型分开编辑、多页切�
   await frame.getByText('确认范围').waitFor()
   assert.equal(await frame.locator('html').getAttribute('data-theme'),null)
   assert.equal(await selected.innerText(),'02 确认框')
+  const originalPreview=await gallery.locator('iframe').elementHandle()
   await by(gallery,'全屏').click()
   const full=by(p,'确认框.html','dialog')
   await full.frameLocator('iframe').getByText('确认范围').waitFor()
+  assert(await originalPreview.evaluate(el=>el.isConnected),'切换全屏不能重建预览')
+  assert.equal((await full.locator('iframe').boundingBox()).width,388)
+  if(await full.evaluate(node=>node===document.fullscreenElement)){
+    assert(await by(full,'退出全屏').isVisible())
+  }else{
+    assert(await full.evaluate(node=>node.matches(':popover-open')))
+    assert(await by(full,'退出放大').isVisible())
+    assert.match(await full.getByRole('status').innerText(),/未允许全屏.*窗口内放大/)
+  }
   await by(full,'重置').click()
   await by(p,'列表.html','dialog').frameLocator('iframe').getByText('列表原型').waitFor()
   assert.equal(await by(p,'电脑端').getAttribute('aria-pressed'),'true')

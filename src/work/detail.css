@@ -48,7 +48,7 @@
 .work-iter .work-md p:has(>.work-md-img-btn:only-child){margin-block:9px 14px}
 .work-iter .work-md h3{margin:18px 0 5px;font-size:15px}
 .work-iter .work-md h3+p{margin-top:5px}
-.rpGallery,.rpLightbox,.rpForm{line-height:1.55;overflow-wrap:anywhere;min-width:0}
+.rpGallery,.rpForm{line-height:1.55;overflow-wrap:anywhere;min-width:0}
 .rpGallery{padding:10px 20px 30px;max-width:1280px;margin:auto}
 .rpHeading{gap:6px 18px;margin-bottom:13px;min-height:30px}
 .rpGallery h3{font-size:16px;font-weight:600;color:var(--foreground);margin:0;line-height:24px}
@@ -75,9 +75,14 @@
 .rpStage{container:rpStage / inline-size;display:grid;position:relative;isolation:isolate;min-width:0;overflow:hidden;height:clamp(316px,calc(100dvh - 592px),560px);background:var(--surface);color:var(--foreground)}
 .rpPhone .rpStage{width:min(100%,390px);margin:auto;border-inline:1px solid var(--border)}
 .rpStage iframe{display:block;width:100%;height:100%;background:#fff;border:0;color-scheme:light}
-.rpLightbox.modal[role=dialog]{width:calc(100vw - 24px);max-width:none;max-height:98dvh}
-.rpLightbox.modal[role=dialog]>div{padding:10px 14px}
-.rpLightbox .rpStage{height:max(170px,calc(100dvh - 225px))}
+.rpFullscreenMessage{padding:6px 12px;font-size:13px;background:var(--surface-muted);color:var(--foreground)}
+.rpViewer[popover]{position:fixed;inset:0;color:inherit}
+.rpViewer:is(:fullscreen,[popover]){display:flex;flex-direction:column;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:0;border:0;border-radius:0;background:var(--surface);overflow:hidden}
+.rpViewer:is(:fullscreen,[popover])::backdrop{background:var(--surface)}
+.rpViewer:is(:fullscreen,[popover])>:is(.rpFrameTools,.rpNavigator,.rpFullscreenMessage){flex:none;margin:0;padding-inline:12px}
+.rpViewer:is(:fullscreen,[popover])>:is(.rpCanvas,.rpEmpty){flex:1;min-height:0;min-width:0;margin:0;border-radius:0}
+.rpViewer:is(:fullscreen,[popover]) .rpCanvas .rpStage{height:100%;min-height:0}
+@media(max-width:620px){.rpViewer:is(:fullscreen,[popover])>:is(.rpFrameTools,.rpNavigator){padding-inline:4px}}
 .rpNavigator{border-top:1px solid var(--border-subtle);margin-inline:10px;display:flex;align-items:center;gap:8px;padding:6px 4px}
 .rpNavigator button.iconbtn[data-rental-arc-button]{flex:none;width:32px;min-width:32px;height:32px;min-height:32px}
 .rpSteps{display:flex;align-items:center;justify-content:safe center;position:relative;flex:1;min-width:0;overflow-x:auto;scrollbar-width:thin}
@@ -190,5 +195,3 @@
  .work-iter .detailTitle .strip .counter{display:none}
  .rpGallery{padding:10px}
 }
-.rpViewer:fullscreen{background:var(--surface);overflow:auto}
-.rpViewer:fullscreen .rpStage{height:calc(100dvh - 132px)}
