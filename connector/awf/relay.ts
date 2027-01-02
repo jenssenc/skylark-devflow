@@ -75,28 +75,29 @@ export async function relayEvidence(env:NodeJS.ProcessEnv,runId:string,signal:Ab
     const auth=await client.contract()
     if(auth.principal!==p.agentId||auth.mode!=='auto'||auth.paused||Buffer.byteLength(key)<32)throw blocked()
     const submitted=[],superseded:string[]=[]
-    // A fresh alert can invalidate the original alert ID between export and
-    // delivery. Only an acknowledged later probe of the same maintenance
-    // item and deployment can retire a rejected link. Keep both signed rows.
-    const recoveryKey=(e:typeof events[number])=>e.kind==='monitor'&&e.recoveryOf?
-      canonical([e.environment,e.deployment,e.channel??'monitor',e.key,e.recoveryOf.id]):undefined
-    const recovered=new Map<string,number>(),conflicts:{key:string,eventId:string,at:number}[]=[]
-    // A late export must not displace a newer acknowledged state. Keep its
-    // signed bytes locally. Never compact monitor events across incidents.
+    // A late alert must not block a newer probe already in the inbox. Compare
+    // only acknowledged observations on this run, deployment and channel.
+    // A cross-version probe also belongs to one specific maintenance item.
+    const stream=(e:typeof events[number])=>e.kind==='monitor'?
+      canonical(['monitor',e.environment,e.deployment,e.runningBuild,e.channel??'monitor',e.key,e.recoveryOf?.id]):slot(e)
+    const conflicts:{key:string,eventId:string,at:number}[]=[]
     const acknowledged=new Set<string>(),latest=new Map<string,number>()
     const receiptPath=(id:string)=>join(dir,digest(canonical([p.project,p.provider,id]))+'.json')
     const first=new Map<string,number>()
-    for(const e of events)if(e.kind!=='monitor')first.set(slot(e),Math.min(first.get(slot(e))??Infinity,when(e)))
+    for(const e of events){
+      const name=stream(e)
+      first.set(name,Math.min(first.get(name)??Infinity,when(e)))
+    }
     for(const e of report.history??events){
       if(!p.topics.includes(e.kind))continue
-      const recovery=recoveryKey(e)
-      if(e.kind==='monitor'?!recovery:when(e)<(first.get(slot(e))??Infinity))continue
+      const name=stream(e)
+      if(when(e)<(first.get(name)??Infinity))continue
       const prior=await loadJson<{fingerprint:string,revision?:number}>(receiptPath(e.eventId))
       if(prior&&prior.fingerprint!==digest(canonical(e)))throw blocked()
-      if(prior?.revision){
+      if(prior?.revision!==undefined){
+        if(!Number.isSafeInteger(prior.revision)||prior.revision<1)throw blocked()
         acknowledged.add(e.eventId)
-        if(recovery)recovered.set(recovery,Math.max(recovered.get(recovery)??-Infinity,when(e)))
-        else latest.set(slot(e),Math.max(latest.get(slot(e))??-Infinity,when(e)))
+        latest.set(name,Math.max(latest.get(name)??-Infinity,when(e)))
       }
     }
     for(const e of events){
@@ -105,9 +106,8 @@ export async function relayEvidence(env:NodeJS.ProcessEnv,runId:string,signal:Ab
         if(pending?.eventId===e.eventId)await unlink(cursor)
         continue
       }
-      const recovery=recoveryKey(e)
-      const outdated=recovery?(recovered.get(recovery)??-Infinity)>when(e):
-        e.kind!=='monitor'&&(latest.get(slot(e))??-Infinity)>=when(e)
+      const name=stream(e),last=latest.get(name)??-Infinity
+      const outdated=e.kind==='monitor'?last>when(e):last>=when(e)
       if(outdated&&pending?.eventId!==e.eventId){
         superseded.push(e.eventId)
         continue
@@ -132,8 +132,12 @@ export async function relayEvidence(env:NodeJS.ProcessEnv,runId:string,signal:Ab
       await saveJson(cursor,{fingerprint,eventId:e.eventId})
       const receipt=await client.submitEvidence(e,key).catch(async error=>{
         if(error instanceof ApiError&&definitiveRejection(error)&&error.code!=='IDEMPOTENCY_CONFLICT')await unlink(cursor)
-        if(recovery&&error instanceof ApiError&&error.status===409&&error.code==='AUTOMATION_CONFLICT'){
-          conflicts.push({key:recovery,eventId:e.eventId,at:when(e)})
+        // An unverified recovery may be followed by a passing probe. It is
+        // still a conflict unless the service accepts a strictly newer signal.
+        // Never bypass an unacknowledged opening or an uncertain submission.
+        if(e.kind==='monitor'&&(e.signal!=='open'||outdated)&&error instanceof ApiError&&
+           error.status===409&&error.code==='AUTOMATION_CONFLICT'){
+          conflicts.push({key:name,eventId:e.eventId,at:when(e)})
           return
         }
         throw error
@@ -141,13 +145,12 @@ export async function relayEvidence(env:NodeJS.ProcessEnv,runId:string,signal:Ab
       if(!receipt)continue
       await saveJson(file,{fingerprint,eventId:e.eventId,runId,revision:receipt.revision})
       await unlink(cursor)
-      if(recovery)recovered.set(recovery,Math.max(recovered.get(recovery)??-Infinity,when(e)))
-      if(e.kind!=='monitor')latest.set(slot(e),Math.max(latest.get(slot(e))??-Infinity,when(e)))
+      latest.set(name,Math.max(last,when(e)))
       submitted.push({eventId:e.eventId,revision:receipt.revision})
     }
     for(const conflict of conflicts){
-      if((recovered.get(conflict.key)??-Infinity)<=conflict.at)
-        throw new ApiError(409,'AUTOMATION_CONFLICT','原告警或修复版本已变化，请核对跨版本恢复探针',conflict.eventId)
+      if((latest.get(conflict.key)??-Infinity)<=conflict.at)
+        throw new ApiError(409,'AUTOMATION_CONFLICT','恢复或误报依据未确认，请核对原告警、部署和最新探针',conflict.eventId)
       superseded.push(conflict.eventId)
     }
     return {runId,submitted,...(superseded.length&&{superseded})}

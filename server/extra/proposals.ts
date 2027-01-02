@@ -3,6 +3,7 @@ import { nextId, uid, type Context } from '../core.ts'
 import { readResolvedAttachment } from '../attachments.ts'
 import { prototypeChanges, prototypeFiles, prototypeRows } from '../work/requirements.ts'
 import { activeAgent } from '../automation/queue.ts'
+import { releasedOrigin } from '../../src/work/proposalOrigin.ts'
 import { change, choice, conflict, denied, entity, event, expected, human, invalid, isSelf, optional, record, required, state, strings, unsupported, type Row } from './shared.ts'
 
 function safeUrl(value: unknown, label: string): string {
@@ -154,8 +155,7 @@ function unobserved(value: number | string | null) {
 }
 function review(ctx: Context, row: Row, p: Row) {
   state(row, '待复盘')
-  const contains = (r: Row) => r.requirements?.includes(row.req) &&
-    r.details?.some((item: Row) => item.id === row.req && item.source === row.id)
+  const contains = (r: Row) => releasedOrigin(r,row.req,row.id)
   const original = ctx.data.releases.find(r => r.id === row.release && contains(r))
   const releaseId = optional(p.releaseId, '发布编号', 128) || row.release
   const release = ctx.data.releases.find(r => r.id === releaseId && r.versionId === original?.versionId && contains(r))

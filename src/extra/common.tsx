@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from 'react'
 import { ArrowUpRight, CircleCheck, CircleDashed, CircleDot, CirclePlay, CircleX, Clock3, RefreshCw, Search, UserRound, type LucideIcon } from 'lucide-react'
 import { Alert, Button, Checkbox, DataTableStatus, Dialog, DialogContent, Segmented, Select } from '../ui'
 import { appUrl } from '../basePath'
@@ -83,7 +83,8 @@ export type Dismiss = {close:()=>void}
 
 type ModalProps = Dismiss & {
   title:string; children:ReactNode; submit?:string; onSubmit?:Submit; extra?:ReactNode; danger?:boolean
-  disabled?:boolean; dirty?:boolean; cancel?:string; revision?:number; current?:number; onReload?:()=>void; size?:'default'|'wide'|'doc'
+  disabled?:boolean; dirty?:boolean; watchFields?:boolean; cancel?:string; revision?:number; current?:number; onReload?:()=>void; size?:'default'|'wide'|'doc'
+  reloadLabel?:string
 }
 // Detail and confirmation steps can replace the portal. Keep their trigger scoped to this page.
 const openers = new WeakMap<HTMLElement,HTMLElement>()
@@ -97,7 +98,7 @@ function focusContent(dialog:HTMLElement) {
   const target=visible ? input : heading ?? dialog
   target.focus({preventScroll:true})
 }
-export function Modal({title,children,submit,onSubmit,extra,danger,disabled,dirty=false,close,cancel,revision,current,onReload,size='default'}:ModalProps) {
+export function Modal({title,children,submit,onSubmit,extra,danger,disabled,dirty=false,watchFields=false,close,cancel,revision,current,onReload,reloadLabel,size='default'}:ModalProps) {
   const {act,receipt,refresh} = useDevflow()
   const [error,setError] = useState('')
   const [busy,setBusy] = useState(false)
@@ -160,7 +161,26 @@ export function Modal({title,children,submit,onSubmit,extra,danger,disabled,dirt
       if (status===409 || status===403) await refresh().catch(()=>{})
     } finally { setBusy(false); lock.current=false }
   }
-  const {dismiss,prompt}=useDiscardGuard(dirty&&!pending,close)
+  // Uncontrolled form fields and UIArc choices share the submitted values.
+  const original=useRef<string|null>(null)
+  const [edited,setEdited]=useState(false)
+  function checkFields(){
+    if(!watchFields||!form.current||lock.current||pending)return
+    const value=JSON.stringify(Array.from(new FormData(form.current)).filter(([,v])=>typeof v==='string'))
+    original.current??=value
+    setEdited(value!==original.current)
+  }
+  // The dialog portal mounts after the owner, so take the baseline on form attachment.
+  const attachForm=useCallback((node:HTMLFormElement|null)=>{
+    form.current=node
+    if(!node||!watchFields)return
+    checkFields()
+    // UIArc choices write hidden fields without a native change event.
+    const observer=new MutationObserver(checkFields)
+    observer.observe(node,{subtree:true,childList:true,attributes:true,attributeFilter:['value']})
+    return ()=>{observer.disconnect();form.current=null}
+  },[watchFields,pending])
+  const {dismiss,prompt}=useDiscardGuard((dirty||edited)&&!pending,close,form)
   return <Dialog open onOpenChange={open=>{if(!open && !lock.current) dismiss()}}>
     <DialogContent aria-describedby={undefined} title={title} className={'modal ex-modal'+(size==='doc'?' ex-doc':size==='wide'?' ex-wide':'')}
       onEscapeKeyDown={event=>{
@@ -181,10 +201,10 @@ export function Modal({title,children,submit,onSubmit,extra,danger,disabled,dirt
         if(trigger?.isConnected && trigger.getClientRects().length && !trigger.matches(':disabled'))trigger.focus({preventScroll:true})
         else {root.tabIndex=-1;root.focus({preventScroll:true})}
       }}>
-      <form ref={form} onSubmit={submitAction} aria-busy={busy}>
+      <form ref={attachForm} onChange={watchFields?checkFields:undefined} onSubmit={submitAction} aria-busy={busy}>
         <div className="ex-scroll"><fieldset className="ex-fieldset" disabled={busy || !!pending}>
           <div className="fields">{children}
-            {stale && !pending && <Alert title="记录已更新，草稿仍在" tone="warning">当前表单基于修订 {revision}，最新修订 {current ?? '不可用'}。请先核对最新内容。{onReload && <Link onClick={onReload}>放弃输入并重新载入</Link>}</Alert>}
+            {stale && !pending && <Alert title="记录已更新，草稿仍在" tone="warning">当前表单基于修订 {revision}，最新修订 {current ?? '不可用'}。请先核对最新内容。{onReload && <Link onClick={onReload}>{reloadLabel??'放弃输入并重新载入'}</Link>}</Alert>}
           </div>
         </fieldset>
         {error && <div ref={feedback} className="red ex-error" role="alert" tabIndex={-1}>{error}</div>}

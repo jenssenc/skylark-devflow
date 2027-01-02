@@ -46,6 +46,8 @@ test('WH-10 · 开发选择日期、PM 跨窗口收到通知、列表改期和�
   await pm.reload()
   await button(pm,/通知，/).waitFor()
   assert.equal(await button(pm,/提测日期通知/).count(),0)
+  // A live detail marks its own date changes read. Leave it to test the next unread notification.
+  await button(pm,'需求看板').click();await pm.locator('.summary').waitFor()
   await button(p,/我的任务/).first().click()
   await p.getByRole('tab',{name:/^我进行中/}).click()
   await p.locator('.taskTable').getByText(/预计提测 明天/).first().waitFor()

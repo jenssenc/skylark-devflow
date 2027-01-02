@@ -3,7 +3,7 @@ import {memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type Compon
 import {ArrowUpRight, Blocks, CalendarCheck, ChevronLeft, ChevronRight, CircleCheck, CircleDot, CirclePlay, Clock3, Download, HandHelping, Handshake, Inbox, Layers, Maximize2, MessagesSquare, Minimize2, Monitor, Network, Pencil, Rocket, ScanLine, Server, Smartphone, SquarePen, UserRoundCheck, Zap, type LucideIcon} from 'lucide-react'
 import {isMotionReduced} from '@admin/app/motionPreferences'
 import {KanbanBoard, Progress, Segmented, t} from '../ui'
-import {Btn, Count, Create, Empty, ReturnLink, Sheet, Status, Table, Tool, Tools, Unread, Who, options} from './controls'
+import {Btn, Count, Create, Empty, ReturnLink, Sheet, Status, Table, Tool, Tools, Unread, Who, options, useCompactLayout} from './controls'
 import {AgentFilter,CardActivity} from './RunStatus'
 import {visibleActivity} from './execution'
 import {useWork} from './context'
@@ -18,7 +18,7 @@ import {canWork, due, ends, formatTestRangeLabel, matched, moveStages, onHold, r
 const icons = [CircleDot,SquarePen,CirclePlay,Handshake,UserRoundCheck,HandHelping,MessagesSquare,Blocks,Clock3,CircleCheck,Rocket]
 const hues = ['blue','amber','violet','amber','orange','violet','red','blue','jade','jade','blue']
 const columns = stages.map((name,i)=>({id:String(i),name}))
-const stats:[string,LucideIcon,string][]=[['待领取',CircleDot,'blue'],['进行中',CirclePlay,'violet'],['待测试',Clock3,'jade'],['已验收',CircleCheck,'green'],['已上线',Rocket,'blue']]
+const stats:[string,LucideIcon,string][]=[['待领取',CircleDot,'blue'],['推进中',CirclePlay,'violet'],['待测试',Clock3,'jade'],['已验收',CircleCheck,'green'],['已上线',Rocket,'blue']]
 export function EndIcon({end}:{end:string}) {
   const Icon=[Monitor,Server,Network,Smartphone,Pencil][ends.indexOf(end)]??Blocks
   return <Icon size={14} aria-hidden/>
@@ -27,6 +27,8 @@ function StageIcon({i}:{i:number}) {const Icon=icons[i]||CircleDot;return <Icon 
 function Summary({rows,allVersions,filtered}:{rows:Requirement[],allVersions:boolean,filtered:boolean}) {
   const {version:v,data,go}=useWork()
   const counts=totals(rows)
+  const dev=rows.filter(r=>r.stage==='进行中').length
+  const integrating=rows.filter(r=>r.stage==='联调中').length
   return <div className="summary panel">
     {allVersions
       ? <div className="release"><span className="tile blue"><Layers size={25}/></span><div><b>全部版本</b><small>{filtered&&'版本汇总 · '}{data.versions.length} 个版本　·　{rows.length} 条需求</small></div></div>
@@ -34,7 +36,7 @@ function Summary({rows,allVersions,filtered}:{rows:Requirement[],allVersions:boo
           <span className="tile blue"><CalendarCheck size={25}/></span><div><b>{v?.name||'暂无版本'} <ArrowUpRight size={14}/></b>
           <small>{filtered&&'版本汇总 · '}{v?(['已上线','复盘'].includes(v.state)?'已发布':v.state==='草拟'?'草拟':'计划发布')+'　'+stamp(v.date,true):'前往版本管理'}</small></div></button>}
     {stats.map(([label,Icon,color],i)=><div key={label} className="stat"><span className={'tile '+color}><Icon size={19}/></span>
-      <div><small>{label}</small><b>{counts[i]}{i===4&&<em> / {rows.length}</em>}</b></div>
+      <div><small>{label}</small><b>{counts[i]}{i===4&&<em> / {rows.length}</em>}</b>{i===1&&<small className="board-progress-parts">开发 {dev} · 联调 {integrating} · 等待 {counts[1]-dev-integrating}</small>}</div>
       {i===4&&<Progress value={counts[i]} max={rows.length||1} aria-label="上线进度"/>}</div>)}
   </div>
 }
@@ -171,6 +173,8 @@ function BoardCards({rows}:{rows:Requirement[]}) {
 export function Board({state,detail}:{state?:React.ReactNode,detail?:React.ReactNode}) {
   const {can,versionRows,project,data,execution,searchIndex,version,chooseVersion,page,go,switchBoardView,open,show,scroll,today,notify,
     selected,returnView,boardFilters:f,setBoardFilters:change}=useWork()
+  const compact=useCompactLayout()
+  const [filterOpen,setFilterOpen]=useState(false)
   const [locating,setLocating]=useState(false)
   const [exporting,setExporting]=useState(false)
   const [expanded,setExpanded]=usePageState('board.expanded',false)
@@ -204,8 +208,9 @@ export function Board({state,detail}:{state?:React.ReactNode,detail?:React.React
     if(list&&order)return filtered.toSorted((left,right)=>compareTestDates(left,right,order))
     return gantt&&f.risks?filtered.filter(req=>ganttFacts(req,today,data.versions).risk):filtered
   },[filtered,list,order,gantt,f.risks,today,data.versions])
-  const filters=[f.q?.trim(),f.end,f.tag,f.owner,formatTestRangeLabel(f.testFrom,f.testTo,today),f.hot&&'加急',f.unread&&'未读',
-    f.agent&&(activity.find(a=>a.agentId===f.agent)?.agent||'指定 Agent'),f.takeover&&'待接管',gantt&&f.risks&&'风险'].filter(Boolean).join(' · ')
+  const conditions=[f.end,f.tag,f.owner,formatTestRangeLabel(f.testFrom,f.testTo,today),f.hot&&'加急',f.unread&&'未读',
+    f.agent&&(activity.find(a=>a.agentId===f.agent)?.agent||'指定 Agent'),f.takeover&&'待接管',gantt&&f.risks&&'风险'].filter(Boolean)
+  const filters=[f.q?.trim(),...conditions].filter(Boolean).join(' · ')
   async function handleExport(){
     if(!project||exporting||!rows.length)return
     setExporting(true)
@@ -321,16 +326,28 @@ export function Board({state,detail}:{state?:React.ReactNode,detail?:React.React
   const expandButton=<Btn ref={expandTrigger} size="sm" icon={windowOpen?Minimize2:Maximize2} className={(gantt?'gx-expand':'board-expand')+(windowOpen?' chosen':'')}
     aria-pressed={windowOpen} aria-label={windowOpen?'退出放大':'放大窗口'} title={windowOpen?'退出放大（Esc）':'放大窗口'}
     onClick={()=>setExpanded(!windowOpen)}>{windowOpen?'退出放大':'放大窗口'}</Btn>
+  const agentOptions=<>
+      {(!!takeovers||f.takeover)&&<Btn size="sm" className={f.takeover?'chosen':''} aria-pressed={!!f.takeover} onClick={()=>change({...f,takeover:!f.takeover})}>待接管 {takeovers}</Btn>}
+      <AgentFilter rows={activity} value={f.agent} onChange={agent=>change({...f,agent})}/>
+    </>
+  const tools={f,change,rows:scopeRows,version:version?.name,allowAllVersions:true,onVersion:handleVersion}
   return <>{windowOpen&&<div className="gx-backdrop" aria-hidden="true" onClick={()=>setExpanded(false)}/>}
   <main className={'workspace board work-board'+(gantt?' gantt-board':windowOpen?' board-expanded':'')} data-wh={gantt?'wh-gantt':undefined} aria-label="需求看板">
     <div className="heading"><h1>需求看板{!state&&(filters?<span className="counter" aria-live="polite">匹配 {rows.length} / {scopeRows.length}</span>:<Count n={rows.length}/>)}</h1><div className="row gap">{!state&&<>
       <ReturnLink/>
-      {(!!takeovers||f.takeover)&&<Btn size="sm" className={f.takeover?'chosen':''} aria-pressed={!!f.takeover} onClick={()=>change({...f,takeover:!f.takeover})}>待接管 {takeovers}</Btn>}
-      <AgentFilter rows={activity} value={f.agent} onChange={agent=>change({...f,agent})}/>
-      <Btn icon={Download} loading={exporting} disabled={!rows.length} onClick={()=>void handleExport()}>导出 Excel</Btn>
+      {!compact&&agentOptions}
+      <Btn icon={Download} title="导出 Excel" aria-label="导出 Excel" className={compact?'iconbtn':''} loading={exporting} disabled={!rows.length} onClick={()=>void handleExport()}>{!compact&&'导出 Excel'}</Btn>
       <Create onClick={create}/></>}</div></div>
     {project&&!state&&<Summary rows={scopeRows} allVersions={allVersions} filtered={!!filters}/>}
-    {!state&&<div className={'toolbar'+(gantt||windowOpen?' gx-show':'')}><Tools kind="board" f={f} change={change} rows={scopeRows} version={version?.name} allowAllVersions onVersion={handleVersion}/>
+    {!state&&<div className={'toolbar'+(compact?' compact-board-tools':gantt||windowOpen?' gx-show':'')}>
+      <Tools kind="board" {...tools} part={compact?'primary':undefined}/>
+      {compact&&<>
+        <Btn size="sm" className="board-filters" aria-controls="board-filters" aria-expanded={filterOpen} onClick={()=>setFilterOpen(!filterOpen)}>{filterOpen?'收起':'筛选'}{conditions.length?' '+conditions.length:''}</Btn>
+        <div id="board-filters" className="board-facets row wrap" hidden={!filterOpen}>
+          <Tools kind="board" part="secondary" {...tools}/>{agentOptions}
+        </div>
+        {conditions.length>0&&<div className="board-selected row"><span>{conditions.join(' · ')}</span>{(gantt?filtered.length:rows.length)>0&&<Btn size="sm" variant="ghost" onClick={clearFilters}>清除筛选</Btn>}</div>}
+      </>}
       <span className="grow"/><div className="row tools-end">{!list&&!gantt&&<div className="locator">
         <Tool label="向左移动" icon={ChevronLeft} onClick={()=>rail()?.scrollBy({left:-300,behavior:isMotionReduced()?'instant':'smooth'})}/>
         <Btn icon={ScanLine} variant="ghost" aria-label="定位列" title="定位列" disabled={!rows.length} onClick={()=>setLocating(true)}>定位列</Btn>

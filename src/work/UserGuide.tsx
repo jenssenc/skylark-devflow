@@ -30,8 +30,14 @@ function DiagramDefs({prefix}:{prefix:string}){
   </defs>
 }
 
+function FlowSteps({steps}:{steps:[string,string][]}){
+  return <ol className="guide-steps">{steps.map(([title,text],index)=><li key={title}>
+    <span className="df-guide-num">{index+1}</span><div><b>{title}</b><p>{text}</p></div>
+  </li>)}</ol>
+}
 function LifecycleDiagram(){
   return <div className="df-guide-canvas">
+    <FlowSteps steps={[["AI 提案 · 评估想法","产品审核后采纳入池，证据不足可先调研。"],["需求池 · 安排版本","产品评估未排期需求。也可以直接新建需求，已有版本时可直接排期。"],["需求看板 · 领取交付","研发直接交付或拆分，独立验证通过后交给产品验收。"],["版本管理 · 登记上线","发布检查通过后登记。关联提案回到待复盘，对照上线结果结案或继续观察。"]]}/>
     <svg viewBox="0 0 920 278" role="img" aria-label="AI 提案、需求池、需求看板与版本发布闭环流程图">
       <DiagramDefs prefix="lc"/>
 
@@ -85,6 +91,7 @@ function LifecycleDiagram(){
 
 function DevTaskDiagram(){
   return <div className="df-guide-canvas">
+    <FlowSteps steps={[["我的任务 · 领取","研发确认负责人和预计提测日，先处理前置任务。"],["开发交付 · 提测","提交构建和证据，需联调时先联调再交独立验证。"],["独立验证 · 按条款核对","退回后由研发返工再交付。通过后回原需求核对剩余条款。"],["需求详情 · 产品验收","完成全部验证并解除阻塞后，产品负责人核对交付，交给版本负责人发布。"]]}/>
     <svg viewBox="0 0 920 302" role="img" aria-label="子任务流转与需求看板自动联动流程图">
       <DiagramDefs prefix="dt"/>
 
@@ -172,6 +179,7 @@ function DevTaskDiagram(){
 
 function ReleaseGateDiagram(){
   return <div className="df-guide-canvas">
+    <FlowSteps steps={[["Bug 管理 · 登记问题","关联需求或子任务，明确优先级与是否阻塞上线。"],["修复 · 独立复测","修复者提交依据，未参与修复且有验证权限的成员复测。失败退回修复。"],["版本管理 · 发布检查","有缺口时点对应项处理，返回重新检查。通过后再按权限登记上线。"]]}/>
     <svg viewBox="0 0 920 250" role="img" aria-label="Bug 修复与版本发布检查门禁流程图">
       <DiagramDefs prefix="rg"/>
 
@@ -232,28 +240,29 @@ function ReleaseGateDiagram(){
 
 function AgentFlowDiagram(){
   return <div className="df-guide-canvas">
+    <FlowSteps steps={[["授权 · 接入","签发令牌后复制 MCP 或 CLI 配置。接入时核对职责、项目简报和业务规则。"],["协作 · 交付","领取后核对原需求和相似交付。有疑问时回原讨论点名。独立测试按原条款验证，修复后复测。"],["异常 · 接管","在运行记录核对现场和执行权，按权限交回或接管，回原需求继续处理。"]]}/>
     <svg viewBox="0 0 920 182" role="img" aria-label="人与外部 Agent 协同与接管流程图">
       <DiagramDefs prefix="ag"/>
 
       <rect x="20" y="34" width="174" height="72" rx="12" className="dg-node dg-violet"/>
-      <text x="107" y="62" textAnchor="middle" className="dg-title">1. 项目内授权</text>
-      <text x="107" y="81" textAnchor="middle" className="dg-sub">签发令牌 · 能力集 · 有效期</text>
-      <text x="107" y="97" textAnchor="middle" className="dg-meta">支持人工 / 混合 / 全自动</text>
+      <text x="107" y="62" textAnchor="middle" className="dg-title">1. 授权与接入</text>
+      <text x="107" y="81" textAnchor="middle" className="dg-sub">选职责、知识和有效期</text>
+      <text x="107" y="97" textAnchor="middle" className="dg-meta">复制 MCP 或 CLI 配置</text>
 
       <rect x="248" y="34" width="186" height="72" rx="12" className="dg-node dg-blue"/>
-      <text x="341" y="62" textAnchor="middle" className="dg-title">2. 外部端领活</text>
-      <text x="341" y="81" textAnchor="middle" className="dg-sub">MCP / CLI / Worker 取活</text>
-      <text x="341" y="97" textAnchor="middle" className="dg-meta">颁发 lease 租约 + snapshotId</text>
+      <text x="341" y="62" textAnchor="middle" className="dg-title">2. 熟悉项目</text>
+      <text x="341" y="81" textAnchor="middle" className="dg-sub">阅读简报、规则和历史</text>
+      <text x="341" y="97" textAnchor="middle" className="dg-meta">接到工作后核对原需求</text>
 
       <rect x="488" y="34" width="186" height="72" rx="12" className="dg-node dg-blue"/>
-      <text x="581" y="62" textAnchor="middle" className="dg-title">3. 执行并回写</text>
-      <text x="581" y="81" textAnchor="middle" className="dg-sub">心跳续租 · 上报进度与费用</text>
-      <text x="581" y="97" textAnchor="middle" className="dg-meta">复用同一任务/Bug 业务命令</text>
+      <text x="581" y="62" textAnchor="middle" className="dg-title">3. 协作与交付</text>
+      <text x="581" y="81" textAnchor="middle" className="dg-sub">有疑问时在原讨论点名</text>
+      <text x="581" y="97" textAnchor="middle" className="dg-meta">回报进度，提交交付依据</text>
 
       <rect x="728" y="34" width="172" height="72" rx="12" className="dg-node dg-jade"/>
-      <text x="814" y="62" textAnchor="middle" className="dg-title">4. 提交交付</text>
-      <text x="814" y="81" textAnchor="middle" className="dg-sub">释放租约 · 等待独立验证</text>
-      <text x="814" y="97" textAnchor="middle" className="dg-meta">交付人不能验证本轮交付</text>
+      <text x="814" y="62" textAnchor="middle" className="dg-title">4. 独立验证</text>
+      <text x="814" y="81" textAnchor="middle" className="dg-sub">按原条款测试本轮交付</text>
+      <text x="814" y="97" textAnchor="middle" className="dg-meta">修复后复测，再交产品验收</text>
 
       <line x1="194" y1="70" x2="242" y2="70" className="dg-line dg-line-blue" markerEnd="url(#ag-arrow-blue)"/>
       <line x1="434" y1="70" x2="482" y2="70" className="dg-line dg-line-blue" markerEnd="url(#ag-arrow-blue)"/>
@@ -261,10 +270,10 @@ function AgentFlowDiagram(){
 
       <line x1="560" y1="106" x2="560" y2="125" className="dg-line dg-line-orange dg-dash" markerEnd="url(#ag-arrow-orange)"/>
       <rect x="260" y="130" width="352" height="32" rx="10" className="dg-pill dg-pill-orange"/>
-      <text x="436" y="150" textAnchor="middle" className="dg-edge dg-edge-orange">需求变更(快照过期) / 超限 / 撤权 → 自动暂停</text>
+      <text x="436" y="150" textAnchor="middle" className="dg-edge dg-edge-orange">需求有变、超出限额或撤权时，先核对再继续</text>
       <line x1="612" y1="146" x2="686" y2="146" className="dg-line dg-line-orange dg-dash" markerEnd="url(#ag-arrow-orange)"/>
       <rect x="692" y="130" width="208" height="32" rx="10" className="dg-node dg-orange"/>
-      <text x="796" y="150" textAnchor="middle" className="dg-title">转「我的任务 → 待接管」</text>
+      <text x="796" y="150" textAnchor="middle" className="dg-title">「我的任务 → 待接管」</text>
     </svg>
   </div>
 }
@@ -453,6 +462,7 @@ export function UserGuide(){
       </div>
       <div className="df-ac-pad df-ac-stack">
         <AgentFlowDiagram/>
+        <div className="df-guide-foot"><span>全自动项目可在「查看授权」绑定本机专用对话。选择「收到点名」后，云雀可唤醒空闲对话回到原讨论。点名不会分派工作。</span></div>
         <div className="df-guide-extras">
           <div className="df-guide-extra">
             <div className="row wrap">
@@ -461,7 +471,7 @@ export function UserGuide(){
               <span className="grow"/>
               {project&&<Link icon={ArrowUpRight} onClick={()=>go('skills')}>打开 Skill 管理</Link>}
             </div>
-            <p>内置通用步骤按工作自动提供无需安装，项目特有步骤可按环节或关键词补充并按版本授权，开发任务可登记实际使用与成本。</p>
+            <p>接入后按职责阅读简报。项目知识提供现行规则和出处，项目记忆提供相似需求和历史交付，两项需分别授权。通用步骤随工作提供，无需安装。</p>
           </div>
           {(canWh(user,'wh_log')||canWh(user,'wh_summary'))&&<div className="df-guide-extra">
             <div className="row wrap">

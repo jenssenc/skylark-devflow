@@ -2,8 +2,8 @@
 // installed or executed from that repository. Recovery depends on signed facts.
 import {writeFile} from 'node:fs/promises'
 import {z} from 'zod'
-import {incidentChannel,note} from '../../server/automation/contract.ts'
-import {diagnosticPolicy,incidentChanges} from './advisory.ts'
+import {id,note} from '../../server/automation/contract.ts'
+import {diagnosticPolicy,incidentChanges,incidentSnapshot} from './advisory.ts'
 import {digest} from './files.ts'
 import {advise} from './advisor.mjs'
 
@@ -14,16 +14,7 @@ process.umask(0o077)
 const config=JSON.parse(process.env.AWF_INCIDENT)
 const {source,profile,incident:policy}=config
 const emit=e=>process.stdout.write(JSON.stringify(e)+'\n')
-const id=z.string().trim().min(1).max(128)
-const instant=z.iso.datetime({offset:true})
 const reading=z.strictObject({eventId:id,evidence:id})
-const commit=z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/)
-const incidentSchema=z.object({req:id,release:id,deployment:id,eventId:id,code:commit,build:id,channel:incidentChannel.default('monitor'),
-  occurrences:z.int().positive(),observed:instant,openedAt:instant.optional(),evidence:id.optional(),
-  resolution:z.object({kind:z.enum(['recovered','false_alarm']),eventId:id,at:instant,evidence:z.string().trim().min(1).max(4000),
-    fixed:z.object({req:id,release:id,version:id,runId:z.uuid(),build:id,deployment:id,original:id}).optional()}).optional(),
-  investigation:z.object({at:instant,evidence:note,next:note,repairBasis:note.optional()}).optional(),
-  verifiedRepair:z.object({id,round:z.int().positive(),code:commit,build:z.string().trim().min(1).max(256),testedAt:instant}).optional()})
 const record={provider:'incident-reader',step:'maintain',started:new Date().toISOString()}
 let category='approval'
 async function diagnose(input){
@@ -32,14 +23,9 @@ async function diagnose(input){
     Date.parse(policy.expiresAt)<=Date.now()||flow.step!=='maintain'||flow.template?.kind!=='incident'||![1,2].includes(flow.template.version)||
     profile.steps.length!==1||profile.steps[0]!=='maintain'||profile.repository!==flow.repository||profile.environment!==flow.environment||
     flow.base!==profile.base||run.workId!==item.id||run.workRevision!==item.revision||run.kind!=='maintenance'||run.action!=='maintain')throw Error()
-  const incident=incidentSchema.parse(flow.incident)
+  const incident=incidentSnapshot.parse(flow.incident)
   const {code,build,eventId,req,release,deployment,occurrences,openedAt,observed,resolution,channel,investigation,verifiedRepair}=incident
   const fixed=resolution?.fixed
-  if(fixed&&(resolution.kind!=='recovered'||fixed.original!==eventId||fixed.build===build||fixed.release===release))throw Error()
-  if(verifiedRepair&&(!resolution||verifiedRepair.code===verifiedRepair.build||verifiedRepair.build===build||
-    Date.parse(verifiedRepair.testedAt)>Date.parse(resolution.at)))throw Error()
-  if(code===build||openedAt&&Date.parse(openedAt)>Date.parse(observed)||Date.parse(observed)>Date.now()+60000||resolution&&(Date.parse(resolution.at)!==Date.parse(observed)||
-    resolution.eventId===eventId))throw Error()
   Object.assign(record,{id:run.id,workId:item.id,project:policy.project,template:flow.template,release,req,deployment,code,build,base:flow.base,
     eventId,channel,occurrences,openedAt,observed,contentId:context.contentId,round:input.round,previous:investigation?.at,
     ...(incident.evidence&&{alertDigest:digest(incident.evidence)}),

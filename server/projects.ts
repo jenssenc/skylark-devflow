@@ -11,8 +11,9 @@ import {type Actor,type Context,type ProjectData,uid,fail,emptyData} from './cor
 import {projectRead,projectStamp,readConnection,transaction,type Database,type Connection} from './db.ts'
 import * as automation from './automation/index.ts'
 import {pick} from './automation/view.ts'
-import {agentCommands} from './automation/contract.ts'
-import {materialReadiness,recordMaterialReceipt} from './automation/material-readiness.ts'
+import {agentCommands,briefHttpQuery} from './automation/contract.ts'
+import {projectBrief,validateRiskProposal,usesRiskId} from './automation/brief.ts'
+import {canWaitForMaterials,materialReadiness,recordMaterialReceipt} from './automation/material-readiness.ts'
 import {restoreIdentities} from './automation/operation-identity.ts'
 import {applyPresence,currentRunnerSql,presenceSql} from './automation/presence.ts'
 import {availableReviewers,checkClaimInstance,inspectionWait,loadRunnerStatus,executionPath,liveRunners,registeredEnds,runnerList,pickupPreference} from './automation/runners.ts'
@@ -156,7 +157,7 @@ export async function snapshot(db:Database,req:FastifyRequest,sourceFile?:string
     const {project,user,ctx,revision,steps,workflow}=await scope(conn,req,view==='tools'?'tools':false,db)
     if(view!=='tools')await refreshTargets(ctx,sourceFile)
     const context=view==='context'||view==='brief'||view==='overview'
-    if((view==='tasks'||view==='watch'||view==='work'||view==='inbox'||context)&&user.kind!=='agent')fail(403,'执行端视图仅供受托 Agent 读取','FORBIDDEN')
+    if((view==='tasks'||view==='watch'||view==='work'||view==='inbox'||view==='project-brief'||context)&&user.kind!=='agent')fail(403,'执行端视图仅供受托 Agent 读取','FORBIDDEN')
     if(view==='inbox'){
       automation.publicData(ctx,view)
       return {view,project,user,revision,data:ctx.data}
@@ -164,16 +165,26 @@ export async function snapshot(db:Database,req:FastifyRequest,sourceFile?:string
     const catalogRevision=view==='watch'?undefined:await readCatalog(conn,ctx)
     if(user.kind==='agent'&&ctx.data.agents.some(a=>a.id===user.id&&a.memory))user.memory=true
     if(view==='tools')return {view,project,user,data:automation.toolData(ctx,steps,workflow),revision}
+    if(view==='project-brief'){
+      const {kind,id,riskOffset}=briefHttpQuery.parse(req.query)
+      const brief=projectBrief(ctx,revision,kind&&id?{kind,id}:undefined,false,riskOffset)
+      return {view,project,user,data:{brief},revision}
+    }
     if(view==='work'){
       const target=workQuery.parse(req.query)
-      return {view,project,user,target,data:automation.workData(ctx,target),revision}
+      const brief=!target.sentComment&&req.headers['x-devflow-brief']==='1'?projectBrief(ctx,revision,target,true):undefined
+      const data=automation.workData(ctx,target)
+      if(brief&&data.detail)Object.assign(data.detail,{projectBrief:brief})
+      return {view,project,user,target,data,revision}
     }
     if(view==='tasks'||view==='watch'){
       const filters=view==='tasks'?taskQuery.parse(req.query):undefined
       return {view,project,user,data:automation.taskData(ctx,filters),revision}
     }
     if(context){
+      const brief=req.headers['x-devflow-brief']==='1'?projectBrief(ctx,revision):undefined
       automation.publicData(ctx,view)
+      if(brief)Object.assign(ctx.data,{brief})
       const {specialty}=z.object({specialty:z.string().trim().min(1).max(100).optional()}).parse(req.query)
       if(specialty){
         const guide=scenarioCheck(specialty)
@@ -243,10 +254,15 @@ function stable(x:any):any{
 }
 // Only expose a newly requested interface to a worker that can develop it
 // and return the result. Rebuild this hint on a read or receipt replay.
-async function guidedContext(conn:Connection,ctx:Context,result:any){
+async function guidedContext(conn:Connection,ctx:Context,result:any,revision:number){
   const input=result?.context,flow=input?.workflow
   // Negotiate outside the business hash so in-flight jobs keep their original basis.
-  if(!input?.stale&&flow?.materials?.attachments?.length)flow.materials.receiptVersion=1
+  if(!input?.stale&&flow?.materials?.attachments?.length){
+    flow.materials.receiptVersion=1
+    const run=ctx.data.runs.find(r=>r.id===input.run.id&&r.agentId===ctx.actor.id)
+    if(run?._materialBasis)flow.materials.receiptRequired=true
+    if(run&&canWaitForMaterials(run)&&run._materialBasis===input.contentId)flow.materials.retryOnReplacement=true
+  }
   if(flow?.step==='develop'&&(input.changeTargets||input.assistanceTargets||input.coordinationTargets)){
     const list=await runnerList(conn,ctx)
     const req=ctx.data.requirements.find(r=>r.id===input.requirement?.id)
@@ -292,9 +308,16 @@ async function guidedContext(conn:Connection,ctx:Context,result:any){
       input[key]=available.filter((a:Option)=>!covered.has(a.end)||preferred.includes(a))
     }
   }
-  return withExecutionGuides(result)
+  const current=withExecutionGuides(result)
+  // Build after sealing the receipt. A replay must see only today's grant,
+  // never a copy of historical knowledge captured at claim time.
+  if(input?.run&&!input.stale&&!result.stale){
+    const brief=projectBrief(ctx,revision,{kind:input.run.kind,id:input.run.workId},true)
+    if(brief)current.context.brief=brief
+  }
+  return current
 }
-async function previous(conn:Connection,ctx:Context,req:FastifyRequest,opId:string,hash?:string,sourceFile?:string){
+async function previous(conn:Connection,ctx:Context,req:FastifyRequest,opId:string,currentRevision:number,hash?:string,sourceFile?:string){
   const {rows:[saved]}=await conn.query(
     'SELECT o.fingerprint,o.command,o.result,o.revision,m.active AND o.revision>=m.receipt_floor AS allowed FROM df_operation o JOIN df_member m USING(project_id,principal_id) WHERE project_id=$1 AND principal_id=$2 AND operation_id=$3',
     [ctx.projectId,ctx.actor.id,opId])
@@ -363,7 +386,7 @@ async function previous(conn:Connection,ctx:Context,req:FastifyRequest,opId:stri
           if(current.context[key])saved.result.context[key]=current.context[key]
           else delete saved.result.context[key]
         }
-        saved.result=await guidedContext(conn,ctx,saved.result)
+        saved.result=await guidedContext(conn,ctx,saved.result,currentRevision)
       }
     }
   }
@@ -371,11 +394,21 @@ async function previous(conn:Connection,ctx:Context,req:FastifyRequest,opId:stri
 }
 export async function operationResult(db:Database,req:FastifyRequest,sourceFile?:string){
   return readConnection(db,async conn=>{
-    const {ctx}=await scope(conn,req,false,db)
+    const {ctx,revision}=await scope(conn,req,false,db)
     const opId=z.object({operationId:operation}).parse(req.params).operationId
     if(ctx.actor.kind==='agent')await refreshTargets(ctx,sourceFile)
-    return await previous(conn,ctx,req,opId,undefined,sourceFile)??fail(404,'未找到操作结果','NOT_FOUND')
+    return await previous(conn,ctx,req,opId,revision,undefined,sourceFile)??fail(404,'未找到操作结果','NOT_FOUND')
   })
+}
+// A principal without verification rights can still share a worker with
+// the only reviewer. Use the same live set for push, preview and pickup.
+export async function preparePickup(conn:Connection,ctx:Context,payload:Record<string,unknown>){
+  if(ctx.actor.kind==='agent'&&payload.profile&&ctx.actor.capabilities?.some(a=>(a==='plan'||a==='develop'||a==='fix')&&
+      (!Array.isArray(payload.actions)||payload.actions.includes(a)))&&
+    ctx.data.requirements.some(r=>r.autonomy&&r.state==='已排期'&&!r.acceptance&&
+      (r.tasks.length||!r.owner&&r.stage==='待领取'))){
+    ctx.pickupWait=pickupPreference(ctx,await runnerList(conn,ctx))
+  }
 }
 export async function execute(db:Database,req:FastifyRequest,sourceFile?:string){
   const started=performance.now(),arrival=Date.now()
@@ -394,12 +427,7 @@ export async function execute(db:Database,req:FastifyRequest,sourceFile?:string)
     }
     // An old tab may still hold a draft when another account replaces its session cookie.
     if(expectedActorId && expectedActorId!==ctx.actor.id)fail(403,'登录账号已变更，请刷新后再操作','ACCOUNT_CHANGED')
-    if((type==='automation.next'||type==='automation.inspect')&&ctx.actor.kind==='agent'&&payload.profile&&
-      ctx.data.requirements.some(r=>r.autonomy&&r.state==='已排期'&&!r.acceptance&&
-        ((!r.owner&&!r.tasks.length&&r.stage==='待领取')||r.tasks.length&&ctx.actor.capabilities?.includes('verify')&&
-          ctx.actor.capabilities.some(a=>a==='plan'||a==='develop'||a==='fix')))){
-      ctx.pickupWait=pickupPreference(ctx,await runnerList(conn,ctx))
-    }
+    if(type==='automation.next'||type==='automation.inspect')await preparePickup(conn,ctx,payload)
     if(type==='automation.deliveryCandidate'){
       const {runId}=agentCommands['automation.deliveryCandidate'].parse(payload)
       return {revision:initial,result:await deliveryCandidate(ctx,sourceFile,runId)}
@@ -458,9 +486,9 @@ export async function execute(db:Database,req:FastifyRequest,sourceFile?:string)
         return {revision:initial,result:{allowed:false,code:e.code,reason:e.status===403?'无此动作权限':'请重新核对当前工作、修订、授权和依据'}}
       }
     }
-    if(type==='automation.context')return {revision:initial,result:await guidedContext(conn,ctx,ctx.dispatch(type,payload))}
+    if(type==='automation.context')return {revision:initial,result:await guidedContext(conn,ctx,ctx.dispatch(type,payload),initial)}
     if(heartbeat){
-      const prior=await previous(conn,ctx,req,operationId,hash)
+      const prior=await previous(conn,ctx,req,operationId,initial,hash)
       if(prior)return prior
       ctx.dispatch(type,payload)
       await conn.query(
@@ -481,11 +509,14 @@ export async function execute(db:Database,req:FastifyRequest,sourceFile?:string)
     }
     // A successful transition changes the stage used to authorize it. Check
     // the receipt against the current grant before testing a new transition.
-    const prior=await previous(conn,ctx,req,operationId,hash,sourceFile)
+    const prior=await previous(conn,ctx,req,operationId,initial,hash,sourceFile)
     if(prior)return prior
     const boundInstance=(type==='automation.next'||type==='automation.claim')&&(payload.instance!==undefined||payload.profile!==undefined)
       ?await checkClaimInstance(conn,ctx,type,payload):undefined
     if(!readOnly)authorize(ctx.actor,type,payload,ctx.data)
+    if(type==='automation.proposalCreate')validateRiskProposal(ctx,payload,operationId)
+    if(type==='automation.proposalImport'&&Array.isArray(payload.items)&&payload.items.some((item:unknown)=>usesRiskId(item)))
+      fail(400,'项目风险须逐项核实，请使用简报中的原编号单独提交提案','INVALID_INPUT')
     if(type==='automation.ackAttention'&&isAutomationManager(ctx.actor))await loadRunnerStatus(conn,ctx)
     if((type==='requirement.create'||type==='requirement.schedule')&&payload.autonomy!==undefined){
       if(!isAutomationManager(ctx.actor))fail(403,'选择自主执行须有当前项目的自动化管理权限','ROLE_PERMISSION')
@@ -533,8 +564,15 @@ export async function execute(db:Database,req:FastifyRequest,sourceFile?:string)
         const materials=await materialReadiness(conn,ctx,req.id)
         const order=req.autonomy
         order.documents=materials?.documents??[]
+        const blocked=!!order.materialIssues?.length
         if(materials?.warnings.length)order.materialIssues=materials.warnings
         else delete order.materialIssues
+        if(type==='requirement.edit'||type==='requirement.prototype'){
+          // One save may affect several leases. Keep just the project event
+          // revision so the report can distinguish it from a cosmetic edit.
+          if(automation.recheckMaterials(ctx,req)||blocked!==!!order.materialIssues?.length)
+            (order._materialChanges??=[]).push(initial+1)
+        }
         if(payload.autonomy!==undefined&&(type==='requirement.create'||type==='requirement.schedule')){
           // Pin the original answer for replay. Only the live queue decides
           // what can run after a grant, attachment or worker has changed.
@@ -547,27 +585,37 @@ export async function execute(db:Database,req:FastifyRequest,sourceFile?:string)
         }
       }
     }
+    if(type==='bug.edit'&&payload.mediaIds!==undefined){
+      const req=ctx.data.requirements.find(r=>r.id===result.req)
+      if(req?.autonomy&&automation.recheckMaterials(ctx,req))(req.autonomy._materialChanges??=[]).push(initial+1)
+    }
     if(type==='version.check'){
       const version=ctx.data.versions.find(v=>v.id===payload.id)
-      if(version&&(!payload.releaseId||version.release===payload.releaseId)){
+      // An explicitly requested archive is immutable, even when it is the
+      // newest release. Only the version-level check carries live actions.
+      if(version&&!payload.releaseId){
         const rows=await rolloutOptions(ctx,version,result,sourceFile)
         if(rows.length)result.rollouts=rows
       }
     }
-    if(readOnly || (type==='automation.next'&&result===null)){
-      if(type==='automation.next')sampleQueue(ctx,type,started,readWithLock,observation)
+    // A peer may win between inspection and pickup. An opted-in losing
+    // claim keeps only a null receipt under the same project lock. It must
+    // never advance the project, enqueue a wake-up, or claim a later item.
+    const empty=type==='automation.next'&&result===null
+    if(readOnly || (empty&&payload.keepEmptyReceipt!==true)){
+      if(empty)sampleQueue(ctx,type,started,readWithLock,observation)
       return {revision:initial,result}
     }
     if(skill)await commitCatalog(conn,ctx,type,result)
-    if(!duplicate)await recordWorkEstimate(conn,ctx,type,payload)
+    if(!duplicate&&!empty)await recordWorkEstimate(conn,ctx,type,payload)
     if(boundInstance&&result?.run?.orderId){
       const run=ctx.data.runs.at(-1)
       if(run?.id===result.run.id)run!._instance=boundInstance
     }
-    const revision=duplicate?initial:await store(conn,ctx,type,payload.id??result?.id??result?.run?.workId,readMarks(ctx,type,payload))
+    const revision=duplicate||empty?initial:await store(conn,ctx,type,payload.id??result?.id??result?.run?.workId,readMarks(ctx,type,payload))
     await conn.query('INSERT INTO df_operation(project_id,principal_id,operation_id,command,fingerprint,result,revision) VALUES($1,$2,$3,$4,$5,$6,$7)',[ctx.projectId,ctx.actor.id,operationId,type,hash,JSON.stringify(ctx.actor.kind==='agent'?sealReceipt(req,operationId,result):result),revision])
     sampleQueue(ctx,type,started,readWithLock,observation)
-    return {result:type==='automation.claim'||type==='automation.next'?await guidedContext(conn,ctx,result):result,revision}
+    return {result:!empty&&(type==='automation.claim'||type==='automation.next')?await guidedContext(conn,ctx,result,revision):result,revision}
   })
 }
 export async function membership(db:Database,req:FastifyRequest,action:'member'|'grant'|'revoke'|'rotate'){

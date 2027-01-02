@@ -5,14 +5,16 @@ import { deliveryStatus, independentTaskTester, linkedIssues, orderReadiness, or
 import {needsSignoffReview} from '../extra/gate.ts'
 import {agentSignoff} from './templates.ts'
 import { baseSkills, projectSkillTypes, skillView } from '../base-skills.ts'
-import { candidates, candidatesFor, decisionWorkBlocked, incidentAccess,inScope, lastRuns, liveReason, manager, now, objects, policy, productInScope, reviewStatus, rights, running, workKey, type Candidate, type Row, type Work } from './queue.ts'
+import { activeAgent, candidates, candidatesFor, decisionWorkBlocked, incidentAccess,inScope, lastRuns, liveReason, manager, now, objects, policy, productInScope, reviewStatus, rights, running, workKey, type Candidate, type Row, type Work } from './queue.ts'
 import { knowledgeIntro, knowledgeView } from '../knowledge.ts'
 import { permits, policyForWork } from './limits.ts'
 import { ownsMaintenance, schedule } from './maintenance.ts'
+import {resolutionHold} from './incident-repair.ts'
 import { actions, decisionReceiptCapabilities, PROFILE_FEATURES, WORKFLOW_PROTOCOL } from './contract.ts'
 import {agentBodyMentions,agentMentions,sentMentionReceipt} from './mentions.ts'
 import { assignedDecisions, currentDecision, taskPage, watchList, watchScopes, workDetail, type WorkQuery } from './task-list.ts'
 import { autoAttached, recentObservations } from './skill-match.ts'
+import { testDateNoticeActive } from '../work/notices.ts'
 
 const projections=new Map<string,string[]>()
 export function pick(row: Row, fields: string) {
@@ -109,7 +111,7 @@ export function runView(run: Row) {
     if (view.outcome === '驳回' && ['已完成','已失败'].includes(view.state)) view.progress = '已记录驳回结论'
     else if (view.state === '已完成' && view.outcome) {
       switch (view.outcome) {
-        case 'workflow.integrate': view.progress = '已提交组合版本'; break
+        case 'workflow.integrate': view.progress = run._restoreFrom?'已从原构建恢复预览':'已提交组合版本'; break
         case 'workflow.review': view.progress = '已记录组合回归结果'; break
         case 'task.verify': view.progress = '已记录验证结论'; break
         case 'bug.retest': view.progress = '已记录复测结论'; break
@@ -193,12 +195,18 @@ function workflowMenu(ctx:Context,rules:Row,steps?:string[],workflow?:boolean){
   return {...(workflow&&{workflow:true}),...(steps.length&&{steps})}
 }
 
+function pickupFeatures(rules:Row,capabilities:string[]){
+  const enabled=rules.mode==='auto'&&!rules.paused
+  const acceptDispatch=enabled&&capabilities.includes('accept')
+  const dispatchHeartbeat=enabled&&actions.some(a=>capabilities.includes(a))
+  return {...PROFILE_FEATURES,acceptDispatch,dispatchHeartbeat,dispatch:acceptDispatch||dispatchHeartbeat}
+}
 export function toolData(ctx:Context,steps?:string[],workflow?:boolean) {
   const {rules,capabilities}=rights(ctx)
   const installed=new Set(agentInstalls(ctx).map(install=>install.skill))
   return {
     agents:[{id:ctx.actor.id,capabilities}],
-    policies:[{mode:rules.mode,paused:rules.paused,protocol:WORKFLOW_PROTOCOL,features:PROFILE_FEATURES,...workflowMenu(ctx,rules,steps,workflow)}],
+    policies:[{mode:rules.mode,paused:rules.paused,protocol:WORKFLOW_PROTOCOL,features:pickupFeatures(rules,capabilities),...workflowMenu(ctx,rules,steps,workflow)}],
     skills:ctx.data.skills.filter(skill=>installed.has(skill.id)).map(skill=>pick(skill,'id version')),
   }
 }
@@ -304,7 +312,16 @@ export function publicData(ctx: Context, view:'full'|'list'|'inbox'|'context'|'b
   })
   const agents = d.agents.map((a: Row) => pick(a, 'id name kind role capabilities issuedBy issuedByName expiresAt revokedAt createdAt rotatedAt clientMode lastSeen memory knowledge mcpResource'))
   if (!agent || !access) {
+    for (const req of d.requirements) {
+      if (req.testDateNotice && !testDateNoticeActive(req)) delete req.testDateNotice
+    }
     const manages=manager(ctx)
+    // Recheck before removing private deployment facts from this response.
+    // A later health change may block closure without changing the task revision.
+    for(const item of d.maintenance)if(item.incident&&(manages||ownsMaintenance(ctx,item))){
+      const reason=resolutionHold(ctx,item)
+      if(reason)item.resolutionHold=reason
+    }
     // Return a status only, without exposing a restricted grant or policy.
     for(const work of workItems)if(work.kind==='task'&&(work.req?.pendingDecisions?.length||work.item.pendingDecisions?.length)&&
       decisionWorkBlocked(ctx,work,resolve(work)))work.item.decisionRestricted=true
@@ -328,7 +345,9 @@ export function publicData(ctx: Context, view:'full'|'list'|'inbox'|'context'|'b
       // An independent PM may sign and return this build without managing
       // delegates. Give them only the current evidence, never budget or roles.
       req.executionSummary=manages?{state,verified,...details}:{state,verified,missing:[],uncovered:[],
-        ...(accepts&&verified&&pick(details,'build code manifest providerStamp preview expiresAt checks results repairs risk evidence sources previewNotice'))}
+        ...(details.previewRestored&&{previewRestored:true}),
+        ...(accepts&&details.hasReviewHistory&&{hasReviewHistory:true}),
+        ...(accepts&&verified&&pick(details,'build code manifest providerStamp preview expiresAt checks results repairs risk evidence sources previewNotice reviewRun'))}
       if(recheck&&accepts)req.executionSummary.recheckSignoff=true
       // Raw approval, older links and underlying assignment metadata stay server-side.
       delete req.autonomy
@@ -344,6 +363,13 @@ export function publicData(ctx: Context, view:'full'|'list'|'inbox'|'context'|'b
       const mine=new Set(d.maintenance.map((m:Row)=>m.id))
       const ownAgents=new Set(d.agents.filter((a:Row)=>a.issuedBy===ctx.actor.id).map((a:Row)=>a.id))
       const visible=(r:Row)=>r.kind!=='maintenance' || mine.has(r.workId) || ownAgents.has(r.agentId)
+      // Issuers can configure their own client without receiving project policy,
+      // other people's delegation details or a promise of work on a specific item.
+      const rules=policy(ctx)
+      for(const a of agents)if(ownAgents.has(a.id)){
+        const effective=activeAgent(ctx,a.id)?rules.capabilities.filter(cap=>a.capabilities.includes(cap)):[]
+        a.connection={actions:effective,wake:!!effective.length&&rules.mode==='auto'&&!rules.paused&&!a.mcpResource}
+      }
       d.policies=[]
       d.itemPolicies=[]
       d.maintenanceRules=[]
@@ -382,7 +408,7 @@ export function publicData(ctx: Context, view:'full'|'list'|'inbox'|'context'|'b
   const canPmReadReq = (r: Row) => canPmReadWork({kind:'requirement',item:r,req:r})
   if (hasPmReq) {
     for (const r of source.requirements) {
-      if (!canPmReadReq(r)) continue
+      if (r.mergedInto || !canPmReadReq(r)) continue
       readableReqIds.add(r.id)
       for (const t of r.tasks ?? []) {
         if (hasAction && t.state === '已完成' && !['待测试', '已验收', '已上线'].includes(r.stage)) continue
@@ -518,7 +544,7 @@ export function publicData(ctx: Context, view:'full'|'list'|'inbox'|'context'|'b
     ? d.members.filter((m: Row) => !m.disabled && !m.example).map((m: Row) => pick(m,'id name kind role'))
     : [pick(me,'id name kind role')]
   const intro=knowledgeIntro(ctx,access.agent)
-  const context={...mentions,members,agents:[me],policies:[{...rules,capabilities,protocol:WORKFLOW_PROTOCOL,features:PROFILE_FEATURES,
+  const context={...mentions,members,agents:[me],policies:[{...rules,capabilities,protocol:WORKFLOW_PROTOCOL,features:pickupFeatures(rules,capabilities),
     ...(!target&&workflowMenu(ctx,rules))}],skills,versions,...(intro&&{knowledgeIntro:intro})}
   if(contextOnly){
     const owned=decisions.length ? queue.filter(candidate=>candidate.item.owner===ctx.actor.name &&
@@ -539,7 +565,7 @@ export function publicData(ctx: Context, view:'full'|'list'|'inbox'|'context'|'b
     (hasPmReq && h.kind !== 'maintenance' && visibleIds.has(h.workId)))
     .map((h: Row) => pick(h,'id runId workId workRevision round action kind by time summary next risk evidence reason checked previousOwner fromOwner'))
   const proposals = hasProposalRead && !target
-    ? d.proposals.map((p: Row) => pick(p,'id title desc author authorId state source period impact cost priority tag reason req externalId observation evidence suggestion baseline target window guardrail release revision created updated reviews history'))
+    ? d.proposals.map((p: Row) => pick(p,'id title desc author authorId state source period impact cost priority tag reason req externalId observation evidence suggestion criteria baseline target window guardrail release revision created updated reviews history'))
     : []
   const clean = {
     ...context, baseSkills, decisions, requirements, runs, handoffs, queue:selected.map(queueView),

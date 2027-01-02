@@ -11,6 +11,7 @@ import { active, allow, check, checkOwnerChange, contentRevision, dependencies, 
 import { changeBasis, criteria, deliver, feedback, invalidate, verify } from './evidence.ts'
 import { basisFor, evidenceCurrent, reviewTerms, updateBasis } from './basis.ts'
 import { completeResources, declaration, negotiate, noteDeclaration, updateResources } from './resources.ts'
+import { acknowledgeActorWork, clearTaskNotices } from './notices.ts'
 
 // One current personal reminder per task. A delayed read must never dismiss
 // a new request, or change the task revision underneath an open editor.
@@ -320,7 +321,9 @@ function reassign(ctx:Context,r:Requirement,t:Task,p:Input){
     t.claimedAt=ctx.now
     noteDeclaration(ctx,t,'调整负责人，确认工作范围')
   }
+  if (name) clearTaskNotices(ctx, [t.id], { labels: ['子任务已交回', '子任务指派'] })
   remind(ctx,t,next?.id,'子任务指派')
+  acknowledgeActorWork(ctx, r, t)
   return saveTask(ctx,r,t,'task.reassign',(before?'撤回 '+before+' 的指派':'调整分工')+(name?'，指派给 '+name:'，开放领取'),handoffId)
 }
 function taskAuthorId(r: Requirement, t: Task) {
@@ -415,10 +418,16 @@ export function handleTask(ctx: Context, type: string, p: Input) {
     Object.assign(parent, draft)
     ctx.data.nextNumber = data.nextNumber
     if(data.taskNotices)ctx.data.taskNotices=data.taskNotices
+    acknowledgeActorWork(ctx, parent)
     for (const [event, detail] of events) ctx.emit(event, detail)
     return {...created[0], createdIds: created.map(t => t.id)}
   }
-  if (type === 'task.create') return create(ctx, splitParent(ctx,p), p)
+  if (type === 'task.create') {
+    const parent = splitParent(ctx, p)
+    const created = create(ctx, parent, p)
+    acknowledgeActorWork(ctx, parent)
+    return created
+  }
   if(type==='task.read'){
     allow(ctx.actor.kind==='human')
     const id=required(p.id,'工作项编号',128)
@@ -435,7 +444,11 @@ export function handleTask(ctx: Context, type: string, p: Input) {
   switch (type) {
     case 'task.edit': action = edit(ctx, r, t, p); break
     case 'task.reassign': return reassign(ctx,r,t,p)
-    case 'task.claim': claim(ctx, r, t, p); action = '领取任务'; break
+    case 'task.claim':
+      claim(ctx, r, t, p)
+      clearTaskNotices(ctx, [t.id], { labels: ['子任务已交回'] })
+      action = '领取任务'
+      break
     case 'task.plan': {
       allow(ctx.actor.kind==='human' && t.owner===ctx.actor.name,'仅子任务领取人可调整自己的计划')
       ensure(!t.direct && ['进行中','待返工'].includes(t.state),'请核对子任务的当前状态')
@@ -456,13 +469,22 @@ export function handleTask(ctx: Context, type: string, p: Input) {
         if(!ctx.data.taskNotices?.some(n=>n.workId===t.id&&n.recipientId===coordinator&&n.label==='请求协助'))
           remind(ctx,t,coordinator,'子任务已交回',entry.handoffId)
       }
+      acknowledgeActorWork(ctx, r, t)
       return saveTask(ctx, r, t, type, entry.action, entry.handoffId)
     }
     case 'task.resources': updateResources(ctx,r,t,p); action = '更新工作范围'; break
-    case 'task.negotiate': return negotiate(ctx,r,t,p)
+    case 'task.negotiate': {
+      const result = negotiate(ctx,r,t,p)
+      acknowledgeActorWork(ctx, r, t)
+      return result
+    }
     case 'task.assist': assist(ctx, r, t, p); action = '向 ' + t.helper + ' 请求协助'; break
     case 'task.resume': action = finishAssist(ctx, r, t, p); break
-    case 'task.deliver': deliver(ctx, r, t, p); action = '提交联调 · ' + t.code; break
+    case 'task.deliver':
+      deliver(ctx, r, t, p)
+      clearTaskNotices(ctx, [t.id], { labels: ['子任务指派', '子任务已交回', '协助已回复', '无法协助'] })
+      action = '提交联调 · ' + t.code
+      break
     case 'task.integrate': {
       allow(human(ctx, 'dev', 'qa', 'pm') || ctx.actor.kind === 'agent')
       unblocked(r, t)
@@ -476,6 +498,7 @@ export function handleTask(ctx: Context, type: string, p: Input) {
     case 'task.verify':
       verify(ctx, r, t, p)
       completeResources(ctx,t)
+      if (t.state === '已完成') clearTaskNotices(ctx, [t.id])
       action = t.state === '已完成' ? '独立验证通过' : t.state === '待返工' ? '验证退回' : '部分条款验证通过'
       break
     case 'task.feedback': feedback(ctx, r, t, p); action = '预览反馈退回'; break
@@ -497,5 +520,6 @@ export function handleTask(ctx: Context, type: string, p: Input) {
     }
     default: return fail(400, '未支持的任务操作', 'UNKNOWN_COMMAND')
   }
+  acknowledgeActorWork(ctx, r, t)
   return saveTask(ctx, r, t, type, action)
 }

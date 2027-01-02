@@ -10,8 +10,8 @@ import {protocolConflict} from '../runner.ts'
 import type {Session} from '../session.ts'
 import {absent,checkExternalDirectory,contains,digest,loadJson,missing,mutex,privateDir,saveJson} from './files.ts'
 import {capacity,operationKey,reserve,settleReservation,type Reservation} from './capacity.ts'
-import {advanceEvents,canonical,eventClock,exact,when} from './observations.ts'
-import {callProgram,checkProgram,inspectHosted,interruptedLocator,isHosted,verifyHosted,
+import {absenceAfterStart,advanceEvents,canonical,eventClock,exact,when} from './observations.ts'
+import {callProgram,checkProgram,inspectHosted,interruptedLocator,isHosted,reservationDenied,verifyHosted,
   type Locator,type Request,type Response} from './delivery-program.ts'
 import {buildSnapshot,reviewSnapshot} from './hosted.ts'
 
@@ -33,7 +33,7 @@ const reference=z.object({action,operationId,approvalId:z.uuid(),requestDigest:c
 const listing=z.object({runId:z.uuid(),approvalId:z.uuid(),action,state:z.enum(['active','waiting']),expiresAt:until,reason:z.string()})
 const page=z.object({items:z.array(listing),nextCursor:z.int().positive().nullable()})
 type Work=z.infer<typeof listing>
-type Follow={policyHash:string,item:Work,listedForQuery:boolean,track:()=>Promise<void>}
+type Follow={policyHash:string,item:Work,listedForQuery:boolean,track:()=>Promise<void>,untrack:()=>Promise<void>}
 const approval=z.object({project:z.uuid(),agentId:z.uuid(),runId:z.uuid(),workId:id,versionId:id,repository:alias,provider:alias,
   base:commitId,code:commitId,manifest:checksum,digest:checksum,build:id,target:id,environment:alias,pr:id,action,
   // An unreadable snapshot blocks a new hosted action, never a lookup of a
@@ -44,7 +44,7 @@ const approval=z.object({project:z.uuid(),agentId:z.uuid(),runId:z.uuid(),workId
   intents:z.array(reference.extend({confirmedEvent:operationId.optional(),externalId:id.optional(),
     recheck:z.boolean().optional(),identityConflict:z.boolean().optional()}))})
 const record=reference.extend({binding:checksum,program:checksum,request:z.record(z.string(),z.unknown()).optional(),phase:z.enum(['reserving','reserved','started','returned','unknown']),
-  created:until,readOnly:z.boolean(),cancelRequested:z.boolean().optional(),externalId:id.optional(),pid:z.int().positive().optional(),
+  created:until,startedAt:until.optional(),readOnly:z.boolean(),cancelRequested:z.boolean().optional(),externalId:id.optional(),pid:z.int().positive().optional(),
   pipelineId:z.string().regex(/^[1-9][0-9]{0,15}$/).optional(),
   observations:eventClock.optional(),hostedDigest:checksum.optional(),
   last:z.strictObject({at:until,proof:checksum,outcome:z.enum(['confirmed','absent','unknown','cancelled'])}).optional()}).strict()
@@ -77,7 +77,7 @@ async function lookupAfterExit(dir:string,p:Policy,v:View,i:Intent,row?:State):P
   if(!row?.pid)return
   try{
     const hint=await interruptedLocator(dir,row.approvalId,row.operationId,row.requestDigest,
-      {externalId:row.externalId,pipelineId:row.pipelineId,at:row.last?.at},receipt=>validate(receipt,p,v,row))
+      {externalId:row.externalId,pipelineId:row.pipelineId,at:row.last?.at,observations:row.observations},receipt=>validate(receipt,p,v,row))
     if(i.externalId&&hint.externalId&&i.externalId!==hint.externalId)throw unknown(i.operationId)
     return hint
   }catch{throw unknown(i.operationId)}
@@ -170,9 +170,10 @@ export async function followRollouts(session:Session,client:Config,path:string,m
           }
           const command=item.state==='active'&&!item.reason&&Date.parse(item.expiresAt)>Date.now()?'execute':'query'
           const listedForQuery=waiting.has(approvalId)
-          const result=await rollout(session,client,path,[command,action,runId,approvalId],signal,{policyHash,item,listedForQuery,track})
+          const untrack=async()=>{await unlink(file).catch(error=>{if(!missing(error))throw error})}
+          const result=await rollout(session,client,path,[command,action,runId,approvalId],signal,{policyHash,item,listedForQuery,track,untrack})
           if('source' in result&&result.source==='platform'){
-            await unlink(file).catch(error=>{if(!missing(error))throw error})
+            await untrack()
             backoff.delete(key)
           }else{
             // A locally successful program still needs a signed observation.
@@ -266,9 +267,11 @@ function request(v:View,p:Policy){
 // Preserve adverse observations as well. A local confirmation locates an
 // external operation. It cannot sign a fact or release a subsequent action.
 function validate(r:Response,p:Policy,v:View,row:State){
-  if(row.last&&Date.parse(r.at)<Date.parse(row.last.at)||r.outcome==='absent'&&(r.externalId||r.events.length)||
-    !row.readOnly&&Date.parse(r.at)<Date.parse(row.created)-60000||row.last?.outcome==='confirmed'&&r.outcome==='absent'||
-    row.cancelRequested&&r.outcome==='absent'||r.outcome==='cancelled'&&!row.cancelRequested)throw unknown(row.operationId)
+  // A takeover's local creation time is not the original operation's start.
+  if(r.outcome==='absent'&&(r.externalId||r.events.length||row.last?.outcome==='confirmed'||row.cancelRequested||
+     !row.readOnly&&!absenceAfterStart(r.at,row.created,row.startedAt)))throw unknown(row.operationId)
+  if(row.last&&Date.parse(r.at)<Date.parse(row.last.at)||!row.readOnly&&Date.parse(r.at)<Date.parse(row.created)-60000||
+     r.outcome==='cancelled'&&!row.cancelRequested)throw unknown(row.operationId)
   let observed=false,checked:boolean|undefined
   const frozen=row.request??(row.approvalId===v.approvalId?v:undefined)
   const probe=r.events.find(e=>e.kind==='recovery')
@@ -443,12 +446,23 @@ export async function rollout(session:Session,client:Config,path:string,argv:str
       // The approval, original payload and operation ID must survive as one
       // record, even if the process is lost before contacting the platform.
       if(!await saveJson(file,row,true))throw unknown(operationId)
-      await follow?.track()
-      if(hash(await policy(path,client))!==hash(p)||Date.parse(v.expiresAt)<=Date.now())throw blocked('本机登记或批准已失效',operationId)
-      signal.throwIfAborted()
-      let receipt
-      try{receipt=await session.write('reserve_rollout_action',{runId,manifest:v.manifest,action:step,approvalId,requestDigest},operationId)}
-      catch(error){
+      let receipt,sent=false,tracked=false
+      try{
+        await follow?.track()
+        tracked=true
+        if(hash(await policy(path,client))!==hash(p)||Date.parse(v.expiresAt)<=Date.now())throw blocked('本机登记或批准已失效',operationId)
+        signal.throwIfAborted()
+        sent=true
+        receipt=await session.write('reserve_rollout_action',{runId,manifest:v.manifest,action:step,approvalId,requestDigest},operationId)
+      }catch(error){
+        // A rejected first reservation never reached the provider. Retire
+        // only this attempt, including its lookup-only discovery marker.
+        if(!sent||reservationDenied(error,operationId)){
+          await saveJson(join(dir,'unreserved-'+hash(row)+'.json'),row,true)
+          if(tracked)await follow?.untrack()
+          await unlink(file)
+          throw error
+        }
         if(error instanceof ApiError&&[401,403].includes(error.status))throw error
         throw unknown(operationId)
       }
@@ -495,10 +509,14 @@ export async function rollout(session:Session,client:Config,path:string,argv:str
         request:intent==='execute'?body:minimal,externalId:row.externalId??(!mutating?hint?.externalId:undefined),
         pipelineId:row.pipelineId??(!mutating?hint?.pipelineId:undefined),hostedDigest:row.hostedDigest},dir,signal,async pid=>{
         fixed.phase='started';fixed.pid=pid
+        // Persist before the bridge receives stdin. A later query must not
+        // reset the boundary against which an absence is checked.
+        if(intent==='execute')fixed.startedAt=new Date().toISOString()
         await saveJson(file,fixed);await slot?.started(pid,mutating?resource:undefined)
         if(Date.parse(p.expiresAt)<=Date.now()||(intent==='execute'||intent==='cancel')&&Date.parse(latest.expiresAt)<=Date.now())throw unknown(operationId)
       })
       await saveJson(join(dir,approvalId+'-'+hash(result)+'.receipt'),result,true)
+      if(hint?.at&&Date.parse(result.at)<Date.parse(hint.at))throw unknown(operationId)
       if(result.outcome==='confirmed'||result.outcome==='absent'){
         // Do not clear a slot under a previous grant, a late request for a
         // business probe, or a different deployment under the same key.
@@ -508,7 +526,7 @@ export async function rollout(session:Session,client:Config,path:string,argv:str
         if(reservation.externalId&&result.externalId!==reservation.externalId)throw unknown(operationId)
       }
       const readback=validate(result,p,latest,row)
-      row.observations=advanceEvents(row.observations,result.events)
+      row.observations=advanceEvents(hint?.observations??row.observations,result.events)
       row.phase='returned'
       if(result.externalId)row.externalId=result.externalId
       if(result.pipelineId)row.pipelineId=result.pipelineId
@@ -517,7 +535,10 @@ export async function rollout(session:Session,client:Config,path:string,argv:str
       await saveJson(file,row)
       // A program exit is not confirmation that the original deployment was
       // observed. Keep an indeterminate recovery tied to the original ID.
-      observed=!reservation.recheck&&(result.outcome==='confirmed'&&readback!=='unconfirmed'||result.outcome==='absent')
+      // A read-only successor may inspect historical results, but without
+      // the original start only the platform can clear a borrowed slot on absence.
+      observed=!reservation.recheck&&(result.outcome==='confirmed'&&readback!=='unconfirmed'||
+        result.outcome==='absent'&&(!row.readOnly||settled(latest,reservation)))
       return {...info(latest,reservation),mode:intent,externalId:row.externalId,...(row.pipelineId&&{pipelineId:row.pipelineId}),
         local:row.last,readback,events:result.events.map(e=>e.eventId)}
     }catch(error){

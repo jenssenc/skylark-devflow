@@ -11,7 +11,7 @@ import {withResultSound} from './work/appearance/soundService'
 import {useAppearance} from './work/appearance/preferences'
 import type {KnowledgePhase} from './knowledge'
 import type {AutomationInsights} from '../server/automation/insights'
-import type {EvidencePage} from '../server/automation/sources'
+import type {EvidencePage,ReviewPage} from '../server/automation/sources'
 import type {ExecutionProfile,RunnerBlock} from '../server/automation/contract'
 import type {TemplateAssessment} from '../server/automation/templates'
 import type {AccountAppearance} from './types'
@@ -19,6 +19,7 @@ import type {AccountAppearance} from './types'
 interface Session {user:Actor;projects:Project[];appearance?:AccountAppearance}
 interface View {user:Actor;project:Project;data:ProjectData;revision:number;catalogRevision?:number;tag?:string}
 export const adminRequest=<T,>(body?:unknown)=>request<T>('/admin',body)
+export const localConnector=(signal:AbortSignal)=>request<{directory?:string;node?:string}>('/local-connector',undefined,signal)
 const fresh=emptyData()
 const cache = new QueryClient({defaultOptions:{queries:{retry:false,staleTime:15000}}})
 class ApiError extends Error {
@@ -175,8 +176,8 @@ function useService(notify:(text:string)=>void){
   }
   async function revokeAgent(id:string){await request(base+'/agents/'+encodeURIComponent(id),undefined,undefined,'DELETE');await changed()}
   async function agentListeners(id:string,signal:AbortSignal){
-    const current=await request<{agentId:string,mcp:number,cli:number}>(base+'/agents/'+encodeURIComponent(id)+'/listeners',undefined,signal)
-    if(current.agentId!==id||![current.mcp,current.cli].every(n=>Number.isSafeInteger(n)&&n>=0))throw new Error('未能核对收件连接')
+    const current=await request<{agentId:string,mcp:number,cli:number,dispatch?:number}>(base+'/agents/'+encodeURIComponent(id)+'/listeners',undefined,signal)
+    if(current.agentId!==id||![current.mcp,current.cli,current.dispatch??0].every(n=>Number.isSafeInteger(n)&&n>=0))throw new Error('未能核对收件连接')
     return current
   }
   function automationInsights(from:string,until:string,signal:AbortSignal,compare=false){
@@ -197,6 +198,11 @@ function useService(notify:(text:string)=>void){
     if(before!==undefined)params.set('before',String(before))
     if(digest)params.set('digest',digest)
     return request<EvidencePage>(base+'/automation/evidence/history?'+params,undefined,signal)
+  }
+  function reviewHistory(orderId:string,before:number|undefined,signal:AbortSignal){
+    const params=new URLSearchParams({orderId})
+    if(before!==undefined)params.set('before',String(before))
+    return request<ReviewPage>(base+'/automation/evidence/reviews?'+params,undefined,signal)
   }
   function automationDeliveries(signal:AbortSignal){
     return request<{items:{id:string,channel:string,topic:string,state:string,revision:number,attempts:number,updated_at:string,retry_at?:string|null}[]}>(base+'/automation/deliveries',undefined,signal)
@@ -252,7 +258,7 @@ function useService(notify:(text:string)=>void){
   const user=useMemo(()=>member?{...member,localDemo:account?.localDemo,platformAdmin:account?.platformAdmin}:account??null,[member,account])
   const navigation=useNavigation([userId,projectId,currentProject?.role,JSON.stringify(user?.roles),user?.profileId,user?.permissions?.join(',')].join('/'),restoreProject)
   const can=(key:string)=>!!user&&permitted(user,key)
-  return {user,can,failureKind,project:currentProject,projectRevision:view.data?.revision??0,projects,data:view.data?.data??fresh,loading:session.isLoading||view.isLoading,error:unavailable?'当前项目不可用':session.error?.message??view.error?.message??'',login,logout,changeAccess,changePassword,switchProject,createProject,createMember,issueAgent,rotateAgent,revokeAgent,agentListeners,automationInsights,automationRunners,automationReadiness,automationTemplate,evidenceHistory,automationDeliveries,act,receipt,refresh,notify,...navigation,...preferences,appearance,saveTheme,reloadTheme}
+  return {user,can,failureKind,project:currentProject,projectRevision:view.data?.revision??0,projects,data:view.data?.data??fresh,loading:session.isLoading||view.isLoading,error:unavailable?'当前项目不可用':session.error?.message??view.error?.message??'',login,logout,changeAccess,changePassword,switchProject,createProject,createMember,issueAgent,rotateAgent,revokeAgent,agentListeners,automationInsights,automationRunners,automationReadiness,automationTemplate,evidenceHistory,reviewHistory,automationDeliveries,act,receipt,refresh,notify,...navigation,...preferences,appearance,saveTheme,reloadTheme}
 }
 const Client=createContext<ReturnType<typeof useService>|null>(null)
 const Names=createContext<{agents:Map<string,number>,me?:string}>({agents:new Map()})

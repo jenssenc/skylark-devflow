@@ -177,7 +177,7 @@ test('个人中心 · 使用手册目录定位到章节，Tab 直接进入对应
       const before=await p.locator('.canvas').evaluate(el=>el.scrollTop)
       const diagram=p.locator('#guide-'+section+' .df-guide-canvas')
       const left=await diagram.evaluate(el=>{el.scrollLeft=el.scrollWidth;return el.scrollLeft})
-      if(width===390)assert.ok(left>0)
+      if(width===390){assert.equal(left,0);await diagram.locator('.guide-steps:visible').waitFor()}
       await p.keyboard.press('Enter')
       if(label==='我的任务')await p.getByRole('tab',{name:/^待我领取/,selected:true}).waitFor()
       await button(p,'返回使用手册').click()
@@ -225,7 +225,8 @@ test('个人中心 · 从手册查迭代，新项目和筛选为空时都有原�
     const link=button(p.locator('#guide-dev'),'迭代记录')
     await link.press('Enter')
     const iteration=p.locator('.work-iter')
-    const search=iteration.getByRole('searchbox')
+    const picker=p.getByRole('dialog',{name:'切换需求',exact:true})
+    const search=picker.getByRole('searchbox')
     if(sample)for(const width of [320,390,761,1060,1280,390]){
       await p.setViewportSize({width,height:760})
       const layout=await iteration.locator('.detailTools').evaluate(el=>({
@@ -237,17 +238,24 @@ test('个人中心 · 从手册查迭代，新项目和筛选为空时都有原�
       }))
       assert.deepEqual(layout,{clipped:[],fits:true},width+'px 返回、编辑、排期和提交 Bug 均可见')
     }
-    const top=sample?await search.evaluate(el=>el.getBoundingClientRect().top):0
-    if(sample)await search.fill('无匹配需求-0000')
-    await iteration.getByText(sample?'没有符合条件的记录':'这个项目还没有需求',{exact:true}).waitFor()
-    assert.equal(await iteration.locator('.reqrail').count(),0,'结果为空时不保留空的列表栏')
     if(sample){
+      const heading=iteration.locator('.detailTitle h2'),title=await heading.innerText()
+      await button(iteration,/^切换需求/).click()
+      const top=await search.evaluate(el=>el.getBoundingClientRect().top)
+      await search.fill('无匹配需求-0000')
+      await picker.getByText('没有符合条件的记录',{exact:true}).waitFor()
+      assert.equal(await picker.locator('.reqrail').count(),0,'结果为空时不保留空的列表栏')
       assert.equal(await search.evaluate(el=>el.getBoundingClientRect().top),top,'搜索时工具栏不上下跳动')
-      await button(iteration,'清除筛选').click()
-      await iteration.locator('.reqrail').waitFor()
+      await button(picker,'清除筛选').click()
+      await picker.locator('.reqrail').waitFor()
       assert.equal(await search.inputValue(),'')
       await search.fill('无匹配需求-0000')
+      await picker.getByText('没有符合条件的记录',{exact:true}).waitFor()
+      await button(picker,'返回正文').click();await picker.waitFor({state:'hidden'})
+      assert.equal(await heading.innerText(),title)
     }else{
+      await iteration.getByText('这个项目还没有需求',{exact:true}).waitFor()
+      assert.equal(await iteration.locator('.reqrail').count(),0)
       await button(iteration,'新建需求').click()
       await p.getByRole('dialog',{name:'新建需求'}).waitFor()
       await p.keyboard.press('Escape')

@@ -5,7 +5,8 @@
 .df-role-details b{color:var(--foreground);font-weight:550}
 .df-role-dot{margin-inline:8px;color:var(--text-muted)}
 .df-role-toggle{display:inline-flex;align-items:center;gap:3px;color:var(--accent-strong);white-space:nowrap}
-.df-role-details[open] .df-role-toggle svg{transform:rotate(180deg)}
+.df-role-toggle::before{content:'查看'}
+.df-role-details[open] .df-role-toggle::before{content:'收起'}
 .df-role-scope{display:grid;gap:12px;padding:12px 14px;margin-top:6px;border-radius:var(--radius-control);background:var(--surface-muted);font-size:13px;line-height:1.65;color:var(--text-secondary)}
 .df-role-scope ul{margin:5px 0 0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:3px 14px}
 .df-role-scope p{margin:4px 0 0;overflow-wrap:anywhere}

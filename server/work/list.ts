@@ -22,13 +22,15 @@ export function listRequirements(ctx: Context, p: Input) {
   const groups: Record<string, number> = {}
   let total = 0, unread = 0
   for (const r of requirements(ctx)) {
+    // Original numbers remain addressable, but only their target is a planning item.
+    if (r.mergedInto && (scope !== 'all' || state !== '已并入')) continue
     const scheduled = !!r.version && r.state === '已排期'
     if ((scope === 'pool' && scheduled) || (scope === 'scheduled' && !scheduled)) continue
     if ((version && r.version !== version) || (stage && (!scheduled || stage !== r.stage)) || (state && state !== r.state) ||
       (by && by !== r.author) || (tag && tag !== r.tag) || (urgent !== undefined && urgent !== r.urgent)) continue
     if (end && !r.ends.includes(end) && !r.tasks.some(t => t.end === end)) continue
     if (owner && owner !== (r.owner || '未指派') && !r.tasks.some(t => t.owner === owner)) continue
-    if (q && ![r.id, r.title, r.author, r.owner, ...r.tasks.flatMap(t => [t.id, t.title, t.owner])]
+    if (q && ![r.id, r.title, r.author, r.owner, ...(r.mergedFrom ?? []).flatMap(old => [old.id, old.title, old.source]), ...r.tasks.flatMap(t => [t.id, t.title, t.owner])]
       .join(' ').toLowerCase().includes(q)) continue
     const comments = r.comments ?? []
     const waterline = Math.max(0, r.reads?.[ctx.actor.id] ?? 0)

@@ -9,6 +9,7 @@ import { guard } from '../automation/index.ts'
 import type { Capability } from '../automation/contract.ts'
 import { activeAgent, reviewStatus } from '../automation/queue.ts'
 import { isOpenVersion, versionOpen } from '../automation/limits.ts'
+import { clearTestDateNotice } from './notices.ts'
 
 export type Input = Record<string, unknown>
 export type Stage = '待领取' | '进行中' | '待协作' | '待发起人确认' | '受阻' | '待讨论' | '待完善' | '联调中' | '待测试' | '已验收' | '已上线'
@@ -35,7 +36,7 @@ export type Delivery = Stamp & {
   criteria: string[], extraCriteria?: string[], preview: string, expiresAt: string, repo: string, environment: string, path: string,
   device: string, risk: string, checks: Verification[], pass?: boolean, verdict?: string, tester?: string, testedAt?: string,
   manualSubmission?: true, manualWorktree?: string, automatic?: AutomaticDelivery, api?: string, schema?: string, basis?: Basis[], basisFromCheck?: number, changes?: BasisChange[],
-  feedback?: (Stamp & { candidateBuild?:string, manifest?:string, reason: string, build: string, path: string, device: string, criterion: string, region: string,
+  feedback?: (Stamp & { candidateBuild?:string, manifest?:string, reviewRun?:string, reason: string, build: string, path: string, device: string, criterion: string, region: string,
     code: string, round: number, scopeRevision: number, basis: Basis, criterionNote?: string })[],
   invalidations?: (Stamp & { reason: string, criteria: string[], scopeRevision: number, afterChecks?: number })[]
 }
@@ -66,7 +67,8 @@ export type Requirement = {
   testDateNotice?: Stamp & { revision: number, from: string, to: string, pending: string[] },
   authorId?: string, rejections?: (Stamp & { revision: number, recipientId?: string, reason: string, readAt?: string, restoredAt?: string })[],
   guide?: { why: string, points: string[], heading: string, change: string, cases: string[][], acceptance: string },
-  state: '待评估' | '已否决' | '已排期', urgent: boolean, tag: string, ends: string[], source: string,
+  state: '待评估' | '已否决' | '已排期' | '已并入', urgent: boolean, tag: string, ends: string[], source: string,
+  mergedInto?: string, mergedFrom?: {id:string,source:string,title:string,revision:number}[], mergeRevision?:number,
   discussionBase?: number, executionTitle?: string, revision: number, updated: string, tasks: Task[], comments: (Stamp & { id: string, body: string, replyTo?:string, mentions?:DiscussionMention[], references?:DiscussionReference[], links?: (Stamp & {key:string,kind:string,id:string,revision:number,requestId?:string,build?:string,round?:number})[] })[],
   logs: (Stamp & { action: string })[], reads?: Record<string, number>, reason?: string, criteria?: string[],
   claimedAt?: string, scopeRevision?: number, hold?: Stamp & { stage: Stage, from: Stage, owner: string, reason: string, assistanceId?:string },
@@ -274,6 +276,7 @@ export function unclaimedRequirement(r: Requirement) {
 export function noteTestSubmission(ctx: Context, r: Requirement) {
   if (!r.tasks.length || !r.tasks.every(t => t.state === '待测试' || t.state === '已完成')) return
   r.testSubmittedAt = ctx.now
+  clearTestDateNotice(r)
   r.logs.push({ ...stamp(ctx), action: '整条需求已提测' + (r.expectedTestDate ? ' · 预计 ' + r.expectedTestDate : '') })
 }
 export function touchTask(ctx: Context, t: Task) {

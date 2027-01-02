@@ -13,7 +13,7 @@ import {canWh} from '../workHours'
 import { Btn, Choice, Empty, Fact, Filter, Link, Missing, Modal, Pill, Refresh, ReqLink, Status, Tick, errorText, type Dismiss } from './common'
 import { can, dateTime, eligibleMember, iso, ref, versionSelection } from './model'
 
-import { acceptsRelease, currentConfirmations, gateInputs, mayConfirm, releasePayload, versionControls, type GateResult, type StageAction, type Version } from './release-model'
+import { acceptsRelease, currentConfirmations, gateInputs, mayConfirm, releasePayload, versionControls, type GateResult, type RuntimeObservation, type StageAction, type Version } from './release-model'
 import { Preview, ReleaseEvidence } from './version-preview'
 
 type Popup = 'create'|'lookup'|'notes'|'confirm'|'gate'|'preview'|''|StageAction|{releaseId:string}
@@ -148,7 +148,7 @@ function Edit({current,sign,close}:Dismiss & {current:Version;sign:boolean}) {
   const {act,notify,user}=useDevflow()
   const [v,set]=useState(current)
   const [text,write]=useState(v.note || '')
-  return <Modal title={sign?'确认发布须知':'编辑发布须知'} submit={sign?'本人确认':'保存须知'} close={close} revision={v.revision} current={current.revision} onReload={()=>{set(current);write(current.note)}} key={v.revision}
+  return <Modal title={sign?'确认发布须知':'编辑发布须知'} submit={sign?'本人确认':'保存须知'} dirty={!sign&&text!==(v.note||'')} close={close} revision={v.revision} current={current.revision} onReload={()=>{set(current);write(current.note||'')}} key={v.revision}
     onSubmit={async f=>{
       if (sign && !f.read) throw new Error('请先阅读并核对发布须知')
       await act(sign?'version.confirm':'version.notes',sign?{...ref(v),noteRevision:v.noteRevision}:{...ref(v),note:text})
@@ -192,13 +192,23 @@ function Lookup({close,select,code,remember}:Dismiss & {select:(next:string)=>vo
 }
 type Rollout=NonNullable<GateResult['rollouts']>[number]
 const actions={merge:'合入目标分支',release:'生产部署',rollback:'恢复先前版本'}
+const readings={passed:'通过',failed:'失败',unknown:'待核实'}
+function RuntimeResult({label,sample}:{label:string,sample:RuntimeObservation}){
+  return <small>{label} {sample.build} · 健康检查{readings[sample.health]} · 业务探针{readings[sample.probe]} · {dateTime(sample.at)}</small>
+}
 function ApprovalStatus({row,decide}:{row:Rollout,decide:(row:Rollout)=>void}){
-  const {approval,lastResult}=row
+  const {approval,lastResult,observations:o}=row
   const now=useExpiry([approval?.expiresAt,row.grantExpiresAt])
   const expired=!!approval&&!(Date.parse(approval.expiresAt)>now)
   const reason=row.reason||(row.grantExpiresAt&&Date.parse(row.grantExpiresAt)<=now?'发布委托已到期，请重新检查。':'')
-  return <Fact label={row.id+' · '+actions[row.action]}>
-    {row.environment} · {row.build}<small>候选运行 {row.runId}</small>
+  return <Fact label={row.id+' · '+(o?.rollback&&!approval?'托管发布':actions[row.action])}>
+    {row.environment} · 候选构建 {row.build}
+    {o&&<>
+      <small>产品签收 {o.acceptedAt?dateTime(o.acceptedAt):'待核实'} · 发布登记 {o.registeredAt?dateTime(o.registeredAt):'未登记'} · 用户可见 {o.visibleAt?dateTime(o.visibleAt):'未记录'}</small>
+      {o.deployment?<RuntimeResult label="部署回读" sample={o.deployment}/>:<small>暂无生产部署回执</small>}
+      {o.rollback&&<RuntimeResult label="回退回读" sample={o.rollback}/>}
+    </>}
+    <small>候选运行 {row.runId}</small>
     {lastResult&&<small>{dateTime(lastResult.at)} · {actions[lastResult.action]} · {{confirmed:'已核对本次操作回执',absent:'来源确认未执行',review:'原操作结果需复核'}[lastResult.state]}</small>}
     {lastResult?.operationId&&<small>回执操作号 {lastResult.operationId}</small>}
     {approval?<>
@@ -242,27 +252,37 @@ function RolloutApproval({version,row,close,done}:Dismiss&{version:Version,row:R
   </Modal>
 }
 function Gate({current,close,release,releaseId,confirm,open}:Dismiss & {current:Version;release:boolean;releaseId?:string;confirm:boolean;open:(p:Popup)=>void}) {
-  const {act,notify,navigate,data} = useDevflow()
+  const {act,notify,navigate,data,visit} = useDevflow()
+  // Announce a changed destination within the active dialog, beside its actions.
+  const [origin,clearOrigin]=useState(()=>visit.position?.gate)
   const [result,set] = useState<GateResult>()
   const [approval,decide]=useState<Rollout>()
   const [error,fail] = useState('')
   const [v,setVersion] = useState(current)
   const inputs=gateInputs(current,data)
   const [checkedInputs,remember]=useState(inputs)
-  const changed=!!result && !result.archived && checkedInputs!==inputs
+  const changed=!!result && (!result.archived || !!result.rollouts?.length) && checkedInputs!==inputs
   const [draft,update]=useState<Record<string,string>>({})
   const input=(name:string)=>({name,value:draft[name] ?? '',onChange:(e:{target:{value:string}})=>update(d=>({...d,[name]:e.target.value}))})
   const requested = useRef(false)
   const checkId=useId()
   async function check() {
+    if(result||error)clearOrigin(undefined)
     setVersion(current);remember(inputs);set(undefined);fail('')
     try {set(await act('version.check',{id:current.id,releaseId}))} catch (err) {fail(errorText(err))}
   }
   useEffect(()=>{if(!requested.current){requested.current=true;void check()}},[])
   const allow = release && !releaseId && result?.ready && !result.archived && acceptsRelease(v)
+  // Archived checks stay read-only even when every check passed.
+  const group=result?.checks.find(c=>c.key===origin?.key)
+  const returnHint=result&&origin?.id&&!group?.ids.includes(origin.id)
+    ? group?.ids.length?'原检查项已变化，已定位到相邻项。':'原检查项已变化，已回到「重新检查」。'
+    : ''
+  const failedChecks=result?.checks.filter(check=>!check.ok)??[]
+  const runtimeGap=!result?.archived&&result?.checks.find(c=>c.key==='runtime'&&!c.ok)?.detail
   if(approval)return <RolloutApproval version={v} row={approval} close={()=>decide(undefined)} done={()=>{decide(undefined);void check()}}/>
   return <Modal size="wide" title="发布检查" key={v.revision} close={close} disabled={changed} submit={allow?'登记上线':''} cancel="返回版本" revision={v.revision} current={current.revision} onReload={()=>{update({});void check()}}
-    extra={<><Btn onClick={check} disabled={!error && !result}>重新检查</Btn>{confirm && !releaseId && acceptsRelease(current) && <Btn icon={CheckCheck} onClick={()=>open('confirm')}>确认须知</Btn>}</>}
+    extra={<><small role="status" className="gate-return">{returnHint}</small><Btn data-recheck="" onClick={check} disabled={!error && !result}>重新检查</Btn>{confirm && !releaseId && acceptsRelease(current) && <Btn icon={CheckCheck} onClick={()=>open('confirm')}>确认须知</Btn>}</>}
     onSubmit={async f=>{
       if (!allow || !result || changed) return
       const r = await act('version.release',releasePayload(v,result,data.releases,f))
@@ -272,10 +292,12 @@ function Gate({current,close,release,releaseId,confirm,open}:Dismiss & {current:
       {changed?<Alert tone="warning" title="发布条件有变化">相关工作或签收成员已更新，以下为上次结果。请重新检查并再次核对范围。</Alert>:
         <Alert title={result.archived?'已归档 · 登记时的检查结果':!acceptsRelease(v)?v.state+' · 当前检查仅供参考':result.ready?'发布条件已满足':'仍有事项阻止发布'} tone={result.ready?'success':!acceptsRelease(v) || result.archived?'info':'warning'}>
           <span className="gate-meta">版本 {v.name}{result.build && ' · '+result.build} · {result.requirements.length} 条需求 · 须知修订 {result.noteRevision}</span>
-          {!result.ready&&<span className="gate-gaps"><span>未通过</span>{result.checks.filter(c=>!c.ok).map(c=><span key={c.key} className="gate-gap-pill">{c.label}</span>)}</span>}
+          {failedChecks.length>0&&<span className="gate-gaps"><span>未通过</span>{failedChecks.map(c=><span key={c.key} className="gate-gap-pill">{c.label}</span>)}</span>}
+          {runtimeGap&&<span className="gate-meta">{runtimeGap}</span>}
         </Alert>}
       {!changed&&!result.archived&&data.requirements.filter(req=>req.version===v.name&&req.executionSummary?.hosted?.length).map(req=>
         <Fact key={req.id} label={req.id+' · 交付记录'}><DeliveryEvidence summary={req.executionSummary!} hostedOnly/></Fact>)}
+      {!changed&&result.archived&&!!result.rollouts?.length&&<b>当前托管结果</b>}
       {!changed&&result.rollouts?.map(row=><ApprovalStatus key={row.runId} row={row} decide={decide}/>)}
       {allow && <><SectionLinks items={[[checkId,'核对发布范围与检查结果']]}/>
         <Input {...input('build')} label="实际发布构建" required maxLength={256}/>
@@ -315,7 +337,8 @@ function CheckDetails({result}:{result:GateResult}) {
   const simpleChecks=sortedChecks.filter(c=>!c.ids.length && !(c.key==='bugs' && blocked.length))
   const detailChecks=sortedChecks.filter(c=>c.ids.length>0 && !(c.key==='bugs' && blocked.length))
   const itemRow=(id:string,title:string|undefined,onClick:()=>void)=>(
-    <button type="button" key={id} className="gate-item" onClick={onClick}>
+    <button type="button" key={id} className="gate-item" data-gate-id={id}
+      onClick={event=>{event.currentTarget.focus({preventScroll:true});onClick()}}>
       <span className="gate-item-id">{id}</span>
       {title && <><span className="gate-item-sep"> · </span><span className="gate-item-title">{title}</span></>}
       <ArrowUpRight size={14} className="gate-item-arrow" aria-hidden/>
@@ -355,7 +378,7 @@ function CheckDetails({result}:{result:GateResult}) {
           <div className="gate-card-title"><Status state="待完善"/><b>阻塞缺陷</b></div>
           <span className="gate-card-count">{blocked.length} 个</span>
         </div>
-        <div className="gate-list">
+        <div className="gate-list" data-gate-group="bugs">
           {blocked.map(id=>itemRow(id,bugs.get(id)?.title,()=>navigate('bugs',id)))}
         </div>
       </section>}
@@ -365,7 +388,7 @@ function CheckDetails({result}:{result:GateResult}) {
           c.ids.length && c.key==='evidence'?'缺少有效验证 '+c.ids.length+' 项':c.detail
         const summary=<><span className="gate-card-title"><Status state={c.ok?'已通过':'待完善'}/><b>{c.label}</b></span><span className="gate-card-count">{label}</span></>
         return <Section key={c.key} className="gate-card" title={summary}>
-          <div className="gate-list">{c.key==='acceptance' && recheck.length ? <>
+          <div className="gate-list" data-gate-group={c.key}>{c.key==='acceptance' && recheck.length ? <>
             <div className="gate-subhead">
               <b>需复核签收 · {recheck.length}</b>
               <small>这些需求已标记为已验收或已上线，本次检查未能确认签收有效。</small>

@@ -139,9 +139,12 @@ export async function hosted(input:unknown,identity:unknown){
       const auth=Buffer.from((github?'x-access-token:':'oauth2:')+cfg.token).toString('base64')
       const http={...env,GIT_ALLOW_PROTOCOL:'https',GIT_CONFIG_COUNT:'1',GIT_CONFIG_KEY_0:'http.'+remote+'.extraHeader',
         GIT_CONFIG_VALUE_0:'Authorization: Basic '+auth}
-      const ref='refs/heads/'+branch
-      const existing=(await git(['ls-remote','--refs',remote,ref],http)).stdout.trim()
-      if(existing){requireMatch(existing===code+'\t'+ref);return}
+      // Preparing the bundle can outlive the target checked by the API. Read
+      // both refs in one advertisement before creating the run's branch.
+      const ref='refs/heads/'+branch,targetRef='refs/heads/'+target
+      const refs=(await git(['ls-remote','--refs',remote,ref,targetRef],http)).stdout.trim().split('\n')
+      requireMatch(refs.includes(base+'\t'+targetRef))
+      if(refs.length!==1){requireMatch(refs.length===2&&refs.includes(code+'\t'+ref));return}
       checkTime()
       await git(['push','--no-verify','--quiet','--force-with-lease='+ref+':',remote,code+':'+ref],http)
     }finally{await rm(dir,{recursive:true,force:true})}
@@ -182,13 +185,14 @@ export async function hosted(input:unknown,identity:unknown){
     let unresolved=0,blocked=false
     if(github){
       const [owner,name]=cfg.repo.split('/')
-      const query='query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){state isDraft reviewDecision headRefOid baseRefOid reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{isResolved}}}}}'
+      const query='query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){state isDraft reviewDecision headRefName baseRefName headRefOid baseRefOid reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{isResolved}}}}}'
       const cursors=new Set<string>()
       let after:string|null=null
       for(;;){
         const graph=await read('',{query,variables:{owner,name,number:Number(pr),after}},false,true)
         const live=graph.data.repository.pullRequest,threads=live.reviewThreads
-        requireMatch(!graph.errors?.length&&live.state==='OPEN'&&live.headRefOid===code&&live.baseRefOid===base&&
+        requireMatch(!graph.errors?.length&&live.state==='OPEN'&&live.headRefName===branch&&live.baseRefName===target&&
+          live.headRefOid===code&&live.baseRefOid===base&&
           Array.isArray(threads.nodes)&&threads.nodes.length<=100)
         // A later page may contain the only blocking thread. Never combine
         // pages from different heads, or treat a partial read as approval.
@@ -211,7 +215,9 @@ export async function hosted(input:unknown,identity:unknown){
       }
     }else{
       const approval=await read(path+'/'+pr+'/approvals')
-      requireMatch((!approval.sha||approval.sha===code)&&Array.isArray(approval.approved_by))
+      requireMatch((!approval.sha||approval.sha===code)&&Array.isArray(approval.approved_by)&&
+        (approval.source_branch===undefined||approval.source_branch===branch)&&
+        (approval.target_branch===undefined||approval.target_branch===target))
       blocked=approval.approved!==true
       for(const thread of await pages(path+'/'+pr+'/discussions')){
         unresolved+=thread.notes.filter((note:Json)=>note.resolvable&&note.resolved!==true).length
@@ -257,8 +263,10 @@ export async function hosted(input:unknown,identity:unknown){
   if(job.action==='pr'){
     requireMatch(mode!=='cancel'&&!pipeline)
     const owner=cfg.repo.split('/')[0]
+    // A retargeted PR still occupies this run's source branch. Filtering by
+    // target here would turn that change into permission to open a second PR.
     const rows=msg.externalId?[await read(path+'/'+numeric(msg.externalId))]:await pages(path+(github?
-      '?state=all&head='+encode(owner+':'+branch)+'&base='+encode(target):'?scope=all&state=all&source_branch='+encode(branch)+'&target_branch='+encode(target)))
+      '?state=all&head='+encode(owner+':'+branch):'?scope=all&state=all&source_branch='+encode(branch)))
     const ids=new Set(rows.map(row=>numeric(github?row.number:row.iid)))
     requireMatch(ids.size<=1)
     let row=rows[0]
@@ -311,6 +319,9 @@ export async function hosted(input:unknown,identity:unknown){
     return numeric(run.id)
   }
   const runPath=github?'/actions/runs/':'/pipelines/'
+  const sameAttempt=(before:Json,after:Json)=>before.status===after.status&&(github?
+    before.conclusion===after.conclusion&&before.run_attempt===after.run_attempt&&before.run_started_at===after.run_started_at:
+    before.started_at===after.started_at&&before.finished_at===after.finished_at)
   // A rerun may retain the pipeline ID. Match every required job to the
   // attested attempt, including retries within a GitLab pipeline.
   async function checkJobs(state:Json,names:Iterable<string>,at:number){
@@ -352,9 +363,7 @@ export async function hosted(input:unknown,identity:unknown){
     await checkJobs(ci,[...(job.requiredChecks??[]),...(job.ci.requiredChecks??[]),...(cfg.requiredChecks??[])],at)
     // A rerun may start during pagination, even if the old attempt's jobs
     // remain readable and individually successful under the same pipeline ID.
-    const latest=await verifiedRun()
-    requireMatch(github?latest.run_attempt===ci.run_attempt&&latest.run_started_at===ci.run_started_at:
-      latest.started_at===ci.started_at&&latest.finished_at===ci.finished_at)
+    requireMatch(sameAttempt(ci,await verifiedRun()))
   }
   async function confirmCandidate(){
     if(job.action==='release'){
@@ -371,7 +380,7 @@ export async function hosted(input:unknown,identity:unknown){
   // no longer passes. A successful inspection is never a dispatch receipt.
   if(inspecting){
     await confirmCandidate()
-    if(production)requireMatch(await branchCode(ref)===cfg.pipelineCode)
+    requireMatch(await branchCode(ref)===cfg.pipelineCode)
     checkTime()
     return {protocol,operationId:op,requestDigest,inspected:true}
   }
@@ -457,6 +466,11 @@ export async function hosted(input:unknown,identity:unknown){
   requireMatch(externalId)
   const probe=rows.find(event=>event.kind==='recovery')
   if(probe)requireMatch(probe.externalId===externalId&&probe.outcome!=='absent')
+  // Report retrieval and paginated job reads can span a rerun of the same
+  // pipeline. Keep its locator but never emit the prior attempt as current.
+  const latest=await read(runPath+pipeline).catch(()=>undefined)
+  if(!latest||checkRun(latest)!==pipeline||!sameAttempt(state,latest))
+    return outcome('unknown',job.action==='build'?pipeline:msg.externalId)
   events.push(...rows)
   return outcome('confirmed',externalId)
 }

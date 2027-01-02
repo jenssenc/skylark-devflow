@@ -4,10 +4,11 @@ import { transaction, type Connection, type Database } from '../db.ts'
 import { fail, type Context } from '../core.ts'
 import { scope } from '../projects.ts'
 import { actions,agentCommands,autonomousOrder,executionProfile,id,pickupProfile,PROFILE_FEATURES,runnerBlocks,type RunnerBlock,WORKFLOW_PROTOCOL } from './contract.ts'
-import { activeAgent, inScope, manager, policy, readySince, rights, type Candidate, type Row } from './queue.ts'
+import { activeAgent, activeRunCount, inScope, manager, policy, readySince, rights, type Candidate, type Row } from './queue.ts'
 import { permits,policyForWork,versionOpen } from './limits.ts'
-import { canAggregate, executionOrder, independent, orderReadiness, profileReason, stepFor, workerOccupied, workerReason } from './autonomy.ts'
+import { canAggregate, executionOrder, independent, orderReadiness, profileReason, runOccupancy, stepFor, workerOccupied, workerReason, workerUnresolved } from './autonomy.ts'
 import {supportRecipient} from './coordination.ts'
+import {replaceablePlanner} from './continuity.ts'
 import { checkDeliveryTarget } from './delivery-authority.ts'
 import { permitsDuty } from '../../src/roles.ts'
 import {materialReadiness} from './material-readiness.ts'
@@ -66,29 +67,28 @@ function orderPreview(ctx:Context,input:z.infer<typeof draft>,instances:Awaited<
 
 // The preview, intake receipt and automatic first pick must agree on which
 // combinations can reach an independent review without changing base.
-function deliveryPaths(ctx:Context,input:z.infer<typeof draft>,instances:Instances,documents:string[],budgetUnit?:string){
+function deliveryPaths(ctx:Context,input:z.infer<typeof draft>,instances:Instances,documents:string[],budgetUnit?:string,capacity=''){
   const {ends}=input
   const req={id:input.id,version:input.version,ends,autonomy:input.target}
   const w={kind:'requirement' as const,item:req,req}
   const limits=policyForWork(ctx,policy(ctx))(w,input.target.environment)
   if(!versionOpen(ctx,input.version)||limits.paused||limits.mode!=='auto'||!inScope(w,limits))return '版本或涉及端未开放自主执行。'
   if(limits.maxCost===0)return '单轮费用上限为零，当前只能排队。'
-  const {missing,independent}=orderReadiness(ctx,req)
-  if(missing.length)return '尚缺'+missing.map(role=>({develop:'开发',verify:'测试',plan:'协调'})[role]).join('、')+'授权。'
-  if(!independent)return '还需独立的测试端。'
+  const {missing}=orderReadiness(ctx,req)
+  const grantsNeeded=missing.length?'尚缺'+missing.map(role=>({develop:'开发',verify:'测试',plan:'协调'})[role]).join('、')+'授权。':''
   const unit=budgetUnit??(limits.maxCost!=null||input.metered?limits.costUnit:undefined)
   const order={...input.target,base:input.target.source?.base}
   const live=liveRunners(instances)
   const grants=new Map(ctx.data.agents.map(a=>[a.id,activeAgent(ctx,a.id)]))
   const needed=[
     ...(ends.length>1?[{step:'plan',label:'多端拆分',ends}]:[]),
-    ...ends.map(end=>({step:'develop',label:end+'开发',ends:[end]})),
-    ...ends.map(end=>({step:'verify',label:end+'复验',ends:[end]})),
+    ...ends.map(end=>({step:'develop',label:'「'+end+'」开发',ends:[end]})),
+    ...ends.map(end=>({step:'verify',label:'「'+end+'」独立复验',ends:[end]})),
     {step:'integrate',label:'组合构建',ends},{step:'review',label:'独立回归',ends},
   ]
   type Runner=typeof live[number]
   const distinct=(a:Runner,b:Runner)=>a.agentId!==b.agentId&&a.worker!==b.worker
-  const steps=needed.map(entry=>{
+  function match(entry:typeof needed[number]){
     const {step}=entry
     const role=step==='develop'?'develop':step==='verify'||step==='review'?'verify':'plan'
     const allowed=(id:string)=>permits(limits,id,role)&&grants.get(id)?.capabilities.includes(role)
@@ -97,25 +97,48 @@ function deliveryPaths(ctx:Context,input:z.infer<typeof draft>,instances:Instanc
       const missing=documents.filter(format=>!i.profile.documents?.includes(format))
       return profileReason(ctx,order,i.profile,step,entry.ends,unit)||(missing.length?'未确认可读取 '+missing.join('、').toUpperCase():'')
     }
-    return {...entry,role,pool:pool.filter(i=>!mismatch(i)),
-      reason:!pool.length?'没有就绪的执行端':[...new Set(pool.map(mismatch).filter(Boolean))].join('、')}
-  })
-  const blocked=(i:number,reason:string)=>(i?'完成前序工作后，':'')+steps[i].label+'将等待，'+reason+'。'
-  const first=steps.findIndex(s=>!s.pool.length)
-  if(first>=0)return blocked(first,steps[first].reason)
+    const reasons=pool.map(mismatch)
+    const checks=!pool.length?instances.flatMap(i=>i.status==='blocked'&&i.blockReason&&allowed(i.agentId)&&!mismatch(i)?[runnerBlocks[i.blockReason]]:[]):[]
+    return {...entry,role,pool:pool.filter((_,index)=>!reasons[index]),
+      reason:missing.includes(role)?'':!pool.length?[...new Set(checks)].join('、')||'没有就绪的执行端':[...new Set(reasons.filter(Boolean))].join('、')}
+  }
+  const steps=needed.map(match)
+  // A missing later role does not prevent an earlier step. Count sibling
+  // work only on a base where the planner can actually create that split.
+  const blocked=(i:number,reason:string)=>{
+    const {step,label}=steps[i]
+    let reach=''
+    if(step==='develop'&&ends.length>1){
+      const planned=new Set(steps[0].pool.map(p=>p.profile.base))
+      const others=steps.some(s=>s!==steps[i]&&s.step==='develop'&&s.pool.some(p=>planned.has(p.profile.base)))
+      reach='可先拆分，'+(others?'其他匹配的方向可按依赖推进。':'')
+    }else if(step==='develop'&&match({step:'plan',label:'拆分',ends}).pool.length)reach='可先拆分，'
+    else if(step==='verify')reach='可先开发，'
+    else if(step==='integrate')reach='可先开发并分项复验，'
+    else if(step==='review')reach='可推进到组合构建，'
+    const start=capacity?capacity+(reach?'有空位后'+reach:''):reach||'提交后先排队，'
+    return start+'等待'+label+'。'+(reason?reason+'。':'')+grantsNeeded
+  }
   // Independent review cannot be the same worker or principal as an
   // implementation or integration. A preflight never promises a specific slot.
   let bases=new Set<string>(steps[0].pool.map(p=>p.profile.base))
   for(const [i,s] of steps.entries()){
+    if(!s.pool.length)return blocked(i,s.reason)
     bases=new Set(s.pool.map(p=>p.profile.base).filter(b=>bases.has(b)))
     if(!bases.size)return blocked(i,'各步骤的仓库基线不同')
+    if(s.step==='verify'){
+      const developers=steps.find(d=>d.step==='develop'&&d.ends[0]===s.ends[0])!.pool
+      bases=new Set(s.pool.filter(q=>bases.has(q.profile.base)&&developers.some(p=>
+        p.profile.base===q.profile.base&&distinct(p,q))).map(q=>q.profile.base))
+      if(!bases.size)return blocked(i,'还需与开发分开的独立测试端')
+    }
   }
   const verify=new Map(steps.filter(s=>s.step==='verify').map(s=>[s.ends[0],s.pool]))
   const authors=steps.filter(s=>s.role!=='verify').map(s=>s.role!=='develop'?s.pool:
     s.pool.filter(p=>verify.get(s.ends[0])?.some(q=>q.profile.base===p.profile.base&&distinct(p,q))))
   const reviewers=steps.at(-1)!.pool.filter(qa=>bases.has(qa.profile.base)&&authors.every(pool=>
     pool.some(p=>p.profile.base===qa.profile.base&&distinct(p,qa))))
-  if(!reviewers.length)return '缺少能与研发和集成分开的独立测试端，复验或组合回归将等待。'
+  if(!reviewers.length)return blocked(steps.length-1,'还需与研发和集成分开的独立测试端')
   return {reviewers,authors,live,verify,limits,grants,distinct,order,unit}
 }
 
@@ -136,23 +159,26 @@ export function availableReviewers(ctx:Context,req:Row,peers:Instances){
   })
 }
 
-// A dual-role runner loses independence as soon as it authors any part of
-// the order. Prefer another suitable author for new work, never redirect an
-// assignment, a retry or a handoff. No verifier identity leaves the server.
+// Independence follows both the principal and the worker, even when two
+// grants use one executor. Never redirect an assignment or a retry.
 function preserveVerifier(ctx:Context,c:Candidate,live:Instances,worker:string){
   const {req,item,kind,action,rules,last}=c
-  if(!req?.autonomy?.base||!ctx.actor.capabilities?.includes('verify')||!permits(rules,ctx.actor.id,'verify'))return ''
-  const integrate=kind==='requirement'&&stepFor(ctx,c)==='integrate'
-  if(integrate){
+  if(!req?.autonomy?.base)return ''
+  const independentOfPick=(i:Instances[number])=>i.agentId!==ctx.actor.id&&i.worker!==worker
+  if(!live.some(i=>!independentOfPick(i)&&i.profile.steps.some((s:string)=>s==='verify'||s==='review')))return ''
+  const planning=kind==='requirement'&&action==='plan'
+  if(planning){
+    // A supplemental plan is authorship too. A replacement may compete
+    // only after the original planner has actually lost its priority.
     if(last&&last.state!=='已完成')return ''
+    if(stepFor(ctx,c)==='plan'&&req.owner&&!replaceablePlanner(ctx,c))return ''
   }else if(last||item.state!=='待领取'||item.owner||item.assignedTo||item.claimedAt||
     !(kind==='task'&&action==='develop'||kind==='bug'&&action==='fix')||kind==='task'&&supportRecipient(req,item)===ctx.actor.id)return ''
   const order=executionOrder(ctx,req)
   const peers=live.filter(i=>i.profile.base===order.base&&i.profile.repository===order.repository&&
     i.profile.environment===order.environment&&(!order.documents||order.documents.every((f:string)=>i.profile.documents?.includes(f))))
-  const other=(i:Instances[number])=>i.agentId!==ctx.actor.id&&i.worker!==worker
   const pools=[{step:'review',eligible:availableReviewers(ctx,req,peers)}]
-  if(!integrate){
+  if(!planning){
     const unit=order.budget?.unit??(rules.maxCost!=null?rules.costUnit:undefined)
     const eligible=peers.filter(i=>{
       if(profileReason(ctx,order,i.profile,'verify',c.task?[c.task.end]:req.ends,unit)||!permits(rules,i.agentId,'verify'))return false
@@ -161,14 +187,15 @@ function preserveVerifier(ctx:Context,c:Candidate,live:Instances,worker:string){
     })
     pools.push({step:'verify',eligible})
   }
-  const needed=pools.filter(p=>p.eligible.length&&!p.eligible.some(other))
+  const needed=pools.filter(p=>p.eligible.length&&!p.eligible.some(independentOfPick))
   if(!needed.length)return ''
   const available=peers.some(i=>{
-    if(!other(i)||!permits(rules,i.agentId,action))return false
-    // Do not trade the sole task verifier for the sole final reviewer.
+    if(!permits(rules,i.agentId,action))return false
+    // A developer's other worker can be safe if only the machine overlaps.
+    // The alternative must leave someone independent in every existing pool.
     if(pools.some(p=>p.eligible.length&&!p.eligible.some(q=>q.agentId!==i.agentId&&q.worker!==i.worker)))return false
     const agent=activeAgent(ctx,i.agentId)
-    if(!agent?.capabilities.includes(action)||integrate&&!canAggregate(ctx,req,'plan',i.agentId))return false
+    if(!agent?.capabilities.includes(action)||planning&&!canAggregate(ctx,req,'plan',i.agentId))return false
     const reason=workerReason(ctx,c,{profile:i.profile},agent)
     if(i.status==='ready')return !reason
     // The same developer may need to do two sibling tasks sequentially.
@@ -203,7 +230,8 @@ export function pickupPreference(ctx:Context,instances:Instances):NonNullable<Co
 }
 
 export function executionPath(ctx:Context,input:z.infer<typeof draft>,instances:Instances,documents:string[]=[],budgetUnit?:string){
-  const set=deliveryPaths(ctx,input,instances,documents,budgetUnit)
+  const capacity=activeRunCount(ctx)>=policy(ctx).maxConcurrent?'项目执行槽位已满，提交后先排队。':''
+  const set=deliveryPaths(ctx,input,instances,documents,budgetUnit,capacity)
   if(typeof set==='string')return set
   const {reviewers,authors,live,verify,limits,grants,distinct,order,unit}=set
   type Runner=typeof live[number]
@@ -217,13 +245,14 @@ export function executionPath(ctx:Context,input:z.infer<typeof draft>,instances:
     const allowed=(i:Runner,role:'develop'|'fix'|'report')=>permits(limits,i.agentId,role)&&grants.get(i.agentId)?.capabilities.includes(role)
     const needsRepair=ends.filter(end=>!live.some(i=>allowed(i,'fix')&&distinct(i,qa)&&matches(i,'fix',[end])&&
       verify.get(end)?.some(t=>t.profile.base===base&&distinct(i,t))))
-    const report=ends.every(end=>verify.get(end)?.some(i=>i.profile.base===base&&allowed(i,'report')))
+    const developers=authors.slice(ends.length>1?1:0,-1).map(pool=>pool.filter(i=>i.profile.base===base&&distinct(i,qa)))
+    const report=ends.every((end,k)=>verify.get(end)?.some(i=>i.profile.base===base&&allowed(i,'report')&&
+      developers[k].some(dev=>distinct(i,dev))))
     const helpers=new Set(live.filter(i=>allowed(i,'develop')&&distinct(i,qa)&&matches(i,'assist',[])).map(i=>i.agentId))
-    const developers=authors.slice(ends.length>1?1:0,-1).map(pool=>new Set(pool.filter(i=>i.profile.base===base&&distinct(i,qa)).map(i=>i.agentId)))
-    const missingHelp=ends.length<2?[]:ends.filter((_,index)=>![...developers[index]].some(id=>helpers.has(id)&&
-      developers.some((other,k)=>k!==index&&(other.size>1||other.size===1&&!other.has(id)))))
+    const missingHelp=ends.length<2?[]:ends.filter((_,index)=>!developers[index].some(dev=>helpers.has(dev.agentId)&&
+      developers.some((other,k)=>k!==index&&other.some(peer=>peer.agentId!==dev.agentId))))
     const busy=!authors[0].some(i=>i.profile.base===base&&distinct(i,qa)&&i.status==='ready')
-    return [busy?'首步执行端正忙，提交后先排队。':'',needsRepair.length?needsRepair.join('、')+'缺少可独立复测的修复端。':'',
+    return [capacity||(busy?'首步执行端正忙，提交后先排队。':''),needsRepair.length?needsRepair.join('、')+'缺少可独立复测的修复端。':'',
       missingHelp.length?missingHelp.join('、')+'暂不能跨端接办代码协助。':'',report?'':'部分测试端不可单独登记缺陷，可退回原任务。'].filter(Boolean)
   })
   return '已找到同一基线的拆分或开发、验证和集成端。'+plans.sort((a,b)=>a.length-b.length)[0].join('')+'领取时重新核对授权与空闲情况。'
@@ -313,7 +342,9 @@ export function registerRunners(api:FastifyInstance,db:Database,sourceFile?:stri
     await checkDeliveryTarget(ctx,sourceFile,input.target)
     const materials=await materialReadiness(conn,ctx,input.id,input.uploads)
     const instances=await runnerList(conn,ctx)
-    return {detail:orderPreview(ctx,input,instances,materials?.documents),materials,registeredEnds:registeredEnds(ctx,instances,input)}
+    const forecast=orderPreview(ctx,input,instances,materials?.documents)
+    return {detail:materials?.warnings.length?'需先补齐材料。按当前执行端估计，'+forecast:forecast,
+      materials,registeredEnds:registeredEnds(ctx,instances,input)}
   }))
   api.get('/api/projects/:id/automation/contract',req=>transaction(db,async conn=>{
     const {ctx,revision}=await scope(conn,req,'tools')
@@ -322,25 +353,28 @@ export function registerRunners(api:FastifyInstance,db:Database,sourceFile?:stri
     const readable=actions.filter(a=>capabilities.includes(a))
     const scoped=enabled?readable:[]
     const automatic=rules.mode==='auto'&&!!scoped.length
+    const acceptDispatch=enabled&&rules.mode==='auto'&&capabilities.includes('accept')
     return {protocol:WORKFLOW_PROTOCOL,project:ctx.projectId,principal:ctx.actor.id,revision,
       ...(agent.mcpResource&&{mcpResource:agent.mcpResource}),
       mode:rules.mode,paused:rules.paused,capabilities,actions:scoped,
       discovery:'tools/list',receipt:'get_operation_result',idempotency:['project','principal','operationId','command','payload'],
       features:{inspect:!!readable.length,planAdjustment:automatic&&scoped.includes('plan'),newAssistance:automatic&&scoped.includes('develop'),
-        ...PROFILE_FEATURES,documentFormats:automatic?['pdf','doc','docx','xlsx','pptx']:[],
+        ...PROFILE_FEATURES,documentFormats:automatic?['pdf','doc','docx','xlsx','pptx']:[],materialReceipt:automatic,
         productContext:enabled&&rules.mode==='auto'&&capabilities.some(c=>c==='request'||c==='schedule'),
         productGuard:enabled&&rules.mode==='auto'&&capabilities.some(c=>c==='request'||c==='schedule'),
         reservationPreview:automatic&&(scoped.includes('plan')||scoped.includes('maintain')),
         recoverRejection:automatic&&scoped.includes('verify')&&capabilities.includes('report'),
         ready:'sse',fallback:'poll',receiptLookup:true,profile:automatic,
-        transientFailure:automatic,automatic},
-      results:{receipt:{required:['revision','result']},claim:{required:['run','lease','item','context'],emptyNext:null,emptyReceipt:false},
+        transientFailure:automatic,automatic,dispatch:automatic||acceptDispatch,acceptDispatch,dispatchHeartbeat:automatic},
+      results:{receipt:{required:['revision','result']},claim:{required:['run','lease','item','context'],emptyNext:null,emptyReceipt:false,emptyReceiptOption:'keepEmptyReceipt'},
         execution:{required:['id','revision','kind','action','workId','round','state']},
+        ...((automatic||acceptDispatch)&&{dispatch:{tool:'wait_for_dispatch',target:'dispatch',reservation:false,maxWaitSeconds:900,
+          ...(automatic&&{claim:'claim_next'}),...(acceptDispatch&&{accept:'accept_requirement',dispatched:true})}}),
         inspection:{required:['items','nextCursor','revision'],reservation:false,
           optional:['instanceRequired','code','reason'],instanceErrors:['RUNNER_REPLACED','RUNNER_NOT_READY']},failure:{required:['code','error']}},
       fallback:{missingSubscription:'poll_authorized_queue',missingProfile:'ordinary_tasks_only',unknownWrite:'reject',unknownReceipt:'reconcile'},
-      recovery:{IDEMPOTENCY_CONFLICT:'reconcile',OPERATION_EXISTS:'lookup',RUNNER_STALE:'register',RUNNER_REPLACED:'stop',RUNNER_NOT_READY:'refresh',RUNNER_CURSOR:'resync',RECEIPT_EXPIRED:'stop',
-        ASSISTANCE_RESTRICTED:'stop_and_reconcile',VERIFICATION_BLOCKED:'stop_and_reconcile',
+      recovery:{IDEMPOTENCY_CONFLICT:'reconcile',OPERATION_EXISTS:'lookup',DISPATCH_STALE:'refresh',DISPATCH_PAUSED:'stop',RUNNER_STALE:'register',RUNNER_REPLACED:'stop',RUNNER_NOT_READY:'refresh',RUNNER_CURSOR:'resync',RECEIPT_EXPIRED:'stop',
+        ASSISTANCE_RESTRICTED:'stop_and_reconcile',VERIFICATION_BLOCKED:'stop_and_reconcile',MATERIAL_MISSING:'read_materials',
         EVIDENCE_UNKNOWN:'lookup_event',AUTOMATION_CONFLICT:'refresh',OUTCOME_UNKNOWN:'lookup',LEASE_ENDED:'reconcile',STALE_CONTEXT:'refresh',FORBIDDEN:'stop',WORKFLOW_PROTOCOL:'negotiate'}}
   }))
   api.post('/api/projects/:id/automation/runner',req=>transaction(db,async conn=>{
@@ -427,14 +461,22 @@ export async function runnerList(conn:Pick<Connection,'query'>,ctx:Context){
     'receipt_floor '+currentRunnerSql+'ORDER BY principal_id,worker,checked_at DESC,instance DESC) r '+
     'LEFT JOIN df_runner_cursor c ON (c.project_id,c.principal_id,c.worker)=(r.project_id,r.principal_id,r.worker) '+
     'AND c.revision>=r.receipt_floor ORDER BY r.checked_at DESC,r.instance DESC LIMIT 256',[ctx.projectId])
-  const working=new Set(ctx.data.runs.filter(r=>r.state==='运行中'&&Date.parse(r.expiresAt)>Date.parse(ctx.now)).map(r=>r.agentId+'/'+r.worker))
+  // A new heartbeat under the same worker name cannot clear a previous job,
+  // even if a replacement principal has already registered on the machine.
+  const working=new Set<string>(),unresolved=new Set<string>(),time=Date.parse(ctx.now)
+  for(const r of ctx.data.runs){
+    if(!r.worker)continue
+    const reason=runOccupancy(r,time)
+    if(reason)(reason===workerUnresolved?unresolved:working).add(r.worker)
+  }
   return rows.flatMap(row=>{
     const agent=activeAgent(ctx,row.principal_id)
     if(!agent)return []
     // A busy job keeps its lease. Expiry only withdraws the next offer.
-    const status=!row.recent?'expired':row.status!=='ready'?row.status:
-      working.has(agent.id+'/'+row.worker)?'busy':row.expired?'blocked':'ready'
-    const blockReason:RunnerBlock|undefined=status==='blocked'?(row.block_reason??(row.expired?'expired':undefined)):undefined
+    const pending=unresolved.has(row.worker)
+    const status=!row.recent?'expired':row.status==='stopped'?'stopped':pending?'blocked':row.status!=='ready'?row.status:
+      working.has(row.worker)?'busy':row.expired?'blocked':'ready'
+    const blockReason:RunnerBlock|undefined=status==='blocked'?(pending?'reconcile':row.block_reason??(row.expired?'expired':undefined)):undefined
     const preflightUntil:string|undefined=row.preflight_until?.toISOString()
     return [{id:row.instance,agentId:agent.id,worker:row.worker,status,blockReason,preflightUntil,
       profile:row.profile,checkedAt:row.checked_at,cursor:row.cursor===null?null:Number(row.cursor)}]

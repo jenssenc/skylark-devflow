@@ -1,5 +1,5 @@
 import type { Context } from '../core.ts'
-import { independentTaskTester, latestCandidate, repairConflict, requireCandidate } from '../automation/autonomy.ts'
+import { independentTaskTester, latestCandidate, repairConflict, requireCandidate, reviewed } from '../automation/autonomy.ts'
 import { assurance } from '../automation/assurance.ts'
 import { feedbackWait } from '../automation/guard.ts'
 import { commitId,distinctBuild } from '../automation/contract.ts'
@@ -7,6 +7,7 @@ import { liveReason, running, verificationKey } from '../automation/queue.ts'
 import { agentCap, allow, blockers, check, checkExecution, decisions, ensure, flag, human, instant, link, list, pm, refreshStage, required,
   saveTask, stamp, text, touchTask, unblocked, unclaimedRequirement, completionTime, type AutomaticDelivery, type BasisChange, type Delivery, type Input, type Requirement, type Task } from './model.ts'
 import { applicable, basisFor, evidenceCurrent, overall, reviewTerms, submittedBasis, updateBasis } from './basis.ts'
+import { clearRequirementLifecycleNotices } from './notices.ts'
 export { evidenceCurrent } from './basis.ts'
 
 export const criteria = (value: unknown) => list(value, '验收条款', 32, 4000)
@@ -289,11 +290,14 @@ export function feedback(ctx: Context, r: Requirement, t: Task, p: Input) {
   if(r.autonomy){
     const proof=assurance(ctx,r,candidate)
     ensure(!proof.reason&&proof.stamp===candidate?.review?.providerStamp&&proof.stamp===p.providerStamp,'请核对当前环境的回归依据','STALE_BUILD')
-    ensure(candidate?.review?.pass && Date.parse(proof.until??candidate.expiresAt)>Date.parse(ctx.now) &&
+    // Recovery reuses both the artifact and task revision. Feedback opened
+    // before expiry must not send the newly reviewed preview back to work.
+    ensure(candidate&&reviewed(ctx,r,candidate) && Date.parse(proof.until??candidate.expiresAt)>Date.parse(ctx.now) &&
+      ((!candidate.restoreFrom&&p.reviewRun===undefined)||p.reviewRun===candidate.review.runId)&&
       candidate.build===p.candidateBuild && candidate.manifest===p.manifest,
       '组合已过期或变化，请核对当前体验版本','STALE_BUILD')
   }
-  const item = { ...stamp(ctx), ...(candidate&&{candidateBuild:candidate.build,manifest:candidate.manifest,providerStamp:candidate.review.providerStamp}), build: required(p.build, '构建标识', 256), reason: required(p.reason, '反馈说明'),
+  const item = { ...stamp(ctx), ...(candidate&&{candidateBuild:candidate.build,manifest:candidate.manifest,providerStamp:candidate.review.providerStamp,reviewRun:candidate.review.runId}), build: required(p.build, '构建标识', 256), reason: required(p.reason, '反馈说明'),
     round: d.round, code: d.code, scopeRevision: r.scopeRevision ?? 1, basis: basisFor(d, [criterion])[0],
     criterion, ...(criterion !== requested ? { criterionNote: requested } : {}),
     path: required(p.path, '操作路径'), device: required(p.device, '设备尺寸'),
@@ -338,6 +342,8 @@ export function accept(ctx: Context, r: Requirement, p: Input) {
       }]
     })
   const candidate=requireCandidate(ctx,r)
+  if(candidate&&(r.autonomy?.candidates.at(-1)?.restoreFrom||p.reviewRun!==undefined))
+    ensure(p.reviewRun===candidate.reviewRun,'体验版本已重新回归，请查看本轮结果后验收','STALE_BUILD')
   if(r.autonomy?.source)ensure(candidate?.providerStamp&&p.providerStamp===candidate.providerStamp,'受测环境已变化，请重新查看候选','STALE_BUILD')
   const acceptance = { ...stamp(ctx), ...candidate, version: r.version, tasks, ...(bugs.length ? { bugs } : {}), revision: r.revision + 1,
     scopeRevision: r.scopeRevision ?? 1, evidence: text(p.evidence ?? p.note, '验收说明') }
@@ -345,4 +351,5 @@ export function accept(ctx: Context, r: Requirement, p: Input) {
   r.acceptances.push(acceptance)
   r.acceptance = acceptance
   r.stage = '已验收'
+  clearRequirementLifecycleNotices(ctx, r)
 }

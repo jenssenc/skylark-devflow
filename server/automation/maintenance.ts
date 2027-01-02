@@ -48,8 +48,9 @@ function create(ctx:Context, item:Row) {
 // repeated events on one maintenance item and preserve the release reference.
 export function observeIncident(ctx:Context,req:Row,candidate:Row,signal:Extract<ProviderEvent,{kind:'monitor'}>){
   const release=ctx.data.releases.find(r=>r.id===req.release&&r.requirements?.includes(req.id))
-  const deploy=candidate.providerFacts?.find((e:Row)=>e.kind==='deployment'&&e.environment===signal.environment)
+  const deploy=candidate.providerFacts?.findLast((e:Row)=>e.kind==='deployment'&&e.environment===signal.environment)
   if(!release||req.stage!=='已上线'||!deploy||deploy.deployment!==signal.deployment||deploy.runningBuild!==signal.runningBuild||
+    candidate.providerFacts.some((f:Row)=>f.kind==='rollback')||
     release.build!==signal.runningBuild||candidate.code!==signal.code||candidate.artifactDigest!==signal.digest||
     req.autonomy.source.production!==signal.environment||req.autonomy.base!==signal.base||Date.parse(signal.at)<Date.parse(release.time)){
     conflict('监控来源与实际登记的运行版本不符')
@@ -64,7 +65,7 @@ export function observeIncident(ctx:Context,req:Row,candidate:Row,signal:Extract
   if(origin){
     if(!prior||signal.signal!=='recovered'||signal.probe!=='passed'||prior.incident.repair?.req!==req.id||
       prior.incident.repository!==signal.repository||prior.incident.environment!==signal.environment||
-      deploy.health!=='passed'||deploy.runningCode!==candidate.code||candidate.providerFacts.some((f:Row)=>f.kind==='rollback'))
+      deploy.health!=='passed'||deploy.runningCode!==candidate.code)
       conflict('请核对原故障、关联的修复发布与实际恢复版本')
     const job:Work={kind:'maintenance',item:prior}
     const limit=policyForWork(ctx,policy(ctx))(job)
@@ -121,13 +122,13 @@ export function observeIncident(ctx:Context,req:Row,candidate:Row,signal:Extract
     const resolution={kind:signal.signal,eventId:signal.eventId,at:signal.at,evidence:signal.evidence,
       ...(origin&&{fixed:{req:req.id,release:release.id,version:req.version,runId:candidate.runId,build:signal.runningBuild,
         deployment:signal.deployment,original:origin.eventId}})}
-    if(origin){
-      const status=repairStatus(ctx,{...incident,resolution})
-      if(status.reason)conflict(status.reason)
-    }
+    // Do not advance the incident clock on a stale probe. A new valid alert
+    // or the real recovery must still be able to follow the last accepted one.
+    const status=repairStatus(ctx,{...incident,resolution})
+    if(status.reason&&(origin||!incident.repair))conflict(status.reason)
     if(incident.resolution)(incident.previousProbes??=[]).push(incident.resolution)
     incident.resolution=resolution
-    if(prior.state==='等待恢复'&&!repairStatus(ctx,incident).reason)Object.assign(prior,{state:'待领取',revision:prior.revision+1,updated:ctx.now})
+    if(prior.state==='等待恢复'&&!status.reason)Object.assign(prior,{state:'待领取',revision:prior.revision+1,updated:ctx.now})
   }
   incident.observed=signal.at
   // Human forms rely on the item revision. A live external lease instead

@@ -3,7 +3,7 @@ import {isAbsolute} from 'node:path'
 import {z} from 'zod'
 import {fail,type Context} from '../core.ts'
 import {agentCommands,alias,autonomousOrder,commitId,id} from './contract.ts'
-import {ordered} from './provider.ts'
+import {ordered,reservationTime} from './provider.ts'
 import {assurance,deliveryObservations,removedPreview,sampledAt,unresolvedIntents,unsettledRollout,type DeliveryAction} from './assurance.ts'
 import {canAggregate,composition,orderBlock} from './autonomy.ts'
 import {conflict,deny,inScope,rights,type Row,type Work} from './queue.ts'
@@ -119,7 +119,9 @@ export async function deliveryCandidate(ctx:Context,file:string|undefined,runId:
       // Return only the clocks of this reservation. The original signed
       // events and their review timestamps must stay unchanged.
       const {realized,recovery}=deliveryObservations(facts,intent)
-      return {operationId,action,requestDigest,...(identityConflict?{identityConflict:true}:{confirmedEvent}),...(externalId&&{externalId}),
+      const reservedAt=reservationTime(intent.at)
+      return {operationId,action,requestDigest,...(reservedAt&&{reservedAt}),
+        ...(identityConflict?{identityConflict:true}:{confirmedEvent}),...(externalId&&{externalId}),
         ...(recoveryConfirmed&&{recoveryConfirmed:true}),
         ...(realized&&sampledAt(candidate,realized)>Date.parse(realized.at)&&{observedAt:new Date(sampledAt(candidate,realized)).toISOString()}),
         ...(recovery&&sampledAt(candidate,recovery)>Date.parse(recovery.at)&&{recoveryAt:new Date(sampledAt(candidate,recovery)).toISOString()})}

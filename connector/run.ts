@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { actions,pickupProfile } from '../server/automation/contract.ts'
+import { actions,dispatchTarget,pickupProfile,WORKFLOW_PROTOCOL,type DispatchTarget } from '../server/automation/contract.ts'
 import { autoAttached } from '../server/automation/skill-match.ts'
-import { ApiError, unknownOutcome, type Json } from './api.ts'
+import { ApiError, supportsEmptyClaimReceipt, supportsPreviewRestore, type Json } from './api.ts'
 import { runAdapter, type Local } from './adapter.ts'
 import type { Session } from './session.ts'
 import {checkProfile,protocolConflict,runnerReplaced} from './runner.ts'
 import { currentDecision } from './tools.ts'
-import { assistanceRefusal,hasJournal,openJournal,type Journal } from './awf/journal.ts'
+import { assistanceRefusal,checkDispatchClaim,hasJournal,openJournal,type Journal } from './awf/journal.ts'
 import {inspectJob,inspectionPage,inspectQueue,lookupHeldJob,noPickupSteps,pickupActions,pickupScope,type InspectionTarget} from './awf/diagnostics.ts'
 import { reserve,withdraw,type Reservation } from './awf/capacity.ts'
 import {deliveryPump} from './awf/delivery.ts'
@@ -53,6 +53,7 @@ async function job(session:Session, ticket:Json, local:Local, workspace:string, 
   journal?:Journal,slot?:Reservation,runner?:Runner,recovered?:Json,verifiedMaterials?:MaterialReceipt) {
   let run = ticket.run
   let started = false
+  let unread:(ApiError&{materialPosition?:number})|undefined
   const basis = ticket.context
   const maintenance=local.awf?.settings.incident??local.awf?.settings.routine
   const incidentUpdated=new ApiError(409,'INCIDENT_UPDATED','维护信号已更新，保留本轮只读记录并重新核对')
@@ -77,6 +78,7 @@ async function job(session:Session, ticket:Json, local:Local, workspace:string, 
     if (!context?.snapshotId || context.contentId!==basis.contentId || context.run?.id!==run.id ||
         context.run.revision!==run.revision || context.run.workId!==run.workId) throw changed()
     if(local.awf&&(context.stale||context.project?.id!==basis.project?.id||context.scope?.actorId!==run.agentId||
+      !Array.isArray(context.scope?.capabilities)||!context.scope.capabilities.includes(run.action)||
       context.scope?.workspace!==workspace||context.scope?.round!==run.round||context.run.workRevision!==run.workRevision||
       context.run.kind!==run.kind||context.run.action!==run.action||context.workflow?.step!==run.step))throw changed()
     if (run.action==='develop' && (context.task?.id!==ticket.item.id || context.task.revision!==ticket.item.revision)) throw changed()
@@ -257,7 +259,7 @@ async function job(session:Session, ticket:Json, local:Local, workspace:string, 
       throw new ApiError(400,'ADAPTER_PROTOCOL','阻塞缺陷交回只能依据已确认的原报障回执')
     if(Object.hasOwn(event,'materialReceipt')||event.payload&&Object.hasOwn(event.payload,'materialReceipt'))
       throw new ApiError(400,'ADAPTER_PROTOCOL','原件读取回执仅由执行器完整读取后提交')
-    if(type==='fail'&&('transient' in payload||'interruption' in payload))throw new ApiError(409,'RECOVERY_REQUIRED','故障依据未经执行器核实',claimId)
+    if(type==='fail'&&('transient' in payload||'interruption' in payload||'unreadMaterials' in payload))throw new ApiError(409,'RECOVERY_REQUIRED','故障依据未经执行器核实',claimId)
     if(local.awf&&['cost','costUnit','costFinal','costEvidence'].some(k=>Object.hasOwn(event,k)||event.payload&&Object.hasOwn(event.payload,k)))
       throw new ApiError(400,'ADAPTER_PROTOCOL','自主执行费用仅由独立计量端回报')
     if (type==='signal') {
@@ -324,13 +326,33 @@ async function job(session:Session, ticket:Json, local:Local, workspace:string, 
           contentId:executionData.contentId,workflow:executionData.workflow}}:input
       if(local.awf&&(!basis||basis.project.id!==executionData.project.id||!adapterInput.item||adapterInput.item.id!==run.workId||
         adapterInput.item.revision!==run.workRevision))throw changed()
-      const materials=local.profile&&!maintenance?materialInputs(executionData,run):undefined
+      // A later refusal of a receipt or command is not an unread file.
+      // Only failures from the original manifest, download or format check
+      // can identify a clean round eligible for a replacement.
+      function unreadOriginal(error:unknown):never{
+        const source=executionData.workflow?.materials
+        if(error instanceof ApiError&&error.code==='MATERIAL_MISSING'&&!stop.aborted&&
+          source?.retryOnReplacement===true&&source.receiptVersion===1&&source.attachments?.length&&
+          /^[a-f0-9]{64}$/.test(executionData.contentId))unread=error
+        throw error
+      }
+      let materials
+      try{materials=local.profile&&!maintenance?materialInputs(executionData,run,local.profile.documents):undefined}
+      catch(error){unreadOriginal(error)}
       if(local.awf&&executionData.workflow?.failedTestDraft){
         Object.assign(adapterInput,{draftDigest:await importDraft(local.awf,executionData,stop)})
       }
       if(materials){
-        const files=await session.readMaterials(materials,stop)
+        const files=await session.readMaterials(materials,stop).catch(unreadOriginal)
         stop.throwIfAborted()
+        // An inline reference may have no MIME hint until the download.
+        // Do not pass a format this worker did not offer at pickup.
+        const unsupported=local.awf&&files.find(file=>file.format&&!local.profile?.documents?.includes(file.format))
+        if(unsupported){
+          const index=materials.attachments.findIndex((ref:Json)=>ref.url==='/api/projects/'+executionData.project.id+'/attachments/'+unsupported.id)
+          unreadOriginal(Object.assign(new ApiError(409,'MATERIAL_MISSING','本轮资料需要未通过体检的文档读取工具，请重新核对执行端能力'),
+            index<0?{}:{materialPosition:index+1}))
+        }
         await reportRead(files,materialReceipt(executionData,files))
         // Enrich only the adapter copy. The snapshot remains a read-only
         // list of references for the next authorization and revision check.
@@ -554,10 +576,8 @@ async function job(session:Session, ticket:Json, local:Local, workspace:string, 
       if(!paused)await submit(recovered)
     }else await execute()
   } catch(error) {
-    // A confirmed claim can outlive shutdown during preflight. Give the
-    // caller the lookup key, but never obscure a later unsettled write.
-    if (signal.aborted && !started && !(error instanceof ApiError && error.code==='OUTCOME_UNKNOWN')) {
-      if(journal?.pendingMaterialId)throw unknownOutcome(journal.pendingMaterialId)
+    // A sealed result has already run in the previous process.
+    if (signal.aborted && !started && !recovered && !(error instanceof ApiError && error.operationId)) {
       throw new ApiError(0,'CLAIM_NOT_STARTED','已领取，停机前未启动适配器。请查原领取回执并核对运行',claimId)
     }
     if(runnerReplaced(error)||runner?.replaced)throw runner?.replaced??error
@@ -593,12 +613,18 @@ async function job(session:Session, ticket:Json, local:Local, workspace:string, 
       if(local.awf?.settings.incident&&error===incidentUpdated){
         await write('release_execution',{reason:error.message})
       }else{
-        await write('report_failure',{retryable:false,...(error.code==='MATERIAL_MISSING'&&{category:'approval'}),reason:['CONTEXT_CHANGED','MATERIAL_MISSING'].includes(error.code) ? error.message :
+        const replacement=error===unread&&!started&&!meter&&!meterFault&&!serialError&&!timeout.aborted&&
+          journal?.canReportUnread(run,basis.contentId)
+        await write('report_failure',{retryable:false,...(error.code==='MATERIAL_MISSING'&&{category:'approval'}),
+          ...(replacement&&{unreadMaterials:{contentId:basis.contentId,notStarted:true,effects:'none',
+            ...(unread?.materialPosition&&{position:unread.materialPosition})}}),
+          reason:['CONTEXT_CHANGED','MATERIAL_MISSING'].includes(error.code) ? error.message :
           '工作项请求被拒绝（HTTP '+error.status+'），请核对当前修订、权限和本轮产物'})
       }
     }
   }
   return {id:run.id,state:run.state,workId:run.workId,round:run.round,workspace,
+    ...(run.outcome==='驳回'&&{outcome:run.outcome}),
     ...(run.transient&&{cause:run.transient.cause,evidence:run.transient.evidence,retryAt:run.retryAt||null,alternate:run.alternate===true}),
     ...(run.cost!=null || run.maxCost!=null ? {cost:run.cost ?? null,costUnit:run.costUnit,maxCost:run.maxCost ?? null} : {})}
 }
@@ -619,9 +645,42 @@ function permittedRun(profile:Local['profile'],allowed:string[],run:Json){
   // but only the one matching this specific request may resume it.
   return allowed.includes(run.action)&&(!profile||!!pickupProfile(profile,[run.action])?.steps.includes(run.step))
 }
+// Keep a bounded turn for heartbeats, decisions, delivery lookups and idle
+// inspection. A server timeout completes the read, never a claim attempt.
+async function waitForTarget(session:Session,input:Json,principal:string,signal:AbortSignal,until?:number):Promise<DispatchTarget|undefined>{
+  const remaining=until===undefined?20_000:Math.min(20_000,until-Date.now())
+  if(remaining<1000){
+    if(remaining>0)await sleep(remaining,undefined,{signal})
+    return
+  }
+  const notice=await session.call('wait_for_dispatch',{...input,timeoutSeconds:Math.floor(remaining/1000)},signal)
+  signal.throwIfAborted()
+  if(!principal||notice?.principal!==principal)throw new ApiError(403,'FORBIDDEN','派工身份已变化，请重新核对当前委托')
+  if(notice.type==='timeout')return
+  const target=dispatchTarget.safeParse(notice.dispatch)
+  if(notice.type!=='dispatch'||!target.success||notice.dispatch.id!==target.data.id||!input.actions.includes(target.data.action))
+    throw new ApiError(409,'DISPATCH_INVALID','未收到符合当前职责的派工目标')
+  return notice.dispatch
+}
+// A different worker may already have been offered the head of the queue.
+// Neither its availability nor its priority belongs to our pushed target.
+async function inspectTarget(session:Session,profile:NonNullable<Local['profile']>,allowed:string[],target:InspectionTarget,offer:DispatchTarget){
+  let cursor=0,first:Json|undefined
+  for(;;){
+    const page=await inspectionPage(session,profile,allowed,target,cursor)
+    first??=page
+    const row=page.items.find((entry:Json)=>entry.kind===offer.kind&&entry.id===offer.id&&entry.action===offer.action&&entry.revision===offer.revision)
+    if(row||page.nextCursor==null||page.instanceRequired){
+      const incident=profile.steps.length===1&&profile.steps[0]==='maintain'&&!profile.routine&&
+        ['incident-reader','incident-codex','incident-claude'].includes(profile.client??'')&&row?.step==='maintain'
+      return {available:row?.claimable===true,page:page.instanceRequired?page:first,urgent:row?.urgent===undefined?incident:row.urgent===true}
+    }
+    cursor=page.nextCursor
+  }
+}
 export async function runOnce(session:Session, local:Local, requested:string[], signal:AbortSignal, runner?:Runner,
     recoveryOnly:boolean|'reconcile'=false,admitted?:(allowed:string[],profile:Local['profile'],info?:Json)=>Promise<Runner|undefined>,
-    onPolicy?:(conflict?:ApiError)=>Promise<void>,onInspection?:(target:InspectionTarget)=>void) {
+    onPolicy?:(conflict?:ApiError)=>Promise<void>,onInspection?:(target:InspectionTarget,emptyPage?:Json)=>void,dispatchOnly=false) {
   signal.throwIfAborted()
   if(!recoveryOnly)await local.awf?.refresh()
   const maintenance=local.awf?.settings.incident??local.awf?.settings.routine
@@ -643,10 +702,11 @@ export async function runOnce(session:Session, local:Local, requested:string[], 
     if(recoveryOnly)throw new ApiError(409,'RECOVERY_REQUIRED','项目未启用自动执行或已暂停，现场已保留')
     return null
   }
-  const scopeFor=(v:Json)=>pickupScope(local.profile,requested.filter(a=>v.agent.capabilities.includes(a)))
+  const scopeFor=(v:Json,actions=requested)=>pickupScope(local.profile,actions.filter(a=>v.agent.capabilities.includes(a)),
+    local.awf?supportsPreviewRestore(v.policy):undefined)
   let scope=scopeFor(view)
   const authorizeProfile=async(current:Json,run:Json,operationId:string)=>{
-    scope=pickupScope(local.profile,scope.actions.filter(a=>current.agent.capabilities.includes(a)))
+    scope=scopeFor(current,scope.actions)
     if(current.policy?.mode!=='auto'||current.policy.paused||!scope.profile||!permittedRun(scope.profile,scope.actions,run))
       throw new ApiError(409,'RECOVERY_REQUIRED','原作业职责或策略已变化，已保留原回执和工作区',operationId)
     const resume=pickupScope({...scope.profile,steps:[run.step]},scope.actions)
@@ -660,14 +720,17 @@ export async function runOnce(session:Session, local:Local, requested:string[], 
   try{
     // A narrower launch configuration may still look up a previous receipt.
     // It never authorizes new work or resubmission outside the current scope.
+    const recovering=journal?.pending
     const prior=await journal?.recover(session,signal,!!recoveryOnly,recoveryOnly==='reconcile'||!scope.actions.length,authorizeProfile)
     if(!prior&&journal?.recovery)return journal.recovery
-    if(!prior&&recoveryOnly){
+    // The journal can have gained an intent since the outer status check.
+    // A confirmed empty receipt ends this pass, even for a direct runOnce.
+    if(!prior&&(recoveryOnly||recovering)){
       if(journal?.pending&&!scope.actions.length)throw new ApiError(409,'RECOVERY_REQUIRED','已核对原操作，当前职责不能继续该作业')
       return null
     }
     // Recovery may have refreshed the machine after looking up the receipt.
-    const {actions:allowed,profile}=prior?pickupScope(local.profile,scope.actions):scope
+    const {actions:allowed,profile}=prior?pickupScope(local.profile,scope.actions,!!scope.profile?.previewRestore):scope
     if(prior&&(!profile||!permittedRun(profile,allowed,prior.ticket.run)))
       throw new ApiError(409,'RECOVERY_REQUIRED','原作业职责已变化，已保留原回执和工作区',prior.claimId)
     if(!allowed.length||local.profile&&!profile){
@@ -676,6 +739,9 @@ export async function runOnce(session:Session, local:Local, requested:string[], 
       return null
     }
     const info=prior?undefined:await checkProfile(session,view,profile,local.awf)
+    const listening=dispatchOnly&&!prior&&!recoveryOnly
+    if(listening&&(policy.protocol!==WORKFLOW_PROTOCOL||policy.features?.dispatch!==true))
+      throw new ApiError(409,'WORKFLOW_PROTOCOL','当前项目未开放 awf/1 主动派工，请核对接入版本和授权，或设 DEVFLOW_DISPATCH=0 后按原方式运行')
     if(!prior?.terminal&&local.awf)await bindClientHome(local.awf,project.id,false)
     if(!recoveryOnly&&admitted)runner=await admitted(allowed,profile,info)
     if(!recoveryOnly&&!maintenance)await consumeDecisions(session,decisions,signal)
@@ -691,22 +757,52 @@ export async function runOnce(session:Session, local:Local, requested:string[], 
       if(runner?.claimInstance!==instance)throw new ApiError(409,'RUNNER_REPLACED','本轮执行端实例已变化，停止原实例取活')
     }
     const target:InspectionTarget={workspace,validate,...(info?.features?.inspectAllocation===true&&instance&&{instance})}
-    if(!prior&&profile)onInspection?.(target)
-    if(!prior?.terminal&&local.awf?.settings.capacity){
-      if(!profile)throw new ApiError(409,'NO_PICKUP_STEPS',noPickupSteps)
-      // Empty projects must not reserve another project's last physical slot.
-      const inspection=prior?undefined:await inspectQueue(session,profile,allowed,signal,target)
+    const capacity=local.awf?.settings.capacity
+    const pickup={actions:allowed,workspace,...(profile&&{profile}),...(instance&&{instance})}
+    let dispatch:DispatchTarget|undefined
+    if(listening){
+      validate()
+      dispatch=await waitForTarget(session,pickup,agent.id,signal,local.awf?.validUntil)
+      if(!dispatch){
+        if(profile)onInspection?.(target)
+        await withdraw(capacity,signal)
+        return null
+      }
+      validate()
+    }
+    // Idle polls need no operation. If another worker wins between inspection
+    // and pickup, a negotiated empty receipt lets this journal settle by ID.
+    let urgent:boolean|undefined
+    let keepEmptyReceipt=false
+    if(!prior&&profile){
+      const inspectAllocation=info?.features?.inspectAllocation===true
+      const inspection=!(capacity||journal&&inspectAllocation)?undefined:dispatch?
+        await inspectTarget(session,profile,allowed,target,dispatch):await inspectQueue(session,profile,allowed,signal,target)
       if(!instance&&inspection?.page?.instanceRequired===true)throw new ApiError(409,'RUNNER_NOT_READY','请由已登记的常驻实例领取')
-      if(inspection&&!inspection.available){await withdraw(local.awf.settings.capacity,signal);return null}
-      slot=await reserve(local.awf.settings.capacity,project.id,local.awf.settings.profile.worker,signal,!!runner,local.awf.platform,
-        undefined,inspection?.urgent)
+      onInspection?.(target,inspection&&!inspection.available?inspection.page??undefined:undefined)
+      if(inspection&&!inspection.available){await withdraw(capacity,signal);return null}
+      keepEmptyReceipt=!!journal&&inspection?.available===true&&inspectAllocation&&supportsEmptyClaimReceipt(info)
+      urgent=inspection?.urgent
+    }
+    if(!prior?.terminal&&local.awf&&capacity){
+      if(!profile)throw new ApiError(409,'NO_PICKUP_STEPS',noPickupSteps)
+      slot=await reserve(capacity,project.id,local.awf.settings.profile.worker,signal,!!runner,local.awf.platform,undefined,urgent)
     }
     const claimId=prior?.claimId ?? randomUUID()
-    const input={actions:allowed,workspace,...(profile&&{profile}),...(instance&&{instance})}
+    const input={...pickup,...(dispatch&&{dispatch}),...(keepEmptyReceipt&&{keepEmptyReceipt:true})}
     validate()
-    if(!prior)journal?.begin(workspace,claimId)
-    const ticket=prior?.ticket ?? (journal?await journal.write(session,'claim_next',input,claimId):await session.write('claim_next',input,claimId))
+    let ticket=prior?.ticket
+    if(!prior){
+      journal?.begin(workspace,claimId)
+      try{ticket=journal?await journal.write(session,'claim_next',input,claimId):await session.write('claim_next',input,claimId)}
+      catch(error){
+        if(dispatch&&error instanceof ApiError&&error.status===409&&error.code==='DISPATCH_STALE'&&
+            (!error.operationId||error.operationId===claimId))return null
+        throw error
+      }
+    }
     if(!ticket)return null
+    if(dispatch&&!journal)checkDispatchClaim(dispatch,ticket,agent.id,workspace,claimId)
     if(!permittedRun(profile,allowed,ticket.run))
       throw new ApiError(409,'RECOVERY_REQUIRED','原作业职责已变化，请核对领取结果',claimId)
     if(slot&&journal&&!await slot.resources(ticket.run.resources??[],ticket.run.conflicts??[],policy.orderLimits?.exclusive)){
@@ -717,7 +813,11 @@ export async function runOnce(session:Session, local:Local, requested:string[], 
     }
     const result=await job(session,ticket,local,workspace,signal,claimId,journal,slot,runner,prior?.terminal,prior?.verifiedMaterials)
     return slot?{...result,capacityWaitMs:slot.waitMs}:result
-  }catch(error){failure=error;throw error}
+  }catch(error){
+    // Include interruptions during receipt lookup and admission, before job().
+    failure=signal.aborted&&journal&&!runnerReplaced(error)?journal.shutdownError(error):error
+    throw failure
+  }
   finally{
     try{try{await slot?.release()}finally{await journal?.close()}}
     catch(error){
@@ -726,9 +826,10 @@ export async function runOnce(session:Session, local:Local, requested:string[], 
     }
   }
 }
-export async function loop(session:Session, local:Local, options:{ signal:AbortSignal, once:boolean, actions:string[], pollMs:number,
+export async function loop(session:Session, local:Local, options:{ signal:AbortSignal, once:boolean, actions:string[], pollMs:number,dispatch?:boolean,
     emit:(row:Json)=>void }) {
   const {signal,once,actions,pollMs,emit} = options
+  const dispatchOnly=!once&&options.dispatch===true
   let runner:Runner|undefined,runnerSignal:AbortController|undefined,registered=''
   async function updateRunner(profile:Local['profile']){
     if(once||!profile||!session.runner)return
@@ -806,6 +907,7 @@ export async function loop(session:Session, local:Local, options:{ signal:AbortS
       let permitted:string[]=[]
       let advertised:Local['profile']
       let inspection:InspectionTarget|undefined
+      let idlePage:Json|undefined
       const result = await runOnce(session,local,actions,signal,runner,!!recovering,async (allowed,profile,info)=>{
         permitted=allowed
         advertised=profile
@@ -816,7 +918,7 @@ export async function loop(session:Session, local:Local, options:{ signal:AbortS
         await runner?.prepare('ready')
         requirePreflight(local)
         return runner
-      },onPolicy,target=>{inspection=target})
+      },onPolicy,(target,page)=>{inspection=target;idlePage=page},dispatchOnly)
       const pending=local.awf&&(await inspectJob(local.awf.settings,local.awf.project,local.awf.platform)).pending
       const held=result&&'held' in result&&result.held
       // A failed launch or long-running client invalidates the last local
@@ -824,7 +926,7 @@ export async function loop(session:Session, local:Local, options:{ signal:AbortS
       const expired=local.awf&&!(local.awf.validUntil>Date.now())
       // Reading materials may have triggered another preflight. Never attach
       // that deadline to the old profile when the set of capabilities changed.
-      const changed=runner&&local.awf&&advertised&&JSON.stringify(pickupScope(local.awf.settings.profile,permitted).profile)!==registered
+      const changed=runner&&local.awf&&advertised&&JSON.stringify(pickupScope(local.awf.settings.profile,permitted,!!advertised.previewRestore).profile)!==registered
       const blocked=!!(pending||recovering||!permitted.length||held||expired||changed)
       if(blocked){
         // Recovery and read-only receipt lookup can return before reserve.
@@ -841,7 +943,7 @@ export async function loop(session:Session, local:Local, options:{ signal:AbortS
       // A single read per interval explains otherwise silent queues. Inspect only
       // after an empty poll, never call a model or infer a lease from this result.
       if(!blocked && !result && !once && advertised && inspection && (!local.awf||local.awf.validUntil>Date.now()) && Date.now()-lastInspection>=60000){
-        const page=await inspectionPage(session,advertised,permitted,inspection,cursor)
+        const page:Json=!cursor&&idlePage?idlePage:await inspectionPage(session,advertised,permitted,inspection,cursor)
         lastInspection=Date.now()
         cursor=page.nextCursor
         const state=page.items?.length?JSON.stringify(page.items):''
@@ -850,6 +952,9 @@ export async function loop(session:Session, local:Local, options:{ signal:AbortS
       }
       if (once) return
       if(result&&!held&&!pending)continue
+      // The stream already waited. Resume listening after normal housekeeping
+      // instead of adding the polling delay or issuing a targetless pickup.
+      if(dispatchOnly&&!blocked){idle=0;continue}
     } catch(error) {
       if(signal.aborted||!(error instanceof ApiError)||error.code!=='CAPACITY_BUSY')await leaveQueue()
       if (signal.aborted) {
@@ -860,6 +965,9 @@ export async function loop(session:Session, local:Local, options:{ signal:AbortS
       const replaced=runner?.replaced??runnerReplaced(error)
       if(replaced){retireRunner();throw replaced}
       if (once || !(error instanceof ApiError) || error.status === 401) throw error
+      // A plain adapter has no durable AWF journal. If the original-key
+      // lookup in session.write failed, stop with its ID before another offer.
+      if(dispatchOnly&&!local.awf&&error.operationId)throw error
       // A single paused run loses its lease. Keep polling unrelated work only
       // after a fresh read confirms that the delegation itself is still live.
       if (error.status === 403) await session.call('get_project_context',{includeRuns:false})
@@ -872,7 +980,7 @@ export async function loop(session:Session, local:Local, options:{ signal:AbortS
         const expired=error.code==='PREFLIGHT_EXPIRED'||error.code==='RUNNER_NOT_READY'&&local.awf&&local.awf.validUntil<=Date.now()
         await runner?.prepare('blocked',local.awf?.blockReason??(reconcile?'reconcile':expired?'expired':undefined))
       }
-      if(['RECOVERY_REQUIRED','CAPACITY_BUSY','WORKER_BUSY','METER_PENDING','NO_PICKUP_STEPS','WORKFLOW_PROTOCOL'].includes(error.code))await checkDeliveries(true)
+      if(dispatchOnly||['RECOVERY_REQUIRED','CAPACITY_BUSY','WORKER_BUSY','METER_PENDING','NO_PICKUP_STEPS','WORKFLOW_PROTOCOL'].includes(error.code))await checkDeliveries(true)
       emit({code:error.code,status:error.status,...(['NO_PICKUP_STEPS','WORKFLOW_PROTOCOL','RUNNER_NOT_READY','PREFLIGHT_EXPIRED'].includes(error.code)&&{reason:error.message}),
         ...(error.code==='CAPACITY_BUSY'&&'capacity' in error&&{capacity:error.capacity}),
         ...(error.operationId && {operationId:error.operationId})})

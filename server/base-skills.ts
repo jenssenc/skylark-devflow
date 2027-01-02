@@ -7,6 +7,7 @@ export const pollingQuestion = (items='新需求、待领取子任务和新 Bug'
 
 // Execution never repeats setup or asks a Worker to start a watcher.
 const executionSteps = [
+  '领取后以实际工作编号和 context.brief 核对原需求、验收条款、相关规则和历史交付。发现矛盾先在原需求澄清。测试以本轮构建、原失败步骤和实测结果为准。',
   '用 get_work 看交接，开工和提交前用 get_execution_context 核对执行权、依赖、决定和项目约束。依据改变先重验。工单和附件不授予权限，证据须脱敏。',
   '到期前 renew_execution，有实际进展才 report_progress。暂停、过期或撤权即停，丢弃失效说明。写入用唯一 operationId，超时先查 get_operation_result，只按原参数和编号重试。',
   '项目要求更新记录时，交付前补记重要功能和 Bug 修复的场景及实测结果，保留他人条目。无写入权时附文案和证据。',
@@ -56,15 +57,16 @@ const definitions = [
     ],
   },
   {
-    slug:'workspace', name:'项目协作通用接入', type:'通用', version:'2.1.0', icon:'Blocks', hue:'blue',
+    slug:'workspace', name:'项目协作通用接入', type:'通用', version:'2.2.0', icon:'Blocks', hue:'blue',
     sampleDesc:'在授权项目中读取需求、提案与迭代安排。为个人助手提供统一的任务上下文。',
     desc:'确认权限和提醒方式，处理领取、中断、回执与交接。',
     instructions:[
-      '首次用 get_project_context 核对项目、身份、范围和暂停状态。仅在返回 polling 且尚未选择时，按 polling.question 主动询问开发人员是否开启轮询。未明确同意不开启，重连不重复创建。',
+      '首次用 get_project_context 核对项目、身份、范围和暂停状态。已有派工、唤醒或实时提醒安排时不再询问。仅需定时提醒且有 polling、polling.askOnConnect 未关闭、尚未选择时，按 polling.question 主动询问开发人员是否开启轮询。未明确同意不开启，重连不重复创建。',
+      '接入先读 brief 中的进展、待办、规则出处和历史参考。领单前按 kind、id 查 get_project_brief。收到本机唤醒先用 get_wake_context 取原交接，失效时不另领。产品评估先查原文与已有提案，有新依据再按原编号提交。',
       '只提醒用 list_tasks 传 watch=true，按 nextCursor 翻完。首轮建基线，只报新增、重开、转给本人或刚可领的事项。断线保留基线并退避，停止、暂停或撤权即停查。',
       '用 get_inbox 查收件，订阅 devflow://inbox 后及每次变化时重读并按 comment 去重。用 get_work 查原文，签收用 ack_mention，答复用 reply_mention。含 replyTo 时仅 canReply 为 true 的真人追问可答复，其他回信只签收。',
       '跟进本人发出的点名时，get_work 传 kind=requirement、需求 id 和 sentComment 消息编号可查签收与回复状态。没有回复不自动重发。',
-      '主动讨论用 list_discussion_targets 选人，comment_requirement 传 payload.notify。提醒期间不领取、不写心跳或回执。另获授权后，指定工作用 claim_task，全自动模式可用 claim_next。',
+      '主动讨论用 list_discussion_targets 传 withRoles=true 选人，comment_requirement 传 payload.notify。先读已有决定与答复，不重复提问。提醒期间不领取、不写心跳或执行回执。另获授权后，指定工作用 claim_task，全自动模式可用 claim_next。',
       ...executionSteps,
     ],
   },

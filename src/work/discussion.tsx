@@ -120,7 +120,16 @@ export function Discussion({r,compact=false,position,onPosition}:{r:Requirement,
   </article>
 }
 export function HistoryView({r}:{r:Requirement}) {
-  return <article className="prose"><h2>操作记录</h2>
+  const {go,openReference}=useWork()
+  return <article className="prose">
+    {!!r.mergedFrom?.length&&<><h2>合并来源</h2>
+      <p>下列需求已并入 {r.id}。排期、开发和验收在本条需求中办理。</p>
+      {r.mergedFrom.map(old=><div key={old.id} className="row wrap history">
+        <Link onClick={()=>openReference({kind:'需求',id:old.id,parent:''},'需求详情')}>{old.id}</Link>
+        <span>{old.title}</span><span className="grow"/><Link onClick={()=>go('ideas',old.source)}>提案 {old.source}</Link>
+      </div>)}
+    </>}
+    <h2>操作记录</h2>
     {!r.logs.length&&<p>暂无操作记录</p>}
     {r.logs.toReversed().map((line,i)=><div key={i} className="history row"><History size={17} className="blue"/><b>{line.by}</b><span>{line.action}</span><span className="grow"/><small>{stamp(line.time,true)}</small></div>)}
     {r.history?.length>0&&<><h2>历史修订</h2>{r.history.toReversed().map((entry:any)=><Section key={entry.revision} title={<>修订 {entry.revision} · {entry.title} · {entry.version||'未排期'}</>}><p className="noteText">{entry.desc}</p><p>{entry.criteria?.join('、')}</p>{entry.guide&&<><h3>原场景示例 · 已归档</h3><ScenarioGuide g={entry.guide}/></>}</Section>)}</>}

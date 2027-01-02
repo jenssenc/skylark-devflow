@@ -58,16 +58,17 @@ export default function Details({ plan, data, members, req, change, invalid, set
         {!row.canEdit && <small>{row.manual ? '手动指定日期' : row.parallel ? '各岗位并行' : '按总量排期'}</small>}
         <small>{plan.total ? plan.days.length + ' 个工作日 · 每个工作日 1 人天' : '填完工时自动排期'}
           {allocation.length > 1 && allocation.length <= 3 && '　' + split}</small>
-        {allocation.length > 3 && <details><summary>按月分摊（{allocation.length} 个月）</summary><small>{split}</small></details>}
+        {allocation.length > 3 && <small>分摊至 {allocation.length} 个月　{split}</small>}
         {row.followTestDate&&row.targetDate&&<small>按看板预计提测日倒排。手动改日期后独立排期。</small>}
         {plan.over && <small className="orange">预计需要 {plan.need} 个工作日</small>}
         {apply && req && <><small>预计提测 {req.expectedTestDate || '未设置'}</small>
-          <Link onClick={apply}>应用为预计提测日</Link>
+          <Link onClick={apply}>改为 {plan.end}</Link>
           {releaseDay && plan.end > releaseDay && <small className="orange">晚于 {releaseDay} 计划发版</small>}</>}
       </div>}
     <div className="wpHistory row wrap">
       <small className="wpByWriter">{contributors.join('　·　') || '各自填本人的工时，同一岗位自动合计'}</small>
-      {!!row.history.length && <details><summary>修改记录（{row.history.length}）</summary>
+      {row.history[0]&&<small className="wpLatest">最近修改 · {row.history[0].writer}　{row.history[0].description}</small>}
+      {!!row.history.length && <details><summary>查看 {row.history.length} 次修改</summary>
         {row.history.map(h => <div key={h.revision}><time dateTime={h.time}>{timestamp.format(new Date(h.time))}</time>　{h.writer}　{h.description}</div>)}
       </details>}
       <span className="grow" />

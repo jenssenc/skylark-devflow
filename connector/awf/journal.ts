@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto'
 import {lstat,unlink} from 'node:fs/promises'
 import {join} from 'node:path'
 import {z} from 'zod'
-import {commands,operationId,runRef,WORKFLOW_PROTOCOL} from '../../server/automation/contract.ts'
+import {commands,operationId,runRef,WORKFLOW_PROTOCOL,type DispatchTarget} from '../../server/automation/contract.ts'
 import {ApiError,checkedReceipt,definitiveRejection,unknownOutcome,type Json} from '../api.ts'
 import type {Session} from '../session.ts'
 import type {OrderLocal} from './settings.ts'
@@ -10,10 +10,11 @@ import {absent,bindWorkspace,checkoutIdentity,digest,loadJson,missing,mutex,priv
 import {matchesSettlement,pendingCost,readMeter,recoverCost,settlement} from './meter.ts'
 import {localEvidence,verifyRejection,verifyResult,type LocalRecord} from './handoff.ts'
 import {materialInputs,materialReceipt,materialStamp,type MaterialReceipt} from './materials.ts'
+import {canonical} from './observations.ts'
 import {poolKey,settleReservation} from './capacity.ts'
 
-type Operation={id:string,method:string,hash:string,revision?:number,materialHash?:string,verificationHash?:string,blockingReport?:boolean,
-  verificationBlock?:string,candidateHash?:string,reworkHash?:string}
+type Operation={id:string,method:string,hash:string,revision?:number,dispatch?:DispatchTarget,materialHash?:string,verificationHash?:string,blockingReport?:boolean,
+  verificationBlock?:string,candidateHash?:string,reworkHash?:string,maintenanceHash?:string,investigationDigest?:string,reasonHash?:string}
 // A verification lease can also report a blocking issue. Its receipt is not
 // a verdict. The delivery round is distinct from the worker's lease round.
 const verification=(method:string)=>method==='submit_verification'||method==='submit_retest'
@@ -21,6 +22,10 @@ const verificationHash=(item:Json,pass:boolean)=>digest(JSON.stringify([item.id,
 const qaDelivery=(run:Json,item:Json)=>digest(JSON.stringify([run.orderId,run.id,run.round,item.id,item.revision,item.round,item.build]))
 const candidateHash=(item:Json,pass:boolean)=>digest(JSON.stringify([item.id,item.build,pass]))
 const reworkHash=(category:string,task:string,manifest:string)=>digest(JSON.stringify([category,task,manifest]))
+// A completed routine includes server attribution. Compare just the original
+// proof, independently of the JSON key order in the stored receipt.
+const maintenanceHash=(text:string,proof?:Json)=>digest(canonical([text,proof?.ruleId,proof?.occurrence,
+  proof?.check,proof?.checkEvidence,proof?.repair,proof?.regression]))
 type RecordState={
   version:1,project:string,agent:string,config:string,worker:string,workspace:string,claimId:string,created:string,
   run?:string,workId?:string,round?:number,contentId?:string,revision?:number,state?:string,step?:string,base?:string,
@@ -28,12 +33,75 @@ type RecordState={
   unsent?:{id:string,hash:string,verification?:true},
   reconciled?:Operation,suggestion?:Operation,materials?:Operation,
   qaDelivery?:string,reported?:{id:string,issue:string,revision:number},
+  routine?:{ruleId:string,occurrence:number},
   ready?:{id:string,hash:string,terminal?:Json,submitted?:true},metered?:boolean,settledAt?:string,
   evidenceHash?:string,checkout?:string,template?:LocalRecord['template'],pool?:string,shared?:boolean,browser?:boolean,
   pid?:number,stoppedAt?:string,updated?:string,client?:string,finished?:string,
 }
 const stopped=new Set(['已完成','已交回','等待中','已失败','已接管'])
 const uncertain=(op?:string)=>new ApiError(409,'RECOVERY_REQUIRED','原作业尚未核清，请核对本机进程、保留的工作区和原操作回执',op)
+// The locked pickup checks the offered revision before applying the claim.
+// It can advance the revision, create a direct task, or materialize a rule.
+// Check the resulting identity both on the wire and on original-key lookup.
+export function checkDispatchClaim(target:DispatchTarget,ticket:Json,agent:string,workspace:string,claimId:string){
+  const {run,item}=ticket
+  if(!run?.id||!ticket.lease||run.agentId!==agent||run.workspace!==workspace||run.action!==target.action||
+    item?.id!==run.workId||item?.revision!==run.workRevision||!Number.isSafeInteger(run.workRevision))throw uncertain(claimId)
+  if(run.kind===target.kind&&run.workId===target.id&&run.workRevision>=target.revision)return
+  if(target.kind==='requirement'&&target.action==='develop'&&run.kind==='task'&&item.req===target.id&&
+    ticket.context?.requirement?.id===target.id&&ticket.context.requirement.revision>=target.revision)return
+  if(target.kind==='maintenance'&&run.kind==='maintenance'&&target.action==='maintain'&&item.ruleId===target.id&&
+    Number.isSafeInteger(item.occurrence)&&item.occurrence>0)return
+  throw uncertain(claimId)
+}
+function maintenanceIntent(method:string,input:Json,id:string){
+  if(method==='complete_maintenance'){
+    const parsed=commands['maintenance.complete'].safeParse(input.payload)
+    if(!parsed.success)throw uncertain(id)
+    return {maintenanceHash:maintenanceHash(parsed.data.evidence,parsed.data.routine)}
+  }
+  if(method==='investigate_maintenance'){
+    // Match the server's trimmed tuple without persisting the investigation.
+    const parsed=commands['maintenance.investigate'].safeParse(input.payload)
+    if(!parsed.success)throw uncertain(id)
+    const {evidence,next,repairBasis}=parsed.data
+    return {reasonHash:digest(next),investigationDigest:digest(JSON.stringify([evidence,next,repairBasis??null]))}
+  }
+  if(method==='release_execution'&&typeof input.reason==='string')return {reasonHash:digest(input.reason.trim())}
+  return {}
+}
+function verifyMaintenanceReceipt(row:RecordState,op:Operation,run:Json,item?:Json){
+  const incident=row.template?.kind==='incident'
+  if(run.kind!=='maintenance'||run.action!=='maintain'||run.step!=='maintain'||
+     (incident?run.incidentId!==row.workId:!run.routineId||row.routine&&run.routineId!==row.routine.ruleId))throw uncertain(op.id)
+  if(op.reasonHash&&run.reason!==undefined&&(typeof run.reason!=='string'||digest(run.reason)!==op.reasonHash))throw uncertain(op.id)
+  if(op.method==='release_execution'&&run.state!=='已交回')throw uncertain(op.id)
+  const done=op.method==='complete_maintenance'
+  if(!done&&op.method!=='investigate_maintenance')return
+  if(run.command!==(done?'maintenance.complete':'maintenance.investigate')||run.outcome!==undefined&&run.outcome!==run.command||
+     run.state!==(done?'已完成':'等待中')||run.resultId!==row.workId||!item||item.id!==row.workId||
+     !Number.isSafeInteger(item.revision)||item.revision<1||item.revision!==run.workRevision||
+     item.state!==(done?'已完成':incident?'等待恢复':'待核对'))throw uncertain(op.id)
+  // Older investigations returned only id, revision and state. An old
+  // journal also lacks the digest. Never learn one from a receipt.
+  const {investigationDigest:stamp,ruleId,occurrence,routineResult:proof}=item
+  if(stamp!==undefined&&(done||typeof stamp!=='string'||!/^[a-f0-9]{64}$/.test(stamp)||
+     op.investigationDigest!==undefined&&op.investigationDigest!==stamp))throw uncertain(op.id)
+  const hasPeriod=ruleId!==undefined||occurrence!==undefined
+  if(incident&&hasPeriod)throw uncertain(op.id)
+  if(!incident&&(done||stamp!==undefined||hasPeriod)&&(ruleId!==run.routineId||
+     !Number.isSafeInteger(occurrence)||occurrence<1||row.routine&&row.routine.occurrence!==occurrence))throw uncertain(op.id)
+  if(done&&!incident){
+    if(proof?.ruleId!==run.routineId||proof.occurrence!==occurrence||proof.runId!==run.id||proof.byId!==row.agent)throw uncertain(op.id)
+  }else if(proof!==undefined)throw uncertain(op.id)
+  if(done&&op.maintenanceHash&&op.maintenanceHash!==maintenanceHash(item.evidence,proof))throw uncertain(op.id)
+}
+// For an active journal, a visible group takes precedence over an older
+// stop timestamp, just as in --status, --handoff and shared-slot release.
+function confirmGroupExit(record:RecordState){
+  if(record.pid!==undefined&&(!Number.isSafeInteger(record.pid)||record.pid<2||!absent(-record.pid)))
+    throw uncertain(record.pending?.id??record.ready?.id??record.claimId)
+}
 const exists=async(path:string)=>{try{await lstat(path);return true}catch(err){if(missing(err))return false;throw err}}
 // Only a read of the original claim can produce this restricted receipt.
 // It grants no material, previous answer or executable context.
@@ -80,12 +148,15 @@ export async function openJournal(local:OrderLocal,project:string,agent:string){
   let recovery:{id:string,round:number,resumed:false,settled?:true,held?:true,declined?:true,state?:string,workId?:string,
     operationId?:string,receipt?:true,reconciled?:true,workspace?:string,unsentId?:string,
     next?:'review-lease'|'verify-outcome',reportOperationId?:string,settlementPending?:boolean,
-    verification?:{round:number,pass:boolean}}|undefined
+    outcome?:'驳回',verification?:{round:number,pass:boolean}}|undefined
   try{
     row=await loadJson<RecordState>(path)
     if(row&&(row.version!==1||row.project!==project||row.agent!==agent||row.worker!==worker||
       !/^job-[a-f0-9-]{36}$/.test(row.workspace)||!row.claimId))throw unsafe()
   }catch(error){await close();throw error}
+  // A lease restored from disk cannot attest that this process saw the
+  // original pickup, even if no adapter PID or receipt was recorded.
+  const freshClaim=!row
   async function persist(){
     if(!row)throw unsafe()
     row.updated=new Date().toISOString()
@@ -139,7 +210,7 @@ export async function openJournal(local:OrderLocal,project:string,agent:string){
   async function finish(){
     if(!row||row.pending)throw uncertain(row?.pending?.id)
     if(row.run&&row.metered&&!row.settledAt)throw pendingCost(row.run)
-    if(row.pid&&!row.stoppedAt&&!absent(-row.pid))throw uncertain(row.claimId)
+    confirmGroupExit(row)
     let unsent:RecordState['unsent']=row.ready?{id:row.ready.id,hash:row.ready.hash}:row.unsent
     if(row.run&&row.step==='verify'&&row.ready){
       const terminal=await sealed(row)
@@ -179,8 +250,15 @@ export async function openJournal(local:OrderLocal,project:string,agent:string){
       return
     }
     if(operation.method==='claim_next'){
-      if(result===null){delete row.pending;await finish();return}
+      if(result===null){
+        // Only the original, unassigned reservation may end with no work.
+        if(operation.id!==row.claimId||row.phase!=='claim'||row.run||row.pid||row.ready)throw uncertain(operation.id)
+        delete row.pending
+        await finish()
+        return
+      }
       if(!result)throw uncertain(operation.id)
+      if(operation.dispatch)checkDispatchClaim(operation.dispatch,result,agent,row.workspace,operation.id)
       const {run,context}=result
       const restricted=lookup&&operation.id===row.claimId&&row.phase==='claim'&&!row.run&&!row.pid&&!row.ready&&
         restrictedAssistance.safeParse(result).success
@@ -199,6 +277,12 @@ export async function openJournal(local:OrderLocal,project:string,agent:string){
         if(!restrictedVerification.shape.item.safeParse({id,revision,build,round}).success)throw uncertain(operation.id)
         row.qaDelivery=qaDelivery(run,result.item)
       }
+      if(run.step==='maintain'&&run.template?.kind==='maintenance'){
+        const {ruleId,occurrence}=result.item
+        if(!ruleId||ruleId!==run.routineId||!Number.isSafeInteger(occurrence)||occurrence<1||
+           context.workflow?.routine?.ruleId!==ruleId||context.workflow.routine.occurrence!==occurrence)throw uncertain(operation.id)
+        row.routine={ruleId,occurrence}
+      }
       Object.assign(row,{run:run.id,workId:run.workId,round:run.round,contentId:context.contentId,phase:'reserved',step:run.step,template:run.template,
         ...(run.metered===true&&{metered:true})})
     }
@@ -207,23 +291,19 @@ export async function openJournal(local:OrderLocal,project:string,agent:string){
       run.agentId!==agent||!Number.isSafeInteger(run.revision)||operation.revision!=null&&run.revision<=operation.revision)throw uncertain(operation.id)
     if(operation.method==='resolve_assistance'&&row.step==='assist'&&
       (run.state!=='已完成'||run.command!=='task.resume'||run.resultId!==row.workId))throw uncertain(operation.id)
-    if(row.step==='maintain'&&row.template?.kind==='incident'){
-      if(operation.method==='release_execution'&&(run.state!=='已交回'||run.incidentId!==row.workId))throw uncertain(operation.id)
-      if(operation.method==='complete_maintenance'||operation.method==='investigate_maintenance'){
-        const done=operation.method==='complete_maintenance',item=result?.result
-        if(run.incidentId!==row.workId||run.kind!=='maintenance'||run.action!=='maintain'||run.step!=='maintain'||
-          run.command!==(done?'maintenance.complete':'maintenance.investigate')||run.state!==(done?'已完成':'等待中')||
-          run.resultId!==row.workId||item?.id!==row.workId||item.revision!==run.workRevision)throw uncertain(operation.id)
-      }
-    }
+    if(row.step==='maintain'&&(row.template?.kind==='incident'||row.template?.kind==='maintenance'))
+      verifyMaintenanceReceipt(row,operation,run,result?.result)
     if(operation.method==='report_bug'&&row.step==='verify'){
       const issue=result?.result
       if(run.action!=='verify'||run.command!=='bug.create'||run.state!=='运行中'||!issue?.id||
         run.resultId!==issue.id||run.kind==='task'&&issue.task!==row.workId)throw uncertain(operation.id)
       // Progress, renewals and the final meter reading will overwrite last.
       // Keep the report key separately, without the description or lease.
-      if(operation.blockingReport&&row.qaDelivery&&run.kind==='task'&&run.step==='verify'&&issue.req===run.orderId)
+      if(operation.blockingReport){
+        if(!row.qaDelivery||run.kind!=='task'||run.step!=='verify'||!run.orderId||issue.req!==run.orderId)
+          throw uncertain(operation.id)
         row.reported={id:operation.id,issue:issue.id,revision:run.revision}
+      }
     }
     const qaRelease=operation.method==='release_execution'&&operation.id==='qa-release:'+row.run
     if(qaRelease||operation.verificationBlock!==undefined){
@@ -300,6 +380,11 @@ export async function openJournal(local:OrderLocal,project:string,agent:string){
       throw uncertain(row.materials.id)
     return true
   }
+  function canReportUnread(run:Json,contentId:string){
+    return freshClaim&&!!row&&row.phase==='reserved'&&!row.pid&&!row.materials&&!row.pending&&!row.metered&&
+      row.contentId===contentId&&row.run===run.id&&row.revision===run.revision&&row.round===run.round&&
+      run.state==='运行中'&&!run.endedAt&&!run.metered&&run.cost==null&&!run.settledAt
+  }
   async function write(session:Session,method:string,input:Json,id?:string):Promise<Json>{
     if(!row||row.pending)throw uncertain(row?.pending?.id)
     // A cost confirmation is never the prepared product result. Its own key
@@ -327,6 +412,7 @@ export async function openJournal(local:OrderLocal,project:string,agent:string){
     if(originals&&(row.materials||originals.contentId!==row.contentId||input.id!==row.run||input.revision!==row.revision||
       row.phase!=='reserved'&&!(row.phase==='stopped'&&row.ready)))throw uncertain(row.materials?.id??row.claimId)
     const operation:Operation={method,id,revision:input.revision,hash:digest(JSON.stringify(body)),
+      ...(method==='claim_next'&&input.dispatch&&{dispatch:input.dispatch}),
       ...(input.verificationBlock!==undefined&&{verificationBlock:input.verificationBlock}),
       ...(method==='report_bug'&&row.qaDelivery&&input.payload?.block===true&&input.id===row.run&&input.revision===row.revision&&
          (!input.payload.build||input.payload.build===sourceItem?.build)&&{blockingReport:true}),
@@ -334,6 +420,7 @@ export async function openJournal(local:OrderLocal,project:string,agent:string){
       ...((method==='submit_candidate'||method==='review_candidate')&&{candidateHash:candidateHash(input.payload,
         method==='submit_candidate'||input.payload.checks.every((check:Json)=>check.pass===true))}),
       ...(method==='report_failure'&&input.rework&&{reworkHash:reworkHash(input.category,input.rework.task,input.rework.manifest)}),
+      ...(row.step==='maintain'&&maintenanceIntent(method,input,id)),
       ...(originals&&{materialHash:digest(JSON.stringify(originals))})}
     row.pending=operation
     // Persist the intent and original verdict together. A crash between
@@ -352,18 +439,21 @@ export async function openJournal(local:OrderLocal,project:string,agent:string){
     }catch(err){
       // A gateway timeout can race a successful commit. Retain the exact
       // pending key and never turn it into a second claim or a failure.
-      if(verdict&&(!(err instanceof ApiError)||!definitiveRejection(err)||
-        ['IDEMPOTENCY_CONFLICT','OPERATION_EXISTS','RECEIPT_EXPIRED'].includes(err.code))||
-        err instanceof ApiError&&err.status===408)throw unknownOutcome(id)
-      if(err instanceof ApiError&&definitiveRejection(err)&&err.code!=='IDEMPOTENCY_CONFLICT'){
+      const qaWrite=verdict||operation.blockingReport||operation.verificationBlock!==undefined
+      if(err instanceof ApiError&&(err.status===408||err.operationId!==undefined&&err.operationId!==id||
+        err.code==='OPERATION_EXISTS'))throw unknownOutcome(id)
+      // A replay can find the original operation after the grant changed.
+      // Losing access to its receipt must not clear even a pending pickup.
+      if(err instanceof ApiError&&['IDEMPOTENCY_CONFLICT','RECEIPT_EXPIRED'].includes(err.code)){
+        if(qaWrite)throw unknownOutcome(id)
+        throw new ApiError(err.status,err.code,err.message,id)
+      }
+      if(qaWrite&&(!(err instanceof ApiError)||!definitiveRejection(err)))throw unknownOutcome(id)
+      if(err instanceof ApiError&&definitiveRejection(err)){
         // Only a definite refusal of this exact submission may be marked
         // unaccepted. An unknown outcome must keep the original pending ID.
-        if(verdict){
-          if(err.operationId!==undefined&&err.operationId!==id)throw unknownOutcome(id)
-          await retainSubmission(row,operation)
-        }
+        if(verdict)await retainSubmission(row,operation)
         if(incidentResult&&err.status===409&&err.code==='STALE_CONTEXT'){
-          if(err.operationId!==undefined&&err.operationId!==id)throw unknownOutcome(id)
           // Keep the rejected attempt for audit. Only this synchronous,
           // definite refusal may trigger a fresh read of the original lease.
           row.rejectedIncident=row.pending
@@ -399,12 +489,15 @@ export async function openJournal(local:OrderLocal,project:string,agent:string){
     return row.checkout
   }
   async function exited(terminal?:Json,reviewOnly=false){
-    if(!row||row.pid && !absent(-row.pid))throw uncertain(row?.claimId)
+    if(!row)throw uncertain()
+    confirmGroupExit(row)
     Object.assign(row,{phase:'stopped',stoppedAt:new Date().toISOString()})
-    // A preceding heartbeat or measurement can still be awaiting lookup.
-    // Neither is an attempt to submit this result. Keep both keys and
-    // resolve the pending receipt first, before checking the sealed outcome.
-    if(terminal&&(!row.pending||['renew_execution','report_progress'].includes(row.pending.method))){
+    // A heartbeat, measurement or separate blocking report can still be
+    // awaiting lookup. Preserve an actual verdict independently. Recovery
+    // resolves the earlier receipt first and never infers a verdict from it.
+    const awaitingReport=row.pending?.method==='report_bug'&&row.pending.blockingReport&&row.step==='verify'&&
+      terminal?.type==='command'&&terminal.command==='task.verify'
+    if(terminal&&(!row.pending||awaitingReport||['renew_execution','report_progress'].includes(row.pending.method))){
       if(row.ready)throw uncertain(row.ready.id)
       const entry=await localEvidence(root,row.workspace).catch(()=>undefined)
       if(entry)row.evidenceHash=entry.hash
@@ -433,22 +526,25 @@ export async function openJournal(local:OrderLocal,project:string,agent:string){
   async function recover(session:Session,signal:AbortSignal,recoveryOnly=false,reconcileOnly=false,
     beforeResume?:(view:Json,run:Json,operationId:string)=>Promise<void>){
     if(!row)return
-    const {workspace,claimId,pid}=row
+    // The report can be confirmed during this recovery. Keep the same
+    // record through finish(), which clears the active journal reference.
+    const record=row
+    const {workspace,claimId,pid}=record
     if(row.ready?.submitted&&(row.pending?.method!=='submit_verification'||row.ready.id!==row.pending.id))
       throw uncertain(row.ready.id)
-    const reportOperationId=row.reported?.id
     // Distinguish a confirmed terminal write from an empty journal, a
     // billing-only lookup and a human reconciliation of an unknown write.
     const completed=(run:Json,op?:Pick<Operation,'id'|'method'>,reconciled?:Operation,item?:Json)=>{
       if(!run?.id||!stopped.has(run.state))return
       recovery={id:run.id,workId:run.workId,round:run.round,state:run.state,resumed:false,
+        ...(run.outcome==='驳回'&&{outcome:run.outcome}),
         ...(run.metered&&run.settledAt&&{settled:true}),
-        ...(reportOperationId&&{reportOperationId}),
+        ...(record.reported&&{reportOperationId:record.reported.id}),
         ...(op&&verification(op.method)&&Number.isSafeInteger(item?.round)&&item!.round>0&&
           {verification:{round:item!.round,pass:run.outcome!=='驳回'}}),
         ...(op?{operationId:op.id,receipt:true}:reconciled?{operationId:reconciled.id,reconciled:true}:{})}
     }
-    if(pid&&!row.stoppedAt&&!absent(-pid))throw uncertain(row.pending?.id??claimId)
+    confirmGroupExit(row)
     const lookup=async(operationId:string,original=false)=>{
       try{return checkedReceipt(await session.call('get_operation_result',{operationId})).result}
       catch(err){
@@ -685,6 +781,7 @@ export async function openJournal(local:OrderLocal,project:string,agent:string){
     const {context}=await session.call('get_execution_context',{id:live.id,workId:live.workId,lease})
     if(!context?.snapshotId||!context.contentId||context.stale||context.contentId!==row.contentId||context.run?.revision!==live.revision||
        context.scope?.actorId!==agent||context.project?.id!==project||context.scope.workspace!==workspace||context.scope.round!==live.round||
+       !Array.isArray(context.scope.capabilities)||!context.scope.capabilities.includes(live.action)||
        context.run.id!==live.id||context.run.workId!==live.workId||context.run.workRevision!==live.workRevision||
        context.run.kind!==live.kind||context.run.action!==live.action||
        live.kind==='task'&&(context.task?.id!==live.workId||context.task.revision!==live.workRevision)||
@@ -719,7 +816,7 @@ export async function openJournal(local:OrderLocal,project:string,agent:string){
           if(!proof||proof.hash!==row.evidenceHash||!proof.value.materials?.length)throw uncertain(op)
           const files=await session.readMaterials(materials,signal)
           if(materialStamp(files)!==materialStamp(proof.value.materials))
-            throw new ApiError(409,'MATERIAL_MISSING','附件或提取的正文与原作业不一致，请核对后再交回')
+            throw new ApiError(409,'MATERIAL_MISSING','附件或提取的正文与原作业不一致，请按原单提示核对')
           verifiedMaterials=materialReceipt(context,files)
         }
       }catch(error){
@@ -757,9 +854,17 @@ export async function openJournal(local:OrderLocal,project:string,agent:string){
       run.agentId===agent&&run.incidentId===run.workId&&run.state==='运行中'&&!run.endedAt&&
       !row.metered&&!run.metered&&run.cost==null&&run.maxCost==null&&!run.settledAt
   }
-  return {begin,write,starting,started,pinCheckout,exited,verify,recover,close,dir,canCloseAssistance,canDecline,canReturnIncident,materialsReported,
+  function shutdownError(error:unknown){
+    // Look up the exact in-flight write first. An unsent result has no
+    // receipt of its own, so point to the original pickup instead.
+    if(row?.pending)return unknownOutcome(row.pending.id)
+    if(!freshClaim&&row?.ready&&!(error instanceof ApiError&&error.operationId))
+      return new ApiError(409,'RECOVERY_REQUIRED','续交已封存结果时停机，请按原领取号核对作业和待交结果',row.claimId)
+    return error
+  }
+  return {begin,write,starting,started,pinCheckout,exited,verify,recover,close,dir,canCloseAssistance,canDecline,canReturnIncident,materialsReported,canReportUnread,
     get qaReportId(){return row?.reported?.id},
-    get pendingMaterialId(){return row?.pending?.materialHash?row.pending.id:undefined},
+    shutdownError,
     get pending(){return !!row},get suggested(){return !!row?.suggestion},get recovery(){return recovery}}
 }
 export type Journal=Awaited<ReturnType<typeof openJournal>>

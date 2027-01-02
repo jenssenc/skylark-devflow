@@ -5,6 +5,7 @@ import { active, allow, blockers, canReceive, check, contentRevision, decisions,
   required, requirement, revision, stamp, text, touchTask, type Decision, type Input, type Requirement, type Task } from './model.ts'
 import { resume, suspend } from './tasks.ts'
 import { reviewImpact } from './evidence.ts'
+import { acknowledgeActorWork } from './notices.ts'
 
 function affected(r: Requirement, ids: string[]) {
   const rows = r.tasks.filter(t => ids.includes(t.id))
@@ -140,6 +141,7 @@ function resolve(ctx: Context, p: Input, group: boolean) {
       else { held.push(t.id); blocked.add(t.id) }
     }
     Object.assign(d, { ready: available, blocked: held })
+    acknowledgeActorWork(ctx, r)
     record(ctx, r, 'decision.resolve', '决定 · ' + d.title + ' · ' + answer,
       { id: d.id, revision: d.revision, tasks: d.tasks, ready: available, blocked: held, requester: d.by })
   }

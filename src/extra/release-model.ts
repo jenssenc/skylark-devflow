@@ -8,9 +8,12 @@ export type Version=Revision & {
   release?:string;build?:string;history?:{from:string;to:string;by:string;time:string;reason?:string;release?:string;build?:string}[]
   noteHistory?:{note:string;noteRevision:number;confirmations:Signature[];by:string;time:string}[]
 }
+type ProbeResult='passed'|'failed'|'unknown'
+export type RuntimeObservation={at:string,build:string,health:ProbeResult,probe:ProbeResult}
 export type GateResult={
   ready:boolean;archived?:boolean;releaseId?:string;build?:string
   rollouts?:{id:string,runId:string,scopeRevision:string,action:'merge'|'release'|'rollback',reason:string,build:string,code:string,grantExpiresAt?:string,
+    observations?:{acceptedAt?:string,deployment?:RuntimeObservation,rollback?:RuntimeObservation,registeredAt?:string,visibleAt?:string},
     lastResult?:{action:'merge'|'release'|'rollback',at:string,state:'confirmed'|'absent'|'review',operationId?:string},
     environment:string,target:string,rollbackBuild?:string,approval?:{id:string,expiresAt:string,started:boolean,revoked:boolean,operationId?:string}}[]
   checks:{key:string;label:string;ok:boolean;detail:string;ids:string[];recheckIds?:string[]}[]

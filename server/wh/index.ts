@@ -1761,7 +1761,7 @@ async function computeReportData(
     estimateData = {
       targetProjectId: targetProj.id,
       targetProjectName: targetProj.name,
-      targets: targetProj.data.requirements.map(({id,title}) => ({id,title})),
+      targets: targetProj.data.requirements.filter(r=>!r.mergedInto).map(({id,title}) => ({id,title})),
       targetReqId: params.targetReqId || '',
       targetReqTitle: targetReq?.title || '',
       targetEnds: targetReq?.ends || [],
@@ -2160,6 +2160,7 @@ export async function saveWhEstimate(db: Database, req: FastifyRequest) {
     if (prior) return prior
 
     const reqObj = project.data.requirements?.find((r: any) => r.id === input.reqId)
+    if (reqObj?.mergedInto) fail(409, '请在合并后的需求中估时', 'INVALID_STATE')
     if (!reqObj) fail(404, `未在当前项目找到需求 ${input.reqId}`, 'NOT_FOUND')
 
     const estimates = await loadEstimates(conn, [project.id], input.reqId)

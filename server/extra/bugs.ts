@@ -2,6 +2,7 @@ import {permitsDuty} from '../../src/roles.ts'
 import {lookupScenario} from '../work/scenarios.ts'
 import {resumeAfterRepair} from '../work/evidence.ts'
 import {saveBodyLinks} from '../work/body-links.ts'
+import {clearBodyNotices} from '../work/notices.ts'
 import {scenarioText} from '../../src/work/scenario-data.ts'
 import { nextId, uid, type Context } from '../core.ts'
 import { readResolvedMedia } from '../media.ts'
@@ -122,7 +123,7 @@ function create(ctx: Context, p: Row) {
     if (!parent || (req && req !== parent.id)) invalid('关联任务不存在或不属于该需求')
     req = parent.id
   }
-  if (req) entity(data.requirements, req, '关联需求')
+  if (req && entity(data.requirements, req, '关联需求').mergedInto) conflict('原需求已并入，请关联到合并后的需求')
   if (!req && actor.kind === 'agent') denied('自动报告需关联授权的需求或任务')
   const fields = {
     title: required(p.title, '缺陷标题', 240), desc: required(p.desc, '复现步骤和实际表现'),
@@ -183,7 +184,9 @@ export function bugCommand(ctx: Context, type: string, p: Row) {
     // Advancing the issue revision protects an open retest draft. The build,
     // independent verdict and original issue state are left unchanged.
     const log={...stamp(ctx),action:type,revision:bug.revision+1,from:bug.state,to:bug.state,reason:''}
-    return change(ctx,type,bug,{logs:[...(bug.logs??[]),log],observations:[...observations,{...stamp(ctx),build,detail,...(bodyMarks&&{bodyMarks}),...(scenario&&{scenario:scenario.id}),...(media.length&&{media})}]})
+    const result=change(ctx,type,bug,{logs:[...(bug.logs??[]),log],observations:[...observations,{...stamp(ctx),build,detail,...(bodyMarks&&{bodyMarks}),...(scenario&&{scenario:scenario.id}),...(media.length&&{media})}]})
+    if(!agent)clearBodyNotices(ctx,'bug',bug.id,actor.id)
+    return result
   }
   if (type === 'bug.edit') {
     if (agent) denied('仅项目成员可编辑缺陷')
@@ -200,7 +203,7 @@ export function bugCommand(ctx: Context, type: string, p: Row) {
       if (!parent || (req && req !== parent.id)) invalid('关联任务不存在或不属于该需求')
       req = parent.id
     }
-    if (req) entity(data.requirements, req, '关联需求')
+    if (req && entity(data.requirements, req, '关联需求').mergedInto) conflict('原需求已并入，请关联到合并后的需求')
     const patch: Row = {
       title: p.title === undefined ? bug.title : required(p.title, '缺陷标题', 240),
       desc: p.desc === undefined ? bug.desc : required(p.desc, '复现步骤和实际表现'),
@@ -246,6 +249,7 @@ export function bugCommand(ctx: Context, type: string, p: Row) {
     const result=change(ctx, type, bug, { ...patch, bodyMarks, logs: [...(bug.logs ?? []), log] }, {
       req: patch.req, task: patch.task, block: patch.block,
     })
+    if(!agent)clearBodyNotices(ctx,'bug',bug.id,actor.id)
     if(released)resumeAfterRepair(ctx,released.req,released.task)
     return result
   }
@@ -259,9 +263,12 @@ export function bugCommand(ctx: Context, type: string, p: Row) {
   const last = rounds.at(-1)
   function transition(next: string, patch: Row = {}, reason = '', handoffId?: string) {
     const log = { ...stamp(ctx), action: type, revision: bug.revision + 1, from: bug.state, to: next, reason, ...(handoffId ? { handoffId } : {}) }
-    return change(ctx, type, bug, { ...patch, state: next, reason, logs: [...(bug.logs ?? []), log] }, {
+    const result = change(ctx, type, bug, { ...patch, state: next, reason, logs: [...(bug.logs ?? []), log] }, {
       req: bug.req, task: bug.task, state: next, round: patch.round ?? bug.round ?? rounds.length,
     })
+    if (!agent) clearBodyNotices(ctx, 'bug', bug.id, actor.id)
+    if (next === '已关闭' || next === '已撤销') clearBodyNotices(ctx, 'bug', bug.id)
+    return result
   }
   switch (type) {
     case 'bug.handoff': {

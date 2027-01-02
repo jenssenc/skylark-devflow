@@ -7,3 +7,8 @@
 .ex-modal .ex-grant-box { padding-block:12px; border-block:1px solid var(--border-subtle) }
 .ex-modal .ex-grant-options { gap:8px 12px }
 .ex-modal .ex-grant-options > * { white-space:nowrap }
+.ex-modal details > summary, .ex-guide details > summary {cursor:pointer; color:var(--text-secondary); font-size:13px}
+.ex-modal details[open] > summary, .ex-guide details[open] > summary {margin-bottom:8px}
+.ex-guide details {min-width:0; font-size:13px; color:var(--text-secondary); overflow-wrap:anywhere}
+.ex-guide details p {margin:4px 0}
+.ex-guide-steps, .ex-guide-steps li, .ex-guide-code {min-width:0}

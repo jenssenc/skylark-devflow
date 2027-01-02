@@ -19,8 +19,8 @@ async function checkedFile(path,limit){
 }
 export async function verifyPreview(store,port,item,manifest){
   const key=previewKey(item.preview,port)
-  const {index}=await readSite(store,key,{...item,manifest})
-  await readPreviewPage(item.preview,item.code,item.build,index)
+  const {index,expiresAt}=await readSite(store,key,{...item,manifest})
+  await readPreviewPage(item.preview,item.code,item.build,index,expiresAt)
 }
 export function previewServer(store){
   const location=hash(store)
@@ -39,7 +39,7 @@ export function previewServer(store){
       if(!(Date.parse(meta.expiresAt)>Date.now())||!type||!Object.hasOwn(meta.files,name)||
         buildId(meta.code,meta.files)!==meta.build||!path.startsWith(dir+sep+'site'+sep))return reject()
       const bytes=await checkedFile(path,16777216)
-      if(hash(bytes)!==meta.files[name])return reject()
+      if(hash(bytes)!==meta.files[name]||!(Date.parse(meta.expiresAt)>Date.now()))return reject()
       const origin='http://127.0.0.1:'+req.socket.localPort+'/'+match[1]+'/'
       // Sandboxed module scripts have an opaque origin. Allow their local static
       // assets without granting same-origin storage or access to the Worker.

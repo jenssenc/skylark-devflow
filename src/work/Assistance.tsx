@@ -1,8 +1,10 @@
 import {useEffect,useRef,useState} from 'react'
+import {hasDuty} from '../roles'
 import {useWork} from './context'
-import {Fact,Link,Reference,Sheet,useFields} from './controls'
+import {Fact,Link,RecordLink,Reference,Sheet,useFields} from './controls'
 import {useRevision} from './revision'
-import type {Requirement} from './model'
+import {closed,ref,scheduled,type Requirement} from './model'
+import {testDateNoticeActive} from './testDate'
 
 // Capture only the reminder visible when opening. A later one needs its own read.
 export function useTaskNotice(workId:string|undefined,requestId?:string){
@@ -14,6 +16,64 @@ export function useTaskNotice(workId:string|undefined,requestId?:string){
     read.current=true
     void act('task.read',{id:workId,noticeId:notice.id}).catch(()=>notify('任务通知仍未读，可从铃铛再次打开。'))
   },[notice,workId,act,notify])
+}
+
+// Sync personal notices when a user opens a requirement directly outside the bell.
+export function useRequirementNotices(req:Requirement|undefined,active:boolean){
+  const {data,user,act}=useWork()
+  const seenDate=useRef('')
+  const seenBody=useRef('')
+  const seenReject=useRef('')
+  useEffect(()=>{
+    if(!active||!req||user.kind!=='human'||user.example||user.disabled)return
+    const dateNotice=req.testDateNotice
+    if(hasDuty(user,'pm')&&testDateNoticeActive(req)&&dateNotice?.pending.includes(user.id)){
+      const key=req.id+'/'+dateNotice.revision
+      if(seenDate.current!==key){
+        seenDate.current=key
+        void act('requirement.readTestDate',{...ref(req),noticeRevision:dateNotice.revision}).catch(()=>{seenDate.current=''})
+      }
+    }
+    if(!closed(req)&&req.state!=='已否决'){
+      const unread=(data.bodyNotices??[]).filter(n=>n.kind==='requirement'&&n.workId===req.id&&n.recipientId===user.id&&!n.readAt)
+      if(unread.length){
+        const key=req.id+'/'+unread.map(n=>n.id).sort().join(',')
+        if(seenBody.current!==key){
+          seenBody.current=key
+          void act('requirement.readNotices',{notices:unread.map(n=>({kind:'bodyMention',...ref(req),noticeId:n.id}))}).catch(()=>{seenBody.current=''})
+        }
+      }
+    }
+    if(!scheduled(req)&&!closed(req)){
+      const unread=(req.rejections??[]).filter(n=>n.recipientId===user.id&&!n.readAt)
+      if(unread.length){
+        const key=req.id+'/'+unread.map(n=>n.revision).join(',')
+        if(seenReject.current!==key){
+          seenReject.current=key
+          void (async()=>{
+            for(const notice of unread){
+              await act('requirement.readRejection',{...ref(req),rejectionRevision:notice.revision})
+            }
+          })().catch(()=>{seenReject.current=''})
+        }
+      }
+    }
+  },[active,req,data.bodyNotices,user,act])
+}
+
+// Sync unread body mentions when a user opens a bug directly outside the bell.
+export function useBugBodyNotices(bug:{id:string,revision:number,state:string}|undefined,active:boolean){
+  const {data,user,act}=useWork()
+  const seen=useRef('')
+  useEffect(()=>{
+    if(!active||!bug||user.kind!=='human'||user.example||user.disabled||['已关闭','已撤销'].includes(bug.state))return
+    const unread=(data.bodyNotices??[]).filter(n=>n.kind==='bug'&&n.workId===bug.id&&n.recipientId===user.id&&!n.readAt)
+    if(!unread.length)return
+    const key=bug.id+'/'+unread.map(n=>n.id).sort().join(',')
+    if(seen.current===key)return
+    seen.current=key
+    void act('requirement.readNotices',{notices:unread.map(n=>({kind:'bodyMention',id:bug.id,revision:bug.revision,noticeId:n.id}))}).catch(()=>{seen.current=''})
+  },[active,bug,data.bodyNotices,user,act])
 }
 
 export function RequirementAssist({initial,create=false,requestId}:{initial:Requirement,create?:boolean,requestId?:string}){
@@ -54,7 +114,7 @@ export function RequirementAssist({initial,create=false,requestId}:{initial:Requ
         <Fact label={request.outcome==='withdraw'?'已撤回':request.outcome==='decline'?'无法协助':'协助回复'}><span className="noteText">{request.resolvedBy} {request.result}</span></Fact>}
       <Link onClick={()=>show(current??initial)}>查看需求</Link>
     </>}
-    {history.length>0&&<details><summary>历史协助 · {history.length}</summary>
-      {history.map(h=><p key={h.id}>{h.by} → {h.helper} · {h.reason}　{h.outcome==='withdraw'?'已撤回':h.outcome==='decline'?'无法协助':'已回复'} {h.result}</p>)}</details>}
+    {history.length>0&&<RecordLink title={'历史协助 · '+history.length+' 条'}>
+      {history.map(h=><p key={h.id}>{h.by} → {h.helper} · {h.reason}　{h.outcome==='withdraw'?'已撤回':h.outcome==='decline'?'无法协助':'已回复'} {h.result}</p>)}</RecordLink>}
   </Sheet>
 }

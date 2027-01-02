@@ -33,7 +33,7 @@ export async function checkProfile(session:Session,view:Json,profile:ExecutionPr
   // --recover defers client preflight until after receipt lookup. hosted
   // is normally derived by that preflight, never taken from the job text.
   const hosted=profile.hosted??(!local?.validUntil&&profile.steps.some(s=>s==='integrate'||s==='review')?local?.settings.upstream:undefined)
-  if(!hosted&&!profile.assistAction)return policy
+  if(!hosted&&!profile.assistAction&&!profile.previewRestore)return policy
   if(hosted&&hosted.project!==project.id)throw incompatible('托管仓登记不属于本项目')
   let info=policy
   if(policy.protocol===WORKFLOW_PROTOCOL&&!policy.features){
@@ -45,7 +45,7 @@ export async function checkProfile(session:Session,view:Json,profile:ExecutionPr
     const mismatch=protocolConflict(info,session)
     if(mismatch)throw mismatch
   }
-  checkPickupFeatures({hosted,assistAction:profile.assistAction},info)
+  checkPickupFeatures({...profile,hosted},info)
   if(info.features.profile===false||info.paused===true||info.mode!==undefined&&info.mode!=='auto')
     throw incompatible('项目当前不接受自主执行端登记')
   return info
@@ -174,7 +174,7 @@ export function runnerSignals(options:Config,profile:Json,signal:AbortSignal){
         inspected=lastSent=0
         throw error
       }
-      if(error instanceof ApiError&&(profile.hosted||profile.assistAction||until!==undefined)&&
+      if(error instanceof ApiError&&(profile.hosted||profile.assistAction||profile.previewRestore||until!==undefined)&&
         error.code!=='RUNNER_ID'&&[400,422].includes(error.status))throw incompatible('平台拒绝了本次执行端能力登记')
       if(error instanceof ApiError&&[404,405].includes(error.status)&&!bindClaims&&until===undefined){legacy=true;return}
       if(error instanceof ApiError&&[401,403].includes(error.status))throw error

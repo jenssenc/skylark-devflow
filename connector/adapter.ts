@@ -60,10 +60,11 @@ export async function settings(env = process.env): Promise<Local> {
 // shell expression or environment variable. A local adapter may emit several
 // milestones, followed by exactly one terminal result after it stops writing.
 const events = z.discriminatedUnion('type',[
-  agentCommands['automation.progress'].omit({id:true,lease:true,revision:true,costFinal:true,costEvidence:true}).extend({type:z.literal('progress')}),
+  agentCommands['automation.progress'].omit({id:true,lease:true,revision:true,costFinal:true,costEvidence:true,
+    materialReceipt:true,verificationBlock:true}).extend({type:z.literal('progress')}),
   agentCommands['automation.signal'].pick({event:true}).extend({type:z.literal('signal')}),
   agentCommands['automation.handoff'].omit({id:true,lease:true,revision:true}).extend({type:z.literal('handoff')}),
-  agentCommands['automation.fail'].omit({id:true,lease:true,revision:true,transient:true}).extend({type:z.literal('fail'),interruption:interruption.optional()}),
+  agentCommands['automation.fail'].omit({id:true,lease:true,revision:true,transient:true,unreadMaterials:true}).extend({type:z.literal('fail'),interruption:interruption.optional()}),
   z.strictObject({type:z.literal('release'),reason:note}),
   agentCommands['automation.report'].omit({id:true,lease:true,revision:true,workId:true,workRevision:true,snapshotId:true})
     .extend({type:z.literal('report'),improvement:commands['workflow.improve'].optional()}),

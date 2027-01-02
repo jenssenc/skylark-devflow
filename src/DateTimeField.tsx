@@ -251,7 +251,7 @@ export const DateTimeField = forwardRef<HTMLInputElement, DateTimeFieldProps>(fu
   // Close popovers on outside click or Escape (without closing parent Dialog)
   useEffect(() => {
     if (!calOpen && !timeOpen) return
-    const onPointerDown = (e: PointerEvent) => {
+    const onPointerDown = (e: PointerEvent | FocusEvent) => {
       const target = e.target as Node
       if (
         rootRef.current?.contains(target) ||
@@ -279,9 +279,11 @@ export const DateTimeField = forwardRef<HTMLInputElement, DateTimeFieldProps>(fu
         }
       }
     }
+    document.addEventListener('focusin', onPointerDown, true)
     document.addEventListener('pointerdown', onPointerDown, true)
     window.addEventListener('keydown', onKeyDown, true)
     return () => {
+      document.removeEventListener('focusin', onPointerDown, true)
       document.removeEventListener('pointerdown', onPointerDown, true)
       window.removeEventListener('keydown', onKeyDown, true)
     }

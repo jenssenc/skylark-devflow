@@ -13,10 +13,12 @@ import {iso,useRevision} from './revision'
 export function Decision({r,task,previous}:{r:Requirement,task?:Task,previous?:Entity}) {
   const {user,data,act,close,notify}=useWork()
   const rev=useRevision(r,data.requirements.find(x=>x.id===r.id),false,true)
-  const {values:v,field,set}=useFields({title:previous?.title||'',options:previous?.options?.join('\n')||''})
+  const {values:v,field,set,changed}=useFields({title:previous?.title||'',options:previous?.options?.join('\n')||''})
   const choices=rev.base.tasks.filter(t=>t.state!=='已完成'&&(canDiscussRequirement(user,rev.base)||t.owner===user.name))
   const [ids,setIds]=useState<string[]>(task?[task.id]:choices.filter(t=>previous?.tasks?.includes(t.id)).map(t=>t.id))
   const [whole,setWhole]=useState(!!previous&&!previous.tasks?.length&&!previous.informational)
+  const initialScope=useRef({ids,whole}).current
+  const dirty=changed||whole!==initialScope.whole||ids.length!==initialScope.ids.length||ids.some(id=>!initialScope.ids.includes(id))
   const scopeId=useId(),optionsId=useId()
   const optionsField=useRef<HTMLTextAreaElement>(null)
   const [checked,setChecked]=useState(false)
@@ -34,7 +36,7 @@ export function Decision({r,task,previous}:{r:Requirement,task?:Task,previous?:E
     await act('decision.create',{req:r.id,revision:rev.base.revision,title:v.title,tasks:ids,informational,options,reason:v.reason,against:v.against,evidence:v.evidence,dueAt:iso(v.dueAt),supersedes:previous?.id})
     close();notify('已提交产品决策请求')
   }
-  return <Sheet title={previous?'重新提请决策':'请求决策'} close={close} label="提交决策请求" submit={submit} disabled={rev.changed||(informational&&(!canDiscussRequirement(user,r)||!!previous))}>
+  return <Sheet title={previous?'重新提请决策':'请求决策'} close={close} label="提交决策请求" dirty={dirty} submit={submit} disabled={rev.changed||(informational&&(!canDiscussRequirement(user,r)||!!previous))}>
     {rev.notice}
     <div className="work-decision">
       <Reference item={rev.base}/>

@@ -1,8 +1,8 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
-import { agentCommands, commands, operationId, WORKFLOW_PROTOCOL, type Command } from '../server/automation/contract.ts'
-import { api, ApiError, checkPickupFeatures, type Config, type Json } from './api.ts'
+import { agentCommands, commands, operationId, WORKFLOW_PROTOCOL, type Command, type DispatchRequest } from '../server/automation/contract.ts'
+import { api, ApiError, checkPickupFeatures, requireRejectionRecovery, supportsEmptyClaimReceipt, type Config, type Json } from './api.ts'
 import { callTool, listTools } from './tools.ts'
 import { revisions } from './inbox.ts'
 
@@ -10,6 +10,7 @@ export type Inspection=z.input<typeof agentCommands['automation.inspect']>
 export type Claim=z.input<typeof agentCommands['automation.claim']>
 export type Next=z.input<typeof agentCommands['automation.next']>
 export type Lease=Pick<z.input<typeof agentCommands['automation.execute']>,'id'|'revision'|'lease'>
+type ExecutionLease<C extends Command>=Lease&{verificationBlock?:C extends 'task.verify'?string:never}
 export type ActionPayload<C extends Command>=z.input<typeof commands[C]>
 const inspectionPage=z.object({revision:z.int().positive(),items:z.array(z.looseObject({id:z.string(),claimable:z.boolean()})).max(50),
   nextCursor:z.int().positive().nullable(),instanceRequired:z.boolean().optional(),
@@ -29,6 +30,12 @@ export function workflow(options:Config,signal?:AbortSignal){
   async function write(type:keyof typeof agentCommands,input:Json,operation:string){
     const info=await contract()
     if(type==='automation.claim'||type==='automation.next')checkPickupFeatures(input.profile,info)
+    if(type==='automation.next'&&(input.dispatch||input.ends)&&info.features?.dispatch!==true)
+      throw new ApiError(409,'WORKFLOW_PROTOCOL','当前服务未开放主动派工，请保留原目标并核对协议')
+    if(type==='automation.next'&&input.keepEmptyReceipt&&!supportsEmptyClaimReceipt(info))
+      throw new ApiError(409,'WORKFLOW_PROTOCOL','当前服务未声明支持空领取回执，请按原号核对')
+    if(type==='automation.execute'&&input.verificationBlock!==undefined)requireRejectionRecovery(info)
+    if(type==='automation.execute'&&input.command==='workflow.integrate'&&input.payload?.restoreFrom)checkPickupFeatures({previewRestore:true},info)
     return client.command(type,agentCommands[type].parse(input),operationId.parse(operation))
   }
   const inspect=(input:Inspection)=>callTool(client,'list_tasks',{inspection:input})
@@ -59,11 +66,15 @@ export function workflow(options:Config,signal?:AbortSignal){
   }
   return {
     contract,tools:()=>listTools(client),context:()=>callTool(client,'get_project_context',{}),
+    brief:client.brief,
     rolloutWork:(input:z.input<typeof agentCommands['automation.rolloutQueue']>)=>callTool(client,'list_rollout_work',input),
     productWork:(offset=0)=>callTool(client,'list_product_work',{offset}),
     template:(input:z.input<typeof agentCommands['automation.template']>)=>callTool(client,'get_workflow_template',input),
     preview:(input:z.input<typeof agentCommands['automation.preview']>)=>callTool(client,'preview_workflow_action',input),
     inspect,inspectAll,
+    waitForDispatch:(input:DispatchRequest)=>callTool(client,'wait_for_dispatch',input),
+    acceptDispatch:(input:Omit<z.input<typeof agentCommands['automation.requirementAccept']>,'dispatched'>,operation:string)=>
+      callTool(client,'accept_requirement',{...input,operationId:operation,dispatched:true}),
     claim:(input:Claim,operation:string)=>write('automation.claim',input,operation),
     next:(input:Next,operation:string)=>write('automation.next',input,operation),
     renew:(lease:Lease,operation:string)=>write('automation.renew',lease,operation),
@@ -75,7 +86,7 @@ export function workflow(options:Config,signal?:AbortSignal){
     settle:(input:z.input<typeof agentCommands['automation.settleCost']>,operation:string)=>write('automation.settleCost',input,operation),
     decline:(input:z.input<typeof agentCommands['automation.decline']>,operation:string)=>write('automation.decline',input,operation),
     report:(input:z.input<typeof agentCommands['automation.report']>,operation:string)=>write('automation.report',input,operation),
-    execute:<C extends Command>(lease:Lease,command:C,payload:ActionPayload<C>,operation:string)=>
+    execute:<C extends Command>(lease:ExecutionLease<C>,command:C,payload:ActionPayload<C>,operation:string)=>
       write('automation.execute',{...lease,command,payload:commands[command].parse(payload)},operation),
     result:(operation:string)=>client.operation(operationId.parse(operation)),
     submitEvidence:client.submitEvidence,

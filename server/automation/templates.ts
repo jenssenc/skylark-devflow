@@ -193,15 +193,15 @@ function changedAcceptanceTerms(req:Row,actorId:string){
 }
 // Signing accepts every delivery and its repairs. A requirement-level grant
 // alone cannot sign for a hidden task, or the caller's own implementation.
-export function agentSignoff(ctx:Context,req:Row,snapshot?:Row){
+export function agentSignoff(ctx:Context,req:Row,snapshot?:Row,automatic=false){
   if(req.autonomy||changedAcceptanceTerms(req,ctx.actor.id))return false
   const issues=linkedIssues(ctx,req)
   if(signingConflict(ctx,req,issues))return false
-  return coversDelivery(ctx,req,'accept',snapshot,issues)
+  return coversDelivery(ctx,req,'accept',snapshot,issues,automatic)
 }
 // Withdrawing a signoff or invalidating it through a child also affects the
 // whole delivery. Check the acting grant, including the original repair links.
-export function coversDelivery(ctx:Context,req:Row,cap:Capability,snapshot?:Row,issues=linkedIssues(ctx,req)){
+export function coversDelivery(ctx:Context,req:Row,cap:Capability,snapshot?:Row,issues=linkedIssues(ctx,req),automatic=false){
   const resolve=policyForWork(ctx,policy(ctx))
   const tasks=new Map<string,Row>(req.tasks.map((t:Row)=>[t.id,t]))
   const signed=new Map<string,Row>(snapshot?.bugs?.map((b:Row)=>[b.id,b]))
@@ -209,7 +209,7 @@ export function coversDelivery(ctx:Context,req:Row,cap:Capability,snapshot?:Row,
   function allowed(w:Work){
     const limits=resolve(w)
     // A scope change may invalidate an existing signature indirectly.
-    return !limits.humanAcceptance&&!limits.paused&&inScope(w,limits)&&permits(limits,ctx.actor.id,cap)
+    return (!automatic||limits.mode==='auto')&&!limits.humanAcceptance&&!limits.paused&&inScope(w,limits)&&permits(limits,ctx.actor.id,cap)
   }
   if(!allowed({kind:'requirement',item:req,req}))return false
   for(const task of tasks.values())if(!allowed({kind:'task',item:task,req,task}))return false
@@ -225,7 +225,7 @@ export function coversDelivery(ctx:Context,req:Row,cap:Capability,snapshot?:Row,
 
 // PM work is discoverable without granting adoption, decisions or acceptance
 // to callers who can only suggest. Do not return hidden task or bug bodies.
-export function productQueue(ctx:Context,offset=0){
+export function productQueue(ctx:Context,offset=0,dispatchable?:(work:Work)=>boolean){
   const {agent,capabilities,rules}=rights(ctx)
   if(rules.mode!=='auto'||rules.paused||!capabilities.some(c=>['propose','request','schedule','accept'].includes(c)))deny()
   const rows:Row[]=[],resolve=policyForWork(ctx,rules),runs=lastRuns(ctx)
@@ -240,13 +240,15 @@ export function productQueue(ctx:Context,offset=0){
     rows.push({key,id:item.id,revision:item.revision,action,mode,reason,...(parent&&{requirementId:parent.id}),
       ...(suggestion&&{suggestion}),...(context&&mode==='available'&&{context})})
   }
-  if(!rules.paused&&capabilities.includes('propose'))for(const idea of ctx.data.proposals){
+  if(!dispatchable&&!rules.paused&&capabilities.includes('propose'))for(const idea of ctx.data.proposals){
     if(!idea.req&&['待审核','待调研'].includes(idea.state))add(idea,'proposal.review','human','可提交建议，采纳由有权产品负责人处理')
   }
   for(const req of ctx.data.requirements){
+    if(req.mergedInto)continue
     const w={kind:'requirement' as const,item:req,req},limits=resolve(w)
     const has=(action:Capability)=>capabilities.includes(action)&&permits(limits,ctx.actor.id,action)
     if(limits.paused||!(['request','schedule','accept'] as const).some(has)||!productInScope(w,limits))continue
+    if(dispatchable&&(req.autonomy||req.state!=='已排期'||req.stage!=='待测试'||!has('accept')||!dispatchable(w)))continue
     if(req.state==='已否决'){
       if(has('request'))add(req,'requirement.restore','human','已否决，补充依据后由产品负责人决定是否恢复')
       continue
@@ -276,7 +278,7 @@ export function productQueue(ctx:Context,offset=0){
       add(req,'requirement.reopenAccept',eligible?'available':'human',eligible?'确需撤回签收时，核对当前版本及撤回依据':'请由有权的产品负责人核对原签收与版本')
     }
     if(['已验收','已上线'].includes(req.stage))continue
-    for(const d of ctx.data.decisions){
+    if(!dispatchable)for(const d of ctx.data.decisions){
       if(!decisionDue(ctx,req,d))continue
       if((d.tasks?.length?d.tasks:d.task?[d.task]:[]).some((id:string)=>{
         const task=req.tasks.find((t:Row)=>t.id===id)
@@ -287,7 +289,7 @@ export function productQueue(ctx:Context,offset=0){
       add(d,'decision.resolve','human','正式答复由当前有权的产品负责人提交',undefined,req)
     }
     const {candidate:current,proof,ready}=req.autonomy?deliveryStatus(ctx,req):{candidate:undefined,proof:undefined,ready:false}
-    for(const task of req.tasks??[]){
+    if(!dispatchable)for(const task of req.tasks??[]){
       const child={kind:'task' as const,item:task,task,req},r=resolve(child)
       if(r.paused||!productInScope(child,r)||!capabilities.some(c=>['request','schedule','accept'].includes(c)&&permits(r,ctx.actor.id,c)))continue
       if(task.state==='待返工'){
@@ -307,14 +309,16 @@ export function productQueue(ctx:Context,offset=0){
     if(req.autonomy){
       if(ready)add(req,'requirement.accept','human','原需求已具备技术交付证据，产品负责人核对后签收或反馈')
     }else if(req.stage==='待测试'&&req.tasks?.length&&req.tasks.every((t:Row)=>t.state==='已完成')){
-      const permitted=has('accept')&&agentSignoff(ctx,req)
+      const permitted=has('accept')&&agentSignoff(ctx,req,undefined,!!dispatchable)
       const eligible=permitted&&!req.hold&&!req.pendingDecisions?.length&&ctx.data.versions.some(v=>v.name===req.version&&isOpenVersion(v))&&
         !ctx.data.decisions.some(d=>d.req===req.id&&d.state==='待决策')&&!blockers(ctx,req as Requirement).length&&
         !linkedIssues(ctx,req).some(b=>b.state==='已关闭'&&repairConflict(b))&&
         (req as Requirement).tasks.every(t=>!t.helper&&!t.pendingDecisions?.length&&!t.needsReview?.length&&t.rounds?.at(-1)?.tester&&evidenceCurrent(req as Requirement,t))
+      if(dispatchable&&!eligible)continue
       add(req,'requirement.accept',limits.humanAcceptance?'human':eligible?'available':'suggest',
         limits.humanAcceptance?'本需求由真人产品负责人验收和退回':eligible?'提交时将复查验收依据与授权':
         permitted?'请核对待决定、阻塞及验证依据':'请由独立且有完整验收权限的产品负责人签收')
+      if(dispatchable)break
     }
   }
   return {items:rows.slice(offset,offset+50),nextCursor:offset+50<rows.length?offset+50:null}

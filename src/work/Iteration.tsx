@@ -1,11 +1,11 @@
-import {CoordinationDetails,DeliveryEvidence} from "./DeliveryEvidence"
+import {CoordinationDetails,DeliveryEvidence,DeliveryArchive} from "./DeliveryEvidence"
 import {isAutomationManager,permitsDuty} from '../roles'
-import {Section} from './Section'
 import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
 import {ArrowDownToLine,ArrowUpDown,Bot,Bug,CalendarClock,Clock3,Eye,Files,Inbox,Layers,Maximize2,Minimize2,Pencil,Plus,Undo2,X,Zap} from 'lucide-react'
-import {AttachmentLink,Btn,Count,Create,Empty,External,Link,ReturnLink,Status,Strip,Table,Tool,Tools,Unknown,Urgent,Who,useTabPanel} from './controls'
+import {AttachmentLink,Btn,Count,Create,Empty,External,Link,ReturnLink,Status,Strip,Table,Tool,Tools,Unknown,Urgent,Who,Sheet,useCompactLayout,useTabPanel} from './controls'
 import {useWork} from './context'
 import {TestDateField} from './TestDateField'
+import {useRequirementNotices} from './Assistance'
 import {FinishRequirement} from './tasks'
 import {usePageState} from '../client'
 import {canWh,EffortLink,EstimateField,QuickHoursModal,RequirementEstimateModal} from '../workHours'
@@ -18,7 +18,7 @@ import {Changes} from './Throughput'
 import {DependencyView} from './DependencyView'
 import {activity,executionState,requirementLinks} from './execution'
 import {RunDetails} from './RunStatus'
-import {HandoffNote} from './Handoff'
+import {HandoffList} from './Handoff'
 import {executionHeld} from './relations'
 import {useExpiry} from './expiry'
 import {EndIcon} from './Board'
@@ -77,7 +77,7 @@ function DiscussionSummary({r}:{r:Requirement}) {
 }
 function DocumentView({r,links}:{r:Requirement,links:ReturnType<typeof requirementLinks>}){
   const [finishOpen,setFinishOpen]=useState(false)
-  const {data,user,open,go,can,allowedPage}=useWork()
+  const {data,user,open,go,can,allowedPage,setTab}=useWork()
   const [quickHours,setQuickHours]=useState(false)
   const discuss=canDiscussRequirement(user,r),pm=isPM(user),active=!closed(r)
   const {runs,manual,parent,notes,latestById}=links
@@ -89,6 +89,7 @@ function DocumentView({r,links}:{r:Requirement,links:ReturnType<typeof requireme
   const step=r.signingConflict?'核对验收依据':acceptanceStep(r,blocked,pending,now)
   const expired=previewExpired(summary,now)
   const next=summary?.recheckSignoff?'等待复核签收':closed(r)?r.stage:r.hold?'等待 '+r.hold.owner+' 处理':pending?'等待产品答复':blocked?'等待解除阻塞缺陷':r.signingConflict?'等待其他产品负责人验收':step==='产品验收'?'等待产品验收':'请核对验收依据'
+  const status=summary?executionState(r,now):''
   const released=data.releases.filter(v=>v.requirements?.includes(r.id))
   const own=r.tasks.filter(t=>t.owner===user.name&&t.state!=='已完成')
   const hasPreview=r.design||r.baseline||!!summary?.preview||r.tasks.some(t=>t.rounds?.length)
@@ -97,38 +98,17 @@ function DocumentView({r,links}:{r:Requirement,links:ReturnType<typeof requireme
   return <article className="prose">
     {r.stage==='待讨论'&&<DiscussionSummary r={r}/>}
     <div className="progressnote">{summary?<>
-      自主执行 · {active&&summary.verified&&expired?'等待更新体验版本':executionState(r,now)}
+      自主执行 · {active&&summary.verified&&expired?'等待更新体验版本':status}
       {summary.recheckSignoff&&<small>　{blocked?'有关联阻塞缺陷。':''}如需修复或重新交付，先撤回验收。</small>}
       {summary.missing.length>0&&<small>　缺少{summary.missing.map(role=>({plan:'协调',develop:'开发',verify:'测试'}[role])).join('、')}授权</small>}
       {summary.independent===false&&!summary.missing.length&&!summary.verified&&<small>　还需独立的测试端</small>}
       {summary.notice&&<small>　{allowedPage('agents')?<Link onClick={()=>go('agents',summary.notice!.runId)}>{summary.notice.workId} · {summary.notice.reason}</Link>:<>{summary.notice.workId} · {summary.notice.reason}</>}</small>}
-      {!!summary.materialIssues?.length&&<details open><summary>待补齐的需求材料 · {summary.materialIssues.length} 项</summary>
-        {summary.materialIssues.map((reason,i)=><p key={i} className="noteText">{reason}</p>)}
-      </details>}
-      {summary.intake&&<details><summary>提交时的执行条件 · {stamp(summary.intake.at,true)}</summary>
-        <p className="noteText">{summary.intake.detail}</p>
-      </details>}
       <CoordinationDetails summary={summary}/>
-      {summary.planning&&<details><summary>拆分依据{summary.planning.taskIds.length?' · '+summary.planning.taskIds.join('、'):''}</summary>
-        <p className="noteText">{summary.planning.evidence}</p>
-      </details>}
-      {summary.uncovered.length>0&&r.tasks.length>0&&<small>　{summary.uncovered.length} 条待补充</small>}
-      {!!summary.coverage?.length&&r.tasks.length>0&&<details><summary>验收条款与任务</summary>
-        {summary.coverage.map(c=><p key={c.id}>{c.term}<small>　{c.work.length?c.work.map(t=>
-          t.id+(t.round?' 第 '+t.round+' 轮':'')+(t.verified?' 已复验':' 待复验')).join('、'):'尚未分配'}</small></p>)}
-      </details>}
-      {!!summary.cleanup?.length&&<details><summary>测试环境清理记录</summary>
-        {summary.cleanup.map(c=><p key={c.deployment+c.at}>{stamp(c.at,true)} · {c.build} · {c.deployment} · {{removed:'已移除',retained:'已保留',failed:'清理失败'}[c.outcome]} · {c.evidence}</p>)}
-      </details>}
-      {!summary.verified&&!!summary.pending?.length&&<details><summary>下一步 · {summary.pending[0].next}</summary>
-        {summary.pending.map(p=><p key={p.id}>{p.id} · {p.waitingUpstream?p.condition:p.next+' · '+p.condition}
-          {!p.waitingUpstream&&<small>　符合授权 {p.eligible} 个{p.reviewAt?' · '+stamp(p.reviewAt,true)+' 复查':''}
-            {p.escalateAt?' · '+stamp(p.escalateAt,true)+' 仍未推进时联系':' · 请联系'}{p.recipient}</small>}</p>)}
-      </details>}
-      {summary.build&&<>　<span title={summary.build}>{summary.build.slice(0,14)}</span> · 回归 {summary.checks}/{r.criteria?.length} · 修复 {summary.repairs} 项</>}
+      {summary.verified&&!expired&&active&&!status.includes(next)&&<small>　{next}</small>}
+      {summary.build&&<>　<span title={summary.build}>{summary.build.slice(0,14)}</span>{summary.checks!=null&&<> · 回归 {summary.checks}/{r.criteria?.length??0}</>}{!!summary.repairs&&<> · 修复 {summary.repairs} 项</>}</>}
       {summary.risk&&<small>　遗留风险 {summary.risk}</small>}
-      <DeliveryEvidence summary={summary} orderId={isAutomationManager(user)?r.id:undefined}/>
-      {summary.verified&&!expired&&summary.preview&&<>　<External url={summary.preview}>体验版本</External>{summary.expiresAt&&<small>（有效至 {stamp(summary.expiresAt,true)}）</small>}</>}
+      <DeliveryEvidence summary={summary} requirement={r} onRecords={()=>setTab(2)}/>
+      {summary.verified&&!expired&&summary.preview&&<>　<External url={summary.preview}>体验版本</External>{summary.previewRestored&&<small>　原构建已恢复并复验</small>}{summary.expiresAt&&<small>（有效至 {stamp(summary.expiresAt,true)}）</small>}</>}
       {summary.verified&&expired&&<small>　{summary.expiresAt?'体验预览已过期（'+stamp(summary.expiresAt,true)+'）':'预览有效期待核实'}，仍可查阅验证记录</small>}
       {isAutomationManager(user)&&allowedPage('agents')&&<>　<Link onClick={()=>go('agents','policy:requirement:'+r.id)}>限额与单项限制</Link></>}
     </>:<TaskSummary r={r} next={next}/>}</div>
@@ -182,7 +162,7 @@ function DocumentView({r,links}:{r:Requirement,links:ReturnType<typeof requireme
     </tr>)}/><DependencyView req={r}/></>}
     {r.acceptance&&<p>产品验收　{r.acceptance.by} · {stamp(r.acceptance.time,true)}{r.acceptance.evidence?`　${r.acceptance.evidence}`:''}{!!r.acceptance.bugs?.length&&`　· 含闭环修复：${r.acceptance.bugs.map((b:any)=>`${b.id} (${b.code||b.build||'第 '+b.round+' 轮'})`).join('、')}`}</p>}
     {released.map(v=><p key={v.id}><Link onClick={()=>go('versions',v.id)}>发布记录 · {v.version} · {v.build}</Link></p>)}
-    {manual.length>0&&<Section title={<>人工交接 · {manual.length}</>}>{manual.toReversed().map(h=><HandoffNote key={h.id} entry={h}/>)}</Section>}
+    <HandoffList entries={manual}/>
     {allowedPage('agents')&&runs.length>0&&<><h2>执行与接续</h2>{runs.toReversed().map(run=>{
       const current=latestById.get(run.id)
       const row=current??activity(run)
@@ -206,7 +186,8 @@ function ProposalSource({proposal}:{proposal:Entity}){
 // Existing notification and return routes use section 1 for discussion and 2 for history.
 const sectionNames=['详情','讨论','记录','原型与规则','提案原文']
 export function Detail({r,focus,setFocus}:{r:Requirement,focus:boolean,setFocus:(v:boolean)=>void}){
-  const {user,data,execution,open,tab,show,go,returnView,backFromDetail,fromDiscussion,returnLabel,locateOnBoard,can,page,origin,visit}=useWork()
+  const {user,data,execution,open,tab,show,go,returnView,backFromDetail,fromDiscussion,returnLabel,locateOnBoard,can,page,id,origin,visit}=useWork()
+  useRequirementNotices(r,tab===0&&(page!=='detail'||id===r.id))
   const reading=useRef<HTMLDivElement>(null)
   const proposal=data.proposals.find(p=>p.id===r.source||p.req===r.id)
   const sections=proposal?[0,3,4,1,2]:[0,3,1,2]
@@ -243,7 +224,7 @@ export function Detail({r,focus,setFocus}:{r:Requirement,focus:boolean,setFocus:
     {user.workHours?.planning!==false
       ?<RequirementEstimateModal req={quickHours?{id:r.id,title:r.title,ends:r.ends}:null} close={()=>setQuickHours(false)}/>
       :<QuickHoursModal target={quickHours?{targetKind:'requirement',targetId:r.id,title:r.title,reqId:r.id}:null} close={()=>setQuickHours(false)}/>}
-    <div className="reading" ref={reading}><section key={r.id+'/'+tab} className="bodyScroll" {...panel}>{tab===1?<Discussion key={visit.key} r={r}/>:tab===2?<HistoryView r={r}/>:tab===3?<PrototypeView r={r}/>:tab===4&&proposal?<ProposalSource proposal={proposal}/>:<DocumentView r={r} links={links}/>}</section>
+    <div className="reading" ref={reading}><section key={r.id+'/'+tab} className="bodyScroll" {...panel}>{tab===1?<Discussion key={visit.key} r={r}/>:tab===2?<><DeliveryArchive r={r}/><HistoryView r={r}/></>:tab===3?<PrototypeView r={r}/>:tab===4&&proposal?<ProposalSource proposal={proposal}/>:<DocumentView r={r} links={links}/>}</section>
       <aside className="tasksAside"><div className="row rpAsideTabs">
         <Strip panelId={asidePanel.id} labels={[r.tasks.some(t=>t.direct)?'交付与协作':'子任务','关联 Bug']} active={aside} counts={[r.tasks.length,bugs.length]} onChange={setAside}/>
         <span className="grow"/>{aside?can('bug')&&<Tool label="新建关联 Bug" icon={Plus} onClick={()=>go('bugs','new-'+r.id)}/>:split&&<Tool label="拆分子任务" icon={Plus} onClick={splitTask}/>}</div>
@@ -287,37 +268,59 @@ export function BoardDetail(){
 }
 export function Iteration(){
   const {data,versionRows,version,chooseVersion,selected,id,show,go,open,setTab,searchIndex,can}=useWork()
+  const compact=useCompactLayout()
+  // Searching the phone picker must not change the document (or mark another discussion read).
+  const [picker,pick]=useState<{id:string;filters:Filters;version?:string}>()
+  const choosing=compact?picker:undefined
+  useEffect(()=>{if(!compact)pick(undefined)},[compact])
   const [focus,setFocus]=usePageState('iteration.focus',false)
   const [urgent,setUrgent]=usePageState('iteration.urgent',false)
-  const [f,set]=usePageState<Filters>('iteration.filters',{})
+  const [filters,set]=usePageState<Filters>('iteration.filters',{})
+  const f=choosing?.filters??filters,versionName=choosing?.version??version?.name
   const allVersions=!!f.allVersions
-  const scopeRows=allVersions?data.requirements.filter(scheduled):versionRows
+  const scopeRows=allVersions?data.requirements.filter(scheduled):versionName===version?.name?versionRows:
+    data.requirements.filter(row=>scheduled(row)&&row.version===versionName)
   const list=matched(scopeRows,f,searchIndex)
   if(urgent)list.sort((a,b)=>Number(b.urgent)-Number(a.urgent))
   // Reading a discussion changes its unread filter result. Keep its identity
   // pinned, otherwise the next row would mount and mark itself read as well.
-  const r=selected?.req??list[0]
-  const outside=!!r&&!list.some(x=>x.id===r.id)
+  const r=selected?.req??(choosing?data.requirements.find(item=>item.id===choosing.id):list[0])
+  const outside=!choosing&&!!r&&!list.some(x=>x.id===r.id)
   useEffect(()=>{document.querySelector('.reqscroll .selected')?.scrollIntoView({block:'nearest',inline:'nearest'})},[r?.id,focus])
   if(id&&!selected?.req)return <Unknown onClick={()=>go('board')}/>
-  function change(next:Filters){set(next);setTab(0);const nextScope=next.allVersions?data.requirements.filter(scheduled):versionRows;if(id&&!matched(nextScope,next,searchIndex).some(row=>row.id===id))go('detail')}
+  function change(next:Filters){
+    if(choosing){pick({...choosing,filters:next});return}
+    set(next);setTab(0)
+    const nextScope=next.allVersions?data.requirements.filter(scheduled):versionRows
+    if(id&&!matched(nextScope,next,searchIndex).some(row=>row.id===id))go('detail')
+  }
   function handleVersion(name:string){
+    if(choosing){
+      pick(name==='全部版本'?{...choosing,filters:{...f,allVersions:true}}:{...choosing,filters:{},version:name})
+      return
+    }
     if(name==='全部版本'){set({...f,allVersions:true});go('detail');return}
     set({});chooseVersion(name);go('detail')
   }
   const newProject=!data.requirements.length&&!version
   const create=()=>open({kind:'create'})
+  const toolbar=<div className="toolbar"><Tools rows={scopeRows} kind="detail" f={f} change={change} version={versionName} allowAllVersions onVersion={handleVersion}/><span className="grow"/>{!compact&&<Create onClick={create}/>}</div>
+  const rail=r&&(!choosing||list.length>0)?<aside className="panel reqrail"><h3 className="row"><Files size={16}/>需求列表 <Count n={list.length}/><span className="grow"/><Tool label="加急优先" icon={ArrowUpDown} pressed={urgent} onClick={()=>setUrgent(!urgent)}/></h3>
+      <b className="row versionline"><Layers size={16} className="blue"/>{allVersions?'全部版本':versionName||'暂无版本'}<small>{list.length} 条需求</small></b>
+      <small className="railmetrics">已上线 {list.filter(x=>x.stage==='已上线').length}　 已验收 {list.filter(x=>x.stage==='已验收').length}</small>
+      <div className="reqscroll">{outside&&<button className="selected" onClick={()=>change(allVersions?{allVersions:true}:{})}><span>{r.id} 已不符合筛选，重置筛选</span></button>}{list.map(x=><button key={x.id} onClick={()=>{if(choosing){set(f);pick(undefined)}show(x)}} className={x===r?'selected':''} title={x.title}><span><small>{x.id}</small>{x.title}</span>{x.urgent&&<Zap size={13} className="orange"/>}<Status s={x.stage}/></button>)}</div></aside>:null
   return <main className={'workspace iter work-iter'+(focus&&r?' focus':'')}>
-    {!newProject&&(!focus||!r)&&<div className="toolbar"><Tools rows={scopeRows} kind="detail" f={f} change={change} version={version?.name} allowAllVersions onVersion={handleVersion}/><span className="grow"/><Create onClick={create}/></div>}
+    {!newProject&&(!focus||!r)&&(compact&&(r||choosing)?<div className="row iteration-mobile">
+      <Btn size="sm" icon={Files} onClick={()=>r&&pick({id:r.id,filters,version:version?.name})}>切换需求 · {list.length}</Btn>
+      <small>{outside?'不在筛选结果中':allVersions?'全部版本':version?.name}</small><span className="grow"/><Create onClick={create}/>
+    </div>:toolbar)}
+    {choosing&&<Sheet title="切换需求" close={()=>pick(undefined)} closeLabel="返回正文"><div className="iteration-list">{toolbar}{rail??(scopeRows.length?<Empty onClick={()=>change({allVersions})}/>:<Empty title="此版本尚无需求" action="查看全部版本" onClick={()=>handleVersion('全部版本')}/>)}</div></Sheet>}
     {!r?<section className="panel iterEmpty">
       <ReturnLink/>
       {newProject?<Empty title="这个项目还没有需求" detail={can('request')?'创建第一条需求，安排到版本或留在需求池。':'需求排进版本后会显示在这里。'} icon={Inbox} action="新建需求" onClick={can('request')?create:undefined}/>:
         scopeRows.length?<Empty onClick={()=>change(allVersions?{allVersions:true}:{})}/>:
         <Empty title={allVersions||!version?'当前项目暂无已排期需求':'此版本尚无需求'} detail="在需求池中安排待评估的需求。" icon={Inbox} action="查看需求池" onClick={()=>go('pool')}/>}
-    </section>:<div className="iterGrid"><aside className="panel reqrail"><h3 className="row"><Files size={16}/>需求列表 <Count n={list.length}/><span className="grow"/><Tool label="加急优先" icon={ArrowUpDown} pressed={urgent} onClick={()=>setUrgent(!urgent)}/></h3>
-      <b className="row versionline"><Layers size={16} className="blue"/>{allVersions?'全部版本':version?.name||'暂无版本'}<small>{list.length} 条需求</small></b>
-      <small className="railmetrics">已上线 {list.filter(x=>x.stage==='已上线').length}　 已验收 {list.filter(x=>x.stage==='已验收').length}</small>
-      <div className="reqscroll">{outside&&<button className="selected" onClick={()=>change(allVersions?{allVersions:true}:{})}><span>{r.id} 已不符合筛选，重置筛选</span></button>}{list.map(x=><button key={x.id} onClick={()=>show(x)} className={x===r?'selected':''} title={x.title}><span><small>{x.id}</small>{x.title}</span>{x.urgent&&<Zap size={13} className="orange"/>}<Status s={x.stage}/></button>)}</div></aside>
+    </section>:<div className={'iterGrid'+(compact?' reading-only':'')}>{!compact&&rail}
       <Detail key={r.id} r={r} focus={focus} setFocus={setFocus}/>
     </div>}
   </main>

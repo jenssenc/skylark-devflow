@@ -1,4 +1,4 @@
-import type { z } from 'zod'
+import { z } from 'zod'
 import {uid,type Context} from '../core.ts'
 import {sumReported} from '../run-metrics.ts'
 import {permitsDuty} from '../../src/roles.ts'
@@ -9,7 +9,7 @@ import { reviewImpact } from '../work/evidence.ts'
 import { evidenceCurrent } from '../work/basis.ts'
 import { assurance,hostedFollowUp,hostedHistory,registrationWait,removedPreview,unresolvedIntents,unsettledRollout } from './assurance.ts'
 import {selectedTemplate,type Binding} from './template-versions.ts'
-import {documentFormat} from './material-readiness.ts'
+import {awaitingReplacement,documentFormat,unreadMedia} from './material-readiness.ts'
 import {coordination,supportRecipient,supportAssignment} from './coordination.ts'
 import {invalidHelper,pendingDependency,pendingEvidence,pendingSupport,pendingWorktree} from './continuity.ts'
 import {allocationReason,balanceInUse,cumulativeStop,exclusiveWait,orderConsumption} from './order-limits.ts'
@@ -44,6 +44,8 @@ export function clauses(req:Row) {
 }
 const ambiguousTerms='验收条款同名，等待产品负责人在原需求中区分'
 const missingInputs='缺少执行依据或验收条款'
+const materialWait='需求材料暂不可读，等待补齐后重新检查'
+const sharedScope=new Set([materialWait,ambiguousTerms,missingInputs])
 const waitingForPlan='等待补齐需求的涉及端和验收条款'
 const adjustingPlan='等待协调端调整技术计划'
 const awaitsPlanning=(reason:string)=>reason===waitingForPlan||reason===adjustingPlan
@@ -79,7 +81,7 @@ export function downstreamWaits(work:Candidate[]){
   return new Set(work.filter(c=>{
     if(!c.req?.autonomy||c.last&&(['运行中','已撤销','状态未知','已暂停'].includes(c.last.state)||
        c.last.state==='已失败'&&!c.last.retryAt))return false
-    if((budgetRecovery.has(c.reason)||c.reason===registrationWait||c.reason===pendingDelivery||c.reason===pendingRollout)&&live.has(c.item.id)){
+    if((budgetRecovery.has(c.reason)||sharedScope.has(c.reason)||c.reason===registrationWait||c.reason===pendingDelivery||c.reason===pendingRollout)&&live.has(c.item.id)){
       if(c.reason===balanceInUse&&running.has(c.req.id))return true
       const key=c.req.id+'/'+c.reason
       if(shared.has(key))return true
@@ -186,11 +188,33 @@ export function latestCandidate(ctx:Context,req:Row) {
   if(last && last.manifest===composition(ctx,req)?.manifest && !last.rejected && !last.superseded && !removedPreview(ctx,req,last) &&
       (req.autonomy.source&&(last.providerFacts?.length||last.deliveryIntents?.length)||signedCandidate(req.acceptance,last)||Date.parse(last.expiresAt)>now(ctx)))return last
 }
-function reviewed(ctx:Context,req:Row,c:Row){
+// Only the local Worker seals sites under this exact address format. Hosted
+// targets and third-party preview URLs retain their own lifecycles.
+function localPreviewKey(preview:string){
+  const match=/^http:\/\/127\.0\.0\.1:\d+\/([a-f0-9]{32})\/$/.exec(preview)
+  if(match&&URL.parse(preview)?.href===preview)return match[1]
+}
+export function expiredLocalPreview(ctx:Context,req:Row){
+  const order=req.autonomy,last=order?.candidates.at(-1)
+  if(!last||order.source||req.acceptance||['已验收','已上线'].includes(req.stage)||last.rejected||last.superseded||
+    !(Date.parse(last.expiresAt)<=now(ctx))||!localPreviewKey(last.preview)||!/^[a-f0-9]{64}$/.test(last.build))return
+  if(last.manifest&&last.manifest===composition(ctx,req)?.manifest)return last as Row
+}
+function sealedIntegration(ctx:Context,req:Row,prior:Row){
+  return z.uuid().safeParse(prior.runId).success&&commitId.safeParse(prior.code).success&&distinctBuild(prior.code,prior.build)&&
+    !!prior.evidence?.trim()&&ctx.data.runs.some(r=>r.id===prior.runId&&r.orderId===req.id&&r.workId===req.id&&r.kind==='requirement'&&
+      r.agentId===prior.byId&&r.action==='plan'&&r.step==='integrate'&&r.command==='workflow.integrate'&&r.state==='已完成'&&
+      r._base===req.autonomy.base&&r._restoreFrom===prior.restoreFrom)
+}
+const previewRecovery='预览已过期，等待从原构建恢复'
+const missingIntegration='原预览的集成记录不完整，请核对原件和交付记录'
+export function reviewed(ctx:Context,req:Row,c:Row){
   const review=c.review
-  if(!allChecksPassed(req,c))return false
+  if(!allChecksPassed(req,c)||c.restoreFrom&&!sealedIntegration(ctx,req,c))return false
+  // A restored site shares the original digest. Only its own pinned review
+  // can release it. Older, never-restored deliveries may predate the pin.
   return ctx.data.runs.some(r=>r.orderId===req.id&&r.id===review.runId&&r.agentId===review.byId&&r.command==='workflow.review'&&
-    r.state==='已完成'&&(!r._reviewId||r._reviewId===c.runId))
+    r.state==='已完成'&&((!r._reviewId&&!c.restoreFrom)||r._reviewId===c.runId))
 }
 function allChecksPassed(req:Row,c:Row){
   const review=c.review,terms=clauses(req)
@@ -199,10 +223,15 @@ function allChecksPassed(req:Row,c:Row){
 }
 // A later scope or a fresh preview cannot validate an older review. Rebuild
 // its original manifest and match both runs, without making it releasable.
+export function candidateScope(req:Row,c:Row){
+  if(!c.sources?.length||!c.manifest)return
+  return [req,...req.history??[]].find(r=>sourceManifest(req.id,r,c.base??req.autonomy.base,c.sources)===c.manifest)
+}
 export function recordedReview(req:Row,c:Row,runs:ReadonlyMap<string,Row>,items:ReadonlyMap<string,Row>){
   const build=runs.get(c.runId),review=runs.get(c.review?.runId)
   if(!build||!review||build.agentId!==c.byId||review.agentId!==c.review.byId||build.state!=='已完成'||review.state!=='已完成'||
-    build.command!=='workflow.integrate'||review.command!=='workflow.review'||review._reviewId&&review._reviewId!==c.runId||
+    build.orderId!==req.id||review.orderId!==req.id||build._restoreFrom!==c.restoreFrom||
+    build.command!=='workflow.integrate'||review.command!=='workflow.review'||(review._reviewId||c.restoreFrom)&&review._reviewId!==c.runId||
     !distinctBuild(c.code,c.build)||!commitId.safeParse(c.code).success||!c.manifest||!c.sources?.length||!c.evidence?.trim()||
     req.autonomy.source&&!c.review.providerStamp)return false
   if(!c.sources.every((s:Row)=>{
@@ -210,11 +239,10 @@ export function recordedReview(req:Row,c:Row,runs:ReadonlyMap<string,Row>,items:
     return original?.round===s.round&&original?.code===s.code&&original?.build===s.build&&
       original?.byId&&original.byId!==review.agentId&&distinctBuild(s.code,s.build)&&commitId.safeParse(s.code).success
   }))return false
-  const scope=[req,...req.history??[]].find(r=>sourceManifest(req.id,r,c.base??req.autonomy.base,c.sources)===c.manifest)
+  const scope=candidateScope(req,c)
   return !!scope&&allChecksPassed({id:req.id,scopeRevision:scope.scopeRevision,criteria:scope.criteria},c)
 }
 // All consumers use the same current evidence, operating limits and holds.
-const materialWait='需求材料暂不可读，等待补齐后重新检查'
 export const signoffWait='需求已验收，等待产品负责人复核签收'
 export const releasedWait='原需求已上线，保留发布记录'
 export function deliveryStatus(ctx:Context,req:Row){
@@ -228,7 +256,7 @@ export function deliveryStatus(ctx:Context,req:Row){
     blockers(ctx,req as Requirement).length?'等待关联阻塞缺陷解除':
     jobs.some(r=>['已暂停','状态未知','已撤销'].includes(r.state)||r.state==='运行中'&&Date.parse(r.expiresAt)<=now(ctx))?'等待核对外部作业':'')
   const reason=stop||(jobs.some(r=>r.state==='运行中')?'仍有执行中的工作':
-    !candidate?'缺少有效的组合候选':proof.reason||(!reviewed(ctx,req,candidate)?'缺少同一组合的全部条款、修复和独立回归证据':
+    !candidate?expiredLocalPreview(ctx,req)?previewRecovery:'缺少有效的组合候选':proof.reason||(!reviewed(ctx,req,candidate)?'缺少同一组合的全部条款、修复和独立回归证据':
     candidate.review.providerStamp!==proof.stamp?'环境凭据已更新，须重新回归':''))
   return {candidate,proof,stop,reason,ready:!reason}
 }
@@ -324,6 +352,10 @@ export function orderBlock(ctx:Context,w:Work,action:string) {
     if(action==='develop'&&coordination(ctx,req)?.task===w.item.id)return adjustingPlan
   }
   if(ctx.actor.kind==='agent' && w.kind==='requirement' && req.tasks.length && !canAggregate(ctx,req,action==='verify'?'verify':'plan'))return '缺少组合所需的分项授权'
+  if(w.kind==='requirement'&&action==='plan'){
+    const prior=expiredLocalPreview(ctx,req)
+    if(prior&&!sealedIntegration(ctx,req,prior))return missingIntegration
+  }
   if(req.autonomy.source&&w.kind==='requirement'&&action==='verify'){
     const reason=assurance(ctx,req,latestCandidate(ctx,req)).reason
     if(reason)return reason
@@ -377,14 +409,20 @@ export function profileReason(ctx:Context,a:Row,profile:Profile,step:string,ends
 }
 export const workerOccupied='执行端或工作区正在使用'
 export const workerUnresolved='执行端或工作区仍有待核对的作业'
+export function runOccupancy(r:Row,time:number){
+  if(r.state==='运行中'&&Date.parse(r.expiresAt)>time)return workerOccupied
+  if(['运行中','已暂停','已撤销','状态未知'].includes(r.state))return workerUnresolved
+}
 // Removing a lease never stops an external process. Keep its machine and
 // workspace reserved until takeover or a checked handback, even on another order.
 function occupancy(ctx:Context,worker:string,workspace?:string){
+  const time=now(ctx)
   let busy=false
   for(const r of ctx.data.runs){
     if(r.worker!==worker&&(!workspace||r.workspace!==workspace))continue
-    if(r.state==='运行中'&&Date.parse(r.expiresAt)>now(ctx))busy=true
-    else if(['运行中','已暂停','已撤销','状态未知'].includes(r.state))return workerUnresolved
+    const reason=runOccupancy(r,time)
+    if(reason===workerUnresolved)return reason
+    if(reason)busy=true
   }
   return busy?workerOccupied:''
 }
@@ -425,6 +463,7 @@ export function workerReason(ctx:Context,w:Work & {action:string},p:Row,inspecti
   if(prior?.state==='已失败'&&prior.transient&&!prior.alternate&&prior.worker!==profile.worker)return '等待原执行实例恢复或核对后交回'
   const gap=profileReason(ctx,executionOrder(ctx,req),profile,step,w.task?[w.task.end]:req.ends,unit,w.action)
   if(gap)return gap
+  if(step==='integrate'&&!profile.previewRestore&&expiredLocalPreview(ctx,req))return '请使用支持原构建预览恢复的集成端'
   if(step==='develop'&&w.kind==='task'){
     const preferred=supportRecipient(req,w.item),id=(inspecting??ctx.actor).id
     if(preferred){
@@ -465,9 +504,12 @@ export function orderMetadata(ctx:Context,w:Work,profile:Profile,action:string){
   const limit=policyForWork(ctx,policy(ctx))(w)
   if(budget && limit.maxCost!=null && budget.unit!==limit.costUnit) conflict('整单与单轮费用单位不一致')
   const step=stepFor(ctx,w)??action
+  const restore=step==='integrate'&&expiredLocalPreview(ctx,req)
+  if(restore&&(!profile.previewRestore||!sealedIntegration(ctx,req,restore)))conflict(missingIntegration)
   const pending=step==='develop'&&pendingWorktree(ctx,w)
   if(pending&&(!profile.waitDraft||profile.worker!==pending.worker||pending.agentId!==ctx.actor.id))conflict('等待核对原开发端草稿')
   return {orderId:req.id,worker:profile.worker,step,
+    ...(restore&&{_restoreFrom:restore.runId}),
     ...(profile.waitDraft&&step==='develop'&&{_waitEnabled:true}),
     ...(pending&&{_resumeWait:{id:pending.id,digest:pending._waitDigest,round:pending.round}}),
     _scopeRevision:req.scopeRevision??1,_version:req.version,_base:req.autonomy.base,
@@ -481,7 +523,7 @@ export function orderMetadata(ctx:Context,w:Work,profile:Profile,action:string){
 // integration lease may route this exact combination back to one of its sources.
 export function returnIntegration(ctx:Context,w:Work,run:Row,p:Row,maxRetries:number){
   const req=w.req as Requirement
-  if(!req?.autonomy || w.kind!=='requirement'||run.step!=='integrate'||run.action!=='plan'||
+  if(!req?.autonomy || w.kind!=='requirement'||run.step!=='integrate'||run.action!=='plan'||run._restoreFrom||
     !['compile','test','conflict'].includes(p.category))deny('仅限本轮组合失败后退回来源任务')
   const inputs=composition(ctx,req)
   const task=req.tasks.find(t=>t.id===p.rework.task)
@@ -517,16 +559,25 @@ export function workflowResult(ctx:Context,work:Work,run:Row,command:string,p:Ro
         && inputs.sources.some(s=>s.kind==='bug'&&s.code!==p.code))conflict('不能以原任务提交替代含修复的集成候选')
     const artifactDigest=p.artifactDigest??p.build
     if(req.autonomy.source&&!/^[0-9a-f]{64}$/.test(artifactDigest))invalid('托管候选须核对产物摘要')
+    const restore=expiredLocalPreview(ctx,req)
+    if(p.restoreFrom!==run._restoreFrom||run._restoreFrom!==restore?.runId)conflict('须按原集成运行恢复预览，请核对领取结果')
+    if(restore){
+      if(!sealedIntegration(ctx,req,restore)||restore.code!==p.code||restore.build!==p.build||artifactDigest!==restore.build||
+        restore.manifest!==p.manifest)conflict('预览恢复只能使用原提交、原清单和原构建')
+      const key=localPreviewKey(p.preview)
+      if(!key||req.autonomy.candidates.some(c=>localPreviewKey(c.preview)===key))conflict('恢复预览须提供全新的本机站点地址')
+    }
     const prior=req.autonomy.candidates.at(-1)
     const removed=prior&&removedPreview(ctx,req,prior)
     if(prior&&removed)prior.superseded={at:ctx.now,eventId:removed.eventId,base:prior.base,reason:'预览已移除'}
     req.autonomy.candidates.push({...inputs,code:p.code,build:p.build,preview:p.preview,expiresAt:p.expiresAt,
       ...(req.autonomy.source&&{artifactDigest,base:req.autonomy.base}),
-      evidence:p.evidence,risk:p.risk,byId:ctx.actor.id,time:ctx.now,runId:run.id})
-    record(ctx,req,command,'生成组合候选，等待独立回归 · '+p.build)
+      ...(restore&&{restoreFrom:restore.runId}),evidence:p.evidence,risk:restore?restore.risk:p.risk,byId:ctx.actor.id,time:ctx.now,runId:run.id})
+    record(ctx,req,command,(restore?'已从原构建恢复预览':'生成组合候选')+'，等待独立回归 · '+p.build)
   }else if(command==='workflow.review' && step==='review' && run.action==='verify'){
     const candidate=latestCandidate(ctx,req)
-    if(!candidate || candidate.build!==p.build || candidate.code!==p.code || candidate.byId===ctx.actor.id) conflict('候选与当前验证不符')
+    if(!candidate || candidate.build!==p.build || candidate.code!==p.code || candidate.byId===ctx.actor.id ||
+      (run._reviewId||candidate.restoreFrom)&&candidate.runId!==run._reviewId) conflict('候选与当前验证不符')
     const terms=clauses(req)
     if(p.checks.length!==terms.length || !terms.every((t:Row)=>p.checks.some((c:Row)=>c.id===t.id)))conflict('须逐项核对全部父条款，未测不能通过')
     const failed=p.checks.filter((c:Row)=>!c.pass)
@@ -592,10 +643,11 @@ export function followUp(ctx:Context,c:Candidate,reason:string){
   const step=c.kind==='requirement'&&c.action==='develop'?'develop':stepFor(ctx,c)??c.action
   const run=c.last
   const live=run?.state==='运行中' && Date.parse(run.expiresAt)>now(ctx)
-  const unresolved=!!run&&(['已撤销','状态未知','已暂停'].includes(run.state)||run.state==='运行中'&&!live||run.state==='已失败'&&!run.retryAt)
+  const replacement=awaitingReplacement(reason)
+  const unresolved=!!run&&(['已撤销','状态未知','已暂停'].includes(run.state)||run.state==='运行中'&&!live||run.state==='已失败'&&!run.retryAt&&!replacement)
   const retryAt=run?.retryAt&&Date.parse(run.retryAt)>now(ctx)?run.retryAt:c.autoAfter
   const decision=reason==='等待产品决定'
-  const materials=reason===materialWait
+  const materials=reason===materialWait||replacement
   const scopeIssue=reason===ambiguousTerms||reason===missingInputs
   const planning=awaitsPlanning(reason)
   const dependency=awaitsDependency(reason)
@@ -603,7 +655,8 @@ export function followUp(ctx:Context,c:Candidate,reason:string){
   const subject=c.task?.id??c.item.id
   const pending=decision&&ctx.data.decisions.find(d=>d.req===c.req?.id&&!d.informational&&d.state==='待决策'&&
     (!d.task&&!d.tasks?.length||d.task===subject||d.tasks?.includes(subject)))
-  const condition=live?'核对进度和执行权，未交回前不另派':materials?'在原需求中补齐材料，保存后自动重新检查':
+  const condition=live?'核对进度和执行权，未交回前不另派':replacement?'保存后按最新授权和限额重新检查，重新领取时读取全部原件':
+    materials?'在原需求中补齐材料，保存后自动重新检查':
     scopeIssue?'在原需求核对说明、涉及端和每条验收结果，保存后重新检查':decision?'产品负责人答复后重新检查其余阻塞':
     retryAt?'到期后重新核对领取资格':reason.includes('人工核对')||reason.includes('人工处理')?'核清原作业、现场与回执后接管或交回':
     reason||'按原工作项和当前授权领取'
@@ -632,14 +685,16 @@ export function followUp(ctx:Context,c:Candidate,reason:string){
     reason===exclusiveWait?'核清在途作业并释放独占资源后重新检查':
     reason&&reason===ctx.inspection?.reason?'停止本次取活，核对原作业和执行端登记':
     !reason&&ctx.inspection?.instanceRequired?'请由已登记的执行端携带当前实例号领取':
-    reason==='人工已接管'?'接管人继续处理，或核清现场后交回队列':materials?'产品负责人补齐需求材料':
+    reason==='人工已接管'?'接管人继续处理，或核清现场后交回队列':
+    replacement?reason===unreadMedia?'在原缺陷更换复现材料':'在原需求更换不可读的附件或原型':materials?'产品负责人补齐需求材料':
     scopeIssue?reason===ambiguousTerms?'产品负责人区分同名验收条款':'产品负责人补齐执行依据':
     planning?reason===waitingForPlan?'协调端补齐涉及端和验收条款':'协调端调整技术计划':
     dependency?'前置任务复验通过后再核对领取条件':awaitingHelp?'协助任务通过复验后再交回结果':
     decision?'产品负责人答复待决定事项':waiting?runnerRecovery[waiting]:
     !live&&c.rules.mode==='mixed'&&!c.reason?'按编号核对并领取该项':
-    !live&&c.reason?'解除当前限制后重新核对领取资格':steps[step]
-  const recipient=unresolved||recovery?'自动化管理者':decision||materials||scopeIssue?'产品负责人':escalated||waiting&&waiting!=='busy'||
+    !live&&c.reason?'解除当前限制后重新核对领取资格':
+    step==='integrate'&&c.req&&expiredLocalPreview(ctx,c.req)?'协调端核对封存件，恢复原构建的体验入口':steps[step]
+  const recipient=unresolved||recovery?'自动化管理者':reason===unreadMedia?'缺陷提报人或测试负责人':decision||materials||scopeIssue?'产品负责人':escalated||waiting&&waiting!=='busy'||
     !planning&&!dependency&&!awaitingHelp&&!reason.includes('协调负责人')&&(run?.state==='已失败'||c.eligibleCount===0&&reason&&!live)?'自动化管理者':'协调负责人'
   return {step,next,condition,reviewAt,anchor,escalateAt:pending?.dueAt||(Number.isFinite(due)?new Date(due).toISOString():undefined),recipient}
 }
@@ -659,7 +714,15 @@ export function orderSummary(ctx:Context,req:Row,queue:Candidate[],status=delive
   const {missing,independent}=orderReadiness(ctx,req)
   const stopped=entries.find(c=>c.last?.state==='已失败' && !c.last.retryAt)?.last
   const notice=stopped?{workId:stopped.workId,reason:stopped.reason,runId:stopped.id}:undefined
-  const state=req.acceptance||recheck?(!recheck && candidate && ready && signedCandidate(req.acceptance,candidate)?'已签收':'签收依据已变化，等待复核'):ready?'技术交付完成，等待产品验收':active.length?'执行中':stop?stop:
+  const recovering=!candidate&&expiredLocalPreview(ctx,req)
+  // Present the same recovery stage to an approver without queue access.
+  // A policy/expense hold or an incomplete record must keep its real reason.
+  const restored=candidate?.restoreFrom&&!candidate.review
+  const state=req.acceptance||recheck?(!recheck && candidate && ready && signedCandidate(req.acceptance,candidate)?'已签收':'签收依据已变化，等待复核'):ready?'技术交付完成，等待产品验收':stop?stop:
+    active.length?recovering&&active.some(r=>r._restoreFrom)?'正在从原构建恢复预览':
+      restored&&active.some(r=>r.step==='review'&&r._reviewId===candidate.runId)?'原构建预览已恢复，正在独立回归':'执行中':
+    recovering&&open?previewRecovery:
+    restored&&open?.kind==='requirement'&&open.action==='verify'?'原构建预览已恢复，待独立回归'+(open.availability?' · '+open.availability:''):
     open?open.availability||'等待匹配的执行端':reason||waiting?.reason||missingProof||'等待协调核对'
   const pending=entries.map(c=>({id:c.item.id,eligible:c.eligibleCount,reason:c.reason||c.availability,
     ...followUp(ctx,c,c.reason||c.availability||''),...(deferred.has(c)&&{waitingUpstream:true,escalateAt:undefined})}))
@@ -675,6 +738,7 @@ export function orderSummary(ctx:Context,req:Row,queue:Candidate[],status=delive
     .map((e:Row)=>({at:e.at,build:c.build,deployment:e.deployment,outcome:e.outcome,evidence:e.evidence}))??[])
   const request=coordination(ctx,req)
   return {state,missing,independent,notice,pending,consumption,previewNotice:previewNotice(ctx,req,status),...(request&&{coordination:request}),
+    ...(req.autonomy.candidates.length&&(req.autonomy.candidates.length>1||!candidate||candidate.reviewHistory?.length)&&{hasReviewHistory:true}),
     ...(req.autonomy.intake&&{intake:{at:req.autonomy.approvedAt,detail:req.autonomy.intake}}),
     materialIssues:req.autonomy.materialIssues,
     repairRoute:req.autonomy.repairRoutes?.at(-1),adjustments:req.autonomy.adjustments?.slice(-12),repository:req.autonomy.repository,environment:req.autonomy.environment,production:req.autonomy.source?.production,
@@ -691,6 +755,7 @@ export function orderSummary(ctx:Context,req:Row,queue:Candidate[],status=delive
       }),build:candidate.build,code:candidate.code,manifest:candidate.manifest,providerStamp:proof.stamp,
       preview:req.autonomy.source?proof.preview:candidate.preview,expiresAt:req.autonomy.source?proof.until:candidate.expiresAt,
       verified:ready,risk:candidate.risk,evidence:candidate.evidence,
+      ...(candidate.restoreFrom&&{previewRestored:true}),...(ready&&{reviewRun:candidate.review.runId}),
       results:candidate.review?.checks.map((result:Row)=>({...result,term:clauses(req).find((term:Row)=>term.id===result.id)?.text})),
       checks:candidate.review?.checks?.length??0,repairs:candidate.sources.filter((s:Row)=>s.kind==='bug').length})}
 }

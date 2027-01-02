@@ -208,6 +208,7 @@ export function buildProjectCatalog(projectId: string, projectName: string, data
   const taskMap = new Map<string,{parent:any,task:any}>()
   for (const r of data.requirements || []) {
     reqMap.set(r.id, r)
+    if (r.mergedInto) continue
     items.push({
       projectId,
       projectName,

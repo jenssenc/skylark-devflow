@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '../core.ts'
 import { deliveryStatus, latestCandidate, signedCandidate, repairConflict } from '../automation/autonomy.ts'
 import { assurance } from '../automation/assurance.ts'
+import { rolloutState } from '../automation/rollout-state.ts'
 import { evidenceCurrent } from '../work/evidence.ts'
 import { eligibleHuman, type Row } from './shared.ts'
 
@@ -138,10 +139,23 @@ export function gate(ctx: Context, version: Row, scope = planned(ctx, version), 
     check('confirmations', '须知确认', hasNotes && !unsigned.length, unsigned.length ? '等待确认 ' + unsigned.join('、') : hasNotes ? '已确认当前修订' : '请先填写须知'),
   ]
   const controlled=scope.filter(r=>r.autonomy?.source)
-  const releases=controlled.map(r=>assurance(ctx,r,latestCandidate(ctx,r),true))
+  const releases=controlled.map(r=>{
+    const candidate=latestCandidate(ctx,r)
+    const proof=assurance(ctx,r,candidate,true)
+    if(!candidate?.rollouts?.some((a:Row)=>a.intent))return proof
+    // A queued sibling must not hide an actual production failure. Keep
+    // every blocked ID and the same scope stamps for approval checks.
+    const s=rolloutState(ctx,r,candidate)
+    const risk=s.restore?s.restored&&!s.mismatch?'已核实回退结果，停止本次发布':(s.mismatch?.reason||s.restoreReason)+'，停止并升级':
+      s.failed?'生产部署或业务检查异常，停止推广并核对恢复条件':s.mismatch?.reason
+    if(risk)return {...proof,reason:risk,urgent:true}
+    if(candidate.rollouts.some((a:Row)=>a.intent&&!a.observed))return {...proof,reason:'发布操作结果未明，请按原操作号核对'}
+    return proof
+  })
   if(controlled.length){
     const pending=controlled.filter((_,i)=>releases[i].reason).map(r=>r.id)
-    checks.push(check('runtime','发布环境与回退',!pending.length,releases.find(r=>r.reason)?.reason||'已核实受测产物、运行版本、恢复条件及健康结果',pending))
+    const reason=releases.find(r=>'urgent' in r)?.reason||releases.find(r=>r.reason)?.reason
+    checks.push(check('runtime','发布环境与回退',!pending.length,reason||'已核实受测产物、运行版本、恢复条件及健康结果',pending))
   }
   const blockers = checks.filter(c => !c.ok).map(c => c.detail)
   const scopeRevision = createHash('sha256').update(JSON.stringify([

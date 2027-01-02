@@ -99,7 +99,7 @@ export function Header(){
     <div className="account">{project&&visibleTools.map(item)}<i className="divider"/>
       {ready&&<NotificationBell><button className="work-bell" aria-label={'通知，'+unread+' 条未读讨论'+(answers?'，'+answers+' 条待确认或补证':'')+(rejected?'，'+rejected+' 条需求否决通知':'')+(dateNotices.length?'，'+dateNotices.length+' 条提测日期通知':'')+(messages.tasks.length?'，'+messages.tasks.length+' 条任务通知':'')+(messages.mentions?'，'+messages.mentions+' 条提到了你':'')} aria-haspopup="dialog" title={total?'通知 · '+total+' 条未读':'通知'}><Bell size={16}/><Unread n={total}/></button></NotificationBell>}
       <Tool label={dark?'切换浅色':'切换深色'} icon={dark?Sun:Moon} onClick={()=>setDark(!dark)}/>
-      <button className={'person'+(active==='account'?' active':'')} aria-current={active==='account'?'page':undefined} aria-label="个人中心" title={user.name} onClick={()=>go('account')}><Avatar name={user.name} src={appUrl('/brand/profile.svg')} size="sm"/><span>{user.name}</span><ChevronDown size={14}/></button></div>
+      <button className={'person'+(active==='account'?' active':'')} aria-current={active==='account'?'page':undefined} aria-label="个人中心" title={user.name} onClick={()=>go('account')}><Avatar name={user.name} src={appUrl('/brand/profile.svg')} size="sm"/><span>{user.name}</span></button></div>
     {project&&<JumpMenu title="全部入口" labels={entries.map(([,label])=>label)} counts={entries.map(([key])=>badges[key])}
       active={entries.findIndex(([key])=>key===active)} onChange={i=>navigate(entries[i][0])}/>}
   </header>

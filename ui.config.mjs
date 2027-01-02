@@ -12,8 +12,16 @@ export default defineConfig({
       // The date picker is a separate button inside each card. Keep keyboard drag on the group.
       const card = '"data-lifted": i || void 0, role: "button", tabIndex: 0'
       const pressed = '"aria-pressed": i || void 0'
-      if (!code.includes(card) || !code.includes(pressed)) throw new Error('Kanban card keyboard contract changed')
+      const restore = 'let eN = e => scheduleFrame('
+      if (![card, pressed, restore].every(part => code.includes(part))) throw new Error('Kanban card keyboard contract changed')
       return code.replace('className: A().columnName, children: e.name','className: A().columnName, children: business.renderHeader(e)')
+        // Drag cancellation may re-mount the card. Don't take focus back after Tab or a click.
+        .replace(restore, `const restoreCardFocus = callback => {
+          const origin = document.activeElement
+          scheduleFrame(() => {
+            if (document.activeElement === origin || document.activeElement === document.body) callback()
+          })
+        }; let eN = e => restoreCardFocus(`)
         .replace(card, '"data-lifted": i || void 0, role: "group", tabIndex: 0')
         .replace('className: A().count, "aria-label": e.limit', 'className: A().count, role: "img", "aria-label": e.limit')
         .replace(pressed, '"aria-keyshortcuts": i ? "Enter Space Escape ArrowUp ArrowDown ArrowLeft ArrowRight" : "Enter Space", "aria-description": i ? "已拿起，方向键移动，回车或空格键放下，Esc 取消" : "回车键查看需求，空格键拿起"')

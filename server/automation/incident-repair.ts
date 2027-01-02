@@ -56,16 +56,42 @@ export function incidentRepair(ctx:Context,p:Row){
 
 // Monitoring and delivery use independent sources. A healthy sample cannot
 // settle an outstanding deployment query or certify a rolled-back version.
-function deploymentPending(candidate:Row,environment:string,expected:Row){
+function healthyDeployment(candidate:Row,environment:string){
   const facts:ProviderEvent[]=candidate.providerFacts??[]
-  const deployment=facts.find(f=>f.kind==='deployment'&&f.environment===environment)
-  if(deployment?.kind!=='deployment'||deployment.deployment!==expected.deployment||deployment.runningBuild!==expected.build||
-     deployment.runningCode!==candidate.code||deployment.health!=='passed'||unsettledRollout(candidate)||
-     facts.some(f=>f.kind==='rollback'))return true
+  const deployment=facts.findLast(f=>f.kind==='deployment'&&f.environment===environment)
+  if(deployment?.kind!=='deployment'||deployment.runningBuild!==candidate.build||deployment.runningCode!==candidate.code||
+     deployment.health!=='passed'||unsettledRollout(candidate)||facts.some(f=>f.kind==='rollback'))return
   const launch=candidate.rollouts?.find((a:Row)=>a.action==='release'&&a.intent&&
-    a.intent.operationId===deployment.operationId&&a.observed?.permitted)
-  const probe=facts.find(f=>f.kind==='recovery'&&f.operationId===deployment.operationId)
-  return !launch||!confirmsDeployment(candidate,deployment,launch,probe)
+    a.intent.operationId===deployment.operationId&&a.environment===environment&&a.observed?.permitted)
+  const probe=facts.findLast(f=>f.kind==='recovery'&&f.operationId===deployment.operationId)
+  if(launch&&probe?.kind==='recovery'&&confirmsDeployment(candidate,deployment,launch,probe))return {deployment,probe}
+}
+
+// A delayed signal emitted during an outage cannot certify the recovery that
+// followed it. Keep the first good probe per interruption, so later routine
+// reads of the same healthy deployment do not move the cutoff again.
+export function rememberRecovery(candidate:Row,environment:string){
+  if(!candidate.incidentBarrier||candidate.incidentRecovery?.barrier===candidate.incidentBarrier)return
+  const current=healthyDeployment(candidate,environment)
+  if(!current||Date.parse(current.probe.at)<Date.parse(candidate.incidentBarrier))return
+  const {eventId,at,operationId,externalId}=current.probe
+  candidate.incidentRecovery={barrier:candidate.incidentBarrier,eventId,at,operationId,externalId}
+}
+
+function deploymentPending(candidate:Row,environment:string,expected:Row,at:string){
+  const current=healthyDeployment(candidate,environment)
+  if(!current||current.deployment.deployment!==expected.deployment||candidate.build!==expected.build)return true
+  const {incidentBarrier:barrier,incidentRecovery:first}=candidate
+  if(!barrier)return false
+  const proof=first?.barrier===barrier&&first.operationId===current.probe.operationId&&
+    first.externalId===current.probe.externalId?first:current.probe
+  return !(proof.eventId&&Date.parse(at)>Date.parse(barrier)&&Date.parse(proof.at)>=Date.parse(barrier)&&Date.parse(at)>=Date.parse(proof.at))
+}
+
+// A closed item is a historical verdict. Until then a signed signal is only
+// a proposed resolution, including when its originating lease is still live.
+export function resolutionHold(ctx:Context,item:Row){
+  return item.state!=='已完成'&&item.incident?.resolution?repairStatus(ctx,item.incident).reason:''
 }
 
 // Re-evaluate the original repair through the latest real submission. A test
@@ -79,15 +105,14 @@ export function repairStatus(ctx:Context,incident:Row){
      (incident.openedAt&&!(Date.parse(probe.at)>Date.parse(incident.openedAt)))||
      (incident.observed&&!(Date.parse(probe.at)>=Date.parse(incident.observed)))))
     return {reason:'请核对最近一次告警之后的恢复或误报依据'}
-  if(!incident.repair){
-    if(incident.resolution){
-      const source=ctx.data.requirements.find(r=>r.id===incident.req&&r.release===incident.release)
-      const candidate=source?.autonomy?.candidates.at(-1)
-      if(!source||source.autonomy?.source&&(!candidate||deploymentPending(candidate,incident.environment,incident)))
-        return {reason:'原部署有回退或未核实的结果，请先核对实际运行版本'}
-    }
-    return {reason:''}
+  if(probe&&!probe.fixed){
+    const source=ctx.data.requirements.find(r=>r.id===incident.req&&r.release===incident.release)
+    const candidate=source?.autonomy?.candidates.at(-1)
+    if(!source||source.autonomy?.source&&(source.stage!=='已上线'||!candidate||candidate.code!==incident.code||
+       deploymentPending(candidate,incident.environment,incident,probe.at)))
+      return {reason:'原部署已变化或运行结果未核清，请核对当前版本并重新确认恢复或误报'}
   }
+  if(!incident.repair)return {reason:probe?.fixed?'请核对恢复版本所关联的修复记录':''}
   const bug=ctx.data.bugs.find(b=>b.id===incident.repair.id&&b.req===incident.repair.req)
   const last=bug?.rounds?.at(-1)
   if(!bug||bug.state==='已撤销')return {reason:'修复已撤销，需重新核对关联 Bug'}
@@ -107,7 +132,7 @@ export function repairStatus(ctx:Context,incident:Row){
     // up. Recheck the original deployment and any subsequent rollback here.
     if(!target||!fixed||probe.kind!=='recovered'||fixed.original!==incident.eventId||target.id!==fixed.req||target.stage!=='已上线'||
        !release||target.release!==release.id||release.build!==fixed.build||candidate?.runId!==fixed.runId||candidate.build!==fixed.build||
-       release.id===incident.release||fixed.build===incident.build||deploymentPending(candidate,incident.environment,fixed)||
+       release.id===incident.release||fixed.build===incident.build||deploymentPending(candidate,incident.environment,fixed,probe.at)||
        Date.parse(probe.at)<Date.parse(release.time)||Date.parse(release.time)<Date.parse(last.testedAt)||
        !delivered?.pass||delivered.code!==verified.code||delivered.build!==verified.build||delivered.round!==verified.round||
        !candidate.sources?.some((s:Row)=>s.kind==='bug'&&s.id===verified.id&&s.code===verified.code&&s.round===verified.round&&s.build===verified.build))

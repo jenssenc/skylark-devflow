@@ -6,7 +6,7 @@ import {lstat,realpath} from 'node:fs/promises'
 import {z} from 'zod'
 import {actions as allActions,executionProfile,operationId,pickupProfile} from '../../server/automation/contract.ts'
 import type {Session} from '../session.ts'
-import {ApiError,checkedReceipt,unknownOutcome,type Json} from '../api.ts'
+import {ApiError,checkedReceipt,supportsPreviewRestore,unknownOutcome,type Json} from '../api.ts'
 import {checkProfile,protocolConflict} from '../runner.ts'
 import {absent,bindWorkspace,checkJobParent,checkPrivateDir,loadJson,missing,privateDir,unsafe} from './files.ts'
 import {checkMaintenance,localConfiguration,readConfig,type OrderConfig,type OrderLocal} from './settings.ts'
@@ -108,13 +108,17 @@ export function pickupActions(profile:OrderConfig['profile']|undefined,requested
 }
 // Publish only restrictions belonging to a surviving step. Keep the original
 // machine profile intact for the next grant change or preflight refresh.
-export function pickupScope(full:OrderConfig['profile']|undefined,requested:readonly string[]){
+export function pickupScope(full:OrderConfig['profile']|undefined,requested:readonly string[],restore=!!full?.previewRestore){
   const actions=pickupActions(full,requested)
   const profile=full&&pickupProfile(full,actions)
   if(profile){
     if(!profile.steps.includes('assist'))delete profile.assistAction
     if(!profile.steps.includes('integrate')&&!profile.steps.includes('review'))delete profile.hosted
     if(!profile.steps.includes('develop'))delete profile.waitDraft
+    // Only the negotiated copy is published. Never persist a capability from
+    // this platform into a machine profile reused for another session.
+    if(restore&&profile.steps.includes('integrate'))profile.previewRestore=true
+    else delete profile.previewRestore
   }
   return {actions,profile}
 }
@@ -168,7 +172,7 @@ export async function check(local:OrderLocal,session?:Session,actions:readonly s
   if(view&&local.project&&view.project.id!==local.project)throw unsafe()
   const job=await inspectJob(local.settings,view?.project.id??local.project,local.platform,view?.agent.id)
   const granted=actions.filter(a=>!view||view.agent.capabilities.includes(a))
-  const {actions:allowed,profile}=pickupScope(full,granted)
+  const {actions:allowed,profile}=pickupScope(full,granted,supportsPreviewRestore(view?.policy))
   const result={profile:profile??null,provider:local.settings.incident?'incident-reader':local.settings.routine?'routine-worker':provider,version:local.version,controlled:local.controlled,
     expiresAt:new Date(local.validUntil).toISOString(),job,documents:local.documents,...(local.unavailable?.length&&{unavailable:local.unavailable})}
   const ledger=local.settings.capacity

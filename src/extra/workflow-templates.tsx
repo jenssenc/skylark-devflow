@@ -1,3 +1,4 @@
+import {RecordLink} from '../work/controls'
 import {useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
 import {useDevflow} from '../client'
@@ -49,7 +50,7 @@ function Preview({close,replay}:Dismiss&{replay?:Replay}){
         {n.exception&&<small>{n.exception}</small>}
       </section>)}
       <Fact label="停止条件">{d.stop.join('、')}</Fact>
-      {!run&&!!d.history.length&&<details><summary>此前选用的版本</summary>{d.history.toReversed().map(h=><p key={h.revision}>{dateTime(h.at)} · 第 {h.version} 版</p>)}</details>}
+      {!run&&!!d.history.length&&<RecordLink title={'此前选用的版本 · '+d.history.length+' 次'}>{d.history.toReversed().map(h=><p key={h.revision}>{dateTime(h.at)} · 第 {h.version} 版</p>)}</RecordLink>}
     </>}
   </Modal>
 }

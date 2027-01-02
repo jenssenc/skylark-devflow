@@ -11,7 +11,7 @@ export function executionState(req:Requirement,now:number){
   const s=req.executionSummary
   if(!s)return ''
   const next=s.pending?.[0]
-  if(req.stage==='待测试'&&s.verified===false&&s.active===0&&s.build&&s.preview&&Date.parse(s.expiresAt??'')>now&&
+  if(!s.previewRestored&&req.stage==='待测试'&&s.verified===false&&s.active===0&&s.build&&s.preview&&Date.parse(s.expiresAt??'')>now&&
     next?.id===req.id&&next.step==='review'&&!next.waitingUpstream)return '组合版本待独立回归 · '+s.state
   return s.state
 }

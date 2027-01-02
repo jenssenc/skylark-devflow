@@ -1,6 +1,7 @@
 import {recheckable,supportRecipient,supportAssignment} from './coordination.ts'
-import { canAggregate,independent,orderBlock,stepFor,workerOccupied,workerReason,signoffWait,releasedWait } from './autonomy.ts'
+import { canAggregate,expiredLocalPreview,independent,orderBlock,orderLimit,stepFor,workerOccupied,workerReason,signoffWait,releasedWait } from './autonomy.ts'
 import {allocationReason} from './order-limits.ts'
+import {unreadAttachment,unreadMedia} from './material-readiness.ts'
 import {dependencyWait,invalidHelper,pendingDependency,pendingEvidence,pendingSupport,replaceablePlanner,restrictedReply} from './continuity.ts'
 import {repairStatus} from './incident-repair.ts'
 import {repairRecipient} from './repair-route.ts'
@@ -94,6 +95,13 @@ export function lastRuns(ctx: Context): Map<string, Row> {
   for (const run of ctx.data.runs) result.set(workKey(run.kind, run.workId), run)
   return result
 }
+// Intake and pickup count the same live leases, not connected machines.
+export function activeRunCount(ctx:Context,latest=lastRuns(ctx)){
+  const time=now(ctx)
+  let count=0
+  for(const r of latest.values())if(r.state===running&&Date.parse(r.expiresAt)>time)count++
+  return count
+}
 // Product work can precede scheduling. Defer the version check only for a
 // genuinely unscheduled parent, never for delivery or a new target version.
 export function productInScope(w:Work,rules:Policy){
@@ -130,10 +138,24 @@ export function decisionWorkBlocked(ctx:Context,work:Work,limits:EffectivePolicy
     return action!=='verify'||!req?.autonomy||independent(ctx,req,undefined,undefined,work,false,agent)
   })
 }
+// A reply advances the parent, not the planner's lease. Only the contiguous
+// discussion tail can bridge the two revisions. A new plan still has to name
+// the latest parent revision, even after a successful refresh of this lease.
+export function planningDiscussion({kind,item,req}:Work,run:Row){
+  if(kind!=='requirement'||!req||req!==item||req.autonomy||req.tasks?.length||
+    run.kind!==kind||run.workId!==item.id||run.action!=='plan'||run.state!==running||!run.agent||item.owner!==run.agent)return
+  const base=req.discussionBase,from=run.workRevision
+  if(!Number.isSafeInteger(base)||base<1||!Number.isSafeInteger(from)||from<base||
+    !Number.isSafeInteger(req.revision)||from>=req.revision)return
+  const count=req.revision-from
+  if(req.logs?.length>=count&&req.logs.slice(-count).every((entry:Row)=>entry.action==='发表讨论'))return base as number
+}
 // A sibling's progress may change the parent revision without changing this job's
 // objective. Pin the actual target and acceptance inputs, not the activity log.
-export function baseline({ item, req }: Work) {
-  const revision=req?.autonomy && item===req ? req.discussionBase??item.revision : item.revision
+export function baseline(work: Work,run?:Row) {
+  const {item,req}=work
+  const revision=req?.autonomy && item===req ? req.discussionBase??item.revision :
+    run&&planningDiscussion(work,run)!==undefined?run.workRevision:item.revision
   return digest(JSON.stringify([revision, item.owner, item.state, item.build,
     req?.executionTitle ?? req?.title, req?.desc, req?.version, req?.criteria, req?.ends,...(req?.autonomy?[req.scopeRevision]:[])]))
 }
@@ -317,7 +339,8 @@ export function liveReason(ctx: Context, run: Row, w: Work, rules=policyForWork(
   if (cost.reason) return cost.reason
   if (rules.mode === 'manual' || rules.paused || (run.automatic && rules.mode!=='auto') ||
       !permits(rules,run.agentId,run.action) || !inScope(w, rules)) return '自动化规则已收紧，须核对后交回'
-  if (run._baseline !== baseline(w)) return '工作目标或修订已变化，须核对成果'
+  if (run._baseline !== baseline(w,run)) return '工作目标或修订已变化，须核对成果'
+  if(run.step==='integrate'&&w.req?.autonomy&&run._restoreFrom!==expiredLocalPreview(ctx,w.req)?.runId)return '预览恢复依据已变化，须核对原集成记录'
   // A bug submission must still refer to the task reviewed at claim time.
   // Older leases predate this field and retain their original checks.
   if (w.kind==='bug' && run._linkedRevision!=null && run._linkedRevision!==w.task?.revision) return '关联任务已变化，须核对成果'
@@ -357,7 +380,9 @@ function blocked(ctx: Context, w: Work, action: Action, last: Row | undefined, r
   if (rules.paused || rules.mode === 'manual') {
     if(rules.restriction)return rules.restriction
     const project=policy(ctx)
-    return project.paused || project.mode==='manual' ? '项目自动化已暂停' : '单项策略已暂停自动化'
+    if(project.paused)return '项目自动化已暂停'
+    if(project.mode==='manual')return '项目采用纯人工模式，请由成员处理'
+    return rules.paused?'单项策略已暂停自动化':'本项仅允许人工处理'
   }
   if (!inScope(w,rules)) return '不在项目授权版本或交付端范围内'
   if (!rules.capabilities.includes(action)) return '项目或单项策略未开放该动作'
@@ -365,6 +390,9 @@ function blocked(ctx: Context, w: Work, action: Action, last: Row | undefined, r
   if (rules.maxCost===0) return '单轮费用上限为 0，暂不领取'
   if (lostOwner(ctx,w.item,w,rules)) return '等待人工核对'
   if (last?.action === action && takenOver(last,w.item,ctx.data.events) && !completedPlan(ctx,last,w.item)) return '人工已接管'
+  if(last?.state==='已失败'&&last._unreadMaterials&&!last.retryAt&&last.failures<=rules.maxRetries&&
+    w.req?.autonomy&&last.orderId===w.req.id&&last._version===w.req.version)
+    return orderLimit(ctx,w.req)||(last._unreadMaterials.attachments.length?unreadAttachment:unreadMedia)
   if (last?.state === '已失败' && (!last.retryAt || last.failures > rules.maxRetries)) return '等待人工处理'
   if (last?.retryAt && Date.parse(last.retryAt) > now(ctx)) return '故障退避中'
   if(last?.state==='已失败'&&last.transient&&!last.alternate&&ctx.actor.kind==='agent'&&last.agentId!==ctx.actor.id)
@@ -417,7 +445,7 @@ export function candidatesFor(ctx:Context, work:Iterable<Work>, start?:StartActi
       yielded.set(key,actors)
     }
   }
-  const active = [...latest.values()].filter(r => r.state === running && Date.parse(r.expiresAt) > now(ctx)).length
+  const active=activeRunCount(ctx,latest)
   const queue: Candidate[] = []
   const aged=new Set<Candidate>()
   const blocks=blockerIndex(ctx.data.bugs)

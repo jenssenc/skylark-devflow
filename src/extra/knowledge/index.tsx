@@ -70,6 +70,13 @@ function Workspace({now,kb,session}:{now:number;kb:KnowledgeView;session:Session
   }
   const edit=(key:string,rev?:number)=>go('edit:'+key+(rev?':'+rev:''))
   const previous=origin?.page==='agents'?'返回 Agent 授权':'返回项目知识'
+  const source=origin?.page==='skills'&&origin.id.startsWith('kb:')?origin:undefined
+  const editBack=source?.values.get('kb-query')?'返回搜索结果':source?.id==='kb:sources'?'返回来源与版本':
+    source?.id.startsWith('kb:rule:')||(!source&&kb.records.some(r=>r.id===target&&r.phase!=='intro'))?'返回规则':'返回项目知识'
+  function leaveEdit(){
+    if(source&&back())return
+    go(editBack==='返回规则'?'rule:'+target:'home')
+  }
   const create=()=>{
     const key=crypto.randomUUID()
     const related=kb.records.find(r=>r.id===target)
@@ -82,7 +89,7 @@ function Workspace({now,kb,session}:{now:number;kb:KnowledgeView;session:Session
   return <Library.Provider value={{kb,topics,session,available,active,query,search,go,open,edit}}>
     <main className="workspace ex-page kb" data-kb={view}>
       <div className="heading">
-        <h1>{!preview&&<Btn className="iconbtn" icon={ArrowLeft} aria-label="返回 Skill 管理" title="返回 Skill 管理" onClick={()=>{if(!backTo('skills'))navigate('skills','','menu')}}/>}{preview?'Agent 视角':'项目知识'}</h1>
+        <h1>{editing?<Btn size="sm" icon={ArrowLeft} onClick={leaveEdit}>{editBack}</Btn>:!preview&&<Btn className="iconbtn" icon={ArrowLeft} aria-label="返回 Skill 管理" title="返回 Skill 管理" onClick={()=>{if(!backTo('skills'))navigate('skills','','menu')}}/>}{preview?'Agent 视角':'项目知识'}</h1>
         <div className="row">{preview?<Btn icon={ArrowLeft} onClick={()=>back()||go('home')}>{previous}</Btn>:<>
           <Btn icon={Eye} onClick={()=>go('preview')}>Agent 视角</Btn>
           {kb.manage&&!editing&&<Btn variant="primary" icon={Plus} onClick={create}>新增知识</Btn>}

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { Context } from '../core.ts'
 import type { Row } from './queue.ts'
-import { deliveryIdentityConflict,type ProviderEvent } from './provider.ts'
+import { deliveryIdentityConflict,reservationTime,type ProviderEvent } from './provider.ts'
 export type DeliveryAction='pr'|'build'|'deployment'
 type ApprovalBasis={author:string,reviews:Pick<Extract<ProviderEvent,{kind:'review'}>,'reviewer'|'reviewId'|'verdict'>[],
   ci:Pick<Extract<ProviderEvent,{kind:'build'}>,'pipeline'|'operationId'|'at'>&{requiredChecks:string[]}}
@@ -40,6 +40,15 @@ export function sampledAt(candidate:Row,e:ProviderEvent){
   return Date.parse(candidate.lastObserved?.[proofSlot(e)]??e.at)
 }
 
+// A polling clock alone has no signed event ID. Use the very same receipt
+// for the release gate, rollback reservation, incident and publisher view.
+export function pairedProbe(deploy:Extract<ProviderEvent,{kind:'deployment'}>,probe?:ProviderEvent):probe is Extract<ProviderEvent,{kind:'recovery'}>{
+  return probe?.kind==='recovery'&&probe.outcome==='confirmed'&&probe.operationId===deploy.operationId&&
+    probe.externalId===deploy.deployment&&probe.runId===deploy.runId&&probe.manifest===deploy.manifest&&
+    probe.project===deploy.project&&probe.workId===deploy.workId&&probe.repository===deploy.repository&&probe.provider===deploy.provider&&
+    probe.base===deploy.base&&probe.code===deploy.code&&probe.digest===deploy.digest&&Date.parse(probe.at)>=Date.parse(deploy.at)
+}
+
 // A first receipt closes the reservation, not the investigation. A late
 // probe may require a read of the same job, never another production write.
 export function rolloutIssue(candidate:Row,a:Row){
@@ -58,7 +67,7 @@ export function rolloutIssue(candidate:Row,a:Row){
   const latest=Math.max(observedAt,result?sampledAt(candidate,result):observedAt,recovery?sampledAt(candidate,recovery):observedAt)
   const at=Number.isFinite(latest)?new Date(latest).toISOString():a.observed.at??a.intent.at
   const issue={action:a.action,approvalId:a.id,at,reason:'发布回执与批准或后续核查不符，请核对原操作号',recheck:false}
-  if(!Number.isFinite(latest)||!Number.isFinite(Date.parse(a.intent.at)))return issue
+  if(!Number.isFinite(latest)||!reservationTime(a.intent.at))return issue
   if(a.observed.reviewRequired||!a.observed.absent&&!a.observed.permitted)return issue
   if(a.observed.absent){
     // Older snapshots could close an operation on an absent poll even after
@@ -66,6 +75,10 @@ export function rolloutIssue(candidate:Row,a:Row){
     if(a.intent.externalId)return {...issue,recheck:!result}
     if(result||recovery?.kind!=='recovery'||recovery.outcome!=='absent'||recovery.code!==candidate.code||
        recovery.digest!==candidate.artifactDigest||candidate.base&&candidate.base!==recovery.base)return issue
+    // A lookup at the reservation boundary cannot rule out a concurrent
+    // write. Older snapshots may have closed on that first observation.
+    if(!(sampledAt(candidate,recovery)>Date.parse(a.intent.at)))
+      return {...issue,recheck:true,reason:'未发生的依据不晚于原预留，请按原操作号重新核对'}
     return
   }
   const query={...issue,recheck:true}
@@ -76,8 +89,7 @@ export function rolloutIssue(candidate:Row,a:Row){
      sampledAt(candidate,recovery)<Date.parse(a.intent.at)||
      recovery.outcome==='absent'&&sampledAt(candidate,recovery)>=sampledAt(candidate,result)||
      recovery.outcome==='confirmed'&&recovery.externalId!==external))return query
-  if(result.kind==='deployment'&&(result.health==='unknown'||recovery?.kind!=='recovery'||recovery.outcome!=='confirmed'||
-      recovery.probe==='unknown'||sampledAt(candidate,recovery)<Date.parse(result.at))||
+  if(result.kind==='deployment'&&(result.health==='unknown'||!pairedProbe(result,recovery)||recovery.probe==='unknown')||
      result.kind==='rollback'&&(result.health==='unknown'||result.probe==='unknown')){
     return {...query,reason:'已收到操作回执，等待同一部署的健康检查和业务探针'}
   }
@@ -97,10 +109,9 @@ export function unsettledRollout(candidate:Row){
 // Release registration and later incident closure must agree on the same
 // deployment, backup and business check. A late sample can change the result.
 export function confirmsDeployment(candidate:Row,deploy:Extract<ProviderEvent,{kind:'deployment'}>,launch:Row,probe?:ProviderEvent){
-  return probe?.kind==='recovery'&&!!deploy.operationId&&probe.operationId===deploy.operationId&&probe.externalId===deploy.deployment&&
-    probe.outcome==='confirmed'&&probe.probe==='passed'&&probe.compatible&&probe.backup===launch.backup&&
-    probe.rollbackBuild===launch.rollbackBuild&&probe.rollbackBuild!==deploy.runningBuild&&
-    sampledAt(candidate,probe)>=Date.parse(deploy.at)
+  return pairedProbe(deploy,probe)&&deploy.code===candidate.code&&deploy.digest===candidate.artifactDigest&&
+    probe.probe==='passed'&&probe.compatible&&probe.backup===launch.backup&&
+    probe.rollbackBuild===launch.rollbackBuild&&probe.rollbackBuild!==deploy.runningBuild
 }
 
 // A signed matching event can acknowledge the exact original action. A new
@@ -121,10 +132,15 @@ export function unresolvedIntents(candidate:Row,environment?:string){
       realized.kind==='build'&&realized.build!==candidate.build))return true
     if(recovery?.kind==='recovery'){
       if(recovery.outcome==='unknown'||recovery.code!==candidate.code||recovery.digest!==candidate.artifactDigest||
-        candidate.base&&recovery.base!==candidate.base||Date.parse(recovery.at)<Date.parse(intent.at)-60000)return true
-      if(recovery.outcome==='absent'&&(realized||intent.confirmedEvent||intent.externalId||intent.recoveryConfirmed))
-        return !realized||sampledAt(candidate,realized)<=sampledAt(candidate,recovery)
-      return false
+        candidate.base&&recovery.base!==candidate.base)return true
+      if(recovery.outcome!=='absent')return Date.parse(recovery.at)<Date.parse(intent.at)-60000
+      // Identical polls keep the original event. Only a fresh observation
+      // may clear the reservation. A known effect still needs a later read.
+      const checked=sampledAt(candidate,recovery),reservedAt=reservationTime(intent.at)
+      if(!reservedAt||checked<Date.parse(reservedAt)-60000)return true
+      if(realized||intent.confirmedEvent||intent.externalId||intent.recoveryConfirmed)
+        return !realized||!(sampledAt(candidate,realized)>checked)
+      return !(checked>Date.parse(reservedAt))
     }
     return !intent.confirmedEvent
   })
@@ -206,6 +222,8 @@ export function assurance(ctx:Context,req:Row,candidate:Row|undefined,purpose:bo
       !required.size||[...required].some(name=>build.checks.filter(c=>c.name===name).length!==1))return blocked(waits.checks[0])
   const environment=release?rules.production:req.autonomy.environment
   if(!environment)return blocked('尚未给此候选登记可核对的目标环境')
+  if(release&&(current.some(e=>e.kind==='rollback')||candidate.rollouts?.some((a:Row)=>a.action==='rollback'&&a.intent)))
+    return blocked('已开始回退，停止当前版本的发布登记')
   const deploy=current.findLast((e):e is Extract<ProviderEvent,{kind:'deployment'}>=>e.kind==='deployment'&&e.environment===environment)
   if(!deploy)return blocked(waits.deployment[0],release?undefined:'deployment')
   if(!exact(deploy)||deploy.runningCode!==candidate.code||deploy.runningBuild!==build.build||deploy.health!=='passed'||
@@ -232,7 +250,6 @@ export function assurance(ctx:Context,req:Row,candidate:Row|undefined,purpose:bo
       !approved('merge',merged.operationId))return blocked('尚未核实同一批准下的实际合入提交')
     const launch=approved('release',deploy.operationId)
     if(!launch||Date.parse(deploy.at)<Date.parse(merged.at))return blocked('未核实当前部署的生产批准和执行顺序')
-    if(current.some(e=>e.kind==='rollback')||approvals.some(a=>a.action==='rollback'&&a.intent))return blocked('已开始回退，停止当前版本的发布登记')
     const record=deploy.operationId&&recovery.get(deploy.operationId)
     if(!record||!confirmsDeployment(candidate,deploy,launch,record))return blocked('缺少当前部署的备份、回退版本、兼容性或业务探针依据')
     proof.push(merged.eventId,record.eventId,launch.id)

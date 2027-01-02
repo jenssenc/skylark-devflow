@@ -198,7 +198,7 @@ test('自定义角色 · 按职责显示权限、分组选取、Agent 明细与�
   await button('个人中心',p).click()
   const center=p.locator('main[data-account-page]')
   await button('平台管理',center.locator('.df-ac-rail')).click()
-  await center.getByRole('button',{name:/^角色与权限/}).click()
+  await center.getByRole('button',{name:/^管理角色/}).click()
   await p.getByRole('tab',{name:/角色与权限/,selected:true}).waitFor()
   await p.reload()
   await p.getByRole('tab',{name:/角色与权限/,selected:true}).waitFor()

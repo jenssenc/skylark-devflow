@@ -44,7 +44,7 @@
 
 | 视角 | 平台提供的正式能力 | 治理与运行边界 |
 | :--- | :--- | :--- |
-| **面向外部 Agent · 标准化执行契约** | 通过 **MCP stdio / CLI / Watch / 常驻或定时 Worker** 主动获取项目知识、需求上下文、任务队列与实时收件（`devflow://inbox`），按授权完成拆分、开发、求助、修复、独立复验与托管交付核对 | 服务端按项目、职责、知识范围、执行时限与并发预算实时裁剪工具目录；绝不拉起桌面会话、不代调模型；交付者不可自行完成独立复验 |
+| **面向外部 Agent · 标准化执行契约** | 通过 **MCP stdio / CLI / Watch / 常驻或定时 Worker** 主动获取项目知识、需求上下文、任务队列与实时收件（`devflow://inbox`），按授权完成拆分、开发、求助、修复、独立复验与托管交付核对 | 服务端按当前授权提供工作与知识。仅显式绑定的本机连接器可唤醒指定的空闲 Codex 对话。模型由外部客户端调用，交付者不可自行复验 |
 | **面向团队成员 · 完整研发工作台 GUI** | 覆盖需求池、AI 提案矩阵、需求看板（看板拖拽 / 列表 / 甘特表 / 放大窗口）、提测时间范围筛选与 `.xlsx` 导出、子任务编辑、Bug 大屏缩放预览、版本发布检查与可选工时模块 | 随时监督执行队列、答复决策、调整排期或人工接管；零 Agent 亦可作为完整人工研发管理平台独立运行 |
 
 ---
@@ -206,17 +206,20 @@ NODE_ENV=production npm start
 
 ## 接入外部 Agent 执行端
 
-在顶栏 **「Agent 授权」** 为每个外部执行端分别签发本项目独立令牌，并在需要时于「Skill 管理 → 项目知识」维护业务规则与「Agent 视角」预览：
+在顶栏 **「Agent 授权」** 为每个执行端分别选择动作与有效期。需要项目背景时，按职责开放项目介绍、现行业务知识和项目记忆。可在「Skill 管理 → 项目知识」维护规则并预览 Agent 视角。
 
-1. **配置协作模式**：项目默认纯人工；混合模式允许执行端按编号领取；全自动模式允许常驻或定时 Worker 持续主动取活。
-2. **接入 MCP 客户端（推荐）**：在 Claude Code、Codex、Cursor 等客户端添加 stdio MCP 服务，启动命令为 `node`，参数为 `connector/mcp.ts` 的绝对路径，并通过安全环境注入 `DEVFLOW_PROJECT`、`DEVFLOW_TOKEN` 与 `DEVFLOW_URL`（远端服务强制 HTTPS）。
-3. **CLI 检查与监听**：
+1. **配置协作模式**。项目默认纯人工。混合模式允许执行端按编号领取。全自动模式下云雀可向已连接的执行端推送可办工作，也保留常驻或定时取活。
+2. **接入 MCP 客户端**。签发或轮换后复制配置，保存在客户端的私有设置中。本机 stdio 使用执行机上的连接器目录。远程 MCP 须绑定实际部署的 HTTPS 地址。客户端启动后先读项目简报，按职责核对进度、依据和可办工作。
+3. **接入 CLI**。签发时复制私有配置，按首行说明保存，再从专用工作目录运行「复制接入命令」所得命令。若已在进程环境中配置 `DEVFLOW_URL`、`DEVFLOW_PROJECT` 和 `DEVFLOW_TOKEN`，也可在仓库根目录运行以下命令。
    ```bash
    node connector/cli.ts tools
-   node connector/cli.ts get_project_context
+   node connector/cli.ts connect
    node connector/cli.ts listen
    ```
-4. **常驻 / 定时 Worker**：配合已审查的本地适配器运行 `node connector/worker.ts`（或加 `--once` 配合外部定时器单轮执行），支持默认 `sandbox` 沙箱与受控 `trusted` 模式。
+4. **常驻 / 定时 Worker**。配合已审查的本地适配器运行 `node connector/worker.ts`（或加 `--once` 配合外部定时器单轮执行），支持默认 `sandbox` 沙箱与受控 `trusted` 模式。
+
+5. **[接收主动派工](connector/README.md#dispatch)**。在线 MCP 和 CLI 用 `wait_for_dispatch`，常驻 Worker 可配置 `DEVFLOW_DISPATCH=1`。需要自动唤醒时，在「查看授权」选择允许唤醒的场景，复制绑定模板，填好专用对话和目录，在执行机用检查命令核对配置及授权。确认就绪后再运行唤醒命令，连接器会核对对话是否空闲。只签发或订阅消息不会启动对话。
+6. **[核对项目与协作依据](connector/README.md#role-brief)**。产品查看新风险与已有提案，研发核对原需求、前置依赖和历史交付，测试对照验收条款独立复测。需要澄清时在原需求点名同事，收到消息后按原文答复或签收。
 
 详细协议参数、实时收件、沙箱边界、托管交付与联验说明见 **[connector/README.md](connector/README.md)**（[项目知识读取](connector/README.md#project-knowledge) · [自主执行与预检](connector/README.md#awf-planning) · [双 MCP 并发基准](connector/README.md#agent-bench)）。
 

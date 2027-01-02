@@ -36,6 +36,7 @@ export type Task = Entity & {
 export type Attachment = { id?: string; name: string; url: string; size?: number; mime?: string }
 export type PrototypeRow = {item:string, value:string}
 export type Requirement = Entity & {
+  mergedInto?: string, mergedFrom?: {id:string,source:string,title:string,revision:number}[], mergeRevision?:number,
   signingConflict?:boolean,
   completedAt?:string,
   bodyMarks?:import('../types').BodyMarks,
@@ -44,11 +45,11 @@ export type Requirement = Entity & {
     budget?:{limit:number,unit:string,actual:number|null,history:{at:string,prior:number,limit:number,unit:string,reason:string,byId:string}[]},
     cleanup?:{at:string,build:string,deployment:string,outcome:'removed'|'retained'|'failed',evidence:string}[],
     repairRoute?:{revision:number,source?:string,release?:string,key?:string,channel?:'monitor'|'feedback'|'ticket',expiresAt?:string,consumed?:{id:string},revoked?:boolean},
-    intake?:{at:string,detail:string},materialIssues?:string[],previewNotice?:{id:string,time:string},recheckSignoff?:boolean,
+    intake?:{at:string,detail:string},materialIssues?:string[],previewNotice?:{id:string,time:string},recheckSignoff?:boolean,previewRestored?:boolean,reviewRun?:string,
     coordination?:{id:string,task:string,reason:string,kind:'change'|'failure'|'dependency'},
     adjustments?:{id:string,at:string,task:string,by:string,reason:string,evidence:string,added:string[],reordered:string[],declined:boolean,supportTask?:string}[],
     sources?:{kind:'task'|'bug',id:string,title:string,round:number,build:string,code:string,tester?:string,verdict?:string}[],
-    hosted?:{at:string,detail:string}[],hostedWait?:string,hasHostedRecords?:boolean,
+    hosted?:{at:string,detail:string}[],hostedWait?:string,hasHostedRecords?:boolean,hasReviewHistory?:boolean,
     planning?:{runId:string,revision:number,scopeRevision:number,evidence:string,taskIds:string[]},
     coverage?:{id:string,term:string,work:{id:string,round?:number,verified:boolean}[]}[],
     code?:string,manifest?:string,providerStamp?:string,risk?:string,evidence?:string,results?:{id:string,term:string,evidence:string,pass?:boolean}[],
@@ -79,7 +80,7 @@ export type Snapshot = {
 }
 export function unique(values: string[]) { return [...new Set(values.filter(Boolean))] }
 export function unreadRejections(rows:Requirement[],actorId:string){
-  return rows.flatMap(req=>(req.rejections??[]).filter(n=>n.recipientId===actorId&&!n.readAt).map(notice=>({req,notice})))
+  return rows.flatMap(req=>closed(req)?[]:(req.rejections??[]).filter(n=>n.recipientId===actorId&&!n.readAt).map(notice=>({req,notice})))
     .sort((a,b)=>b.notice.time.localeCompare(a.notice.time))
 }
 export function lines(s = '') { return unique(s.split(/\r?\n/).map(s => s.trim())) }
@@ -228,7 +229,8 @@ export function formatTestRangeLabel(from?: string, to?: string, today?: string)
 function searchRequirement(row:Requirement, query:string, index?:WeakMap<Requirement,string>){
   let text=index?.get(row)
   if(text===undefined){
-    text=[row.id,row.title,row.author,row.owner,...row.tasks.flatMap(task=>[task.id,task.title,task.owner])].join(' ').toLowerCase()
+    text=[row.id,row.title,row.author,row.owner,...(row.mergedFrom??[]).flatMap(old=>[old.id,old.title,old.source]),
+      ...row.tasks.flatMap(task=>[task.id,task.title,task.owner])].join(' ').toLowerCase()
     index?.set(row,text)
   }
   return text.includes(query)
@@ -339,6 +341,7 @@ export function queue(data: Snapshot, user: Person, index=executionIndex(data)):
   const undecided=new Set(data.decisions.filter(item=>item.state==='待决策').map(item=>item.req))
   const held = (id: string,kind='task') => executionHeld(index.latest.get(kind+'/'+id),me)
   for (const req of data.requirements) {
+    if (req.mergedInto) continue
     const own = req.owner === me, mine = ownsRequirement(user,req)
     const add = (tab: number, type = '需求') => items.push({type, req, tab, id: req.id, title: req.title,
       owner: tab===4 && req.hold ? req.hold.owner : req.owner, updated: req.updated, state: requirementStatus(req),

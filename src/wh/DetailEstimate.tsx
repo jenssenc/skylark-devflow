@@ -90,7 +90,7 @@ export function EffortSummary({ reqId }: { reqId: string }) {
             </WhCard>
           </div>
           {detail.canDetail ? <details className="whQuickRecords" key={String(allTime)}>
-            <summary>逐笔记录 · {detail.entries.length} 笔</summary>
+            <summary>查看逐笔记录 · {detail.entries.length} 笔</summary>
             {(detail.workItems.length > 1 || detail.workItems.some(item => item.estimateDays !== null)) && <WorkItems detail={detail} />}
             <WhRecordsTable rows={detail.entries} historyByEntry={detail.historyByEntry} />
           </details> : <small>当前权限仅可查看汇总。</small>}

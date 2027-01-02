@@ -1,5 +1,7 @@
 import { fail, uid, type Context } from '../core.ts'
+import { clearRequirementLifecycleNotices } from '../work/notices.ts'
 import { gate, planned, relevantBugs } from './gate.ts'
+import { releasedOrigin } from '../../src/work/proposalOrigin.ts'
 import { preview } from './preview.ts'
 import { change, choice, conflict, denied, eligibleHuman, entity, event, expected, human, invalid, optional, required, stamp, state, strings, unsupported, type Row } from './shared.ts'
 
@@ -87,7 +89,8 @@ function requirementSnapshot(r: Row) {
     id: t.id, title: t.title, revision: t.revision, code: t.code, build: t.build,
     end: t.end, owner: t.owner, dependsOn: t.dependsOn ?? [], delivery: t.rounds.at(-1),
   }))
-  return { id: r.id, title: r.title, revision: r.revision, source: r.source, acceptance: r.acceptance, tasks }
+  return { id: r.id, title: r.title, revision: r.revision, source: r.source, acceptance: r.acceptance, tasks,
+    ...(r.mergedFrom?.length && {mergedFrom: r.mergedFrom.map(({id,source}:Row)=>({id,source}))}) }
 }
 function release(ctx: Context, version: Row, p: Row) {
   human(ctx, 'release')
@@ -134,13 +137,14 @@ function release(ctx: Context, version: Row, p: Row) {
   })
   data.releases.unshift(release)
   for (const r of scope) {
+    clearRequirementLifecycleNotices(ctx, r, true)
     const log = { by: actor.name, byId: actor.id, action: '登记上线 ' + version.name + ' · ' + build, time: now }
     change(ctx, 'requirement.released', r, { stage: '已上线', release: release.id, logs: [...(r.logs ?? []), log] },
       { req: r.id, stage: '已上线', release: release.id })
   }
   const included = new Set(result.requirements)
   for (const proposal of data.proposals) {
-    if (proposal.state === '已采纳' && included.has(proposal.req)) {
+    if (proposal.state === '已采纳' && (included.has(proposal.req) || releasedOrigin(release,proposal.req,proposal.id))) {
       change(ctx, 'proposal.published', proposal, { state: '待复盘', release: release.id, releasedAt: now, visibleAt },
         { req: proposal.req, release: release.id })
     }

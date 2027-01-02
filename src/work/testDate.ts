@@ -24,10 +24,14 @@ export function testDateStatus(r:Requirement,today:string,tomorrow:string,releas
     tone:late?'red':risk?'orange':d===today?'blue':''}
 }
 
+export function testDateNoticeActive(req:Pick<Requirement,'state'|'stage'|'testSubmittedAt'>){
+  return req.state==='已排期'&&!req.testSubmittedAt&&!['待测试','已验收','已上线'].includes(req.stage)
+}
+
 export function testDateNotices(rows:Requirement[],user:Person){
   if(user.kind!=='human'||!hasDuty(user,'pm'))return []
   return rows.flatMap(req=>{
     const notice=req.testDateNotice
-    return notice?.pending.includes(user.id)?[{req,notice}]:[]
+    return testDateNoticeActive(req)&&notice?.pending.includes(user.id)?[{req,notice}]:[]
   }).sort((a,b)=>b.notice.time.localeCompare(a.notice.time))
 }

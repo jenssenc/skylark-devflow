@@ -6,7 +6,7 @@ import {Bug,Clock3,Eye,GitBranch,HandHelping,MessageCircle,Pencil,RotateCcw,User
 import {Alert,Input,Textarea} from '../ui'
 import {canWh,QuickHoursModal,useInlineHours,useClaimEstimate} from '../workHours'
 import {TestDateChoices,useCompletion} from './TestDateField'
-import {Btn,Checks,Fact,Link,Reference,Sheet,Status,Who,useFields} from './controls'
+import {Btn,Checks,Fact,Link,RecordLink,Reference,Sheet,Status,Who,useFields} from './controls'
 import {isBlocking} from './blockers'
 import {useWork} from './context'
 import {canWork,canSplit,canEditTask,canDeliverRequirement,canDiscussRequirement,canHandoff,canRedirect,canPlan,canTest,closed,dependencies,ends,lines,onHold,stamp,unique,type Requirement,type Task} from './model'
@@ -49,7 +49,7 @@ export function Split({r}:{r:Requirement}){
   function submitShortcut(e:React.KeyboardEvent<HTMLTextAreaElement>){
     if((e.metaKey||e.ctrlKey)&&e.key==='Enter'){e.preventDefault();e.currentTarget.form?.requestSubmit()}
   }
-  return <Sheet title="拆分子任务" label="添加子任务" close={close} disabled={rev.changed||!canSplit(user,rev.base)||!!outside.length} submit={submit}>
+  return <Sheet title="拆分子任务" label="添加子任务" dirty={fields.changed||!!dependsOn.length} close={close} disabled={rev.changed||!canSplit(user,rev.base)||!!outside.length} submit={submit}>
     {rev.notice}<Reference item={rev.base}/>
     <Textarea className="work-title-area" label="子任务名称" rows={3} required placeholder={autonomous?'每行一项，可用需求中的方向加冒号开头':'每行一项，可用前端、后端、测试等开头自动识别方向'} value={v.title||''} onChange={e=>set('title',e.target.value)} onKeyDown={submitShortcut}/>
     {rows.length>0&&<small className="work-split-preview" aria-live="polite">将创建 {rows.length} 项 · {rows.map(row=>row.end).join('、')}</small>}
@@ -492,8 +492,8 @@ export function TaskDialog({r,task,requestId}:{r:Requirement,task:Task,requestId
     {stage&&<>
       {mode==='deliver'&&<Section id={delivery.contextId} title="所属需求、交付要求与协作">{related}</Section>}
       {(mode==='deliver'||mode==='claim')&&queue?.reason&&!currentRun?.tab&&<small>受托队列 · {queue.reason}</small>}
-      {mode==='resume'?<details><summary>交接与开发记录</summary>{records}</details>:records}
-      {history.length>0&&<details><summary>协助记录 · {history.length}</summary>{history.map((a,i)=><p key={a.id??i}>{a.by} → {a.helper} · {a.reason}　{a.resolvedBy} {a.withdrawn?'已撤回':a.declined?'无法协助':a.resolvedAt?'已回复':'等回复'} {a.result}</p>)}</details>}
+      {records}
+      {history.length>0&&<RecordLink title={'协助记录 · '+history.length+' 条'}>{history.map((a,i)=><p key={a.id??i}>{a.by} → {a.helper} · {a.reason}　{a.resolvedBy} {a.withdrawn?'已撤回':a.declined?'无法协助':a.resolvedAt?'已回复':'等回复'} {a.result}</p>)}</RecordLink>}
     </>}
     {mode==='invalidate'&&<>{staleInvalid&&<Alert tone="warning" title="所选条款已变化"><Link onClick={()=>setInvalid(invalid.filter(term=>applicable.includes(term)))}>清除已移除的条款后核对</Link></Alert>}{!!graph.recheck.length&&<Alert title="关联任务也将重新验证" tone="warning">{graph.recheck.map(s=>s.id+' · '+s.title).join('、')}</Alert>}<Checks label="复验范围（留空为全部）" value={invalid} onChange={setInvalid} items={applicable.map(id=>({id,label:id}))}/>{field('reason','复验原因','说明接口、环境或条款的变化','area',true)}</>}
     <QuickHoursModal target={quickHours?{targetKind:'task',targetId:t.id,title:t.title,reqId:req.id}:null} close={()=>setQuickHours(false)}/>

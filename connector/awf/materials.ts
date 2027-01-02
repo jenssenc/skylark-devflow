@@ -7,7 +7,8 @@ import {digest} from './files.ts'
 const textTypes=new Set(['text/plain','text/markdown','text/csv','text/html','application/json'])
 const imageTypes=new Set(['image/jpeg','image/png','image/webp'])
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
-const unavailable=(reason:string)=>new ApiError(409,'MATERIAL_MISSING','本步项目资料'+reason+'，请核对后再交回')
+const unavailable=(reason:string,position?:number)=>Object.assign(
+  new ApiError(409,'MATERIAL_MISSING','本步项目资料'+reason+'，请按原单提示核对'),position?{materialPosition:position}:{})
 const contentType=(value:unknown)=>typeof value==='string'?value.split(';')[0].trim().toLowerCase():''
 
 // Keep identity, bytes and the actual extracted text together. Neither the
@@ -136,16 +137,16 @@ export function materialInputs(context:Json,run:Json,readers?:readonly string[])
   const repair=run.kind==='bug'&&run.action===flow.step&&(flow.step==='fix'||flow.step==='verify')
   const review=run.kind==='requirement'&&run.action==='verify'&&flow.step==='review'
   const bugs=new Set<string>(review&&Array.isArray(context.bugs)?context.bugs.map((b:Json)=>b.id):[])
-  for(const ref of attachments){
+  for(const [index,ref] of attachments.entries()){
     if(!ref||typeof ref!=='object'||Array.isArray(ref)||ref.kind!=null&&!['attachment','bugMedia'].includes(ref.kind))
-      throw unavailable('清单包含无法识别的来源')
+      throw unavailable('清单包含无法识别的来源',index+1)
     if(ref.kind!=='bugMedia'){
       const format=documentType(contentType(ref.mime))
-      if(readers&&format&&!readers.includes(format))throw unavailable('缺少 '+format.toUpperCase()+' 正文读取工具')
+      if(readers&&format&&!readers.includes(format))throw unavailable('缺少 '+format.toUpperCase()+' 正文读取工具',index+1)
       continue
     }
     if(!repair&&!review||ref.bug!==undefined&&(repair?ref.bug!==run.workId:!bugs.has(ref.bug)))
-      throw unavailable('中的缺陷媒体不属于本轮修复、复测或整单回归范围')
+      throw unavailable('中的缺陷媒体不属于本轮修复、复测或整单回归范围',index+1)
   }
   return attachments.length?materials:undefined
 }
@@ -161,7 +162,10 @@ export async function readMaterials(config:Config,materials:Json,signal:AbortSig
     signal.throwIfAborted()
     const media=ref?.kind==='bugMedia',route=media?'media/':'attachments/'
     const source=media&&typeof ref.bug==='string'&&/^[\w-]{1,64}$/.test(ref.bug)?ref.bug+' ':''
-    const fail=(reason:string)=>unavailable('第 '+(index+1)+' 项 '+source+(media?'缺陷复现媒体':'附件')+reason)
+    // Position refers to the original manifest, before duplicate references
+    // are collapsed. A total limit is a property of the whole set.
+    const fail=(reason:string,batch=false)=>unavailable('第 '+(index+1)+' 项 '+source+(media?'缺陷复现媒体':'附件')+reason,
+      batch?undefined:index+1)
     const prefix='/api/projects/'+config.project+'/'+route
     const id=typeof ref?.url==='string'&&ref.url.startsWith(prefix)&&ref.url.slice(prefix.length)
     if(!id||!uuid.test(id)||(media||ref.id!=null)&&ref.id!==id)throw fail('路径、项目或编号不符')
@@ -181,8 +185,8 @@ export async function readMaterials(config:Config,materials:Json,signal:AbortSig
       }
       continue
     }
-    if(files.size>=limits.files)throw fail('超出单次 '+limits.files+' 份资料上限')
-    if(media&&(images>=limits.images||bytes+ref.size>limits.totalBytes))throw fail('超出 '+limits.images+' 张图片或资料合计 '+limits.totalBytes+' 字节上限')
+    if(files.size>=limits.files)throw fail('超出单次 '+limits.files+' 份资料上限',true)
+    if(media&&(images>=limits.images||bytes+ref.size>limits.totalBytes))throw fail('超出 '+limits.images+' 张图片或资料合计 '+limits.totalBytes+' 字节上限',true)
     try{
       const res=await fetch(base+key,{redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(config.timeout??10000)]),
         headers:{authorization:'Bearer '+config.token,'accept-encoding':'identity'}})
@@ -192,8 +196,11 @@ export async function readMaterials(config:Config,materials:Json,signal:AbortSig
       const issue=res.status!==200||res.headers.has('content-range')||res.headers.has('content-encoding')&&res.headers.get('content-encoding')!=='identity'?'无法按当前权限完整读取':
         !isImage&&!document&&(media||!textTypes.has(mime))?'格式不支持':
         !/^\d+$/.test(size)||!Number.isSafeInteger(length)||length<1||!match(mime,length)?'类型、长度或版本不匹配':
-        length>(isImage?limits.imageBytes:document?limits.totalBytes:limits.textBytes)||bytes+length>limits.totalBytes||isImage&&images>=limits.images?'大小或图片数量超过读取上限':''
+        length>(isImage?limits.imageBytes:document?limits.totalBytes:limits.textBytes)?'大小超过读取上限':''
       if(issue){await res.body?.cancel();throw fail(issue)}
+      if(bytes+length>limits.totalBytes||isImage&&images>=limits.images){
+        await res.body?.cancel();throw fail('大小或图片数量超过读取上限',true)
+      }
       const reader=res.body?.getReader()
       if(!reader)throw fail('内容缺失')
       const content=Buffer.alloc(length)
@@ -221,7 +228,7 @@ export async function readMaterials(config:Config,materials:Json,signal:AbortSig
         if(mime==='application/json')JSON.parse(text)
         files.set(key,{...file,text})
       }
-      if(!isImage&&(textBytes+=Buffer.byteLength(files.get(key)!.text))>limits.totalTextBytes)throw fail('正文合计超出单轮 '+limits.totalTextBytes+' 字节上限')
+      if(!isImage&&(textBytes+=Buffer.byteLength(files.get(key)!.text))>limits.totalTextBytes)throw fail('正文合计超出单轮 '+limits.totalTextBytes+' 字节上限',true)
       bytes+=length
     }catch(err){signal.throwIfAborted();if(err instanceof ApiError)throw err;throw fail('无法读取或解析')}
   }

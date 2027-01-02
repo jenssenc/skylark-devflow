@@ -5,6 +5,9 @@ export const checksum=z.string().regex(/^[0-9a-f]{64}$/)
 const result=z.enum(['passed','failed','unknown'])
 const status=z.enum(['passed','failed','pending','unknown'])
 const at=z.iso.datetime({offset:true})
+// Old snapshots can lack the original reservation clock. Never replace it
+// with the takeover time, or let Date.parse guess a malformed date.
+export const reservationTime=(value:unknown)=>at.safeParse(value).data
 const common={provider:alias,project:z.uuid(),repository:alias,eventId:operationId,at,workId:id,runId:z.uuid(),
   code:commitId,base:commitId,manifest:checksum,digest:checksum}
 const pull={...common,pr:id,target:id,author:id}

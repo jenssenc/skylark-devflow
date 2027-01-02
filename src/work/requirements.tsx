@@ -25,6 +25,7 @@ import {scenarioText,type Scenario} from './scenario-data'
 import {similar} from './reuse'
 import {Discussion, HistoryView} from './discussion'
 import {TestDateChoices,useCompletion} from './TestDateField'
+import {useRequirementNotices} from './Assistance'
 import {downloadRequirementsExcel} from './exportExcel'
 
 function downloadChecklist(r:Requirement){
@@ -42,7 +43,7 @@ export function Source({r,attribution=false}:{r:Requirement,attribution?:boolean
 export function Pool() {
   const {data,user,project,open,id,selected,can,poolFilters:f,setPoolFilters:change,go,setTab,searchIndex,returnLabel,back,notify}=useWork()
   const [exporting,setExporting]=useState(false)
-  const all=data.requirements.filter(r=>!r.version)
+  const all=data.requirements.filter(r=>!r.version&&!r.mergedInto)
   const rows=matched(all,f,searchIndex)
   const other=!rows.length&&f.status&&(f.q?.trim()||f.tag||f.by||f.hot||f.unread)?matched(all,{...f,status:''},searchIndex):[]
   const status=other.length?requirementStatus(other[0]):''
@@ -225,7 +226,7 @@ export function Editor({req:r,scenario}:{req?:Requirement,scenario?:Scenario}) {
           />
           <Who name={r?.author||user.name}/>
         </div>
-        {!r&&similar(v.title,data.requirements).map(x=><small key={x.id} className="work-req-similar">可能已有能力 · <Link onClick={()=>show(x)}>{x.id} · {x.title} · {requirementStatus(x)}</Link></small>)}
+        {!r&&similar(v.title,data.requirements.filter(x=>!x.mergedInto)).map(x=><small key={x.id} className="work-req-similar">可能已有能力 · <Link onClick={()=>show(x)}>{x.id} · {x.title} · {requirementStatus(x)}</Link></small>)}
         <div className="work-req-meta-strip">
           {!r&&pm&&<div className="work-req-meta-pick">{choice('version','计划版本',['暂不排期',...versions])}</div>}
           {!r&&pm&&<div className="work-req-meta-pick">{choice('owner','负责人',['未指派',...owners])}</div>}
@@ -280,10 +281,11 @@ export function RequirementDialog({panel}:{panel:Extract<Panel,{kind:'evaluate'|
   const {kind,req:r}=panel
   const versions=schedulingVersions(data.versions)
   const live=data.requirements.find(x=>x.id===r.id)
+  useRequirementNotices(kind==='evaluate'?(live??r):undefined,kind==='evaluate'&&tab===0)
   const now=useExpiry([kind==='accept'?(live??r).executionSummary?.expiresAt:undefined])
   const hasPrototype=kind==='evaluate'&&!!live&&!!(live.prototypes?.length||live.prototypeTitle||live.prototypeBody||live.prototypeRules?.length||live.prototypeCopy?.length||
     (permitsDuty(user,'request','pm')&&adoptedDraft(live,data.proposals)))
-  const sections=hasPrototype?[0,3,1,2]:[0,1,2]
+  const sections=(hasPrototype?[0,3,1,2]:[0,1,2]).filter(section=>section!==1||!(live??r).mergedInto)
   const evaluationTab=Math.max(0,sections.indexOf(tab))
   const evaluationPanel=useTabPanel(evaluationTab)
   const rev=useRevision(r,live,kind==='claim')
@@ -318,21 +320,24 @@ export function RequirementDialog({panel}:{panel:Extract<Panel,{kind:'evaluate'|
   switch(kind){
     case 'evaluate': {
       const row=live||r, rejected=row.state==='已否决'
+      const target=row.mergedInto&&data.requirements.find(x=>x.id===row.mergedInto)
       const decide=can('decide')&&permitsDuty(user,'decide','pm')
-      const actionable=rejected?decide:pm
-      return <Sheet title="需求评估" wide close={close} label={actionable?rejected?'恢复评估':'排期与加急':undefined}
+      const actionable=!row.mergedInto&&(rejected?decide:pm)
+      return <Sheet title={row.mergedInto?'原需求记录':'需求评估'} wide close={close} label={actionable?rejected?'恢复评估':'排期与加急':undefined}
         submit={actionable?()=>rejected?run('restore'):open({kind:'schedule',req:row}):undefined} disabled={!live||rejected&&rev.changed}
-        other={<>{decide&&!rejected&&<Btn variant="danger" onClick={()=>open({kind:'reject',req:row})}>否决</Btn>}{can('request')&&(permitsDuty(user,'request','pm')||!rejected&&ownsRequirement(user,row))&&<Tool label="编辑需求" icon={Pencil} onClick={()=>open({kind:'edit',req:row})}/>}</>}>
+        other={!row.mergedInto&&<>{decide&&!rejected&&<Btn variant="danger" onClick={()=>open({kind:'reject',req:row})}>否决</Btn>}{can('request')&&(permitsDuty(user,'request','pm')||!rejected&&ownsRequirement(user,row))&&<Tool label="编辑需求" icon={Pencil} onClick={()=>open({kind:'edit',req:row})}/>}</>}>
         <div className="work-optional work-evaluate">
           <div className="work-evaluate-head">
             <div className="row wrap work-evaluate-top">
               <b>{row.id}</b>
               <Status s={row.state}/>
+              {target&&<Link onClick={()=>show(target)}>查看合并后的需求 {target.id}</Link>}
+              {!!row.mergedFrom?.length&&<Link onClick={()=>setTab(2)}>查看合并来源</Link>}
               {row.urgent&&<Urgent/>}
               <span className="grow"/>
               <Who name={row.author}/>
-              {canWh(user,'wh_summary')&&user.workHours?.planning&&<Link icon={History} onClick={()=>go('wh-estimate',row.id)}>历史估时参考</Link>}
-              {canWh(user,'wh_log')&&<Link icon={Clock3} onClick={()=>setQuickHours(true)}>登记工时</Link>}
+              {!row.mergedInto&&canWh(user,'wh_summary')&&user.workHours?.planning&&<Link icon={History} onClick={()=>go('wh-estimate',row.id)}>历史估时参考</Link>}
+              {!row.mergedInto&&canWh(user,'wh_log')&&<Link icon={Clock3} onClick={()=>setQuickHours(true)}>登记工时</Link>}
             </div>
             <QuickHoursModal target={quickHours?{targetKind:'requirement',targetId:row.id,title:row.title,reqId:row.id,defaultKind:'需求分析'}:null} close={()=>setQuickHours(false)}/>
             <div className="row wrap work-evaluate-title-row">
@@ -341,7 +346,7 @@ export function RequirementDialog({panel}:{panel:Extract<Panel,{kind:'evaluate'|
             </div>
           </div>
           <div {...evaluationPanel} className="work-evaluate-panel">
-            {tab===1?<Discussion r={row}/>:tab===2?<HistoryView r={row}/>:tab===3&&hasPrototype?<PrototypeView key={row.id} r={row}/>:
+            {tab===1&&!row.mergedInto?<Discussion r={row}/>:tab===2?<HistoryView r={row}/>:tab===3&&hasPrototype?<PrototypeView key={row.id} r={row}/>:
             <article className="prose work-evaluate-prose">
               {rejected&&<Alert title="否决原因" tone="warning">{row.reason||'未记录否决原因'}</Alert>}
               {!rejected&&row.reason&&<Alert title="已恢复评估 · 上次否决原因" tone="info">{row.reason}</Alert>}
@@ -354,14 +359,14 @@ export function RequirementDialog({panel}:{panel:Extract<Panel,{kind:'evaluate'|
                 </div>
                 <div className="row wrap work-detail-meta-row">
                   <span><b>涉及范围</b>　{row.ends.join('、')||'等待确认'}{row.tag?`　·　${row.tag}`:''}</span>
-                  <EstimateField key={'eval-est-'+row.id} req={{id:row.id,title:row.title,ends:row.ends}}/>
+                  {!row.mergedInto&&<EstimateField key={'eval-est-'+row.id} req={{id:row.id,title:row.title,ends:row.ends}}/>}
                   {row.owner&&<span><b>意向负责人</b>　<Who name={row.owner}/></span>}
                   {row.tasks.length>0&&<span><b>关联子任务</b>　{row.tasks.length} 项</span>}
                 </div>
               </div>
               {row.desc?<WorkBody text={row.desc} marks={row.bodyMarks} id={row.id}/>:<p className="noteText">暂无说明</p>}
               <div className="row tags wrap work-detail-files">
-                <Btn icon={ArrowDownToLine} className="filebtn" title="根据当前需求与验收条款导出 Markdown 验收清单" onClick={()=>downloadChecklist(row)}>导出验收清单</Btn>
+                {!row.mergedInto&&<Btn icon={ArrowDownToLine} className="filebtn" title="根据当前需求与验收条款导出 Markdown 验收清单" onClick={()=>downloadChecklist(row)}>导出验收清单</Btn>}
                 {row.attachments?.map((a,i)=><AttachmentLink key={a.id??a.url+'-'+i} attachment={a}/>)}
               </div>
               <h2>验收条款</h2>
@@ -450,11 +455,12 @@ export function RequirementDialog({panel}:{panel:Extract<Panel,{kind:'evaluate'|
       const ready=acceptanceStep(row,!!blocks.length,!!pending.length,now)==='产品验收'
       const summary=row.executionSummary
       const providerStamp=r.executionSummary?.providerStamp
-      const stampChanged=providerStamp!==summary?.providerStamp||r.executionSummary?.manifest!==summary?.manifest||r.executionSummary?.build!==summary?.build
+      const reviewRun=r.executionSummary?.reviewRun
+      const stampChanged=providerStamp!==summary?.providerStamp||r.executionSummary?.manifest!==summary?.manifest||r.executionSummary?.build!==summary?.build||reviewRun!==summary?.reviewRun
       const candidateGap=summary&&!summary.verified?executionState(row,now):previewExpired(summary,now)?'预览已失效，请等待可体验版本后再验收':''
       const hasPreview=!!(row.design||row.baseline||summary?.preview||row.tasks.some(t=>t.rounds?.length))
       return <Sheet title="产品验收" {...common} label="确认验收" disabled={!ready||rev.changed||stampChanged||row.signingConflict}
-        other={hasPreview&&<Btn variant="ghost" onClick={()=>open({kind:'preview',req:row})}>预览交付</Btn>} submit={()=>run('accept',{evidence:v.evidence,...(providerStamp&&{providerStamp})})}>
+        other={hasPreview&&<Btn variant="ghost" onClick={()=>open({kind:'preview',req:row})}>预览交付</Btn>} submit={()=>run('accept',{evidence:v.evidence,...(providerStamp&&{providerStamp}),...(reviewRun&&{reviewRun})})}>
         {rev.notice}{head}
         {row.signingConflict&&<Alert tone="warning" title="你参与了本需求的开发或修复，请由其他产品负责人验收"/>}
         {stampChanged&&!rev.changed&&<Alert tone="warning" title="候选版本或受测环境已变化，请重新查看候选"/>}

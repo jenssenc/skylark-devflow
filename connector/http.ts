@@ -6,6 +6,7 @@ import { CallToolRequestSchema,ListToolsRequestSchema,ListResourcesRequestSchema
 import { WORKFLOW_PROTOCOL } from '../server/automation/contract.ts'
 import { api, ApiError, inboxSnapshot, safeError } from './api.ts'
 import { listTools, callTool } from './tools.ts'
+import {briefResource,briefUri,orientation} from './arrival.ts'
 import {remoteMcpResource} from '../src/mcpResource.ts'
 
 // HTTP carries both reads and writes in POST. During protocol negotiation
@@ -63,18 +64,20 @@ export function httpConnector(env=process.env){
         // Streamable HTTP is stateless here, even if the project API has SSE.
         return {...info,features:{...info.features,ready:'poll'}} as typeof info
       }}
+      let entry=''
       try{
         const info=await client.contract()
         if(info.project!==project||info.mcpResource!==mcpResource)throw new ApiError(409,'WORKFLOW_PROTOCOL','项目或接入地址不匹配')
         reconcile ||= info.protocol!==WORKFLOW_PROTOCOL
         if(reconcile&&!recoveryRequest(req.body))return res.code(409).send({code:'WORKFLOW_PROTOCOL'})
+        if(!reconcile&&(req.body as {method?:string})?.method==='initialize')entry=await orientation(client,false,info)
       }catch(error){
         const status=error instanceof ApiError&&[401,403,404,409].includes(error.status)?error.status:503
         if(status===401)res.header('WWW-Authenticate',challenge)
         return res.code(status).send({code:status===503?'SERVICE_UNAVAILABLE':'ACCESS_DENIED'})
       }
       const rpc=new Server({name:'skylark-devflow',version:'1.0.0'},{capabilities:reconcile?{tools:{}}:{tools:{},resources:{}},
-        instructions:reconcile?'协议版本不同，仅可核对接入契约及原操作回执。':'先读 get_project_context。按授权轮询。原操作结果未知先查 get_operation_result。'})
+        instructions:reconcile?'协议版本不同，仅可核对接入契约及原操作回执。':entry+'获准自动办理且有 dispatch 时用 wait_for_dispatch 等待派工。技术动作以原 dispatch 调用 claim_next。产品 accept 核对 list_product_work 及交付后，按原修订带 dispatched=true 调用 accept_requirement。原操作结果未知先查 get_operation_result。'})
       const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true})
       rpc.setRequestHandler(ListToolsRequestSchema,async()=>{
         const tools=await listTools(client)
@@ -85,8 +88,9 @@ export function httpConnector(env=process.env){
         catch(err){return {isError:true,content:[{type:'text',text:JSON.stringify(safeError(err))}]}}
       })
       const uri='devflow://inbox'
-      if(!reconcile)rpc.setRequestHandler(ListResourcesRequestSchema,async()=>({resources:[{uri,mimeType:'application/json',name:'本人收件箱'}]}))
+      if(!reconcile)rpc.setRequestHandler(ListResourcesRequestSchema,async()=>({resources:[{uri,mimeType:'application/json',name:'本人收件箱'},briefResource]}))
       if(!reconcile)rpc.setRequestHandler(ReadResourceRequestSchema,async({params})=>{
+        if(params.uri===briefUri)return {contents:[{uri:briefUri,mimeType:'application/json',text:JSON.stringify(await client.brief())}]}
         if(params.uri!==uri)throw new McpError(ErrorCode.InvalidParams,'资源不可用')
         const inbox=inboxSnapshot(await client.snapshot('inbox'))
         return {contents:[{uri,mimeType:'application/json',text:JSON.stringify(inbox)}]}

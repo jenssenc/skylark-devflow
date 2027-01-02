@@ -17,18 +17,20 @@ import type { ZodType } from 'zod'
 import { fail, uid, type Context } from '../core.ts'
 import { append } from '../work/signals.ts'
 import { executionContext } from './context.ts'
+import {canWaitForMaterials} from './material-readiness.ts'
 import { actions, agentCommands, commands, invalidField, management, STATELESS_AGENT_CAPABILITIES, type Capability, type Command, type Policy } from './contract.ts'
 import { dispatch } from './guard.ts'
 import {addressedComment,agentTargets,replyToMention} from './mentions.ts'
 import { change, completeMaintenance,investigateIncident, event, handoff, manage, transfer } from './lifecycle.ts'
 import { baseline, blockedByBug, candidates, checkRevision, conflict, deny, digest, findWork, incidentAccess,inScope, invalid, iso, liveReason, manager, activeAgent,
   now, policy, productInScope, readySince, rights, running, slotWait, verificationKey, type Candidate, type Row, type Work } from './queue.ts'
-import { itemView, overlaps, ownsRunAccess, pick, runView } from './view.ts'
+import { itemView, overlaps, ownsRunAccess, pick, reproductionMedia, runView } from './view.ts'
 import { costLimit, permits, policyForWork } from './limits.ts'
 import { materialize, schedule } from './maintenance.ts'
 export { CAPABILITIES } from './contract.ts'
 export { guard } from './guard.ts'
 export { pauseAgentRuns, reconcile, revokeRuns } from './lifecycle.ts'
+export {recheckMaterials} from './lifecycle.ts'
 export { activeAgent } from './queue.ts'
 export { publicData, toolData, taskData, workData } from './view.ts'
 
@@ -59,18 +61,50 @@ function startAction(p:Row,automatic:boolean){
   if(!requested('plan')||p.profile?.steps.includes('develop')&&!p.profile.steps.includes('plan'))return 'develop'
   if(p.profile?.steps.includes('plan')&&!p.profile.steps.includes('develop'))return 'plan'
 }
+// Both the read-only dispatch stream and the locked pickup use the same
+// queue. Rechecking the exact target prevents a stale push taking another job.
+function automaticCandidate(ctx:Context,p:Row,skip?:(candidate:Candidate)=>boolean){
+  const {rules,capabilities}=rights(ctx)
+  const due=!rules.paused&&capabilities.includes('maintain')&&(!p.actions||p.actions.includes('maintain'))
+    ? schedule(ctx).filter(s=>!s.reason).map(s=>s.work):[]
+  const target=p.dispatch
+  const queue=candidates(ctx,due,startAction(target?{actions:[target.action]}:p,true))
+  const initial=queue.find(c=>c.rules.mode==='auto'&&!c.reason&&!c.autoAfter&&
+    (!p.actions||p.actions.includes(c.action))&&(!p.ends?.length||inScope(c,{...c.rules,ends:p.ends}))&&
+    (!target||target.kind===c.kind&&target.id===c.item.id&&target.revision===c.item.revision&&target.action===c.action)&&
+    !skip?.(c)&&!automaticWait(ctx,c,p))
+  return {queue,initial}
+}
+export function dispatchOffer(ctx:Context,p:Row,skip:(candidate:Work)=>boolean){
+  const {rules,capabilities}=rights(ctx)
+  if(rules.mode!=='auto'||rules.paused)fail(409,'项目未开放主动派工','DISPATCH_PAUSED')
+  if(!p.actions.some((a:Capability)=>capabilities.includes(a)))deny('当前委托不含所选的派工职责')
+  if(p.actions.includes('accept')&&capabilities.includes('accept')&&!p.profile){
+    const [row]=productQueue(ctx,0,w=>!skip(w)&&(!p.ends?.length||inScope(w,{...rules,ends:p.ends}))).items
+    if(row)return {dispatch:{kind:'requirement',id:row.id,revision:row.revision,action:'accept'}}
+  }
+  if(!actions.some(a=>p.actions.includes(a)&&capabilities.includes(a)))return
+  // A team can wait for the first parallel batch. Never delay a prerequisite,
+  // a repair, or a recheck behind work which may itself depend on that check.
+  const {initial:c}=automaticCandidate(ctx,p,w=>skip(w)||p.afterParallelDelivery&&w.action==='verify'&&
+    w.kind==='task'&&!w.req?.autonomy&&w.item.round===1&&!w.item.rounds?.[0]?.checks?.length&&
+    w.req?.tasks.every((t:Row)=>!t.dependsOn?.length&&!t.helper)&&
+    w.req.tasks.some((t:Row)=>!t.rounds?.length&&['待领取','进行中'].includes(t.state)))
+  if(!c)return
+  const end=c.task?.end||c.item.end
+  return {dispatch:{kind:c.kind,id:c.item.id,revision:c.item.revision,action:c.action},...(end&&{end})}
+}
 function claim(ctx: Context, p: Row, automatic: boolean) {
   const { agent, rules:project, capabilities } = rights(ctx)
   // Empty polling is for delegated executors. A reader cannot start work,
   // regardless of whether the project currently has a matching candidate.
   if (!actions.some(action=>capabilities.includes(action))) deny('当前委托未包含执行动作')
   if (automatic && project.mode !== 'auto') deny('项目未开放持续取活')
-  const due = automatic && !project.paused && capabilities.includes('maintain') && (!p.actions || p.actions.includes('maintain'))
-    ? schedule(ctx).filter(s=>!s.reason).map(s=>s.work) : []
-  // A client that requests only development can skip the planning lease.
-  const queue = candidates(ctx,due,startAction(p,automatic))
-  const initial = automatic ? queue.find(c => c.rules.mode==='auto' && !c.reason && !c.autoAfter && (!p.actions || p.actions.includes(c.action)) && !automaticWait(ctx,c,p)) :
-    queue.find(c => c.kind === p.kind && c.item.id === p.id && (!p.action || c.action === p.action))
+  if (p.keepEmptyReceipt&&(!p.profile||!p.workspace))invalid('保留空领取回执须同时提供执行档案与工作区')
+  const automaticPick=automatic?automaticCandidate(ctx,p):undefined
+  const queue=automaticPick?.queue??candidates(ctx,[],startAction(p,false))
+  const initial=automatic?automaticPick?.initial:queue.find(c=>c.kind===p.kind&&c.item.id===p.id&&(!p.action||c.action===p.action))
+  if(!initial&&p.dispatch)fail(409,'派工已失效，请重新等待当前可领工作','DISPATCH_STALE')
   if (!initial) return automatic ? null : deny('工作项不可领取')
   if (!automatic) {
     const reason=workerReason(ctx,initial,p)
@@ -172,6 +206,7 @@ function claim(ctx: Context, p: Row, automatic: boolean) {
     ...(selected.req?.autonomy&&last?.state==='已交回'&&last._carryDraft&&last.action===action&&
       last._handback===baselineBeforeClaim&&last._base===selected.req.autonomy.base&&{_retryDraft:last._carryDraft}),
     _leaseHash:digest(lease), _baseline:baseline(selected),
+    ...(automatic&&p.dispatch&&{_dispatch:p.dispatch}),
     ...(kind==='bug' && selected.task && {_linkedRevision:selected.task.revision}),
     ...(action === 'verify' ? {_verification:verificationKey(item)} : {}),
   }
@@ -182,6 +217,10 @@ function claim(ctx: Context, p: Row, automatic: boolean) {
   event(ctx,'automation.claim',run)
   const context=executionContext(ctx,run,selected)
   if(run._basisVersion===2)Object.assign(run,{_inputId:context.contentId})
+  // Bind new leases to the original file set. Reporting a bug or joining a
+  // test can advance _inputId without changing the materials already read.
+  if(selected.req?.autonomy&&context.workflow?.materials?.attachments.length)
+    Object.assign(run,{_materialBasis:context.contentId})
   return {run:runView(run),lease,item:itemView(selected,visible),context}
 }
 function liveLease(ctx: Context, p: Row, read:boolean) {
@@ -304,9 +343,20 @@ function postComment(ctx:Context,req:Row,input:Row){
   const updated=dispatch(ctx,'requirement.comment',addressedComment(ctx,req,input))
   return {...pick(updated,'id revision'),comment:updated.comments.at(-1).id}
 }
+// Completing a maintenance item grants no access to linked repair work.
+// Apply the same projection on the first reply and on older saved receipts.
+function maintenanceReceipt(item:Row){
+  return pick(item,'id revision state evidence ruleId occurrence routineResult')
+}
 function perform(ctx: Context, r: Row, w: Work, command: Command, payload: Row, automatic?:Row) {
   const { item, req, kind } = w
   const p = parse(commands[command],payload)
+  // Both delivery tools converge here. A refusal, a request for clarification
+  // or a safe handback must remain possible when the material cannot be read.
+  if(r._materialBasis&&r._materialReceipt?.contentId!==r._materialBasis&&
+    ['plan','task.deliver','task.integrate','task.verify','bug.create','bug.fix','bug.retest',
+      'workflow.integrate','workflow.review','task.resume'].includes(command)&&!(command==='task.resume'&&p.declined))
+    fail(409,'请先读取本轮全部授权材料，并用 report_progress 提交原件清单','MATERIAL_MISSING')
   if(p.waitDigest){
     if(!r._waitEnabled||!req?.autonomy||r.step!=='develop'||r.action!=='develop'||kind!=='task'||
       item.owner!==ctx.actor.name||!['task.assist','decision.create'].includes(command))deny('仅本轮获准的开发端可保留等待草稿')
@@ -337,7 +387,7 @@ function perform(ctx: Context, r: Row, w: Work, command: Command, payload: Row, 
     return pick(dispatch(ctx,command,{...p,task:item.id}),'skill version task')
   }
   if (command === 'maintenance.investigate' && r.action==='maintain' && p.id===item.id)return investigateIncident(ctx,item,p)
-  if (command === 'maintenance.complete' && r.action === 'maintain' && p.id === item.id) return completeMaintenance(ctx,p,r)
+  if (command === 'maintenance.complete' && r.action === 'maintain' && p.id === item.id) return maintenanceReceipt(completeMaintenance(ctx,p,r))
   if (command === 'requirement.comment' && req && req.id === p.id) {
     return postComment(ctx,req,p)
   }
@@ -367,12 +417,14 @@ function perform(ctx: Context, r: Row, w: Work, command: Command, payload: Row, 
   if(command==='bug.fix' && req?.autonomy && (!commitId.safeParse(p.code).success||!distinctBuild(p.code,p.build)))invalid('修复需要完整提交和对应的独立产物标识')
   // Keep a QA rejection and its blocking bug in one transaction and receipt.
   if(command==='task.verify' && p.defect){
-    if(!req?.autonomy || p.pass!==false || kind!=='task' || !rights(ctx).capabilities.includes('report') ||
+    if(!req || p.pass!==false || kind!=='task' || !rights(ctx).capabilities.includes('report') ||
       !permits(policyForWork(ctx,policy(ctx))(w),ctx.actor.id,'report'))deny('仅已获报告权限的独立测试端可随本轮驳回登记缺陷')
     const {defect,...check}=p
     dispatch(ctx,command,check)
     const issue=reportIssue(ctx,{...defect,req:req.id,task:item.id,block:true,build:item.build,evidence:p.evidence,
       source:'devflow/'+item.id,key:digest(JSON.stringify([item.build,defect.title,defect.expect]))})
+    if(!issue.block||issue.reportedBuild!==item.build||['已关闭','已撤销'].includes(issue.state))
+      conflict('同一来源的问题已处理或改动，请核对本轮构建与缺陷')
     return {...itemView(w),defect:pick(issue,'id task state revision')}
   }
   if (command==='task.deliver' && blockedByBug(ctx,w)) conflict('等待关联阻塞缺陷解除')
@@ -522,6 +574,22 @@ function update(ctx: Context, type: string, p: Row) {
   if (type === 'automation.renew') {
     rights(ctx).agent.lastSeen = ctx.now
     const until = Math.min(Date.parse(r.deadline), now(ctx) + rules.leaseSeconds * 1000)
+    if(p.dispatchHeartbeat){
+      // The observer holds the original lease. Compare both the business
+      // revision (in current) and the observed expiry under the project lock.
+      const h=p.dispatchHeartbeat,original=r._dispatch
+      if(!r.automatic||!original||['kind','id','action','revision'].some(k=>original[k]!==h.dispatch[k]))
+        deny('续期须对应原派工领取')
+      const end=Math.min(until,Date.parse(h.until))
+      if(r.expiresAt!==h.expiresAt||end<=Date.parse(r.expiresAt)||blockedByBug(ctx,work))conflict('派工执行权或工作已变化，请核对原运行')
+      // A host heartbeat never rewrites the revision held by the working
+      // chat. A regular renewal still updates it, as do all business writes.
+      r._snapshotExpiry??=r.expiresAt
+      Object.assign(r,{heartbeatAt:ctx.now,expiresAt:iso(end),updated:ctx.now})
+      event(ctx,type,r)
+      return runView(r)
+    }
+    delete r._snapshotExpiry
     return change(ctx,type,r,{expiresAt:iso(until),heartbeatAt:ctx.now})
   }
   if (type === 'automation.progress') {
@@ -550,6 +618,25 @@ function update(ctx: Context, type: string, p: Row) {
     const note=ctx.data.handoffs.findLast(h=>h.runId===r.id)
     if(note?.evidence&&note.workRevision===r.workRevision&&note.summary===r.progress&&
        note.next===r.next&&note.risk===r.risk)p={...p,evidence:note.evidence}
+  }
+  if(type==='automation.fail'&&p.unreadMaterials){
+    if(p.retryable!==false||p.category!=='approval'||p.transient||p.draft||p.rework||!canWaitForMaterials(r))
+      invalid('仅首次读取材料且尚未开工作业可等待更换原件')
+    const {position,contentId}=p.unreadMaterials
+    const current=executionContext(ctx,r,work)
+    if(contentId!==r._materialBasis||contentId!==current.contentId)
+      fail(409,'原件或工作依据已变化，请核对本轮读取结果','STALE_CONTEXT')
+    // Use only the server manifest. A specific read error is not resolved
+    // by replacing a sibling or by reordering duplicate inline references.
+    const files:Row[]=current.workflow?.materials?.attachments??[]
+    if(!files.length||position>files.length)invalid('请核对本轮资料清单中的位置')
+    const failed=position?[files[position-1]]:files
+    const attachments=[...new Set(failed.filter(f=>f.kind!=='bugMedia').map(f=>f.url))]
+    // Editing a bug cannot replace historical observations, closed repairs
+    // or a previous retest. Such evidence needs an explicit handback.
+    const historical=new Set(r.kind==='bug'?reproductionMedia({...work.item,media:[]}).map(f=>f.id):[])
+    const media=[...new Set(failed.filter(f=>f.kind==='bugMedia'&&r.kind==='bug'&&!historical.has(f.id)).map(f=>f.id))]
+    if((attachments.length||media.length)&&r.failures<rules.maxRetries)r._unreadMaterials={attachments,media}
   }
   handoff(ctx,r,p.transient?{...p,summary:p.reason,evidence:p.transient.evidence}:p)
   if (type === 'automation.handoff') return change(ctx,type,r,{progress:p.summary, next:p.next, risk:p.risk ?? r.risk})
@@ -614,6 +701,7 @@ export function executionReceipt(ctx:Context,live:Row,type:string,saved:Row){
   if(type!=='automation.execute')return
   // The same run may have since posted a comment or recorded a verdict.
   const command=saved.run?.command
+  if(command==='maintenance.complete'&&saved.result)saved.result=maintenanceReceipt(saved.result)
   const bug=command==='bug.create'?saved.result:command==='task.verify'?saved.result?.defect:undefined
   if(bug)statelessReceipt(ctx,'automation.reportBug',bug)
 }
@@ -725,8 +813,9 @@ function handleStateless(ctx: Context, type: string, p: Row) {
   if (type === 'automation.requirementAccept') {
     const targetReq = ctx.data.requirements.find((r: Row) => r.id === p.id)
     checkStatelessScope(ctx, project, 'accept', targetReq)
-    if(!agentSignoff(ctx,targetReq!))deny('须由独立且具有完整验收权限的产品负责人签收')
-    const updated = dispatch(ctx, 'requirement.accept', { ...p })
+    const {dispatched,...acceptance}=p
+    if(!agentSignoff(ctx,targetReq!,undefined,!!dispatched))deny('须由独立且具有完整验收权限的产品负责人签收')
+    const updated = dispatch(ctx, 'requirement.accept', acceptance)
     return pick(updated, 'id title version stage acceptance revision updated')
   }
   if (type === 'automation.requirementReopenAccept') {
@@ -852,7 +941,7 @@ export function handle(ctx: Context, type: string, raw: any): any {
       if(!allowed.length||rules.paused)deny()
       checkStatelessScope(ctx,rules,allowed,req)
     }
-    return agentTargets(ctx,req,p.name)
+    return agentTargets(ctx,req,p.name,p.withRoles)
   }
   if(type==='agent.replyMention'){
     const {payload,targets}=replyToMention(ctx,p)

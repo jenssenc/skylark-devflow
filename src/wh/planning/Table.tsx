@@ -1,6 +1,7 @@
 import { Fragment, useMemo } from 'react'
-import { ArrowLeft, ArrowUpRight, CalendarDays, Check, ChevronDown, CircleCheck, Download, ListFilter, Plus, Settings, X } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, CalendarDays, Check, CircleCheck, Download, ListFilter, Plus, Settings, X } from 'lucide-react'
 import { useDevflow } from '../../client'
+import { testDay } from '../../work/testDate'
 import { useWork } from '../../work/context'
 import { Btn, Empty, Link, Table, Tool } from '../../work/controls'
 import { axes, memberEstimates, upcoming, type PeriodRow, type PlanData } from '../plan'
@@ -46,6 +47,10 @@ export default function PlanTable({ data, writes, view, setView }: { data: PlanD
     const open = table.expanded === row.id
     const expand = () => table.toggle(row.id)
     const apply = table.apply(plan, req)
+    const at = req?.release ? Date.parse(req.release) : NaN
+    const releaseDay = Number.isFinite(at) ? testDay(at) : ''
+    const late = releaseDay && plan.end > releaseDay ? (Date.parse(plan.end)-Date.parse(releaseDay))/86400000 : 0
+    const target = plan.end ? date(plan.end) : ''
     const title = rowName(row)
     const input = !row.req && row.canEdit && (open || !row.revision)
     return <Fragment key={row.id}>
@@ -53,7 +58,8 @@ export default function PlanTable({ data, writes, view, setView }: { data: PlanD
         <td className="wpSubject">
           {input ? <input className="wpTitleInput" aria-label="事项名称" placeholder={row.kind === '需求' ? '填写名称或关联需求' : '填写事项名称'}
             maxLength={96} {...cells.props(row, -1, row.title, active?.axis === -1 ? active : undefined)} />
-            : <button type="button" onClick={expand} title={row.title}>{row.title}</button>}
+            : req ? <button type="button" className="wpReqLink" disabled={blocked} onClick={()=>openRequirement(req.id)} title={row.title}>{row.title}</button>
+            : <span className="wpLabel" title={row.title}>{row.title}</span>}
           <small title={row.person}>{row.req || row.kind}<span>·</span>{row.person}{!included.has(row.id) && !busy && <><span>·</span>{row.revision ? '未计入本期' : '待保存'}</>}</small>
         </td>
         <td className="wpRange">
@@ -66,12 +72,15 @@ export default function PlanTable({ data, writes, view, setView }: { data: PlanD
         <td className="wpNum wpAmount" data-label={label + '工时'}><b>{plan.amount}</b> 人天
           {plan.total !== plan.amount && <small className="wpTotal">共 {plan.total} 人天</small>}</td>
         {showDue && <td className="wpDue" data-label="预计提测">{!req ? '—' : ['待测试', '已提测', '已验收', '已上线'].includes(req.stage) ? '已提测'
-          : <span className="row wpTest">{req.expectedTestDate ? date(req.expectedTestDate) : '未设置'}
+          : <div className="wpTest">
+            <span>{req.expectedTestDate ? date(req.expectedTestDate) : '未设置'}</span>
             {apply && <Btn size="sm" variant="ghost" className="wpApply" onClick={apply} aria-label={req.id + ' 应用为预计提测日'}
-              title={'应用 ' + plan.end + ' 为预计提测日'}>应用</Btn>}
-          </span>}</td>}
-        <td className="wpAction"><Btn className="iconbtn" size="sm" variant="ghost" onClick={expand} icon={ChevronDown}
-          aria-expanded={open} aria-label={(open ? '收起 ' : '展开 ') + title} title={open ? '收起' : '排期设置与填报明细'} /></td>
+              aria-describedby={'wp-date-'+row.id} title={'改为 ' + plan.end}>改为 {target}</Btn>}
+            {apply && <span className="work-sr-input" id={'wp-date-'+row.id}>预计提测日改为 {plan.end}{late ? '，晚于计划发版 '+releaseDay+' '+late+' 天' : ''}</span>}
+            {late > 0 && <small className="orange">晚于发版 {late} 天（{date(releaseDay)}）</small>}
+          </div>}</td>}
+        <td className="wpAction"><Btn size="sm" variant="ghost" onClick={expand}
+          aria-expanded={open} aria-label={(open ? '收起 ' : '展开 ') + title} title={open ? '收起' : '排期设置与填报明细'}>{open?'收起':row.canEdit?'调排期':'看明细'}</Btn></td>
       </tr>
       {open && <tr className="wpDetail"><td colSpan={columns.length}>
         <Details data={data} plan={plan} req={req} members={table.members} change={patch => table.patch(row, patch)}
@@ -144,7 +153,7 @@ export default function PlanTable({ data, writes, view, setView }: { data: PlanD
       <Filters view={view} data={data} results={results} change={change} />
       <Table cls={'wpTable' + (detailed ? ' wpByRole' : '')} cols={columns} rows={lines} empty={empty} />
       {people.length > 0 && <details className="whMemberPlan">
-        <summary>按成员核对{label}预估 · {people.length} 人</summary>
+        <summary>查看{people.length} 人{label}预估 · {results.sum} 人天</summary>
         <Table cls="whNumbers" cols={['投入人', '需求本体', '子任务', '运维与其他', '合计（人天）']}
           rows={people.map(person => <tr key={person.personId}>
             <td>{table.members.get(person.personId) || '原成员'}</td>

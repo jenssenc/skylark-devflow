@@ -10,7 +10,10 @@ export function checkSource(config,context){
   const {source,external,step,base,repository,environment,candidate}=context.workflow
   const approved=config.upstream
   const fail=()=>{throw Object.assign(new Error(),{category:'approval',summary:'托管仓、预览来源、验证工具或有效期未通过本机核对'})}
-  if(!source){if(external)fail();return}
+  if(!source){
+    if(external||step==='review'&&!(Date.parse(candidate?.expiresAt)>Date.now()))fail()
+    return
+  }
   if(!approved||approved.project!==context.project.id||approved.provider!==source.provider||approved.target!==source.target||
      config.profile.repository!==repository||base!==source.base||base!==config.profile.base||environment!==config.profile.environment||
      !Array.isArray(source.requiredChecks)||!source.requiredChecks.length||Date.parse(approved.expiresAt)<=Date.now())fail()

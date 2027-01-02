@@ -1,6 +1,7 @@
 import {hasDuty,permitted,permitsDuty,permitsParticipation,delegatableCapabilities,type RoleInput} from '../roles.ts'
 import type {WorkRole} from '../skill-topics.ts'
 import {contributed} from '../work/coverage.ts'
+import {releasedOrigin,type ReleasedRequirement} from '../work/proposalOrigin.ts'
 export type Revision = {id: string; revision: number}
 export const ref = ({id, revision}: Revision) => ({id, revision})
 export const unique = (values: (string | undefined)[]) => [...new Set(values.filter((x): x is string => !!x))]
@@ -101,15 +102,14 @@ export function reviewable(i:Pick<Proposal,'author'|'authorId'>,user:{id:string;
 }
 export type Release = {
   id:string; versionId:string; version:string; build:string; visibleAt?:string | null; audience?:string
-  requirements?:string[]; details?:{id:string;source?:string}[];flags?:string;time?:string
+  requirements?:string[]; details?:ReleasedRequirement[];flags?:string;time?:string
 }
 type ProposalSource = Pick<Proposal,'id'|'req'|'release'>
 export function proposalRelease(idea:ProposalSource,releases:Release[]) {
   const {req,release}=idea
   if (!req || !release) return
   // The release snapshot, including the original source, is the basis for review.
-  return releases.find(r=>r.id===release && r.requirements?.includes(req) &&
-    r.details?.some(item=>item.id===req && item.source===idea.id))
+  return releases.find(r=>r.id===release && releasedOrigin(r,req,idea.id))
 }
 // Only include another build when it independently preserves the same original association.
 export function proposalBuilds(idea:ProposalSource,releases:Release[]) {

@@ -1,6 +1,6 @@
 # 云雀 Skylark（`skylark-devflow`）外部执行端
 
-客户端主动读取和领取。每位执行者使用自己的项目授权。服务端不会启动客户端、访问桌面会话、替执行者调用模型或部署代码。项目默认纯人工，混合模式按编号领取，全自动模式允许常驻或定时客户端领取下一项。
+每位执行者使用自己的项目授权。项目默认纯人工，混合模式按编号领取。全自动模式可以接收云雀按职责推送的工作，也可由常驻或定时客户端领取下一项。唤醒专用对话须在执行机另行绑定。服务端不持有宿主登录，不操作桌面，也不替执行者调用模型。
 
 ## 入口
 
@@ -9,7 +9,10 @@
 | 场景 | 本机程序 | 输入与输出 |
 |---|---|---|
 | 已有 MCP 客户端 | Node 可执行文件，唯一参数为 `connector/mcp.ts` 的绝对路径 | stdio，只承载协议消息。每次列工具与调用都重新读取项目授权 |
-| 单项命令 | `node connector/cli.ts tools` 或 `node connector/cli.ts 工具名` | 标准输入接收最多 1 MiB 的 UTF-8 JSON 对象。成功时标准输出打印一行 JSON |
+| [首次接入与工作交接](#role-brief) | `node connector/cli.ts connect`、`node connector/cli.ts handoff` | 前者主动读取本人项目概况，后者只查当前对话的交接。两个命令都不等标准输入 |
+| 单项命令 | `node connector/cli.ts tools` 或 `node connector/cli.ts 工具名` | 从标准输入或 `--input 参数文件绝对路径` 读取一个 UTF-8 JSON 对象，最多 1 MiB。成功时标准输出打印一行 JSON |
+| [主动派工](#dispatch) | MCP 或 CLI 的 `wait_for_dispatch`，常驻 Worker 可开启 `DEVFLOW_DISPATCH=1` | 推送目标后按原修订领取，受托产品端另走产品验收 |
+| [唤醒空闲对话](#dispatch) | `node connector/wake.ts /绝对路径/绑定.json` | 本机连接器绑定一个专用 Codex 对话，只在原回合结束且可写时等待派工 |
 | 只读提醒 | `node connector/watch.ts` | 先显示询问并退出。开发人员同意后加 `--confirmed` 运行，每次有变化时输出一行 JSON |
 | [实时收件](#agent-inbox) | `node connector/cli.ts listen` 或 MCP 订阅 `devflow://inbox` | 本人点名、待确认决定和指派工作发生变化时提醒，正文按需读取 |
 | 常驻客户端 | `node connector/worker.ts` | 独立 MCP stdio 子进程主动取活。每个 worker 串行处理，多进程受项目并发上限约束 |
@@ -20,7 +23,10 @@
 | 环境变量 | 含义 |
 |---|---|
 | DEVFLOW_PROJECT | 项目 ID |
+| DEVFLOW_DISPATCH | 常驻 Worker 设为 `1` 时只领取推送的指定目标，需要服务端开放主动派工。默认 `0` 保留原方式。单轮与管理命令不使用此开关 |
 | DEVFLOW_TOKEN | 本项目单个 Agent 的独立令牌 |
+| DEVFLOW_ONBOARDING | 页面复制的 MCP stdio 配置为 `1`，启动时读取当前角色和简报。旧配置首次列工具时读取 |
+| DEVFLOW_WAKE_BINDING | 可选，当前执行机私有绑定文件的绝对路径。只供本机 CLI 和 MCP stdio 定位交接，不是工具参数 |
 | DEVFLOW_URL | 默认 http://127.0.0.1:5197 。本机回环地址（127.0.0.1、localhost 或 [::1]）支持 HTTP(S)，远端团队服务必须使用 HTTPS。支持可选路径前缀，不带用户信息、查询或片段，禁止 5432 端口和重定向 |
 | DEVFLOW_ADAPTER | 仅 worker 需要。事先审查的本机独立 .mjs 适配器绝对路径 |
 | DEVFLOW_WORK_ROOT | 仅 worker 需要。已存在的独立工作目录绝对路径。每轮新建随机 job 目录，保留产物以供接续 |
@@ -36,16 +42,31 @@
 ### 第一次调用
 
 1. 在已启动的本机工作区给开发、修复和独立验证执行端分别授权。先用隔离项目。按编号领取需混合或全自动模式，自动领取需全自动模式。任务仍要满足版本、依赖和受托范围。
-2. MCP 客户端选择 stdio，将 Node 可执行文件设为启动命令，参数设为本仓库 `connector/mcp.ts` 的绝对路径。由客户端安全注入上表的项目、地址和令牌。连接后调用 `tools/list`，再经 `tools/call` 调工具。CLI 可在仓库根用同一份环境检查连接。
+2. 签发或轮换后在弹窗复制配置。本机 MCP 核对执行机上的 connector 目录，保存到客户端私有设置后重连。CLI 按配置首行的文件名保存，目录权限 `0700`、文件权限 `0600`。从专用工作目录执行「复制接入命令」所得的命令。页面生成的命令使用 POSIX 终端，启动前只在子进程清除旧服务、项目和令牌变量。远程 MCP 授权只对指定的 HTTPS 地址有效。已在受控进程中注入环境时，也可在仓库根执行下列命令。
 
 ~~~sh
 node connector/cli.ts tools
-node connector/cli.ts get_project_context
+node connector/cli.ts connect
 printf '%s\n' '{"watch":true,"limit":100}' | node connector/cli.ts list_tasks
 ~~~
 
-3. 从列表取工作编号与修订，读取 `get_work`。只确认连接时到此为止。需要开始工作时再按授权使用 `claim_task`，或由 worker 取下一项。领取回包含敏感 lease，接入程序应保存在当前进程的私有状态中，避免打印到共享日志。
+3. 读简报后按编号核对 `get_work`。混合模式执行指定工作时用 `claim_task`。收到派工时按原目标办理，自动取活由另外获准的执行端负责。领取回包中的临时执行权只保留在当前执行端。
 4. 要离线试跑开发、修复、复测与回写，运行文末的进程测试。测试自行创建项目、授权和本机适配器工作区并在结束时清理，不需要外部模型、仓库或令牌。
+
+<a id="role-brief"></a>
+### 接入与开工时核对什么
+
+MCP 初始化只向客户端提供可信的职责说明与汇总。业务正文经授权后在 `get_project_context.brief`、`get_project_brief` 或只读资源 `devflow://project/brief` 中查阅。CLI 的 `connect` 同时返回本机交接状态。没有订阅、常驻客户端或显式绑定时，接入本身不会发起持续协作。每次读取按当前权限重新生成，`gaps` 区分未授权、暂无资料和没有相关记录。
+
+| 时点 | 受托执行端应核对的内容 |
+|---|---|
+| 刚接入 | 阅读职责、可见项目进度、未读点名、在办工作、相关规则与历史。未匹配到现行规则时，概况可用已获授权的项目介绍补查。开工前按工作编号查实际条款和出处。历史和讨论不能替代本人授权或验收 |
+| 产品发现问题 | 先核对原需求、有效决定、已有提案和影响范围。主动评估需有效产品职责、提交提案权限及全自动未暂停。仅对本轮仍有 `externalId`、`operationId` 的新问题，用原号调 `create_proposal`，写明核实依据、具体建议和影响。用 `get_proposal` 查回原提案的 `criteria` 核对验收条款。资料不足时先澄清，不批量导入风险编号、不代审提案 |
+| 研发准备开工 | 同时传 `kind`、`id` 取得 `focus`。比对原条款、相似需求、依赖、未关闭缺陷及交接。先查决定和已收到的答复，开工后发现矛盾在原需求点名相关同事。已有结论时不重复提问 |
+| 独立测试 | 按原需求和现行规则确定预期。核对这次交付的构建、修改依据和上轮失败步骤，独立实测。未测内容保留待验，提交阻塞缺陷后按修复轮次复测 |
+| 派工与领取 | `features.projectBrief` 生效时，在线 `wait_for_dispatch` 的派工结果附目标简报。周期维护生成前只给项目概况。领取后以 `result.context.brief` 的实际工作编号重新核对。`get_execution_context` 和原号查回也按现有授权附简报。简报不写入原回执，不改变冻结依据 |
+
+每页最多 12 条风险。`reviewCount` 为排在前面可提案的问题数，`riskCount` 包含其余可见问题。沿 `nextRiskOffset` 传 `riskOffset`，同一次翻页保持目标、授权、项目修订和 `riskKey` 一致。变化后从首页重查。同一问题的讨论、签收、心跳不会产生新的风险编号。工具未提供简报时按原项目上下文和工作详情办理，不能凭旧简报继续处理。
 
 <a id="project-knowledge"></a>
 ## 项目知识
@@ -90,7 +111,7 @@ printf '%s\n' '{"phase":"live","q":"导出 字段"}' | node connector/cli.ts get
 
 每个项目自带六份基础 Skill。首次接入调用 `get_project_context`，在 `baseSkills` 中读取「项目协作通用接入」。项目自行维护的 Skill 需要单独授权，只有 `skills` 中的版本可通过 `get_skill` 读取和登记使用。升级连接器后重连原客户端即可。
 
-1. 先按服务地址、项目和 Agent 核对已有定时任务和上次选择。若有 `polling` 且尚未选择，向开发人员提出 `polling.question`。默认建议每 5 分钟一次，范围按授权裁剪。只获开发授权的执行端可以检查需求和子任务，要查看 Bug 还需相应查阅或修复授权。
+1. 先按服务地址、项目和 Agent 核对已有定时任务和上次选择。已安排派工、唤醒或实时提醒时不再询问。仅需定时提醒且有 `polling`、`askOnConnect` 未设为 `false`、尚未选择时，向开发人员提出 `polling.question`。默认建议每 5 分钟一次，范围按授权裁剪。只获开发授权的执行端可以检查需求和子任务，要查看 Bug 还需相应查阅或修复授权。
 2. 开发人员明确同意后，在客户端保存选择并按约定建立一个定时任务，回报任务编号、下次检查时间和停止方式。拒绝、无回复或无人值守时保持关闭，重连时复用已有选择。每轮调用 `list_tasks` 并传入 `polling.arguments`。需要缩小范围时附加 `kind` 或 `version`。按 `nextCursor` 翻页，完整读完后再替换基线。
 3. 首轮只建立基线。以后只提醒新增、重新开放、转给本人或刚刚变得可领取的事项。普通评论和重复读取不重复提醒。只读检查不领取、不写心跳、不触发维护。撤权、授权过期或项目暂停时停止。网络异常时保留最近完整结果并退避。收到停止要求后取消定时任务并核对结果。
 
@@ -124,6 +145,8 @@ node connector/watch.ts --confirmed --minutes 5 --kinds requirement,task,bug
 
 主动发讨论时先用 `list_discussion_targets` 传需求 `id` 与 `run:{id,revision,lease}`，选择接收人的账号编号。用 `comment_requirement` 传顶层运行引用和 `payload:{id,revision,body,notify:[接收人编号]}`。服务端去重、重新核对权限，并在正文前生成点名。产品授权可在范围内不带运行引用。已发送讨论的运行按回包更新修订，继续工作前重读执行上下文。读取和发言都不会替他人接单。
 
+发问不会暂停运行。答复影响交付时，在本轮执行权有效期内按原消息核对状态，从本人收件与原需求读取答复，再用原执行权刷新上下文。收到答复不能另领任务。需要正式裁决或无法在期限内继续时，保全已有成果，按原流程请求决定或交回。 普通需求拆分期间，如果只有连续讨论，原执行权可在有效期内继续使用。刷新后需求的 `revision` 可能大于 `run.workRevision`，此时必须按最新需求修订拆分。正式变更、撤权或过期后不能沿用原执行权。
+
 前台 `watch.ts` 在已确认的范围内通过 `started` 报告已有未确认提醒，随后用 `changed` 报告新增提醒。断线重试保留已见编号，重启后未确认的提醒仍会出现。进程不输出正文，也不代为签收。仅检查 Bug 或子任务时不附带需求点名。浏览器提示音由真人用户控制，执行端通知的展示由外部客户端负责。
 
 ### 查我发出的提醒
@@ -139,13 +162,73 @@ node connector/watch.ts --confirmed --minutes 5 --kinds requirement,task,bug
 
 查询不会签收、续租或变更项目，也不返回原文、成员名单或回信正文。仅能查获准讨论范围内本人发出的点名。编号不存在、无点名、非本人或单项权限已收回时，连接器返回 `404 NOT_FOUND`。暂停或失权时停止操作。未收到回复不自动重发。只有 `get_inbox` 发现新提醒时才根据需要另查原文。
 
+<a id="dispatch"></a>
+## 主动派工与本机唤醒
+
+在「Agent 授权 → 接入说明」查看不含凭据的示例。含令牌的配置仅在签发或轮换成功时复制。用 `http://127.0.0.1:5196` 打开本机工作区时直接使用这个地址连接，网页代理同时转发 API 和事件流。先用 `get_project_context` 和 `get_workflow_contract` 核对身份、项目、职责与 `features.dispatch`。CLI 的 `--help` 说明用法，`help 工具名` 只查参数。长参数用 `node connector/cli.ts 工具名 --input "$HOME/.config/skylark/input.json"`，也可从标准输入重定向。避免在交互终端粘贴整行。`--input` 仅读取本人私有目录（0700）内的普通文件（0600），不接受软链接，文件缺失或解析失败时不发送命令。文件内容只作原工具的入参，本地路径不会传给服务。参数和结果可能含临时执行权，请勿写入共享记录。
+
+~~~sh
+printf '%s\n' '{"actions":["develop","fix"],"ends":["前端"],"timeoutSeconds":45}' | node connector/cli.ts wait_for_dispatch
+~~~
+
+一次调用只等一个推送。HTTP 使用 `POST /api/projects/{项目编号}/automation/dispatch` 和 `X-DevFlow-Protocol: awf/1`，按 SSE 先确认监听，再接收目标、超时或关闭事件。等待连接数在「查看授权 → 收件与派工」显示。业务回合执行时可以没有等待连接。暂停、撤销或过期后先核对授权，连接中断后重新等待。离线工作保留在原队列中。
+
+- 研发和测试把原 `dispatch`、对应 `actions` 和原筛选条件交给 `claim_next`。推送不预留任务。遇到 `DISPATCH_STALE` 重新等待，禁止去掉目标改领。领取结果不明只查原操作号。有执行档案时同时带独立工作区，已登记的执行端还须带原实例。
+- 独立并行的普通任务，测试端可用 `afterParallelDelivery: true` 等首批交齐。测试不通过时，有报障权限的验证端可在 `submit_verification` 的 `payload` 附 `defect`，提交实测证据、驳回结论和阻塞 Bug。修复、复测、重新交付与验证各按当前工作和构建办理。
+- 产品端仅在 `features.acceptDispatch` 开放时等待 `accept`。用 `list_product_work` 复核同一修订的 `requirement.accept` 为 `available`，查验交付和测试依据。通过时携原编号、修订和 `dispatched: true` 调用 `accept_requirement`。产品验收不领技术执行权。指定真人或勾选自主执行的需求仍由真人签收。
+
+### 绑定一个本机 Codex 对话
+
+在「授权成功」或「查看授权」选择允许唤醒的情形，再复制绑定模板。仅全自动未暂停、使用本机入口且有有效能力时可用。将模板和对应身份的 CLI 配置保存在工作区外的同一私有目录，目录权限为 `0700`、文件为 `0600`。使用页面的唤醒命令时，按提示保留该授权编号命名的 `.json` 和 `.env`。配置模板不含令牌。
+
+让专用对话使用本人的授权接入后结束当前回合。`cwd` 是该对话的实际物理目录，CLI 和本机 MCP stdio 必须在这个目录启动。未传 `DEVFLOW_WAKE_BINDING` 时，只在本机用户私有目录 `~/.skylark-wake-v1` 按服务、项目、主体和目录匹配当前交接。有对话标识时还要核对该标识。不同身份不要共用配置文件。以下示例需替换账号、路径、方向和期限。
+
+~~~json
+{
+  "version": 1,
+  "url": "http://127.0.0.1:5196",
+  "project": "<项目 UUID>",
+  "principal": "<授权 Agent 的 UUID>",
+  "threadId": "<专用对话 UUID>",
+  "cwd": "/绝对路径/研发工作区",
+  "codex": "/绝对路径/codex",
+  "until": "<带时区的 ISO 8601 截止时间>",
+  "maxTurns": 12,
+  "onboarding": true,
+  "mentions": true,
+  "keepAlive": true,
+  "subscriptions": [{"actions":["develop","fix"],"ends":["前端"]}]
+}
+~~~
+
+~~~sh
+node --env-file=/绝对路径/本机私有配置.env connector/wake.ts --check /绝对路径/绑定.json
+node --env-file=/绝对路径/本机私有配置.env connector/wake.ts /绝对路径/绑定.json
+~~~
+
+第一条命令只核对本机配置、占用情况与当前授权，不连接对话、不申请派工、不启动回合。只有 `ready` 表示当前条件符合，实际能否唤醒仍以启动时的空闲状态为准。若显示 `occupied`，已有接收端运行，无需再启动。`pending` 时先核实原回合及操作回执，不能另行派发。`done` 表示仅有的首次熟悉项目已经完成，`limit` 表示已达到唤醒上限。`blocked` 时按 `message` 和 `next` 核对配置与权限。第二条命令才开始接收。使用页面复制的命令可以避免终端的旧环境变量覆盖当前配置。
+
+按需开启 `onboarding`（首次熟悉项目）、`mentions`（本人未读点名）、`review`（产品评估新问题）。三项默认关闭。只使用其中一项或多项时可省略 `subscriptions`，不领取派工。只需点名就不要勾选业务动作。模板的默认上限是 12 回合，截止时间不超过当前授权期限或一天。`ends` 用需求涉及端的原名，留空时省略。测试端可选择 `afterParallelDelivery`。
+
+唤醒提示使用日常中文，业务原文和参数在执行端重新核权后读取。仅在专用对话空闲且可写时唤醒，忙碌时等待。收到提示，MCP 调用无参 `get_wake_context`，CLI 运行 `handoff`。`unbound` 表示当前工作目录、身份或绑定没有匹配，`idle` 表示暂无有效交接。两者均不得改为任意领单。远程 HTTP 不提供本机交接。
+
+- `dispatch` 的 `claim` 交给 `claim_next`。受托验收核对后用 `accept`，不领研发任务。
+- `mention` 用 `message` 查本人原文。仅 `canReply` 允许且确有必要时，按本轮操作号回复原讨论。其他情况签收即可。回复不自动再触发一轮答谢。
+- `review` 与 `onboarding` 只评估交接内的 `riskKeys`。初次熟悉项目与有资格评估的新问题可合并一次。纯接入不发起写入。
+
+保持本机去重记录。只读监听短时中断会退避重连并重新核权。宿主是否已启动、领取、回复、提案或续租结果不明时，核查原对话及原操作号。不要删除记录、改号或重复发起。
+
+`--check` 显示当前配置、授权与本机最近记录的停止原因。`CHAT_HOST_USAGE_LIMIT` 表示专用客户端用量到限，`CHAT_TURN_FAILED` 与 `CHAT_TURN_INTERRUPTED` 分别表示处理失败和回合中断。`CHAT_HOST_UNKNOWN` 表示回合状态待核，`CHAT_BINDING` 提示对话或身份绑定不符。旧记录无分类时仍按原交接待核。检查不读取对话、不验证空闲状态、不启动新回合。失败前可能已提交业务结果，须分别按原号核对。
+
+可选的 `keepAlive` 默认关闭。开启时技术端需支持 `features.dispatchHeartbeat`，使用本轮交接中 `claim.operationId` 指定的原领取号。连接器以同一身份查回本次领取，只有原回合仍在执行且原租约、修订和工作有效时才可续期。只读核对短时断线时会退避，确认原对话仍在执行后再核权。汇报进度或参与讨论后重新核对原工作。由本人在同一运行中将任务转入测试时，同时核对该次提测、构建和轮次。续期与本人进度更新相撞时，只有服务明确拒绝且确认修订已推进，才核对原号、原执行权和同一活跃回合后按新修订续期。结果未知只查原号。心跳保持运行修订，不代报进展。停止、断线、撤权、超期或结果不明时不得据此继续写入。产品签收无租约。单独签发令牌、点名、监听收件箱或配置 MCP 都不会唤醒对话。
+
 ## 取活与周期维护
 
 项目、父需求、关联任务和单项的限制共同生效。队列返回 mode、paused、leaseSeconds、maxMinutes、maxRetries 和 reason。claimable 表示可按编号领取。claim_next 还会跳过混合协作、主动交回间隔内的工作。有效委托与客户端是否在线分开统计。
 
 自主需求尚无负责人、子任务或既往执行时，带档案的自动预检与 `claim_next` 对已登记的在线执行端使用同一套优先顺序。若另一组执行端已就绪且能在同一基线完成开发、集成和独立复验，暂缓会固定其他基线或占用唯一独立复验人的首次领取。没有可立即接单的完整组合或已到无进展提醒时间时，继续按原资格判断。有效定向邀约、按编号领取和人工接手保留原规则。此偏好不预留槽位，后续每步重新核对。
 
-拆分后，首次自动领取无指派的开发或修复工作，以及接办组合构建时，若兼岗端是最后能独立复验或回归的执行端，优先让同一代码版本上具备相应授权的其他执行端办理。其他端须已就绪，或仍持有该需求的有效运行并能依次办理。超过无进展时限后解除偏好。人工指派、指定协助、已开始的工作和原操作核对仍沿用各自限制。独立验证的要求始终有效。
+拆分后，自动分配未指派的开发、修复、替补协调补项或组合构建时，同时核对受托主体和执行端标识。即使是不同账号，共用最后一个独立测试端也会影响复验。若同一基线上有合适的替补，优先选择仍能保留分项复验和整单回归资格的一方。替补须已就绪，或正持有同一需求的有效运行且能依次办理。超过无进展时限后解除偏好。原协调仍有优先权时不转派。人工指派、指定协助、已开始的工作和原操作核对仍沿用各自限制。独立验证的要求始终有效。
 
 周期维护由管理员或 PM 一次配置来源、问题标识、首次时间和固定间隔。已开放全自动、已授予 maintain 且版本与交付端匹配时，常驻或定时 worker 调用 claim_next 会在领取事务中生成到期维护项。离线多期合并为最近一期，上一期未结束时不新建。item.ruleId、occurrence、dueAt 可用于核对实际期次。停用会冻结该规则的运行，恢复后仍按原时间表继续，未交回的运行须人工核对。仅查询列表不生成实例。
 
@@ -155,7 +238,7 @@ MCP 成功调用的结果位于 `content[0].text`，客户端解析其中的 JSO
 
 写工具和 `get_operation_result` 的已确认回包必须为包含 revision 与 result 字段的对象。revision 须为正的安全整数，result 可以为 null。缺少有效修订或结果字段时，连接器按未确认结果处理。写入会先查原操作回执，持续无法确认时返回 OUTCOME_UNKNOWN 并保留原 operationId。
 
-每次写入使用唯一 `operationId`，与工具参数同层。取活返回 `result.run`、`result.item`、`result.lease`、`result.context`。同一操作号只配同一工具和原参数。允许 1～128 个 ASCII 字母、数字或 `:_.-`，不能是单独的 `.` 或 `..`。运行引用为 `{id,revision,lease}`，id、revision 取最新已确认的 run。业务引用为 `{id,revision}`，放在 payload 时用相应业务对象的修订。以每次成功回包中的 run 为准，进度和续租也会推进运行修订。
+每次写入使用唯一 `operationId`，与工具参数同层。取活返回 `result.run`、`result.item`、`result.lease`、`result.context`。同一操作号只配同一工具和原参数。允许 1～128 个 ASCII 字母、数字或 `:_.-`，不能是单独的 `.` 或 `..`。运行引用为 `{id,revision,lease}`，id、revision 取最新已确认的 run。业务引用为 `{id,revision}`，放在 payload 时用相应业务对象的修订。以每次成功回包中的 run 为准，进度和主动调用 `renew_execution` 会推进运行修订。本机受托派工的自动心跳只延长原执行权，保留运行修订。
 
 下面按实际工具列出发现条件、常用输入和结果。带问号的字段可省略。字段约束和完整可选字段以当前 `tools/list` 的 `inputSchema` 为准，多余字段会被拒绝。出现在工具表只表示身份有相应能力，工作项和当次操作仍须通过策略、范围、状态与租约检查。
 
@@ -164,13 +247,15 @@ MCP 成功调用的结果位于 `content[0].text`，客户端解析其中的 JSO
 | `get_workflow_contract` | 服务声明了工作流协议 | 空对象，读取当前项目、受托身份、协议、可用动作与降级方式 |
 | `get_workflow_template` | 协议兼容，项目全自动且未暂停，至少有一项授权 | `{kind, version?, runId?}`，查询模板、前置、角色和停止条件 |
 | `preview_workflow_action` | 同上 | `{command, payload}`，只读预演业务操作。领取资格从 `list_tasks` 的 `inspection` 查询。预演交付和发布预留时，按下文在 payload 内提供拟用操作号 |
+| `get_project_brief` | 服务支持 `features.projectBrief` | `{kind?,id?,riskOffset?}`，工作类型与编号同时填写或同时省略。获取[本人工作简报](#role-brief) |
+| `get_wake_context` | 本机 CLI 或 MCP stdio，兼容的全自动项目未暂停 | 空对象，只读本人绑定的本轮交接，不接受路径参数 |
 | `get_inbox` | 有效项目授权 | 空对象，返回[本人收件箱](#agent-inbox)，与 MCP 资源及 CLI 监听共用视图 |
-| `list_discussion_targets` | plan、develop、fix、verify、request、schedule、accept 任一 | 需求 id、run?、name?。返回可点名的相关真人及 Agent，按 name 精确查找项目成员。执行端需运行引用，产品授权可省略 |
+| `list_discussion_targets` | plan、develop、fix、verify、request、schedule、accept 任一 | 需求 id、run?、name?、withRoles?。withRoles 为 true 时附职责、需求作者与负责人标记。返回可点名的相关真人及 Agent，按 name 精确查找项目成员。执行端需运行引用，产品授权可省略 |
 | `reply_mention` | 同上且在当前讨论授权范围 | 需求 id、revision、comment、body。回复本人尚未确认的点名，返回新评论编号和 replyTo。无需领取 |
-| `get_project_context` | 有效项目授权 | `{includeRuns?,includeBaseSkills?,specialty?,decisionActions?}` → 项目、本人授权、策略、版本、Skill 摘要。includeRuns=false 省略历史运行，includeBaseSkills=false 省略基础说明与轮询询问。specialty 兼容旧场景编号。decisionActions 数组只筛选本人负责、全自动且未暂停的 plan 或 develop 项上的待确认决定 |
+| `get_project_context` | 有效项目授权 | `{includeRuns?,includeBaseSkills?,specialty?,decisionActions?}` → 项目、本人授权、策略、版本、Skill 摘要与本人简报 brief。includeRuns=false 省略历史运行，includeBaseSkills=false 省略基础说明与轮询询问。specialty 兼容旧场景编号。decisionActions 数组只筛选本人负责、全自动且未暂停的 plan 或 develop 项上的待确认决定 |
 | `get_project_knowledge` | 至少一项知识授权 | `{phase,q?,id?,work?,offset?}` → items、total。intro 查介绍，live 查现行规则，plan 查规划资料。q 最长 120 字，id 精确定位。仅 live 可用 `work:{kind,id}` 按可读工作项筛选。offset 从 0 起，每次最多 10 条 |
 | `list_tasks` | 有效项目授权 | 可组合 kind、action、state、version、claimable。watch=true 只查可见的公开或本人待办，含只读项，另返回 scopes 和 paused。cursor 为偏移，limit 默认 30、上限 100。返回 items、total、nextCursor、counts |
-| `get_work` | 有效项目授权 | `{kind,id}` → item、queue、brief、decisions、handoffs 等。只作为子任务关联上下文可见的父需求可能没有 queue。查本人发件状态时仅需求可另传 `sentComment`，结果限编号、修订和收件状态。工作范围外返回 404 |
+| `get_work` | 有效项目授权 | `{kind,id}` → item、queue、brief、projectBrief、decisions、handoffs 等。只作为子任务关联上下文可见的父需求可能没有 queue。查本人发件状态时仅需求可另传 `sentComment`，结果限编号、修订和收件状态。工作范围外返回 404 |
 | `get_requirement`、`get_dependencies` | read、plan、develop、fix、verify 任一 | `{id}` → 前者用需求编号读需求上下文，后者用任务编号读 dependencies、hidden 和 reason。受限依赖只显示数量 |
 | `get_bug` | read、fix、verify 或 report | `{id}` → 缺陷、修复和复测上下文 |
 | `search_decisions` | read、plan、develop、fix、verify 任一 | 搜索 `{query,limit?}` → total、items。obsolete 为 true 的结论已被取代 |
@@ -181,7 +266,7 @@ MCP 成功调用的结果位于 `content[0].text`，客户端解析其中的 JSO
 | `get_operation_result` | 有效项目授权 | `{operationId}` → 原写入回执，受当前身份、项目和范围限制 |
 | `client_heartbeat` | 有效项目授权 | `{mode}` 取 interactive、scheduled 或 daemon。result 为 null，只记客户端在线信息 |
 | `claim_task` | 项目为 mixed 或 auto，未暂停且有执行动作 | `{kind,id,revision,action?,resumeReason?,workspace?,resources?}` → 运行、工作、租约、执行上下文 |
-| `claim_next` | 项目为 auto，未暂停且有执行动作 | `{actions?,workspace?,resources?}` → 同上，无可领项时 result 为 null |
+| `claim_next` | 项目为 auto，未暂停且有执行动作 | `{actions?,workspace?,resources?,profile?,instance?,keepEmptyReceipt?}` → 同上，无可领项时 result 为 null。下文说明可选回执 |
 | `get_execution_context` | 任一执行动作 | `{id,lease,workId,snapshotId?}` → context、stale。调用不写状态或回执 |
 | `renew_execution` | 任一执行动作 | 运行引用 → 新运行。不能延长整轮 deadline |
 | `report_progress` | 任一执行动作 | 运行引用、progress、next?、risk?、cost? 与 costUnit? → 新运行。费用成对提交 |
@@ -193,7 +278,7 @@ MCP 成功调用的结果位于 `content[0].text`，客户端解析其中的 JSO
 
 | 工具 | 可发现条件 | 必填业务字段及影响 |
 |---|---|---|
-| `plan_requirement` | plan | 需求 revision、tasks，可附整条需求的预计提测日 expectedTestDate（YYYY-MM-DD，省略则保留原值）。任务至少含 key、title、end。依赖引用本次拆分的 key。result.run 是运行，result.result 是任务数组 |
+| `plan_requirement` | plan | 用当前 `context.requirement.revision` 填写 `payload.revision`，与顶层运行修订分开。提交 `tasks` 时可附整条需求的预计提测日 expectedTestDate（YYYY-MM-DD，省略则保留原值）。任务至少含 key、title、end。依赖引用本次拆分的 key。result.run 是运行，result.result 是任务数组 |
 | `request_decision` | plan 或 develop | req、需求 revision、title。任务发起时还需本项 task。进入等待，释放本轮执行槽 |
 | `comment_requirement` | plan、develop、fix、verify、request、schedule、accept 任一 | 关联需求引用、body。notify 可选，最多 32 个账号编号，与手动定位的 mentions 互斥。产品授权可省略运行引用。使用运行时保留执行权 |
 | `request_assistance` | develop | 任务引用、helper、reason。helper 填有协作权限的项目成员姓名，自主需求可选获权开发端。进入等待，释放本轮执行槽 |
@@ -214,8 +299,9 @@ MCP 成功调用的结果位于 `content[0].text`，客户端解析其中的 JSO
 - 直接开发未拆分的单端需求时，按编号用 `claim_task` 传 `kind="requirement"` 和 `action="develop"`，后续按返回的 `run.workId` 操作。兼具拆分和开发权限时，自动取开发工作用 `claim_next` 传 `actions=["develop"]`。需要拆分时按当前需求修订用 `plan_requirement`，dependsOn 引用同一份计划中的 key。
 - request_decision 与 request_assistance 释放当前执行槽，由责任人处理后重新核验、领取。原执行者已收到技术协助时，可以通过 claim_task 传 resumeReason 和最新业务修订，重新领取原任务。此操作不能解除其他等待。
 - release_execution 表示已停止外部作业并交还执行权。report_failure 报告已确认的失败，只有显式 retryable 才启用限次退避。失联或停止状态不明时保留原运行，由人核对后接管或交回。
-- 超时先用 get_operation_result 携原 operationId 查回执。重发只允许原工具、原标识和原内容。不要用新操作号猜测性重复提交。运行已结束时查询领取回执会返回 LEASE_ENDED 或拒绝访问，不再发回原 lease。
-- `claim_next` 无候选时返回 `result:null`，不创建运行，也不保存这次空领取的回执。worker 即使没有领到工作也可能写入。启动时和距上次心跳至少 60 秒的下一轮轮询会发送 client_heartbeat，符合条件时还会在领取前写入决定回执。心跳、确认收件和领取各用自己的 operationId。
+- 超时先用 get_operation_result 携原 operationId 查回执。`claim_next`、交付和发布预留、带 `verificationBlock` 的原驳回续交和带 `productKey` 的受托补资料或排期仅可查询，查无回执也不重发。其他允许重试的操作须保持原工具、原标识和原内容。不要用新操作号猜测性重复提交。运行已结束时查询领取回执会返回 LEASE_ENDED 或拒绝访问，不再发回原 lease。
+- `claim_next` 无候选时返回 `result:null`。默认不保存空领取回执。`awf/1` 服务声明 `features.emptyClaimReceipt=true` 时，若刚才预检有可领项，可在本次领取的顶层传 `keepEmptyReceipt:true`，同时传 `profile` 和 `workspace`。若同伴先领走导致本次落空，按原号可查回当时的 `{revision,result:null}`，不会增加项目修订、运行或就绪事件。改变参数沿用原号会被拒绝。
+- 只有完整回执明确返回 `result:null` 才能结束本次空领取。404、超时或缺少结果时保留原号等待核对，不能换号试领。空闲轮询仍可能独立发送 `client_heartbeat` 或确认已收到决定。心跳、收件和领取各自使用独立的 `operationId`。
 
 ## 开发任务自动回写
 
@@ -253,7 +339,7 @@ MCP 成功调用的结果位于 `content[0].text`，客户端解析其中的 JSO
 
 ### 发现与接续
 
-协助交回、提交候选、组合回归、维护调查和改进建议会随当前步骤出现在工具目录。步骤结束后如需核对结果，优先用 `get_operation_result` 查询。当前仍获权且协议兼容的全自动项目也可用原工具、原操作号和原参数重试。内容改变会返回冲突，旧步骤不会因此重新开启。
+协助交回、提交候选、组合回归、维护调查和改进建议会随当前步骤出现在工具目录。步骤结束后用 `get_operation_result` 核对原操作号。自动领取、恢复预览、续交已封存的驳回、带产品工作键的编辑与排期、交付与发布预留在断线后只查原回执。暂未查到时保留现场，不重新提交。其余操作仅在确认结果、仍有授权且协议允许重试时复用原工具、原操作号和原参数。改变内容会返回冲突，已结束步骤不会重新开启。
 
 请按当前主体的工具目录和契约使用。仅有查阅权限时，直接取活也会返回 `FORBIDDEN`。暂停、切回人工模式和恢复后重新发现工具。查询旧回执沿用原项目、主体与操作号，继续受当前权限限制。暂停前已有取活权限的旧客户端轮询期间可能收到空结果。
 
@@ -280,6 +366,8 @@ MCP 成功调用的结果位于 `content[0].text`，客户端解析其中的 JSO
 `get_workflow_contract` 声明 `features.reservationPreview: true` 时，可用 `preview_workflow_action` 预演预留。测试交付传 `command: "automation.reserveDelivery"`，受托发布传 `command: "automation.reserveRollout"`。`payload` 直接使用对应预留工具准备提交的全部参数，含原 `operationId`、`runId`、`manifest`、`action`、`requestDigest`，发布还要带 `approvalId`。目标环境取自候选和登记。外层查询与待预留动作使用各自的操作号。
 
 预演只判断当前能否申请预留，不批准、不占用操作号、不执行外部动作。`OPERATION_EXISTS` 时查回原操作，不能换号重发。预演通过也要在正式预留和外部启动前重新确认原授权、批准及候选。旧服务没有此能力时，仍可按权限读取候选和原回执。
+
+管理者可在「Agent 授权 → 执行队列 → 设置单项限制」为托管需求勾选「暂停新的托管交付和上线」。暂停期间不能新建合并请求、触发构建、部署测试环境、合入或上线。同一版本、同一托管仓库的其他需求也不能把同一提交合入同一分支，或把同一产物部署到同一生产环境。按实际提交和产物摘要核对，不能仅靠版本号或构建名认定共用。仍可开发、对已有有效候选复验和按原号核对在途操作。恢复后，暂停前尚未预留的合入与上线须撤销旧批准并重新批准。已预留的操作只查原号。回退仍需独立批准、备份及兼容性和运行依据。旧客户端省略 `pauseDelivery` 不会解除暂停。
 
 写入前保存项目、主体、动作、原操作号和载荷。响应不明先以原号调用 `get_operation_result`。候选预留成功只表示本步骤已有操作号。外部结果须从该系统按原号查回，缺少可靠对账方式时冻结。接棒不继承旧令牌、工作区所有权或已撤销的资料。
 
@@ -348,6 +436,8 @@ MCP 成功调用的结果位于 `content[0].text`，客户端解析其中的 JSO
 
 只想收到提醒时使用上文的收件订阅或 `list_tasks` 的 `watch` 模式。要继续查候选，单独传 `inspection:{profile,workspace,actions,cursor?}`，按 `nextCursor` 翻页。检查结果不预占任务。真正领取时使用 `claim_task` 或 `claim_next` 并带本次的独立 `workspace` 和匹配的 `profile`，空队列返回 `null`。
 
+启用本机作业记录且服务支持 `features.inspectAllocation` 时，Worker 在新一轮先逐页检查，空队列不发领取请求。有可领项且服务同时支持空领取回执时才传 `keepEmptyReceipt:true`。中断后查明上次未领到工作就结束本轮，下一轮重新核对当前授权。旧服务不发送新增字段。
+
 常驻端把 SSE 当作重新检查的提示。同一修订只唤醒一次，实例心跳与队列游标独立。若事件修订领先于登记响应，按原轮询间隔退避补查，不会因同一条提示连续取活。补查期间到达的更新仍可唤醒下一轮。仅在完成本轮授权检查和队列读取后确认先前收到的修订。阻塞、恢复、读取中断时不确认新进度。游标失效时，原实例丢弃过期确认，重新获取修订并核对当前队列。收到 `RUNNER_REPLACED` 则停止。断流时保留定时补查，重连收到更新可立即唤醒等待中的轮询。短连接反复断开时逐步延长重连间隔，最多 30 秒。收到 401 时停止，403 时重新核实项目委托。租约到期、维护到期及交回冷却结束均可在没有新事件时被发现。
 
 续租、在线心跳、普通回复、令牌统计和费用不会刷新工作进展。内置客户端仅对已成功返回的不同命令、文件变更或工具结果汇总数量，运行中最多每 30 秒报告一次此类汇总。原始命令、工具入参及输出不写入进度。计量按同一轮次单调回报实际累计值，保留上一条工作说明。金额没有变化时不重复报账，最终结算仍单独确认。
@@ -378,6 +468,7 @@ MCP 成功调用的结果位于 `content[0].text`，客户端解析其中的 JSO
 | `provider`、`client` | 默认 `codex`，也可显式选择 `claude`。指定可执行文件绝对路径，预先在执行机完成非交互登录。Codex 支持 `CODEX_HOME`，Claude Code 支持 `CLAUDE_CONFIG_DIR`。不能用桌面对话或平台成员登录替代 |
 | `profile` | `worker`、`repository`、`environment` 是本地别名。基线为 40 或 64 位小写 Git 提交号。涉及端按平台原文填写。步骤和委托取交集。计量默认关闭，手填 `metered` 或 `costUnit` 不能获得计量资格 |
 | `profile.hosted` | 托管仓集成和整单回归通过本机预检后，Worker 从获准的 `upstream` 生成项目、提供方、目标分支与到期时间。要求服务声明 `features.hostedProfile=true` |
+| `profile.previewRestore` | 服务声明 `features.previewRestore=true` 后，支持从本机封存件恢复预览的执行端仅在包含 `integrate` 时申报 `true`。旧端不接恢复任务，普通集成仍按原权限办理 |
 | `profile.assistAction` | 将协助限定为 `develop` 或 `plan`。启用 `assist` 且本机动作与委托取交集后只剩一种协助职责时，Worker 自动补入该限制。要求服务声明 `features.assistAction=true` |
 | `meter` | 可选。独立计量登记文件的真实绝对路径。只有本机登记和提供方预检都通过后，执行端才申报 `metered:true` 及实测支持的 `costUnit` |
 | `test`、`prepare`、`build`、`browserTest`、`probe` | 命令用参数数组，首项为已批准的本机绝对程序路径，不经过 shell。必须提供 `test`。可用 `prepare` 在作业仓准备相互隔离的依赖。集成要求 `build`，声明 `browser:true` 要求 `browserTest`。只有明确调用试运行才执行 `probe` |
@@ -387,7 +478,7 @@ MCP 成功调用的结果位于 `content[0].text`，客户端解析其中的 JSO
 
 预检时若可选的 `browserTest`、`build` 或本地预览服务未就绪，执行端按实际可用能力降级申报 `browser` 和 `steps`，并在 `--check-local` / `--check` 的 `unavailable` 中列出缺项，保留其余可执行的步骤。全部步骤都不可用时拒绝取活。
 
-同一身份兼任多项职责时，预检、常驻登记和领取按本机可用步骤、`DEVFLOW_ACTIONS` 与当前委托共同确定范围。仅保留相关步骤的 `hosted`、`assistAction` 和 `waitDraft`。单端需求同时具备规划和开发条件时由平台按当前邀约及队列选择。只开放开发时可直接领取符合条件的单端需求，集成需要 `plan` 权限但不会因此启用拆分步骤。
+同一身份兼任多项职责时，预检、常驻登记和领取按本机可用步骤、`DEVFLOW_ACTIONS` 与当前委托共同确定范围。仅保留相关步骤的 `hosted`、`previewRestore`、`assistAction` 和 `waitDraft`。单端需求同时具备规划和开发条件时由平台按当前邀约及队列选择。只开放开发时可直接领取符合条件的单端需求，集成需要 `plan` 权限但不会因此启用拆分步骤。
 
 开工前刷新能力时，其他步骤暂时不可用不会使已领取的工作失败。若本轮职责被收回、当前步骤不可用，或原验证作业申报的浏览器不再可用，保留原领取等待核对。用 `--status` 查看原操作号，恢复条件后用 `--recover` 接续。单次运行遇到本机预检失败时仍会尝试按原号核对未决回执，预检错误单独报告。
 
@@ -441,6 +532,12 @@ Codex 走 `exec` 的临时会话与结构化事件，只有开发和修复使用
 
 当 `context.workflow.materials.receiptVersion` 为 `1` 时，执行端在完整读取后用原 `report_progress` 附带 `materialReceipt`。填入本次 `context.contentId` 和 `files` 清单，每项只含来源 `kind`（项目附件 `attachment` 或缺陷复现图 `bugMedia`）、文件编号 `id` 和原始字节的 `sha256`（64 位小写十六进制）。同一来源和编号只报一次。提取后的正文摘要另留在本机。资料有变、清单缺项或摘要不符时整次进度不写入。回执未知时先按原操作号查询。未声明版本时沿用原进展格式。
 
+新领取的自主单若返回 `receiptRequired=true`，须先提交原件清单，才能拆分、交付、报障、修复、接办协助和提交验证结果。无法读取时仍可澄清、拒绝协助或安全交回。已经领取且未声明必填的旧作业沿用原约定。文件摘要相符只证明原件已取得，业务含义和实际结果仍须核实。
+
+只有返回 `retryOnReplacement=true`，且执行器确认首次读取时尚未开工、无本地草稿、未决操作、费用或外部影响，才可在 `report_failure` 中附 `unreadMaterials={contentId,notStarted:true,effects:'none',position}`，同时使用 `category=approval`、`retryable=false`。单件错误按原始 `attachments` 数组从 1 计数，去重前定位。合计超限可省略位置。服务端复查原件和状态，历史复现材料、已开工或已用完重试次数的作业交人核对。执行器专用依据不能交给模型或通用适配器代填。
+
+在原需求、原型或可编辑的缺陷里更换或移除受影响的文件后，系统按现有委托、次数和整单限额重新核对。文件重新出现会取消本次重查。只改标题、文件顺序或无关文件不触发单件重查。重新领取要读取全部原件，保留原失败轮次。人工换件解除阻塞在执行复盘中单列。
+
 有自动化管理权限的真人可在「Agent 授权 → 运行记录」打开对应轮次，展开「本轮资料」查阅清单。清单不包含原件内容，不赋予附件访问权，也不替代独立复验。历史运行不补写。
 
 `--check-local` 将可用的正文读取器列入 `documents.available`，按实测结果申报 `profile.documents`。PDF 依赖 macOS PDFKit 或 Linux 的 pdftotext，DOC 使用 textutil 或 antiword，DOCX、XLSX、PPTX 使用系统 Python 3 标准库。文档与图片等下载量合计最多 8,000,000 字节，单份提取正文最多 128,000 字节。按来源和编号去重后，单轮全部文本附件与文档提取正文按 UTF-8 合计最多 1,500,000 字节。缺少读取器、文件无法解析或没有可用正文时暂停。电子表格提供单元格原值，不重算公式。依赖图片、批注、公式或版面的判断仍需原始材料。浏览器、构建工具和预览服务缺失时，预检会列出不可用原因并去掉相应能力。
@@ -460,6 +557,10 @@ Codex 走 `exec` 的临时会话与结构化事件，只有开发和修复使用
 提供清单后，本步所需记录缺失、同一提交的自动构建摘要冲突、来源类型不符或包已更换时停止使用。断线恢复先查原操作回执。待交回的结果须复核当前上下文、封存记录和原包，无法核实时保留现场及操作号。旧作业缺少整个 `inputBuilds` 字段时沿用原有核验，不用文件名、其他轮次或静态预览编号补推摘要。
 
 本机预览仅监听 `127.0.0.1`，默认 24 小时有效。每次请求核对清单以及单文件摘要。过期、摘要不符和未登记的资源会拒绝读取。远程 PM 不能直接打开执行机的回环地址。反馈后重交仍需重建、组合和独立验证。技术交付等待产品签收时，执行端可以领取下一项。
+
+未签收的本机组合预览到期后，原提交、清单和源任务都未变化时，集成端可恢复原构建。领取上下文 `workflow.restorePreview` 只给出原集成的 `runId`、`code`、`build`、`manifest`、`preview` 和 `expiresAt`。Worker 核对原 Git 包、基线、清单和逐份文件摘要，不调用模型或重跑构建。缺件、内容变化或无法核对时保留原件并停止。托管环境和自定义预览沿用各自的交付方式。
+
+使用 `submit_candidate` 时，`payload.restoreFrom` 须等于原集成运行号。提交原提交号、构建和清单，另给全新的本机站点地址与有效期。旧地址继续失效。新站点须独立回归，通过后重新提醒 PM。退回与签收须带当前交付摘要的 `reviewRun`，旧回归记录只能追溯。
 
 **工作依据交接。** 内置客户端在原 `job.json` 和 `evidence.json` 的 `references` 记录实际下发的快照号、工作修订、范围修订，知识、基础指引、项目 Skill 和决定的版本及摘要，以及条款、原型、交互规则和文案的摘要。资料正文和图片不进入这些版本摘要。`--handoff` 仅列工作修订、计数和总摘要。核对具体内容时用接手者自己的当前授权重读。下发记录只能证明本轮提供了哪些版本，不能替代客户端的阅读、执行或复验结论。
 
@@ -587,11 +688,12 @@ Worker 在 `root/.awf/<worker>/` 记录原项目、主体、轮次、进程组�
 - 领取与回写、产品办理、托管交付和受托发布在断线后均按原操作号查回。回执须包含正整数项目修订号 `revision` 和 `result`，随后再核对该动作的原任务、轮次或预留信息。修订号缺失、回执残缺或请求超时，均保留原操作号等待核对。领取结果明确为 `null` 表示该次未领到工作。
 - 任务验证和缺陷复测分别核对原动作和工作项。新作业还比对交付轮次、构建、通过或驳回结论以及是否随附缺陷。执行轮次和交付轮次分别核对。内置 QA 可随驳回一次登记阻塞缺陷。分步使用 `report_bug` 时，报障回执不能代替 `submit_verification`。
 - **报障后中断。** 本机 Worker 已记录原领取、交付轮次、构建摘要和阻塞报障时，`--status` 与 `--handoff` 可查看 `reportOperationId`。`next=verify-report` 提示先核对原报障。常驻恢复或 `--recover` 仅在平台查询本人原领取号明确返回 `VERIFICATION_BLOCKED` 时，核对原报障回执、作业组停止、执行端、授权和有效期。计量作业还须按原运行号核清最终费用。交回前重新查原领取号，只有同一轮、同一构建且没有待发结论或未决写入，才用 `qa-release:<原运行号>` 调用 `release_execution`。交回失联只查该号，不调用模型或重复建 Bug。
-- 受限恢复的 `report_progress` 最终费用和 `release_execution` 交回都带 `verificationBlock`，值为原报障回执确认的 Bug 编号。执行端将该编号纳入操作摘要，平台在写入事务中再次核对。适配器不能自行填写。旧服务不支持该字段时保留原作业，不会去掉标记重发。
+- **续交原驳回。** 仅当 `get_workflow_contract` 声明 `features.recoverRejection`，且原作业已停止、同一执行端仍获验证和报障委托，才可续交已经封存且从未发出的原驳回。工作区实测依据、原任务、交付轮次、构建、租约和唯一待领取的阻塞 Bug 都须相符。使用原操作号调用 `submit_verification`，在 `payload` 同级传 `verificationBlock`（原 Bug 编号）。只接受原驳回，禁止附带新缺陷或改为通过。 使用 TypeScript SDK 时，仅在 `execute` 的 `task.verify` 调用中把 `verificationBlock` 和 `id`、`revision`、`lease` 一起传入第一个参数。暂停期间不再展示续交字段，仍可按原号查回执。
+- 受限恢复的 `report_progress` 最终费用和 `release_execution` 交回也带同一 `verificationBlock`。该编号纳入操作摘要并在平台写入时复核。适配器不能自行填写。三种受限操作断线后只查原号，即使暂时没有回执也不重发。旧服务或委托不支持时保留原件，不去掉标记重发。
 - **Bug 先复测关闭。** 即使缺陷列表已经没有阻塞项，仍须按原领取号取得 `VERIFICATION_BLOCKED`。平台核对原报障、原交付、独立复测和报障前的输入。原验证端只能核清费用和交回，不能从修复通过推断原任务已通过。读到普通领取回执、过时的输入或额外阻塞时，保留现场，交有权人员核对。
 - **验证租约已过期。** 先查未决操作。平台将原验证标为“状态未知”且尚未结束时，`--recover` 返回 `held: true` 和 `next: review-lease`。核对 `operationId`、`reportOperationId` 以及可能存在的 `unsentId`，由有权人员确认原作业已停止或隔离，再接管或交回。等待期间不重启客户端，不按过期租约写入或反复查询计量程序。`settlementPending: true` 表示仍需核清费用。接管或交回记录生效后再执行 `--recover`，常驻端会自行复查。
 - **原验证结论留存。** 已封存的 `task.verify` 未提交就被接管或交回、执行权中断时已收到完整结论，或原提交被明确拒绝时，执行端在本机私有作业目录中保留 `<工作区>.unsent-qa.json`（`0600`）。用 `--handoff <工作区>` 查看 `unsentId` 与 `unsentVerification`（`matched`、`missing` 或 `mismatch`）。匹配仅说明原件与本地摘要一致。命令不显示正文，也不会用这份文件恢复提交或传给下一轮。按本机资料留存要求处理该文件。已发出但结果不明的请求必须先查原操作号。
-- 受限回执不含可执行上下文，不能凭它补写通过或驳回。已发送的验证先查验证操作号，尚未发出的结论保留原件。额外阻塞、修订或构建变化、费用未知、缺少原始记录时保留现场。绕过本机 Worker 单独从 MCP 或 CLI 报障时，须由原执行方核实停止和回执。确认原轮已交回、相关阻塞修复均通过复测后，由原任务合入修复重新交付，再独立验证新构建。
+- 受限回执不含可执行上下文，不能凭它补写通过或驳回。已发送的验证先查验证操作号，不符合续交条件的原件留待核对。额外阻塞、修订或构建变化、费用未知、缺少原始记录时保留现场。绕过本机 Worker 单独从 MCP 或 CLI 报障时，须由原执行方核实停止和回执。确认原轮已交回、相关阻塞修复均通过复测后，由原任务合入修复重新交付，再独立验证新构建。
 - 代码协助期间关联任务收权时，只有平台按原领取号明确返回 `ASSISTANCE_RESTRICTED`，才能在重启后拒绝本次协助。执行端逐项核对原委托、执行机、工作区、任务、轮次和当前有效租约，确认未启动或已停止、无未决写入且费用已核清，再以当前运行修订调用 `resolve_assistance`，提交 `declined:true`。不会恢复客户端或发出旧答复。拒绝本身失联时只查这笔拒绝的操作号。普通 403、过期和暂停仍保留现场。
 - 作业组确认退出后，在本人私有的 `active.json` 中一次封存停机状态、原操作号、待发结果及证据摘要。重启前后均核对原输入，只提交该结果。写入意图落盘时移除待发正文，归档仅保留标识和摘要。旧版独立 `.outcome` 文件仍可查回。已发出但未确认的写入只查 `get_operation_result`，不会换操作号重跑模型。服务停止提示 `next=check-receipts` 时还需核对该端的在途作业和回执。
 - `RECOVERY_REQUIRED`、`LOCAL_STATE`、权限失效、过期或进程组未退出时保全工作区。用 `--status` 查看原操作号，核清进程、运行历史和业务结果后，由有权人员接管或交回。拒绝读回或找不到回执均不能推断动作未发生。
@@ -694,7 +796,8 @@ Worker 在 `root/.awf/<worker>/` 记录原项目、主体、轮次、进程组�
 
 - `pr`、`review`、`build` 核对分支、提交、非作者评审、阻塞意见、必需检查与产物。`deployment` 核对环境、运行版本、健康和预览期限。`recovery` 核对原操作号、外部引用、结果、回退构建、备份、兼容性和探针。
 - 离线导出可以额外携带仅用于本地对账的 `intent`，字段见 [observations.ts](awf/observations.ts)。在上游执行前记录原操作号、动作、载荷摘要、有效期和重复保护能力。结果为 `confirmed` 时沿用，`absent` 仍需重新授权，`unknown` 保持冻结。`intent` 不发送到平台。
-- `monitor` 按同一候选、环境、部署及问题键归并。保留 `open`、`recovered` 和 `false_alarm` 的原始顺序，缺少通过的探针时不能认定恢复或误报。跨版本修复后可在 `signal="recovered"` 且 `probe="passed"` 的事件中附可选 `recoveryOf:{id,eventId}` 指向原维护项及最新告警事件号，由平台核对已登记上线的新修复候选与关联 Bug 复测记录，执行端完整保留该字段而不代行授权。
+- `monitor` 按同一候选、环境、部署、通道及问题键归并。保留 `open`、`recovered` 和 `false_alarm` 的原始顺序，缺少通过的探针时不能认定恢复或误报。跨版本修复后可在 `signal="recovered"` 且 `probe="passed"` 的事件中附可选 `recoveryOf:{id,eventId}` 指向原维护项及最新告警事件号，由平台核对已登记上线的新修复候选与关联 Bug 复测记录，执行端完整保留该字段而不代行授权。
+- 已收妥的观察用于判断迟到的旧告警。未核实的原请求先核对，不跳过。部署更换、回退或运行检查失败后，旧恢复信号不能结案。恢复原部署的健康状态后，应再次提交该故障的有效恢复或误报依据。普通健康刷新不替代业务探针。
 
 本机核对不能代替真实客户端联验、上游仓库和流水线回读、独立审批或产品签收。证据读取不会发起外部动作。测试交付与受托发布分开登记，默认关闭。实际客户端、供应商程序、执行身份和可用环境各自需要现场核实。
 
@@ -766,7 +869,7 @@ Worker 在 `root/.awf/<worker>/` 记录原项目、主体、轮次、进程组�
 | `execute` | 可以新发起的步骤须同时在本机登记和平台 `allowedActions` 内。已有本地记录时只回已有结果或查原号。CI 以前置 PR 为准，测试部署还要求当前提交的非作者批准、没有阻塞意见及全部必需检查通过 |
 | `query` | 按原号查询是否已经发生和对应的外部编号。程序超时、丢失响应、结果不完整或中途重启先查此项 |
 | `read` | 补读同一外部作业的最新检查、审查或环境观察，不创建动作 |
-| `retry` | 原登记程序最近一次 `query` 明确返回本次执行的 `absent`、提供方原先和当前均登记幂等、仍在次数上限内时，复核最新授权并沿用原操作号和原载荷。失联、未知、已取消及只读接棒均不得重试 |
+| `retry` | 原登记程序最近一次 `query` 明确返回本次执行的 `absent`，核对时间晚于本次发起及此前的未发生证明、提供方原先和当前均登记幂等、仍在次数上限内时，复核最新授权并沿用原操作号和原载荷。失联、未知、已取消及只读接棒均不得重试 |
 | `cancel` | 平台仍允许该步骤，原程序明确支持取消且已知外部编号时才发送。请求只发一次，后续查原号。停止本地进程不代表远端作业已取消 |
 | `handover` | 同一主体在其他机器可用平台保留的原操作摘要只读补查。当前平台只返回本人的预留。另一个主体即使登记了本机 `takeoverFrom`，在平台未返回对应原号和摘要时也不能接手原操作。获批后仍可单独接续其他步骤 |
 
@@ -774,13 +877,15 @@ Worker 在 `root/.awf/<worker>/` 记录原项目、主体、轮次、进程组�
 
 回传 `protocol`、`operationId`、`requestDigest`、`at`、`outcome`、`events`、`proof` 和已知的 `externalId`。`at` 使用带时区的 ISO 时间。`proof` 为原始响应的 64 位小写 SHA-256。`events` 为按 [providerEvent](../server/automation/provider.ts) 校验的事实数组。`confirmed` 要给出真实外部编号和关联阶段事件。`absent` 须有明确未发生的上游依据且无外部编号或事件。无法判定用 `unknown`。只有取消已确认才返回 `cancelled`。`store/.awf-deliveries/<运行号>/` 内保留每步原意图与按摘要存储的回执。重复回查不得替换原操作的候选或外部编号。
 
+判断 `absent` 时，原执行端须确认上游观察时间严格晚于本次发起，平台须确认签名观察时间严格晚于原预留。同刻、较早或无法判定先后的结果都保留待核。早于或等于预留时间的旧证明不能解除等待。升级后沿用原号补查，平台保留历史事件并引用新的有效证明。已知作业、已发生结果或外部编号冲突不能凭一次未发生回执解除。 `get_delivery_candidate.intents[]` 仅为当前受托主体的操作返回平台原预留时间 `reservedAt`。换机后按相同时间界限检查。旧平台未返回或无法核实该时间时，保留原操作号继续核对，不能用接棒时间代替。
+
 断线补查先按原号读取预留，排队结束后再次核对当前委托、原候选和请求摘要。除上述内置 PR 只读查询返回的变更记录外，每条观察都要对应原基线、提交、清单和产物摘要。未变更的 PR 可同时返回该 PR 的审查。若回执夹带其他候选或动作的观察，原文留在本机待核，不能更新已确认的作业编号。实际运行代码或构建不符的部署仍应如实报告。
 
 升级前留下的未发生回执，或由其他版本的自有程序查得的结果，须用原登记程序重新 `query`，才能申请 `retry`。执行端会核对原始回执，即使断线时作业编号尚未写入状态文件，已知作业也不能重发。预留成功后会再次核对本机登记、候选清单、提交包和实际产物。材料变动时保留原号待核。
 
 ### GitHub 与 GitLab 适配
 
-使用 [hosted.ts](awf/hosted.ts) 时，`program` 指向该文件的真实绝对路径，`sha256` 固定其实际文件摘要。测试交付只允许 `attempts:1`、`idempotent:false`。独立发布端使用另一份登记和凭据。适配器默认不运行，登记程序由本机 Node 启动。
+使用 [hosted.ts](awf/hosted.ts) 时，`program` 指向该文件的真实绝对路径，`sha256` 固定其实际文件摘要。测试交付只允许 `attempts:1`、`idempotent:false`。独立发布端使用另一份登记和凭据。适配器默认不运行，登记程序由本机 Node 启动。 升级程序后重新核对并更新登记摘要。GitHub 和 GitLab 按同一源分支查找已有请求，若目标发生变化，先核对原请求。建分支前复查远端源和目标，预留构建及测试部署前核对固定流水线提交。提供方仍须在实际写入时执行各自的分支保护。
 
 `identityFile` 为本人私有的 JSON 文件，通过文件描述符 3 读取。各字段取自本次接入方的真实登记。
 
@@ -797,11 +902,13 @@ PR 与 MR 使用 `awf-<操作号> <请求摘要>` 作正文。创建前检查候
 
 提供方在 `resultsOrigin/awf/<操作号>.json` 返回 `operationId / requestDigest / pipelineId / action / events`，正式操作另含 `approvalId`，编号用字符串。`events` 包含这一动作的原始 [providerEvent](../server/automation/provider.ts)，正式操作可另含一项恢复依据。构建事件以实际流水线编号为 `pipeline`，通过项须能唯一对应成功的作业。查不到、存在多个同号结果、分页超限、版本不符或回读不完整时保持未确认。合入、正式部署和回退只通过单独获批的流水线动作。上游工作流、结果服务和独立签名导出须由接入方配置，单凭适配程序退出或本机回执不能放行。
 
-GitHub 重跑工作流时，结果报告同时返回字符串 `runAttempt`，与当前运行的 `run_attempt` 一致。流水线编号和实际部署编号分开保存。只有流水线编号时沿原号补查，旧轮次的报告不能证明本次通过。受托执行程序将站点、仓库和流水线配置与原请求绑定，配置变化时先核对原作业。
+GitHub 重跑工作流时，结果报告同时返回字符串 `runAttempt`，与当前运行的 `run_attempt` 一致。流水线编号和实际部署编号分开保存。只有流水线编号时沿原号补查，读取报告前后再次核对轮次。若编号未变但轮次已变，本次返回 `unknown`，不提交旧报告。受托执行程序将站点、仓库和流水线配置与原请求绑定，配置变化时先核对原作业。
 
 内置适配器在预留构建或测试部署前只读检查目标分支、提交和实际审查，发起时再次核对。尚无首次批准时可按平台规则先跑 CI。原有非作者批准全部失效、存在阻塞意见或分支变化时，停止新动作。常驻端按原号轮流补查获准的 PR 和构建。内部只读检查不需要给自有适配程序新增命令。
 
 测试部署还会逐项复核仓库和当前审查要求的 CI 作业。每个名称须唯一对应一项成功的作业，结束时间须与签名记录相符。GitHub 按流水线轮次查询，GitLab 按原流水线核对。断线后先查预留的原操作号，原回执与后续合并请求或部署编号冲突时保留两份证据，停止后续写入。
+
+MCP、CLI 和 HTTP 客户端在预留交付或发布动作失联后只查原操作号。暂时查无回执、身份失效、审批暂停或重启均不能证明原预留未发生。只有本机确认请求尚未发出，或本次首次预留明确收到同号 409 `AUTOMATION_CONFLICT` 且此前无未决请求时，执行端才把未预留的意图归档，再按当前条件重新判断。已有预留或结果不明时保留原件，禁止改号重发。
 
 ### 独立来源怎样回传
 
@@ -865,11 +972,13 @@ GitHub 重跑工作流时，结果报告同时返回字符串 `runAttempt`，与
 
 只有本轮资料能明确归因到具体代码缺陷时，获准的外部分析端才可在 `maintenance.investigate` 另附 `repairBasis`（1～4000 字），说明触发条件、异常现象、代码缺陷和可核实的依据，提请平台按当前授权核对是否转 Bug。仅核对版本、看到文件名、重复告警、环境异常或原因未明时省略。未启用分析时只回交调查结果。执行端不会从调查摘要自动填写归因，也不会把提请当作修复或关单许可。
 
+`maintenance.investigate` 的新回执带 `investigationDigest`。按协议去除两端空白后，对 `JSON.stringify([evidence,next,repairBasis??null])` 的 UTF-8 字节计算 SHA-256，以小写十六进制核对。周期维护还核对原 `ruleId` 和 `occurrence`。旧回执未提供摘要时沿用原操作号和任务核查。完成维护的返回和原号查询只含任务、修订、状态、本次完成依据与适用的周期检查结果，不附带告警历史和关联修复详情。
+
 执行端按 `workflow.incident.eventId` 和 `evidence` 核对最近一次告警，`openedAt` 记录首发时间，`observed` 记录最近一次告警或恢复的时间。故障分析客户端提请转修复时须把本次 `observation` 的编号和原文作为 `repairSource` 一并返回。执行端只在本机比对，平台仍收原调查字段。编号或原文不符、只回传文件名或下一步建议时，仅保存调查与建议。旧记录仅在单次告警时可从原描述核对证据。多次告警缺少最近一次的原文时不能自动归因。重启后分别复核告警、恢复探针及相应摘要，未决操作仍按原号查回。
 
 要按规则转 Bug，须在问题发生前批准原发布、通道、问题键、指定维护端和目标修复需求的对应关系。平台会重查该端的 `maintain` 与 `report` 权限、规则有效期、目标版本及验收条款。没有匹配的授权时仍可按原维护权限调查，调查记录不触发自动建单。
 
-`ends` 须覆盖原需求的涉及端。首次领取后，`investigate_maintenance` 通过 `maintenance.investigate` 将核实的版本差异、告警次数和下一步写回原维护项，等待期间释放槽位。重复告警仍由平台归并。仅在领取时 `workflow.incident.resolution` 含有已验签的 `recovered` 或 `false_alarm` 及依据，才可通过 `complete_maintenance` 提交核对结果。跨版本恢复探针若带出 `resolution.fixed`，执行端按原样核对并随证据留存，不放宽授权校验。来源未恢复、版本不符或上下文已变更时不能确认关闭。无 `profile` 的普通维护与周期维护仍用原流程。
+`ends` 须覆盖原需求的涉及端。首次领取后，`investigate_maintenance` 通过 `maintenance.investigate` 将核实的版本差异、告警次数和下一步写回原维护项，等待期间释放槽位。重复告警仍由平台归并。仅在领取时 `workflow.incident.resolution` 含有已验签的 `recovered` 或 `false_alarm` 及依据，才可通过 `complete_maintenance` 提交核对结果。初次读取和中断接续按同一规则核对原告警、部署、探针时间及已有的独立复测结果。过期探针或仍指向故障构建的修复依据不能用于关闭。跨版本恢复探针若带出 `resolution.fixed`，执行端按原样核对并随证据留存，不放宽授权校验。平台在领取和结案前再次核对运行版本。来源未恢复、版本不符或上下文已变更时不能确认关闭。无 `profile` 的普通维护与周期维护仍用原流程。
 
 若故障调查或恢复核对已完成，但尚未提交就中断，接续时会重读本机镜像，核对发布提交与原基线的关系、提交数和变更文件清单摘要。故障说明、上次调查时间和本轮提请转 Bug 的依据也要相符。遇到历史不全或内容不符时保留原作业，由有权人员核对。已发出的操作仍按原号查回，不重复调用分析端。
 
@@ -920,7 +1029,7 @@ Worker 生成 `client="routine-worker"` 及 `profile.routine={ruleId,repair}`。
 - 批准有限修复时，在 `routine` 下增加 `repair`，可另加 `regression`。二者都与 `check` 一样用 `{program,sha256}` 登记不同的私有文件。额外回归程序沿用检查格式。修复程序沿用 `protocol` 与 `scope`，以 `changes` 代替 `checks`。每行含 `file`、原文 SHA-256 `before`、批准的新全文 `text` 和新文 SHA-256 `after`。最多 16 行，只允许本次检查失败、已登记且内容精确吻合的非可执行文本。不能新建、删除、改名或扩大范围。
 - 初查通过只写 `maintenance.complete` 的 `routine.ruleId / occurrence / check / checkEvidence`。只有初查失败、两侧均批准且通过实时执行权复核才创建本机隔离候选。修复前在原工作区保留意图。独立 Git 副本从候选包确认父提交、变更和内容。新的检查进程重跑全部原检查及额外回归。通过后附 `repair` 和 `regression`，二者必须指向同一完整 `code` 和同一 `build`，后者是实际候选包 SHA-256。回归另带 `pass:true`。`store/routine-<build>.bundle` 依赖原基线，不能据此认定已合入或发布。
 - 只读检查发现问题、涉及代码、接口、迁移、超出授权或回归仍失败时，以 `maintenance.investigate` 交回证据和下一步，保留原期等待人工核对。异常、失权、输入或结果不明时停止并保全现场。缺少授权不能启动远程动作或写入原仓库。
-- 文本扩展名不代表可修复。构建清单、依赖列表、运行配置和接口定义（如 `CMakeLists.txt`、`requirements.txt`、`application-prod.properties`、`content/apiSpec.json`）仅可建议。替换范围与本期失败项不一致时，整批停在建议，执行端不会为额外的替换项读取文件或生成候选。
+- 文本扩展名不代表可修复。构建清单、依赖列表、运行配置和接口定义（如 `CMakeLists.txt`、`requirements.txt`、`application-prod.properties`、`content/apiSpec.json`）仅可建议。路径为中文、繁体或中英文混排时也要核对，例如 `接口定义.md`、`資料庫遷移.txt`、`content/订单API定义.json`。替换范围与本期失败项不一致时，整批停在建议，执行端不会为额外的替换项读取文件或生成候选。
 
 ### 独立产品端与只读分析
 
@@ -943,7 +1052,7 @@ Worker 生成 `client="routine-worker"` 及 `profile.routine={ruleId,repair}`。
 ~~~
 
 - 九类待办可任选一项或多项，不重复。只看待评估需求的缺资料和待排期情况时，填 `"observe": ["requirement.edit", "requirement.schedule"]`。原七类提案评审、恢复评估、待答复、返工、交付反馈、验收和撤回验收的登记继续有效。
-- `request`、`schedule`、`accept` 均可统计平台已授权的补资料和排期建议。只有 `request` 能看到可办的补资料，只有 `schedule` 能看到可办的排期。同一需求缺资料时，补资料与排期建议分两项统计。单项限额（含零）按平台返回的建议计数，项目设有费用上限时优先查原回执，不读新待办。
+- `request`、`schedule`、`accept` 均可统计平台已授权的补资料和排期建议。只有 `request` 能看到可办的补资料，只有 `schedule` 能看到可办的排期。同一需求缺资料时，补资料与排期建议分两项统计。单项限额（含零）按平台返回的建议计数，项目或当前委托返回费用上限时优先查原回执，不读新待办。
 - 可在原办理登记中设置 `"actions": ["requirement.edit"]` 和 `"observe": ["requirement.schedule"]`。同一动作同时出现在两处会在登记时返回 `PRODUCT_ACTION_CONFLICT`。`scope` 限定需求编号，决定和子任务按 `requirementId` 归属，缺失时跳过。提案没有所属需求，指定 `scope` 后不统计提案。
 - `check` 和 `once` 在 `observed.total` 和 `observed.counts` 显示去重总数和各动作的 `available / suggest / human` 数量，分别表示平台可办、仅可建议和须本人处理。即使平台标记可办，观察项也不启动分析、不发消息、不裁决或签收。统计不输出正文、事项编号或待办键。办理项仍单独按原权限处理。
 - `daemon` 首轮输出汇总，之后只在观察结果变化时再附汇总。`observed.changes` 中的 `added / removed / reclassified` 按待办键计算新增、移出和同键分类变化。换修订会移出旧键并新增一键，移出不代表已经完成。去重只在当前进程内保留。跨页项目修订不一致时暂不出汇总。项目暂停、失权、额度受限或原操作待核时不输出观察清单。沿用原状态目录，优先按原号查回执。
@@ -955,8 +1064,8 @@ Worker 生成 `client="routine-worker"` 及 `profile.routine={ruleId,repair}`。
 - 只处理 `list_product_work` 中的 `available` 项。补资料只能填写尚缺的 `desc / criteria / ends`，排期只能选择当前开放且本机允许的 `version`。指派、加急、否决、签收或裁决仍由有权人员处理。
 - 如果补资料或排期仅可建议、须本人操作，或没有本机获准的开放版本，产品端会跳过该项，继续查看后续待办。全部受限时返回 `read-only`、动作和原因。缺少有权读取的正文时，提示里省略事项编号。不会启动分析、发送建议或占用执行槽位。
 - `--product once` 和 `--product daemon` 新办前核对本项目和当前主体的 `get_workflow_contract`。仅在 `awf/1` 且 `features.productGuard=true` 时开始分析。旧平台可用 `--product check` 只读查看，自动办理会提示 `WORKFLOW_PROTOCOL`。分析前后都要核实同一条待办。执行端取平台返回的 `key` 作为 `productKey`，一并传入 `preview_workflow_action` 和正式写入。单项已切人工、暂停、改版或版本已关闭时，以正式事务中的复核结果为准。
-- 同一平台、项目、主体和待办键使用固定操作号。分析中断保留 `deferred`。写入超时或断线后保留 `pending`，常驻端按原号退避查询。回执未核清前不再分析、预演或写入。已授权的旧账沿用原摘要，新账把 `productKey` 计入摘要，并核对返回的修订、实际补充的字段或目标版本。失权或回执冲突时停止并保留原号。
-- 项目设有费用上限（含 0）时，平台对自动补缺和排期只提供建议及原因。`--product check`、`once` 和 `daemon` 优先查回原操作。没有待核操作时直接返回 `read-only` 和原因，不读取待办正文、不占用分析槽位。常驻端在限制变化时更新状态。限额在分析期间生效时，分析返回和预演后均会重新核对，平台也会在写入事务中再次核对。有权人员仍可手工办理。
+- 同一平台、项目、主体和待办键使用固定操作号。分析中断保留 `deferred`。写入超时或断线后保留 `pending`，常驻端按原号退避查询。带 `productKey` 的补资料和排期即使查询返回 404 也不重投。MCP、CLI 和 SDK 共用这一规则。回执未核清前不再分析、预演或写入。已授权的旧账沿用原摘要，新账把 `productKey` 计入摘要，并核对返回的修订、实际补充的字段或目标版本。失权或回执冲突时停止并保留原号。本机 `scope` 已排除原需求或主体已无该动作权限时，不查询原回执，也不输出原操作号。恢复相应范围后再核对。
+- 项目设有费用上限（含 0）时，平台对自动补缺和排期只提供建议及原因。项目或当前 Agent 的接入信息返回费用上限时，`--product check`、`once` 和 `daemon` 均只在授权范围内先查回原操作。没有待核操作时直接返回 `read-only` 和原因，不读取待办正文、不占用分析槽位。常驻端在限制变化时更新状态。限额在分析期间生效时，分析返回和预演后均会重新核对，平台也会在写入事务中再次核对。有权人员仍可手工办理。
 
 **可选客户端。** 产品端用内置 [advisor.mjs](awf/advisor.mjs) 时，`identityFile` 使用 `purpose=product`。故障端的 `analysis.file` 使用 `purpose=incident`。分开登记 `enabled:true / purpose / project / agentId / expiresAt / provider / client / clientHome / clientSha256`。`provider` 选择 `codex` 或 `claude`。客户端使用已审核的实际绝对路径和摘要，登录目录须私有且独立。两者都只接受非交互分析结果，工具动作或需要审批时停止。内置产品分析端发现项目费用上限时拒绝启动。
 
@@ -981,7 +1090,9 @@ Worker 生成 `client="routine-worker"` 及 `profile.routine={ruleId,repair}`。
 
 `node connector/worker.ts --rollout check` 用 `list_rollout_work` 只读查询已批准动作。另行启用 `automatic:true` 后，`--rollout once` 最多处理一项，`--rollout daemon` 常驻轮流接续。只看当前登记的平台、项目、受托主体、提供方、仓库、目标分支、生产环境及动作。发现结果固定 `runId / approvalId / action / expiresAt`，首次执行前与预留后分别重查。没有有效真人批准、批准被替换或登记变化都不能启动。常驻进程无权批准、取消或重复发起同一批准。
 
-`waiting`、已有预留和重启后未核清的本机意图仅按原号查询。合入、发布和回退分别发现，上一项批准不能启动下一项。
+`waiting`、已有预留和重启后未核清的本机意图仅按原号查询。合入、发布和回退分别发现，上一项批准不能启动下一项。 没有查到回执时保持等待。查到原回执后重新核对授权和来源，不能据此启动第二次。
+
+同一版本和仓库中，合入按目标分支和提交、上线按生产环境和产物摘要核对。暂停、存在未决预留、部署异常、已进入回退或同一动作已经执行时，另一条需求不能重复发起。解除暂停后未启动的原批准须撤销重批。各自保留原签收、批准和实际回执。已预留的作业按原号查回，回退单独批准。
 
 平台回传 `intents[].externalId` 时，发布端核对原 PR 或部署编号，跨机补查也沿用该编号。旧记录可缺此字段。常驻端核清原批准、操作号、请求摘要和本机程序停机状态后才结束跟踪。编号不符或程序仍在运行时，保留跟踪记录等待核对。
 
@@ -997,13 +1108,17 @@ Worker 生成 `client="routine-worker"` 及 `profile.routine={ruleId,repair}`。
 
 `inspect` 只核对当前 `get_rollout_candidate` 和原预留。`execute` 只在 `active` 且真人批准有效时按 `approvalId` 保存意图，使用同一操作号调用 `reserve_rollout_action`。预留后再次核对当前资格、版本、提交、PR、构建、产物摘要、环境和批准。发布与回退还绑定 `backup`、`rollbackBuild` 和 `rollbackCode`。本机登记、平台授权或原操作不明时不发起动作。程序沿用 `awf-delivery/1`，`request.action` 仅取本次批准的动作。
 
-同一次批准只发起一次。已有预留时再次调用 `execute` 只查原号，`query` 与 `read` 可在另一台独立登记的执行机查回。查旧批准时显式给出原批准号。`cancel` 只对批准仍有效且原程序明确支持的已知作业请求一次停止。失联、取消或 `absent` 均不自动重发，须核对原操作。程序响应及其摘要以私有文件保留。`complete` 只表示平台已收到来源回读，后续门禁仍要核对实际版本和业务结果。
+同一次批准只发起一次。已有预留时再次调用 `execute` 只查原号，`query` 与 `read` 可在另一台独立登记的执行机查回。查旧批准时显式给出原批准号。只读接棒不能用接棒时间推断原发起时间。收到 `absent` 仍须核对平台对原预留的确认，不据此解锁或重发。`cancel` 只对批准仍有效且原程序明确支持的已知作业请求一次停止。失联、取消或 `absent` 均不自动重发，须核对原操作。程序响应及其摘要以私有文件保留。`complete` 只表示平台已收到来源回读，后续门禁仍要核对实际版本和业务结果。
 
 独立签名方使用原 `operationId`。合入上报 `merge` 的 `pr`、`target`、`mergedCode`。发布上报带原号的生产 `deployment` 和对应 `recovery`，核对真实运行版本、健康、备份、兼容性与业务探针。回退上报 `rollback` 的 `environment`、`deployment`、`runningCode`、`runningBuild`、`health` 与 `probe`。异常观察同样保留，交平台裁决。恢复条件不足或探针失败时停止并转人工。
 
 当前批准已为 `complete` 或平台返回原预留的 `confirmedEvent` 时，重复 `execute` 直接返回平台记录，不启动程序。另行补读用 `query` 或 `read`。登记程序的本地响应中，`readback=matched` 表示实际合入提交或运行版本、健康等与所查目标吻合。`mismatch` 表示有差异，`unconfirmed` 表示仍缺核实依据。历史回退没有原批准的恢复版本时，不会借用新批准的版本做比对。最终放行由平台按独立签名及原审批判断。
 
-健康状态或回退探针为 `unknown`、发布探针早于本次部署时，补查结果保留为 `unconfirmed`。离线核对会检查同一操作号下的全部已确认编号。同一合入、发布或回退操作曾对应不同合并请求或部署编号时，即使最近一次回到原编号，也会保留冲突并返回 `unknown / hold`。CI 的同一请求可以产生多条流水线。核实回退需要原发布和回退各自的实际部署记录、匹配的原操作号及冻结的恢复目标，仅有两项批准不能确认已回退。
+健康状态或回退探针为 `unknown`、发布探针早于本次部署时，补查结果保留为 `unconfirmed`。离线核对会检查同一操作号下的全部已确认编号。同一合入、发布或回退操作曾对应不同合并请求或部署编号时，即使最近一次回到原编号，也会保留冲突并返回 `unknown / hold`。CI 的同一请求可以产生多条流水线。核实回退需要原发布和回退各自的有效期内实际部署记录、匹配的操作号和冻结的恢复目标。原部署的恢复依据须在回退前已能核实，包含同一部署的业务探针、备份、兼容性和恢复构建。仅有两项批准、仅有回退后的探针或后续观察推翻原依据时，不能确认恢复。故障部署的预览已过期时仍可核实独立的回退结果。
+
+平台预留回退时会固定原上线操作、实际部署和有效恢复证明的引用。后续仍须核对同一部署的兼容性、备份和恢复目标。旧记录缺少引用时，必须能从保留的观察核实在回退前已有完整依据。部署回执晚于探针抵达时，平台按原项目修订查找在部署时或之后观测、内容相同的首份签名记录。依据中的事件号和时间必须来自同一份原件。查不到原件时按原操作号补查，不以最近一次轮询时间代替。
+
+离线转送按生产部署的原操作号关联业务探针。相同部署编号的测试环境不参与判断。同一批记录中的失败、未知、不兼容和恢复都要保留。检查失败后，早于再次通过的恢复或误报消息即使延迟送达也不能结案。须有新的有效信号，同时核对当前运行状态。
 
 ## 本机适配器协议
 

@@ -2,6 +2,7 @@ import {fail,type Context} from '../core.ts'
 import type {Connection} from '../db.ts'
 import {extractInlineAttachmentUrls,parseLocalAttachmentUrl} from '../attachments.ts'
 import {agentCommands,MATERIAL_LIMITS as limits} from './contract.ts'
+import type {Row} from './queue.ts'
 
 const documentFormats=new Map([
   ['application/pdf','pdf'],['application/msword','doc'],
@@ -11,13 +12,29 @@ const documentFormats=new Map([
 ])
 export const documentFormat=(mime?:string)=>documentFormats.get(mime?.split(';')[0].trim().toLowerCase()??'')
 
+// A receipt is mandatory on new leases with original files. Only a clean,
+// unmetered first read can wait for a file replacement without a handback.
+export function canWaitForMaterials(run:Row){
+  return run.state==='运行中'&&!!run._materialBasis&&run._materialBasis===run._inputId&&run.automatic&&!!run.orderId&&!!run.worker&&
+    !run._materialReceipt&&!run.command&&!run._retryDraft&&!run._resumeWait&&!run.metered&&!run.settledAt&&
+    run.maxCost==null&&run.cost==null&&!run.progress&&!run.activeMs&&!run.firstProgressAt&&!run.milestones?.length
+}
+
+export const unreadAttachment='等待更换不可读的需求材料'
+export const unreadMedia='等待更换不可读的缺陷复现材料'
+export const awaitingReplacement=(reason:string)=>reason===unreadAttachment||reason===unreadMedia
+
+export function orderFiles(saved:Row){
+  return [...saved.attachments??[],...saved.prototypes??[]].map(a=>a.url as string)
+    .concat(extractInlineAttachmentUrls(saved.desc),extractInlineAttachmentUrls(saved.prototypeBody))
+}
+
 // Inspect just the stored references. Unsaved uploads must belong to the
 // submitter. Never open arbitrary links or invoke document tools in the API.
 export async function materialReadiness(conn:Connection,ctx:Context,id?:string,uploads:string[]=[]){
   const saved=id&&ctx.data.requirements.find(r=>r.id===id)
   if(id&&!saved)return
-  const urls=[...new Set(saved?[...saved.attachments??[],...saved.prototypes??[]].map(a=>a.url)
-    .concat(extractInlineAttachmentUrls(saved.desc),extractInlineAttachmentUrls(saved.prototypeBody)):uploads)]
+  const urls=[...new Set(saved?orderFiles(saved):uploads)]
   if(!urls.length)return
   const ids=urls.map(url=>parseLocalAttachmentUrl(url)).map(ref=>ref?.projectId===ctx.projectId?ref.attachmentId:undefined)
   const {rows}=await conn.query<{id:string,name:string,mime:string,size:number,stored:number,bom:boolean}>(

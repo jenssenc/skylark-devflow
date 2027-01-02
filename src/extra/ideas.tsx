@@ -1,9 +1,11 @@
 import {hasDuty} from '../roles'
 import {Section} from '../work/Section'
-import { Fragment, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
+import { CopyButton } from '@arc/copy-button/copy-button'
+import {proposalFragments} from './proposalFragments'
 import { CircleCheck, CircleDot, CircleMinus, FileText, FileUp, Inbox, Layers, Plus, Rocket, Search, Sparkles, Star } from 'lucide-react'
 import { useDevflow, usePageState } from '../client'
-import { OtherMatches, ReturnLink, Strip, useTabPanel } from '../work/controls'
+import { OtherMatches, RecordLink, ReturnLink, Strip, useCompactLayout, useTabPanel } from '../work/controls'
 import { PrototypeView } from '../work/Prototype'
 import { useWork } from '../work/context'
 import { Alert, Checkbox, Input, Textarea } from '../ui'
@@ -31,12 +33,13 @@ export default function Ideas() {
   const [popup,open] = useState<Popup>(null)
   const [f,set] = usePageState('ideas.filters',blankFilters)
   const [checks,select] = useState<Revision[]>([])
+  const compact=useCompactLayout()
   const [filtersOpen,setFiltersOpen]=useState(false)
   const [returnFile,setReturnFile] = useState<FileEntry>()
   const memberships = periodMembers(files)
   const labels = periodLabels(files,all)
   const filterSummary=[f.matrix&&'影响'+f.matrix.replace('/',' · 成本'),f.priority&&f.priority+'优先级',f.source,
-    f.period&&(labels.get(f.period)||periodLabel(f.period))].filter(Boolean)
+    f.period&&(labels.get(f.period)||periodLabel(f.period)),f.author,f.tag,f.star&&'高优先级'].filter(Boolean)
   const {selected,rows,matching} = ideaList(all,f,memberships)
   const filtering=!!(f.q.trim()||f.author||f.tag||f.star||filterSummary.length)
   const otherState=matching.length&&matching.every(item=>item.state===matching[0].state)?matching[0].state:'全部'
@@ -56,6 +59,9 @@ export default function Ideas() {
   const chosen = checks.filter(c=>available.get(c.id)===c.revision)
   const mayResearch=chosen.length>0 && chosen.every(c=>all.some(i=>i.id===c.id && i.state==='待审核'))
   const selectedIds = new Set(chosen.map(c=>c.id))
+  const search=<SearchBox label="搜索编号、标题、提出人" value={f.q} onChange={q=>change({q})}/>
+  const stateCount=(state:string)=>state==='全部'?matching.length:matching.filter(i=>i.state===state).length
+  const quick=f.state==='待调研'?'待审核':'待调研'
   return <main className="workspace ex-page">
     <div className="row wrap"><ReturnLink/><Seg label="提案来源" items={views} value={view} onChange={next=>{show(next);select([])}}/><span className="grow"/>
       {create&&(view===views[0]?<Btn icon={Plus} variant="primary" onClick={()=>open('create')}>新建提案</Btn>:<Btn icon={FileUp} variant="primary" onClick={()=>open('import')}>导入文件</Btn>)}
@@ -64,11 +70,14 @@ export default function Ideas() {
       {files.map(file=><tr key={file.id} onClick={e=>{if((e.target as HTMLElement).closest('a,button,input,select,textarea'))return;open(file)}}><td>{periodLabel(file.period)}</td><td><button className="row textbtn" onClick={()=>open(file)}><FileText size={17} className="blue"/>{file.name}</button></td>
         <td><Who name={file.author}/></td><td>{file.count ?? file.ids?.length ?? '—'}</td><td>{dateTime(file.time)}</td><td><Link arrow onClick={()=>openPeriod(file.period)}>查看本期</Link></td></tr>)}
     </Table></div>:<div className="ideasLayout"><aside className="facets"><h4>提案池</h4>
-      {ideaStates.map((state,i)=>{const Icon=icons[i];return <button key={state} aria-pressed={state===f.state} className={'sideitem '+(state===f.state?'selected':'')} onClick={()=>change({state})}>
-        <Icon size={14} className={hues[i]}/>{state}<span className="grow"/>{state==='全部'?matching.length:matching.filter(item=>item.state===state).length}</button>})}
-      <div className="idea-filter-bar row wrap">
+      {compact?<div className="row idea-state-quick">
+        <Filter label="提案状态" all={false} items={ideaStates.map(value=>({value,label:value+' '+stateCount(value)}))} value={f.state} onChange={state=>change({state})}/>
+        <Btn size="sm" onClick={()=>change({state:quick})}>{quick} {stateCount(quick)}</Btn>
+      </div>:ideaStates.map((state,i)=>{const Icon=icons[i];return <button key={state} aria-pressed={state===f.state} className={'sideitem '+(state===f.state?'selected':'')} onClick={()=>change({state})}>
+        <Icon size={14} className={hues[i]}/>{state}<span className="grow"/>{stateCount(state)}</button>})}
+      <div className="idea-filter-bar row wrap">{compact&&search}
         <Btn size="sm" aria-expanded={filtersOpen} aria-controls="idea-filters" onClick={()=>setFiltersOpen(!filtersOpen)}>{filtersOpen?'收起筛选':'筛选条件'}{filterSummary.length>0&&' · '+filterSummary.length}</Btn>
-        {!!filterSummary.length&&<><small>{filterSummary.join(' · ')}</small><Link onClick={()=>change({matrix:'',priority:'',source:'',period:''})}>清除</Link></>}
+        {!!filterSummary.length&&<div className="row idea-active"><small>{filterSummary.join(' · ')}</small><Link onClick={()=>change({matrix:'',priority:'',source:'',period:'',author:'',tag:'',star:false})}>清除</Link></div>}
       </div>
       <div id="idea-filters" className={filtersOpen?'is-open':''}>
       <h4>影响 × 成本</h4><div className="matrix ex-matrix"><span/>{costs.map(c=><span key={c}>成本{c}</span>)}
@@ -79,8 +88,8 @@ export default function Ideas() {
       {!!periods.length && <><h4>按期筛选</h4><div className="periods">{periods.map(p=>facet('period',p,labels.get(p) || periodLabel(p),counts.get(p) ?? 0))}</div></>}
       </div>
     </aside>
-    <section className="ideaMain"><div className="toolbar">
-      <SearchBox label="搜索编号、标题、提出人" value={f.q} onChange={q=>change({q})}/>
+      <section className="ideaMain"><div className="toolbar" hidden={compact&&!filtersOpen}>
+        {!compact&&search}
       <Filter label="全部提出人" items={unique(all.map(i=>i.author))} width={132} value={f.author} onChange={author=>change({author})}/>
       <Filter label="全部标签" items={unique(all.map(i=>i.tag))} width={132} value={f.tag} onChange={tag=>change({tag})}/>
       <Btn icon={Star} className={f.star?'chosen':''} aria-pressed={f.star} onClick={()=>change({star:!f.star,priority:''})}>只看高优先级</Btn>
@@ -113,6 +122,21 @@ export default function Ideas() {
   </main>
 }
 
+function SourceText({file,id}:{file:FileEntry;id:string}){
+  const content=file.content??''
+  const matches=useMemo(()=>proposalFragments(content,file.itemIds??[],id),[content,file.itemIds,id])
+  if(!content)return <small>未保留原文</small>
+  return <div className="idea-source-text">
+    {matches.length?matches.map(({start,end,index})=><pre key={start} className="ex-original" aria-label={id+' · 第 '+(index+1)+' 条原文'}>{content.slice(start,end)}</pre>):
+      <small>原文件与条目编号无法一一对应。请在整期原文中核对 {id}。</small>}
+    <RecordLink title={'整期原文 · '+file.name} label="查看整期原文">
+      <small>{matches.length?id+' · 已标出 '+matches.length+' 条原文':'未定位到 '+id}</small>
+      <pre className="ex-original idea-whole-file" tabIndex={0}>{matches.map(({start,end},i)=><Fragment key={start}>
+        {content.slice(i?matches[i-1].end:0,start)}<mark ref={node=>{if(node&&!i)requestAnimationFrame(()=>node.isConnected&&node.scrollIntoView({block:'start'}))}}>{content.slice(start,end)}</mark>
+      </Fragment>)}{content.slice(matches.at(-1)?.end??0)}</pre>
+    </RecordLink>
+  </div>
+}
 function FileSources({file,id}:{file:FileEntry;id?:string}) {
   const {project} = useDevflow()
   if (!file.itemIds?.length || file.items?.length!==file.itemIds.length) return null
@@ -121,7 +145,7 @@ function FileSources({file,id}:{file:FileEntry;id?:string}) {
   const pid = project?.id ?? ''
   return <Section title={<>{id?'本提案的来源条目':'逐条核对来源'} · {rows.length}</>}>
     <div className="ex-cases">{rows.map(({item,index,link})=><section className="ex-record" key={index}>
-      <b>第 {index+1} 条 → {link}{item.externalId && ' · '+item.externalId}</b>
+      <b>第 {index+1} 条 → {link}{item.externalId && item.externalId!==link && ' · '+item.externalId}</b>
       <strong>{item.title}</strong>
       {item.desc ? <RequirementMarkdown text={item.desc} projectId={pid} compact/> : null}
       <small>{ratingsLabel(item)}</small>
@@ -151,7 +175,7 @@ function Create({close,done}: Dismiss & {done:()=>void}) {
   const [pendingLink,setPendingLink] = useState(false)
   const canAttach = can('proposal') || can('request')
   const busyUpload = uploadingDesc || uploadingFiles
-  return <Modal size="doc" title="新建提案" submit={busyUpload?'上传中…':'提交提案'} disabled={busyUpload} close={close} onSubmit={f=>{
+  return <Modal size="doc" watchFields dirty={!!desc||criteriaRows.some(Boolean)||!!attachments.length||busyUpload||pendingLink} title="新建提案" submit={busyUpload?'上传中…':'提交提案'} disabled={busyUpload} close={close} onSubmit={f=>{
     if (!desc.trim()) throw new Error('请填写提案说明')
     if (busyUpload) throw new Error('图片或附件正在上传，请等待完成后再提交')
     if (pendingLink) throw new Error('请先点击「确认添加」或取消未完成的外链附件')
@@ -268,6 +292,7 @@ export function Review({current,close}:Dismiss & {current:Proposal}) {
   const [uploadingAdoptFiles,setUploadingAdoptFiles] = useState(false)
   const [pendingAdoptLink,setPendingAdoptLink] = useState(false)
   const [reason,setReason] = useState('')
+  const [reviewEdited,setReviewEdited]=useState(false)
   const reviewer = can('decide') && reviewable(idea,user!,project!)
   const pending = ['待审核','待调研'].includes(idea.state) && !idea.req
   const review = reviewer && pending
@@ -275,14 +300,17 @@ export function Review({current,close}:Dismiss & {current:Proposal}) {
   const [selected,select] = useState('')
   const release = builds.find(b=>b.id===(selected || idea.release))
   const retro = reviewer && idea.state==='待复盘' && !!release
-  const req = work.requirements.find(r=>r.id===idea.req && r.source===idea.id)
+  const original = work.requirements.find(r=>r.id===idea.req && r.source===idea.id)
+  const req = original?.mergedInto ? work.requirements.find(r=>r.id===original.mergedInto &&
+    r.mergedFrom?.some(old=>old.id===original.id && old.source===idea.id)) : original
   const canSupplement = can('proposal') && !!user && current.authorId===user.id && !current.file &&
     current.state==='待审核' && !current.req && !work.requirements.some(r=>r.source===current.id)
   // Review the live linked requirement without editing or copying it back to the proposal.
   const proposal = {initial:withSteps(idea),current:withSteps(current),editable:canSupplement,saved:setIdea}
   const preview = req ?? {id:idea.id,prototypeTitle:idea.prototypeTitle,prototypeRules:idea.prototypeRules,
     prototypeCopy:idea.prototypeCopy,prototypeBody:idea.prototypeBody,prototypes:proposal.initial.prototypes}
-  const files = data.files.filter(f=>f.ids?.includes(idea.id))
+  const files = data.files.filter(f=>f.ids?.includes(idea.id)||f.id===idea.file)
+  const linked=req??work.requirements.find(row=>row.id===idea.req)
   const resetAdoptDraft = (target: Proposal) => {
     setAdoptDesc(target.desc || '')
     setAdoptCriteria(target.criteria?.length ? [...target.criteria] : [''])
@@ -291,7 +319,8 @@ export function Review({current,close}:Dismiss & {current:Proposal}) {
   }
   const base = {revision:idea.revision,current:current.revision,onReload:()=>{setIdea(current);setTab(0);setAdopt(false);resetAdoptDraft(current);setReason('');select('')}}
   const busyAdopt = uploadingAdopt || uploadingAdoptFiles
-  if (adopt) return <Modal key="adopt" size="doc" {...base} title="采纳入池" close={()=>setAdopt(false)} submit={busyAdopt?'上传中…':'确认入池'} disabled={busyAdopt} onSubmit={f=>{
+  if (adopt) return <Modal key="adopt" size="doc" {...base} watchFields dirty={busyAdopt||pendingAdoptLink||adoptDesc!==(idea.desc||'')||
+      JSON.stringify(adoptCriteria)!==JSON.stringify(idea.criteria?.length?idea.criteria:[''])||JSON.stringify(adoptAttachments)!==JSON.stringify(idea.attachments??[])} title="采纳入池" close={()=>setAdopt(false)} submit={busyAdopt?'上传中…':'确认入池'} disabled={busyAdopt} onSubmit={f=>{
     if (!adoptDesc.trim()) throw new Error('请填写需求说明')
     if (busyAdopt) throw new Error('图片或附件正在上传，请等待完成后再提交')
     if (pendingAdoptLink) throw new Error('请先点击「确认添加」或取消未完成的外链附件')
@@ -341,7 +370,7 @@ export function Review({current,close}:Dismiss & {current:Proposal}) {
   </Modal>
   const label = review&&can('request')?'采纳入池':retro?(tab?'返回复盘':'提交复盘'):req?'查看关联需求':''
   const hasInsights = !!(idea.observation || idea.suggestion)
-  return <Modal key={idea.revision} size="doc" {...base} title={idea.state==='待复盘'?'提案复盘':'提案审核'} close={close} submit={label} onSubmit={(f,intent)=>{
+  return <Modal key={idea.revision} size="doc" {...base} title={idea.state==='待复盘'?'提案复盘':'提案审核'} dirty={!!reason.trim()||reviewEdited} close={close} submit={label} onSubmit={(f,intent)=>{
     if (review && !intent) {
       if (!can('request')) return undefined
       resetAdoptDraft(idea)
@@ -377,7 +406,8 @@ export function Review({current,close}:Dismiss & {current:Proposal}) {
             <span><b>成本</b>　{idea.cost || '待评估'}</span>
             <span><b>优先级</b>　{idea.priority || '待评估'}</span>
             {idea.design && <span><b>设计稿</b>　<External url={idea.design}>查看原页</External></span>}
-            {idea.req && <span><b>关联需求</b>　<ReqLink id={idea.req} full/></span>}
+            {idea.req && <span><b>关联需求</b>　<ReqLink id={req?.id??idea.req} full/></span>}
+            {original?.mergedInto && req && <span><b>原需求</b>　<ReqLink id={original.id}/></span>}
             {!release && req?.version && <span><b>版本</b>　<Link arrow onClick={()=>navigate('versions',req.version)}>{req.version}</Link></span>}
           </div>
         </div>}
@@ -413,20 +443,22 @@ export function Review({current,close}:Dismiss & {current:Proposal}) {
         items={builds.map(b=>({value:b.id,label:b.version+' · '+b.build+(b.id===idea.release?' · 首次登记':'')}))}/>}
       {release && <Fact label="发布记录"><ReleaseLink release={release}/><small>{release.visibleAt?'用户可见 '+dateTime(release.visibleAt):'用户可见时间未记录'}{release.audience && ' · '+release.audience}</small>
         <small>登记范围 {release.requirements?.join('、')}{release.flags && ' · 开关 '+release.flags}</small></Fact>}
-      {idea.state==='待复盘' && !release && <Alert tone="warning" title="暂时无法提交复盘">
-        {idea.req?'发布登记未能匹配本提案和关联需求。':'此提案缺少关联需求。'}请联系项目负责人核对需求来源和发布登记。
-      </Alert>}
+      {idea.state==='待复盘' && !release && <Alert tone="warning" title="核对发布记录">
+          <p>{idea.req?'发布登记与本提案、关联需求不匹配。':'缺少关联需求。'}请联系项目负责人核对原提案编号、采纳生成的需求和实际发布登记。核对后再提交复盘。</p>
+          <div className="row wrap">{linked&&<ReqLink id={linked.id}/>}{linked?.version&&<Link onClick={()=>navigate('versions',linked.version)}>核对版本 {linked.version}</Link>}
+            <CopyButton label="复制提案编号" value={idea.id}/></div>
+        </Alert>}
       {pending && !reviewer && <small>{(idea.authorId?idea.authorId===user!.id:idea.author===user!.name)?'需由其他产品负责人或管理员审核。':'仅获评审权限的产品负责人或管理员可审核。'}</small>}
       {review && !can('request') && <small>当前角色可评审，采纳入池还需要创建需求的权限。</small>}
       {review && <div className="idea-review-decision"><Textarea label="原因" value={reason} onChange={e=>setReason(e.target.value)} rows={3} placeholder="说明当前判断和后续建议"/></div>}
       {idea.req && <Section title="复盘目标">
         <Fact label="基线">{idea.baseline ?? '未约定'}</Fact><Fact label="目标">{idea.target ?? '未约定'}</Fact>
         <Fact label="观察期">{idea.window || '未约定'}</Fact><Fact label="保护指标">{idea.guardrail || '未约定'}</Fact></Section>}
-      {retro && <fieldset className="ex-fieldset fields" disabled={tab!==0}><ObservationFields idea={idea} release={release}/></fieldset>}
+      {retro && <fieldset className="ex-fieldset fields" disabled={tab!==0}><ObservationFields idea={idea} release={release} onDraft={setReviewEdited}/></fieldset>}
       {idea.reviews?.map((r,i)=><RecordedReview key={i} review={r} builds={builds}/>)}
       {!!idea.history?.length && <Section title={<>评审记录 · {idea.history.length}</>}>{idea.history.map((row,i)=><section key={i} className="ex-record"><b>{row.by} · {row.action==='proposal.adopt'?'采纳入池':row.action==='proposal.reject'?'未采纳':'转待调研'}</b><small>{dateTime(row.time)}</small>{row.reason && <p>{row.reason}</p>}
         {row.before && row.after && ratingsLabel(row.before)!==ratingsLabel(row.after) && <><Fact label="原评估">{ratingsLabel(row.before)}</Fact><Fact label="采纳时">{ratingsLabel(row.after)}</Fact></>}</section>)}</Section>}
-      {files.map(file=><Section key={file.id} title={<>{file.name.includes(periodLabel(file.period))?'':periodLabel(file.period)+' · '}{file.name}</>}><small>{file.author} · {dateTime(file.time)}</small><FileSources file={file} id={idea.id}/><pre className="ex-original">{file.content || '未保留原文'}</pre></Section>)}
+      {files.map(file=><Section key={file.id} title={<>{file.name.includes(periodLabel(file.period))?'':periodLabel(file.period)+' · '}{file.name}</>}><small>{file.author} · {dateTime(file.time)}</small><FileSources file={file} id={idea.id}/><SourceText file={file} id={idea.id}/></Section>)}
       </div></div>
     </div>
   </Modal>

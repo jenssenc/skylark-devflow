@@ -12,7 +12,7 @@ import {checksum,providerEvent} from '../../server/automation/provider.ts'
 import {ApiError} from '../api.ts'
 import {absent,checkJobParent,contains,digest,loadJson,privateDir} from './files.ts'
 import type {OrderConfig} from './settings.ts'
-import {canonical} from './observations.ts'
+import {advanceEvents,canonical,type eventClock} from './observations.ts'
 import type {Candidate} from './evidence.ts'
 
 // An operator pins a pre-installed local bridge. The test-delivery policy and
@@ -38,30 +38,39 @@ export const response=z.strictObject({protocol:z.literal('awf-delivery/1'),opera
   pipelineId:z.string().regex(/^[1-9][0-9]{0,15}$/).optional(),
   at:z.iso.datetime({offset:true}),events:z.array(providerEvent).max(128),proof:checksum})
 export type Response=z.infer<typeof response>
-export type Locator=Pick<Response,'externalId'|'pipelineId'>
+export type Locator=Pick<Response,'externalId'|'pipelineId'>&{at?:string,observations?:z.infer<typeof eventClock>}
 // A crash can leave the bridge PID and a durable receipt but no updated
-// operation row. Only a lookup may use the recovered identifiers. Never
-// reconstruct a success, an absence or a permission to retry from them.
+// operation row. Use the identifiers for lookup and the clocks to reject
+// stale answers. Never infer success, absence or retry rights from the files.
 export async function interruptedLocator(dir:string,prefix:string,op:string,requestDigest:string,
-    prior:Locator&{at?:string},validate:(r:Response)=>void):Promise<Locator>{
-  let {externalId,pipelineId}=prior
+    prior:Locator,validate:(r:Response)=>void):Promise<Locator>{
+  let {externalId,pipelineId,at,observations}=prior
   for(const name of await readdir(dir)){
     if(!name.startsWith(prefix+'-')||!name.endsWith('.receipt'))continue
     const receipt=response.parse(await loadJson(join(dir,name)))
     if(receipt.operationId!==op)continue
     if(name!==prefix+'-'+digest(canonical(receipt))+'.receipt'||receipt.requestDigest!==requestDigest)
       throw new Error('原操作回执摘要不符')
-    if(prior.at&&Date.parse(receipt.at)<Date.parse(prior.at)||!receipt.externalId&&!receipt.pipelineId)continue
+    if(prior.at&&Date.parse(receipt.at)<Date.parse(prior.at))continue
+    // A lookup without an ID can still be the latest response. Keep its
+    // timestamp without inferring an outcome from the interrupted lookup.
+    if(!at||Date.parse(receipt.at)>Date.parse(at))at=receipt.at
+    if(!receipt.externalId&&!receipt.pipelineId&&!receipt.events.length)continue
     validate(receipt)
     if(externalId&&receipt.externalId&&externalId!==receipt.externalId||pipelineId&&receipt.pipelineId&&pipelineId!==receipt.pipelineId)
       throw new Error('原操作回执的外部编号不一致')
     externalId??=receipt.externalId
     pipelineId??=receipt.pipelineId
+    observations=advanceEvents(observations,receipt.events,'archive')
   }
-  return {externalId,pipelineId}
+  return {externalId,pipelineId,at,observations}
 }
 export const rejected=(reason:string,op?:string)=>new ApiError(409,'DELIVERY_BLOCKED',reason,op)
 export const unknown=(op:string)=>new ApiError(409,'DELIVERY_UNKNOWN','外部结果未确认，只可按原操作号补查',op)
+// Only a transactional refusal of this initial reservation rules out a
+// grant. A lost reply, missing lookup or loss of access proves nothing.
+export const reservationDenied=(error:unknown,op:string)=>error instanceof ApiError&&error.status===409&&
+  error.code==='AUTOMATION_CONFLICT'&&(!error.operationId||error.operationId===op)
 export async function checksumFile(path:string,executable=false){
   if(await realpath(path)!==path)throw rejected('不能通过符号链接选择交付程序或产物')
   const file=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)

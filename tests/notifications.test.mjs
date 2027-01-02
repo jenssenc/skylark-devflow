@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {fixture,ref} from './fixture.mjs'
 import {normalize,unreadComments} from '../src/work/model.ts'
+import {projectInbox} from '../src/work/inbox.ts'
 
 test('通知 · 同名、改名和旧讨论与服务端使用同一未读口径',()=>{
   const actor={id:'me',name:'张乐'}
@@ -88,4 +89,106 @@ test('通知 PG · 按快照批量已读，越权、旧消息、旧日期整批�
   assert.deepEqual((await command(type,fresh,pm,200,operation)).revision,saved.revision)
   assert.equal((await act('requirement.list',{unread:true})).unread,1)
   assert.equal((await act('requirement.list',{unread:true},peer)).unread,3)
+})
+
+test('通知 PG · 实际处理、提测、验收、上线、关单与历史脏数据自动同步清理通知中心',async t=>{
+  const {act,view,pm,newUser,db,project}=await fixture(t)
+  const dev=await newUser('sync-dev','联动研发','dev')
+  const dev2=await newUser('sync-dev2','接手研发','dev')
+  const qa=await newUser('sync-qa','联动测试','qa')
+  const peerPm=await newUser('sync-pm2','协作产品','pm')
+  const inboxOf=async headers=>{
+    const {data,user}=await view(headers)
+    return projectInbox({...data,requirements:normalize(data.requirements,user)},user)
+  }
+  const pmUser=(await view(pm)).user
+  const devUser=(await view(dev)).user
+  const qaUser=(await view(qa)).user
+  const version=(await act('version.create',{name:'1.9.0',date:'2030-06-01',note:'核对变更与回退方案',signers:[pmUser.name]})).name
+
+  // 1) 正文 @提及 + 提测日期通知：评论不误清；本人操作清本人；整单提测清全员
+  const req=await act('requirement.create',{
+    version,title:'联动提醒需求',criteria:['状态同步'],
+    desc:`@${pmUser.name} 请核对排期与提测时间`,
+    bodyMarks:{mentions:[{id:pmUser.id,start:0,end:pmUser.name.length+1}]},
+  },dev2).catch(async()=>act('requirement.create',{
+    version,title:'联动提醒需求',criteria:['状态同步'],
+    desc:`@${pmUser.name} 请核对排期与提测时间`,
+    bodyMarks:{mentions:[{id:pmUser.id,start:0,end:pmUser.name.length+1}]},
+  },peerPm))
+  assert.equal((await inboxOf(pm)).bodies.length,1)
+  const claimed=await act('requirement.claim',{...ref(req),expectedTestDate:'2030-05-20'},dev)
+  assert.equal((await inboxOf(pm)).dates.length,1)
+  assert.equal((await inboxOf(peerPm)).dates.length,1)
+
+  // 仅发表评论不会误清提测日期或正文 @ 提及
+  const commented=await act('requirement.comment',{...ref(claimed),body:'先记一条讨论'},pm)
+  assert.equal((await inboxOf(pm)).dates.length,1)
+  assert.equal((await inboxOf(pm)).bodies.length,1)
+
+  // PM 直接编辑需求：清理本人提测日期与正文 @，不影响其他 PM 的提测通知
+  const edited=await act('requirement.edit',{...ref(commented),tag:'核心'},pm)
+  assert.equal((await inboxOf(pm)).dates.length,0)
+  assert.equal((await inboxOf(pm)).bodies.length,0)
+  assert.equal((await inboxOf(peerPm)).dates.length,1)
+
+  // 子任务指派 -> 主动交回 -> 他人领取：清理「子任务已交回」
+  const task=await act('task.create',{req:edited.id,revision:edited.revision,title:'后端接口',end:'后端',owner:dev2.name??'接手研发'},dev)
+  assert.equal((await inboxOf(dev2)).tasks.some(n=>n.label==='子任务指派'),true)
+  const handed=await act('task.handoff',{...ref(task),checked:true,reason:'转交',summary:'已梳理',next:'继续开发'},dev2)
+  assert.equal((await inboxOf(dev)).tasks.some(n=>n.label==='子任务已交回'),true)
+  const reclaimed=await act('task.claim',ref(handed),dev)
+  assert.equal((await inboxOf(dev)).tasks.some(n=>n.label==='子任务已交回'),false)
+
+  // 交付并联调提测 -> 整单提测自动清理所有 PM 的提测日期通知
+  const delivered=await act('task.deliver',{...ref(reclaimed),code:'abc1234',build:'b-1',evidence:'已自测'},dev)
+  const integrated=await act('task.integrate',ref(delivered),dev)
+  assert.equal((await inboxOf(peerPm)).dates.length,0)
+
+  // 验证通过 + 产品验收 + 登记上线 -> 清理验收与上线后的所有遗留通知
+  await act('task.verify',{...ref(integrated),pass:true,evidence:'验证通过'},qa)
+  const curReq=async()=>(await view(pm)).data.requirements.find(r=>r.id===req.id)
+  const accepted=await act('requirement.accept',{...ref(await curReq()),evidence:'验收通过'},pm)
+  assert.equal(accepted.stage,'已验收')
+  const ver=(await view(pm)).data.versions.find(v=>v.name===version)
+  const confirmed=await act('version.confirm',{id:ver.id,revision:ver.revision,noteRevision:ver.noteRevision},pm)
+  const check=await act('version.check',{id:confirmed.id},pm)
+  await act('version.release',{id:confirmed.id,revision:confirmed.revision,build:'rel-1.9.0',scopeRevision:check.scopeRevision,rollbackChecked:true,published:true},pm)
+
+  // 2) 模拟存量数据库里已上线需求残留的旧 testDateNotice / taskNotices / bodyNotices / 未签收决定
+  const rowState=(await db.query('SELECT state FROM df_project WHERE id=$1',[project])).rows[0].state
+  const released=rowState.requirements.find(r=>r.id===req.id)
+  released.testDateNotice={by:'联动研发',byId:devUser.id,time:'2030-05-19T08:00:00Z',revision:released.revision,from:'',to:'2030-05-20',pending:[pmUser.id]}
+  rowState.taskNotices=[{id:randomUUID(),workId:task.id,recipientId:pmUser.id,label:'子任务已交回',by:'联动研发',time:'2030-05-19T08:00:00Z'}]
+  rowState.bodyNotices=[...(rowState.bodyNotices??[]),{id:randomUUID(),kind:'requirement',workId:req.id,recipientId:pmUser.id,by:'联动研发',byId:devUser.id,time:'2030-05-19T08:00:00Z'}]
+  rowState.decisions=[...(rowState.decisions??[]),{
+    id:'D-LEGACY',req:req.id,tasks:[task.id],title:'旧决定',options:['A','B'],state:'已解决',revision:2,
+    scopeRevision:released.scopeRevision,reqRevision:released.revision,by:'联动研发',byId:devUser.id,time:'2030-05-19T08:00:00Z',
+    answer:'A',resolvedBy:pmUser.name,resolvedAt:'2030-05-19T09:00:00Z',
+    notices:[{actorId:pmUser.id,name:pmUser.name,kind:'human',time:'2030-05-19T09:00:00Z',revision:2}],
+  }]
+  await db.query('UPDATE df_project SET state=$2 WHERE id=$1',[project,rowState])
+  const afterLegacy=await inboxOf(pm)
+  assert.equal(afterLegacy.dates.length,0,'已上线需求的存量提测通知不应再出现在收件箱')
+  assert.equal(afterLegacy.tasks.length,0,'已上线需求的存量任务通知不应再出现在收件箱')
+  assert.equal(afterLegacy.bodies.length,0,'已上线需求的存量正文 @ 不应再出现在收件箱')
+  assert.equal(afterLegacy.decisions.length,0,'已上线需求的存量待确认决定不应再出现在收件箱')
+  assert.equal((await view(pm)).data.requirements.find(r=>r.id===req.id).testDateNotice,undefined,'服务端视角同步隐藏已上线需求的旧提测通知')
+
+  // 3) Bug 正文 @ 提及：领取/关闭自动消除
+  const bug=await act('bug.create',{
+    title:'导出异常',desc:`@${devUser.name} @${qaUser.name} 请排查导出`,expect:'正常导出',
+    bodyMarks:{mentions:[
+      {id:devUser.id,start:0,end:devUser.name.length+1},
+      {id:qaUser.id,start:devUser.name.length+2,end:devUser.name.length+2+qaUser.name.length+1},
+    ]},
+  },pm)
+  assert.equal((await inboxOf(dev)).bodies.length,1)
+  assert.equal((await inboxOf(qa)).bodies.length,1)
+  const claimedBug=await act('bug.claim',ref(bug),dev)
+  assert.equal((await inboxOf(dev)).bodies.length,0,'领取 Bug 后本人正文 @ 自动消除')
+  assert.equal((await inboxOf(qa)).bodies.length,1,'其他成员的正文 @ 在关单前保留')
+  const fixedBug=await act('bug.fix',{...ref(claimedBug),fix:'已修复'},dev)
+  await act('bug.retest',{...ref(fixedBug),pass:true,verdict:'复测通过'},pm)
+  assert.equal((await inboxOf(qa)).bodies.length,0,'Bug 关闭后遗留正文 @ 自动消除')
 })

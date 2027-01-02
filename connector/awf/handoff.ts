@@ -5,6 +5,7 @@ import {commitId,note,operationId} from '../../server/automation/contract.ts'
 import {ApiError,type Json} from '../api.ts'
 import {absent,bindWorkspace,checkPrivateDir,checkoutIdentity,digest,loadBytes,loadJson,missing,unsafe} from './files.ts'
 import {readBundle,previewKey,readPreviewPage,readSite} from './artifacts.ts'
+import {checkRestoration,PreviewError} from './preview-restore.ts'
 import {checkBase} from './preflight.ts'
 import {checksumFile} from './delivery-program.ts'
 import {canonical} from './observations.ts'
@@ -16,7 +17,7 @@ import {assistanceFor,checkComposition,sourceBuilds,sourceInputs} from './workfl
 import {worktreeSummary} from './recovery.ts'
 import {meterStatus} from './meter.ts'
 import {verifyWait} from './wait-draft.ts'
-import {diagnosticPolicy,incidentChanges} from './advisory.ts'
+import {diagnosticPolicy,incidentChanges,incidentSnapshot} from './advisory.ts'
 
 const work=z.string().regex(/^job-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/)
 const sha=z.string().regex(/^[a-f0-9]{64}$/)
@@ -182,6 +183,15 @@ export async function verifyResult(local:OrderLocal,row:LocalRecord,terminal:Jso
     if((terminal.improvement?digest(canonical(terminal.improvement)):undefined)!==v.improvement)throw unsafe()
     const {settings:current,fingerprint}=await localConfiguration(local.file)
     if(fingerprint!==local.fingerprint)throw unsafe()
+    if(Object.hasOwn(flow,'restorePreview')||v.restoration!==undefined||v.restoreFrom!==undefined||body.restoreFrom!==undefined){
+      // A restored site has no checkout or new test run. Its only admissible
+      // result is the exact sealed copy under this lease and operation.
+      if(!Object.hasOwn(flow,'restorePreview')||row.project!==context.project?.id||row.agent!==context.scope?.actorId||
+        row.workspace!==context.scope.workspace||v.workspace!==row.workspace||v.restoreFrom!==flow.restorePreview?.runId||
+        !await bindWorkspace(c,row.project,local.platform,true))throw unsafe()
+      await checkRestoration(c,v,terminal,context)
+      return {activeMs}
+    }
     // Also covers a sealed result after a restart. Receipt lookups and
     // historical handoffs never manufacture a missing checkout identity.
     if(['task.verify','bug.retest','workflow.review'].includes(terminal.command)){
@@ -229,14 +239,14 @@ export async function verifyResult(local:OrderLocal,row:LocalRecord,terminal:Jso
       if((basis?digest(basis):undefined)!==v.analysis?.repairBasisDigest)throw unsafe()
     }
     if(c.incident){
-      const incident=flow.incident
-      if(!incident?.resolution&&c.incident.analysis){
+      const incident=incidentSnapshot.parse(flow.incident)
+      if(!incident.resolution&&c.incident.analysis){
         if(!v.analysis?.result||v.analysis.registration!==c.incident.analysis.sha256)throw unsafe()
         // Reopening a sealed investigation must not reuse a removed or
         // expired adviser grant. A receipt lookup never passes this gate.
         await diagnosticPolicy(c.incident,[c.source,c.root,c.store,...(c.capacity?[c.capacity.directory]:[])])
       }
-      if(!incident||v.provider!=='incident-reader'||v.project!==c.incident.project||row.agent!==c.incident.agentId||
+      if(v.provider!=='incident-reader'||v.project!==c.incident.project||row.agent!==c.incident.agentId||
          v.description!==item.description||v.previous!==incident.investigation?.at||
          body.repairBasis!==undefined&&terminal.command!=='maintenance.investigate'||
          v.req!==incident.req||v.eventId!==incident.eventId||v.release!==incident.release||v.deployment!==incident.deployment||v.observed!==incident.observed||
@@ -278,14 +288,16 @@ export async function verifyResult(local:OrderLocal,row:LocalRecord,terminal:Jso
     }
     const hosted=!!(review&&flow.external)
     const site=await artifacts(c,v,hosted,recovered)
-    if(site&&recovered&&!hosted){
-      const url=review?flow.candidate.preview:body.preview
-      if(previewKey(url,c.previewPort)!==v.previewKey)throw unsafe()
-      await readPreviewPage(url,v.code,v.build,site.index)
+    if(site){
+      // Bind the link and expiry on first submission as well as on recovery.
+      const preview=review?flow.candidate:body
+      if(previewKey(preview.preview,c.previewPort)!==v.previewKey||preview.expiresAt!==site.expiresAt)throw unsafe()
+      if(recovered&&!hosted)await readPreviewPage(preview.preview,v.code,v.build,site.index,site.expiresAt)
     }
     return {activeMs}
-  }catch{
+  }catch(error){
     if(failure)return
+    if(error instanceof PreviewError)throw new ApiError(409,'RECOVERY_REQUIRED',error.summary,row.ready?.id)
     throw blocked(row.ready?.id)
   }
 }
@@ -334,12 +346,14 @@ export async function handoff(file:string,project:string,platform:string,workspa
     const proof=await localEvidence(c.root,key)
     if(!proof)return {...output,evidence:'missing',next:hold}
     if(!matches(row as LocalRecord,proof.value,proof.hash))return {...output,evidence:'mismatch',next:hold}
+    const v=proof.value
+    let restored
     if(row.ready){
       const pending=Object.hasOwn(row.ready,'terminal')?row.ready.terminal:await loadJson<Json>(join(dir,key+'.outcome'))
       if(!pending||digest(JSON.stringify(pending))!==row.ready.hash)return {...output,evidence:'mismatch',next:hold}
-      if(output.configMatches&&!c.routine&&!c.incident)verifyChecks(c,row as LocalRecord,proof.value,pending)
-    }
-    const v=proof.value
+      if(v.restoration||pending.payload?.restoreFrom)restored=await checkRestoration(c,v,pending)
+      else if(output.configMatches&&!c.routine&&!c.incident)verifyChecks(c,row as LocalRecord,v,pending)
+    }else if(v.restoration)restored=await checkRestoration(c,v)
     if(v.checkout){
       output.checkout=sha.parse(v.checkout)
       if((active||row.state==='已失败')&&await checkoutIdentity(c.root,key)!==v.checkout)throw unsafe()
@@ -363,7 +377,7 @@ export async function handoff(file:string,project:string,platform:string,workspa
         }
       }
     }
-    const site=await artifacts(c,v,true,true)
+    const site=restored??await artifacts(c,v,true,true)
     if(v.interruption)await confirmWorktree(c.root,key,interruption.parse(v.interruption).head)
     const refs=v.references
     const draft=!active&&row.state==='已失败'&&row.last?.method==='report_failure'&&v.category==='test'&&
@@ -378,6 +392,7 @@ export async function handoff(file:string,project:string,platform:string,workspa
       ...(!row.evidenceHash&&active&&{next:hold}),code:commitId.optional().parse(v.code??v.tested?.code),build:sha.safeParse(draft?v.bundleDigest:v.build).data,
       checks:Array.isArray(v.checks)?v.checks.length:undefined,materials:Array.isArray(v.materials)?v.materials.length:undefined,
       ...(v.interruption&&{interruption:interruption.parse(v.interruption)}),
+      ...(restored&&{restoreFrom:v.restoration.runId}),
       ...(site&&{preview:{files:site.files,expiresAt:instant.parse(site.expiresAt),expired:Date.parse(site.expiresAt)<=Date.now()}})}
   }catch(err){return {...output,evidence:missing(err)?'missing':'unconfirmed',next:hold}}
 }

@@ -52,7 +52,7 @@ export function knowledgeMatch(entry:KnowledgeContent,query:string){
 // single characters. Score only published material visible to this grant.
 const noise=new Set(['功能','问题','开发','支持','需要','实现','优化','服务','操作','调整','修复','用户','项目','进行','可以','处理','页面','使用','相关','数据','显示','设置','状态','系统','测试','信息','流程','需求','任务','通过','更新','修改','增加','新增','情况','内容','如何','怎么','是否','哪些','失败','异常','无法','错误','返回','订单','详情','查询','检查','列表','点击','保存','客户端','app','bug'])
 const normalize=(s:string)=>s.normalize('NFKC').toLowerCase()
-function terms(value:string){
+export function terms(value:string){
   const parts=new Set<string>()
   for(const chunk of normalize(value).match(/[\p{Script=Han}]{2,}|[a-z][a-z0-9_-]+/gu)??[]){
     if(/^[a-z]/.test(chunk)){
@@ -136,5 +136,9 @@ export function rankKnowledge(records:KnowledgeEntry[],grant:KnowledgeGrant,{ite
   // Long tickets need more than one coincidental pair. Don't fill spare
   // context slots with distant results when there's a strong match.
   const minimum=Math.max(focus.size>12?10:focus.size>5?6:4,choices[0].score*0.75)
-  return choices.filter(h=>h.score>=minimum).map(h=>h.r)
+  const ranked=choices.filter(h=>h.score>=minimum).map(h=>h.r)
+  // A parent can qualify an otherwise exact task title (e.g. “自助账单导出”
+  // above “账单导出”). Only fall back to an explicitly named live topic.
+  const exact=normalize(item.title??'').trim()
+  return ranked.length||!topics.has(exact)?ranked:live.filter(r=>normalize(r.topic)===exact)
 }

@@ -17,6 +17,7 @@ const bound=z.object({project:z.uuid(),agentId:z.uuid(),workId:id,runId:z.uuid()
   state:z.enum(['active','waiting','retired','complete']),reason:z.string(),
   requiredChecks:z.array(id).min(1),allowedActions:z.array(stage),facts:z.array(providerEvent),
   intents:z.array(z.object({action:stage,operationId,requestDigest:checksum,confirmedEvent:operationId.optional(),
+    reservedAt:z.iso.datetime({offset:true}).optional(),
     observedAt:z.iso.datetime({offset:true}).optional(),recoveryAt:z.iso.datetime({offset:true}).optional(),
     externalId:id.optional(),recoveryConfirmed:z.boolean().optional(),identityConflict:z.boolean().optional()})).max(3)})
 
@@ -82,7 +83,8 @@ export type Authority=Awaited<ReturnType<typeof authorization>>
 
 // A process receipt can locate a job, but only the platform's verified
 // observation for the reserved key can settle it on another machine.
-export function signedResult(current:Authority,action:Stage,operationId:string){
+export function signedResult(current:Authority,action:Stage,operationId:string,
+    attempt?:{started:number,priorAbsence?:string,priorAbsenceAt?:string}){
   const intent=current.intents.find(i=>i.action===action&&i.operationId===operationId)
   if(intent?.identityConflict)return 'unknown'
   // A later poll may omit the operation ID. Compare the latest signed object
@@ -108,13 +110,23 @@ export function signedResult(current:Authority,action:Stage,operationId:string){
     if(!exact(recovery,current))return 'unknown'
     const actual=externalNumber(matching)
     if(recovery.outcome==='confirmed'&&actual!==undefined&&actual!==recovery.externalId)return 'unknown'
+    const recoveryAt=Math.max(when(recovery),Date.parse(intent?.recoveryAt??recovery.at))
     if(recovery.outcome==='absent'&&(matching||acknowledged)){
       if(!matching)return 'unknown'
       // Repeated observations retain the original event IDs and timestamps.
       // Only a strictly later confirmation of this operation resolves absence.
       const observedAt=Math.max(when(matching),Date.parse(intent?.observedAt??matching.at))
-      const recoveryAt=Math.max(when(recovery),Date.parse(intent?.recoveryAt??recovery.at))
       return observedAt>recoveryAt?'confirmed':'unknown'
+    }
+    // Both the original and replacement workers need the platform's own
+    // reservation time. A local clock can only tighten this lower bound.
+    if(recovery.outcome==='absent'&&(!intent?.reservedAt||!(recoveryAt>Date.parse(intent.reservedAt))))return
+    // The provider may repeat the same negative observation after an explicit
+    // retry. Its ID stays fixed. Only a strictly newer sample can close it.
+    if(recovery.outcome==='absent'&&attempt){
+      const before=Math.max(attempt.started,attempt.priorAbsenceAt?Date.parse(attempt.priorAbsenceAt):-Infinity,
+        recovery.eventId===attempt.priorAbsence?when(recovery):-Infinity)
+      if(!(recoveryAt>before))return
     }
     return recovery.outcome
   }

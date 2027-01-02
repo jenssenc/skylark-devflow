@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify'
 import pg from 'pg'
 import { z } from 'zod'
 import { activeAgent, policy, rights } from './automation/queue.ts'
+import {createDispatcher,type DispatchStream} from './automation/dispatch.ts'
 import { fail } from './core.ts'
 import { transaction, type Database } from './db.ts'
 import { sessionDigest } from './identity.ts'
@@ -20,6 +21,7 @@ type Subscription = {
   sent: number
   channel?: 'mcp'|'cli'
   runner?: boolean
+  dispatch?: DispatchStream
 }
 
 const revisions = `SELECT input.position,ceil(extract(epoch FROM session.expires_at-clock_timestamp())*1000) AS ttl,
@@ -39,8 +41,9 @@ function send(subscription:Subscription){
   response.write('data: '+JSON.stringify({revision,catalogRevision:catalog})+'\n\n')
 }
 
-export function registerEvents(api:FastifyInstance,db:Database){
+export function registerEvents(api:FastifyInstance,db:Database,sourceFile?:string){
   const listeners=new Set<Subscription>()
+  const openDispatch=createDispatcher(db,sourceFile)
   // A socket is evidence of an active listener on this instance only. Check
   // the original session again, since rotation can precede the next SSE tick.
   api.get('/api/projects/:id/agents/:agentId/listeners',req=>transaction(db,async conn=>{
@@ -50,7 +53,7 @@ export function registerEvents(api:FastifyInstance,db:Database){
     const projectId=ctx.projectId.toLowerCase()
     const local:Subscription[]=[]
     for(const sub of listeners){
-      if(sub.channel && sub.project===projectId && sub.user===agentId)local.push(sub)
+      if((sub.channel||sub.dispatch)&&sub.project===projectId&&sub.user===agentId)local.push(sub)
     }
     // The human access check above skips the project snapshot. Project only
     // this grant, and its two principals when there are connections to check.
@@ -70,14 +73,17 @@ export function registerEvents(api:FastifyInstance,db:Database){
     const grant=row?.agent
     if(!isAutomationManager(user)&&grant?.issuedBy!==user.id)fail(403,'只有授权管理者和签发者可查看监听状态','FORBIDDEN')
     if(!grant||grant.example)fail(404,'没有此授权','NOT_FOUND')
-    const counts={agentId,mcp:0,cli:0}
+    const counts:{agentId:string,mcp:number,cli:number,dispatch?:number}={agentId,mcp:0,cli:0}
     if(!row.live.length||!row.members)return counts
     Object.assign(ctx.data,{agents:[grant],members:row.members,policies:row.policies??[]})
     const rules=policy(ctx)
     if(rules.paused||!activeAgent(ctx,agentId)||!rules.capabilities.some(cap=>grant.capabilities.includes(cap)))return counts
     const live=new Set(row.live)
     for(const sub of local){
-      if(sub.channel&&live.has(sub.digest)&&listeners.has(sub)&&!sub.response.destroyed&&!sub.response.writableEnded)counts[sub.channel]++
+      if(!live.has(sub.digest)||!listeners.has(sub)||sub.response.destroyed||sub.response.writableEnded)continue
+      if(sub.channel)counts[sub.channel]++
+      if(sub.dispatch&&rules.mode==='auto'&&sub.dispatch.actions.some(a=>rules.capabilities.includes(a)&&grant.capabilities.includes(a)))
+        counts.dispatch=(counts.dispatch??0)+1
     }
     return counts
   }))
@@ -142,12 +148,18 @@ export function registerEvents(api:FastifyInstance,db:Database){
         batch.forEach((sub,index)=>{
           if(!listeners.has(sub))return
           const row=valid.get(index)
-          if(!row){sub.response.end();return}
+          if(!row){if(sub.dispatch)sub.dispatch.close('FORBIDDEN');else sub.response.end();return}
           if(sub.response.writableNeedDrain){sub.response.destroy();return}
           delay=Math.min(delay,Math.max(1,Number(row.ttl)))
           const revision=Number(row.revision)
           const catalog=row.catalog==null?undefined:Number(row.catalog)
-          if((sub.runner?revision>sub.revision:revision!==sub.revision)||catalog!==sub.catalog){
+          if(sub.dispatch){
+            const changed=revision!==sub.revision
+            const heartbeat=Date.now()-sub.sent>=15000
+            if(changed||heartbeat)void sub.dispatch.refresh(changed)
+            sub.revision=revision
+            if(heartbeat){sub.response.write(': heartbeat\n\n');sub.sent=Date.now()}
+          }else if((sub.runner?revision>sub.revision:revision!==sub.revision)||catalog!==sub.catalog){
             sub.revision=revision
             sub.catalog=catalog
             send(sub)
@@ -170,6 +182,18 @@ export function registerEvents(api:FastifyInstance,db:Database){
     for(const sub of listeners)sub.response.end()
     listeners.clear()
     await stop()
+  })
+  api.post('/api/projects/:id/automation/dispatch',async(req,reply)=>{
+    const stream=await openDispatch(req,reply)
+    if(!stream||reply.raw.destroyed||reply.raw.writableEnded)return
+    const sub={...stream,response:reply.raw,digest:sessionDigest(req),sent:Date.now()}
+    listeners.add(sub)
+    reply.raw.once('close',()=>{
+      listeners.delete(sub)
+      if(!listeners.size)void stop()
+    })
+    void subscribe()
+    schedule()
   })
   api.get('/api/projects/:id/events',async(req,reply)=>{
     const {revision,project,user,ctx}=await transaction(db,conn=>scope(conn,req,'access'))

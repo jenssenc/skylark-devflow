@@ -49,7 +49,7 @@ test('真人协助 · 从通知回复、从待办拒绝，撤回时对方的旧�
   await receiver.locator('.notify-heading').waitFor()
   await receiver.keyboard.press('Escape')
   await tab(receiver,'协助请求').click()
-  await receiver.locator('.taskTable tbody tr').filter({hasText:req.title}).locator('td').nth(2).click()
+  await receiver.locator('.taskTable tbody tr').filter({hasText:req.title}).locator('.mine-row-act').click()
   await sheet(receiver).getByLabel('处理结果').fill('已核对原型')
   await shot(receiver,'simple-reply')
   const resumed=await submit(receiver,'提交回复','requirement.resume')
@@ -63,7 +63,7 @@ test('真人协助 · 从通知回复、从待办拒绝，撤回时对方的旧�
   await sender.keyboard.press('Escape')
   await sender.goto(f.url+'/?project='+f.project+'#mine')
   const task=await f.act('task.create',{req:req.id,revision:resumed.revision,title:'核对导出字段',end:'前端',owner:a.name},auth)
-  const row=p=>p.locator('.taskTable tbody tr').filter({has:p.getByRole('button',{name:task.title,exact:true})}).locator('td').nth(2)
+  const row=p=>p.locator('.taskTable tbody tr').filter({has:p.getByRole('button',{name:task.title,exact:true})}).locator('.mine-row-act')
   const bell=async (p,label)=>{
     await p.locator('.work-bell[aria-label*="任务通知"]').click()
     await p.locator('[data-notice^="task/"]').filter({hasText:label}).click()
@@ -171,7 +171,7 @@ test('已指派的子任务 · 前置完成前能在铃铛继续跟踪，完成�
   const current=async()=> (await f.view()).data.requirements[0]
   const waiting=await f.act('task.create',{req:req.id,revision:(await current()).revision,title:'对账明细',end:'前端',owner:b.name,dependsOn:[first.id]})
   const receiver=await open(f,'mine',b)
-  const row=receiver.locator('.taskTable tbody tr').filter({has:receiver.getByRole('button',{name:waiting.title,exact:true})}).locator('td').nth(2)
+  const row=receiver.locator('.taskTable tbody tr').filter({has:receiver.getByRole('button',{name:waiting.title,exact:true})}).locator('.mine-row-act')
   const bell=receiver.locator('.work-bell')
   await bell.click()
   await receiver.locator('[data-notice^="task/"]').filter({hasText:'等待前置任务'}).click()

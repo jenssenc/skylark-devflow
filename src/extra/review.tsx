@@ -1,5 +1,5 @@
 import {Section} from '../work/Section'
-import {useState} from 'react'
+import {useEffect,useState} from 'react'
 import {useDevflow} from '../client'
 import {Alert, Input, Textarea} from '../ui'
 import {Choice, Fact, Link} from './common'
@@ -35,9 +35,12 @@ export function RecordedReview({review:r,builds}:{review:ReviewRecord;builds:Rel
 
 type Draft = Record<string,string>
 // Drafts stay with their own build, including the decision and the next review date.
-export function ObservationFields({idea,release}:{idea:Proposal;release:Release}) {
+export function ObservationFields({idea,release,onDraft}:{idea:Proposal;release:Release;onDraft?:(dirty:boolean)=>void}) {
   const [drafts,setDrafts]=useState<Record<string,Draft>>({})
   const draft=drafts[release.id] ?? {}
+  useEffect(()=>{
+    onDraft?.(Object.values(drafts).some(item=>Object.entries(item).some(([key,v])=>!!v&&(key!=='decision'||v!=='继续观察'))))
+  },[onDraft,drafts])
   const set=(field:string,value:string)=>setDrafts(all=>({...all,[release.id]:{...all[release.id],[field]:value}}))
   const input=(name:string)=>({name,value:draft[name] ?? '',onChange:(e:{target:{value:string}})=>set(name,e.target.value)})
   const gaps=observationGaps(idea.guardrail,release.visibleAt,draft)

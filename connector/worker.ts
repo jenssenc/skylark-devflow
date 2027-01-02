@@ -21,6 +21,7 @@ async function main(args:string[]){
   if(mode==='--help'){
     console.log([
       '云雀 Worker · 默认常驻，--once 单次领取。使用 DEVFLOW_AWF_CONFIG 显式选择本机自主执行配置。',
+      'DEVFLOW_DISPATCH=1 常驻时只领取云雀推送的指定目标，需 awf/1 派工支持。省略或设为 0 沿用原取活方式。',
       '--check           仅检查本机配置、客户端、授权及可领取状态，不领取、不发送心跳',
       '--check-local     只检查本机配置与客户端，不连接平台',
       '--probe           仅在独立目录运行本机指定的 probe 命令',
@@ -123,6 +124,10 @@ async function main(args:string[]){
     }finally{await session.close()}
   }
   if(management&&!env.DEVFLOW_AWF_CONFIG)throw new ApiError(400,'LOCAL_CONFIG','请指定本机 DEVFLOW_AWF_CONFIG')
+  // Only the resident execution process opts in. Management commands and a
+  // single scheduled pickup must keep their original acquisition semantics.
+  const dispatch=management||mode==='--once'?'0':process.env.DEVFLOW_DISPATCH??'0'
+  if(dispatch!=='0'&&dispatch!=='1')throw new ApiError(400,'CONFIG','DEVFLOW_DISPATCH 仅支持 0 或 1')
   if(mode==='--status')return emit(await localStatus(env.DEVFLOW_AWF_CONFIG!,env.DEVFLOW_PROJECT,config(env).url))
   if(mode==='--capacity'){
     const {project,url}=config(env)
@@ -144,7 +149,7 @@ async function main(args:string[]){
   try{
     if(mode==='--check')return emit(await check(local.awf!,session,actions))
     if(mode==='--recover')return emit(await runOnce(session,local,actions,controller.signal,undefined,true)??{resumed:false})
-    try{await loop(session,local,{signal:controller.signal,once:mode==='--once',actions,pollMs,emit})}
+    try{await loop(session,local,{signal:controller.signal,once:mode==='--once',dispatch:dispatch==='1',actions,pollMs,emit})}
     catch(error){
       // launchd and systemd restart failed services. A superseded instance
       // must exit successfully or its successor will also be displaced.

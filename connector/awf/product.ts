@@ -133,20 +133,20 @@ async function authorize(file:string,client:Config,session:Session){
   if(cfg.project!==client.project||cfg.url!==client.url||scope.agent?.id!==cfg.agentId||scope.project?.id!==cfg.project||
      scope.policy?.mode!=='auto'||scope.policy.paused||Date.parse(cfg.expiresAt)<=Date.now()||!Array.isArray(caps)||
      cfg.actions.some(kind=>!caps.includes(intakeGrant[kind])))throw denied()
-  const until=cfg.observe?Math.min(...[cfg.expiresAt,scope.agent.expiresAt,scope.policy.expiresAt]
-    .filter(Boolean).map(t=>Date.parse(t))):Date.parse(cfg.expiresAt)
-  if(cfg.observe&&(scope.policy.paused!==false||scope.agent.revokedAt||!(until>Date.now())||
+  const until=Math.min(...[cfg.expiresAt,scope.agent.expiresAt,scope.policy.expiresAt].filter(Boolean).map(t=>Date.parse(t)))
+  if(scope.agent.revokedAt||!(until>Date.now()))throw denied()
+  if(cfg.observe&&(scope.policy.paused!==false||
     !['propose','request','schedule','accept'].some(c=>caps.includes(c))))throw denied()
-  return {cfg,protocol:scope.policy.protocol,capped:scope.policy.maxCost!=null||!!cfg.observe&&scope.agent.maxCost!=null,until,caps}
+  return {cfg,protocol:scope.policy.protocol,capped:scope.policy.maxCost!=null||scope.agent.maxCost!=null,until,caps}
 }
 // Product analyses do not have a platform run or an independently settled
 // meter. A zero ceiling is just as binding as any other non-null limit.
-function limits(row:Row,cfg:Policy){
+function limits(row:Row,until:number){
   const {maxCost,costUnit,expiresAt}=row.context
   if(maxCost===undefined||costUnit===undefined||expiresAt===undefined||maxCost===null&&costUnit!==null)
     return {reason:'平台未明确返回本项费用上限、单位和委托期限，请核对平台版本。当前只能查看待办和查询原回执'}
   if(maxCost!==null)return {reason:'产品分析端没有独立计量，不能处理带费用上限的待办'}
-  const deadline=Math.min(Date.parse(cfg.expiresAt),expiresAt===null?Infinity:Date.parse(expiresAt))
+  const deadline=Math.min(until,expiresAt===null?Infinity:Date.parse(expiresAt))
   return deadline>Date.now()?{deadline}:{reason:'本项或产品委托已到期，等待更新授权'}
 }
 async function productGuard(session:Session,cfg:Policy){
@@ -242,12 +242,12 @@ async function* tasks(session:Session,cfg:Registration,signal:AbortSignal,scan?:
   }
 }
 
-async function stillAvailable(session:Session,client:Config,file:string,cfg:Policy,row:Row,signal:AbortSignal){
+async function stillAvailable(session:Session,client:Config,file:string,cfg:Policy,row:Row,deadline:number,signal:AbortSignal){
   const current=await authorize(file,client,session)
   if(current.protocol!==WORKFLOW_PROTOCOL||hash(current.cfg)!==hash(cfg))throw denied()
   if(current.capped)return false
   for await(const live of tasks(session,cfg,signal))if(live.key===row.key)
-    return live.mode==='available'&&!!limits(live,cfg).deadline&&hash(live)===hash(row)
+    return live.mode==='available'&&(limits(live,current.until).deadline??0)>=deadline&&hash(live)===hash(row)
   return false
 }
 
@@ -267,12 +267,14 @@ async function turn(session:Session,client:Config,file:string,cfg:Registration,d
     const prior=intent.parse(previous)
     if(prior.project!==cfg.project||prior.agentId!==cfg.agentId||
        prior.operationId!=='product-'+hash([cfg.url,cfg.project,cfg.agentId,JSON.stringify([prior.id,prior.revision,prior.action])]))throw unsafe()
-    if(cfg.observe&&['pending','analyzing'].includes(prior.phase)&&
+    // The same principal may restart with a narrower local scope, whether
+    // or not it also observes the queue. Keep the original pending key private.
+    if(['pending','analyzing'].includes(prior.phase)&&
       (cfg.scope&&!cfg.scope.includes(prior.id)||!access.caps.includes(intakeGrant[prior.action])))
       return {state:'read-only',reason:'请先在原授权范围内核对未决产品作业'}
     // Switching to observation never grants access to the old subject or
     // ownership of an interrupted analysis. A pending write still goes first.
-    const privateOnly=!!cfg.observe&&(!canAct(cfg)||!cfg.actions.includes(prior.action)||access.capped)
+    const privateOnly=!canAct(cfg)||!cfg.actions.includes(prior.action)||access.capped
     if(prior.phase==='pending'){
       const receipt=await session.call('get_operation_result',{operationId:prior.operationId}).then(checkedReceipt).catch(error=>{
         if(privateOnly){
@@ -324,7 +326,7 @@ async function turn(session:Session,client:Config,file:string,cfg:Registration,d
     }
     const operationId='product-'+hash([cfg.url,cfg.project,cfg.agentId,row.key])
     if(await loadJson(join(dir,operationId+'.json')))continue
-    const {deadline,reason}=limits(row,cfg)
+    const {deadline,reason}=limits(row,access.until)
     if(reason!==undefined){
       // One restricted item need not starve the next eligible one. Do not
       // persist a deferral: a grant can change without an item revision.
@@ -334,7 +336,7 @@ async function turn(session:Session,client:Config,file:string,cfg:Registration,d
     first={row,operationId,deadline}
     if(!scan)break
   }
-  if(scan&&scan.until<=Date.now())throw denied()
+  if(access.until<=Date.now())throw denied()
   if(!canAct(cfg))return {state:'read-only'}
   if(!first)return held??{state:scan?.complete&&scan.items.size?'read-only':'idle',...status}
   const {row,operationId,deadline}=first
@@ -350,7 +352,7 @@ async function turn(session:Session,client:Config,file:string,cfg:Registration,d
   try{
     const request={protocol,operationId,requestDigest,project:cfg.project,agentId:cfg.agentId,subject}
     signal.throwIfAborted()
-    if(!await stillAvailable(session,client,file,cfg,row,signal))return {id,revision,action,state:'changed'}
+    if(!await stillAvailable(session,client,file,cfg,row,deadline,signal))return {id,revision,action,state:'changed'}
     // Registration and receipt lookup never take ownership of a login.
     if(cfg.program===advisor)await advisorHome(cfg,file,false)
     signal.throwIfAborted()
@@ -380,21 +382,23 @@ async function turn(session:Session,client:Config,file:string,cfg:Registration,d
     const payload={...fields,productKey:row.key}
     record.inputDigest=hash([method,payload])
     if(method==='edit_requirement')record.fields=editFields.filter(k=>Object.hasOwn(payload,k))
-    if(!await stillAvailable(session,client,file,cfg,row,signal))return save({...record,phase:'rejected'})
+    if(!await stillAvailable(session,client,file,cfg,row,deadline,signal))return save({...record,phase:'rejected'})
     const preview=await session.call('preview_workflow_action',{command,payload})
     if(preview.allowed!==true)return save({...record,phase:'rejected'})
     signal.throwIfAborted()
-    if(!await stillAvailable(session,client,file,cfg,row,signal)||deadline<=Date.now())return save({...record,phase:'rejected'})
+    if(!await stillAvailable(session,client,file,cfg,row,deadline,signal)||deadline<=Date.now())return save({...record,phase:'rejected'})
     signal.throwIfAborted()
     record.phase='pending'
     await saveJson(pending,record)
     if(signal.aborted||deadline<=Date.now())return await save({...record,phase:'rejected'})
     let result
-    try{result=await session.write(method,payload,operationId)}catch(error){
+    // Once pending is durable, a lost MCP reply is lookup-only. Do not let
+    // the generic disconnect retry submit an intake action a second time.
+    try{result=checkedReceipt(await session.call(method,{...payload,operationId})).result}catch(error){
       if(error instanceof ApiError){
         if(error.status===401||error.status===403)throw error
         if(!definitiveRejection(error))throw awaitingReceipt(operationId)
-        if(!['IDEMPOTENCY_CONFLICT','PRODUCT_UNKNOWN'].includes(error.code))
+        if((!error.operationId||error.operationId===operationId)&&!['OPERATION_EXISTS','IDEMPOTENCY_CONFLICT','PRODUCT_UNKNOWN'].includes(error.code))
           return save({...record,phase:'rejected'})
       }
       throw hold(operationId)
@@ -421,7 +425,8 @@ export async function product(session:Session,client:Config,file:string,mode:'ch
     const scan:Scan|undefined=cfg.observe?{caps:current.caps,until:current.until,scope:cfg.scope&&new Set(cfg.scope),
       items:new Map(),complete:false}:undefined
     const row=await turn(session,client,file,cfg,dir,signal,check,current,scan)
-    if(!scan?.complete||current.until<=Date.now()){
+    if(current.until<=Date.now())throw denied()
+    if(!scan?.complete){
       prior=undefined
       return {row}
     }

@@ -4,8 +4,8 @@ import {gate,planned} from '../extra/gate.ts'
 import {agentCommands,commitId,id,revision} from './contract.ts'
 import {sourceRegistrations} from './delivery-authority.ts'
 import {aggregateGrant,latestCandidate,signedCandidate} from './autonomy.ts'
-import {assurance,deliveryHold,rolloutIssue} from './assurance.ts'
-import {liveApproval as live,publisher,rolloutState} from './rollout-state.ts'
+import {assurance,pairedProbe,rolloutIssue,sampledAt} from './assurance.ts'
+import {liveApproval as live,publisher,rolloutHold,rolloutState} from './rollout-state.ts'
 import {activeAgent,conflict,deny,inScope,rights,policy,type Row} from './queue.ts'
 import {permits,policyForWork} from './limits.ts'
 import type {ProviderEvent} from './provider.ts'
@@ -43,7 +43,8 @@ async function delegate(ctx:Context,file:string|undefined,r:Row,registrations?:R
 function status(ctx:Context,v:Row,r:Row,c:Row,result:ReturnType<typeof gate>,receiving?:string){
   const source=r.autonomy.source,history:Row[]=c.rollouts??[],facts:ProviderEvent[]=c.providerFacts??[]
   const latest=history.at(-1)
-  const {deploy,release,mismatch,restore,restored,failed,recoverable}=rolloutState(ctx,r,c)
+  const state=rolloutState(ctx,r,c)
+  const {deploy,release,mismatch,restore,restored,failed,recoverable}=state
   const pr=facts.findLast(e=>e.kind==='pr'),merged=facts.findLast(e=>e.kind==='merge')
   // An unknown poll may precede the original receipt. Validate that receipt
   // against its approval, but keep the gate closed until the poll is resolved.
@@ -56,10 +57,10 @@ function status(ctx:Context,v:Row,r:Row,c:Row,result:ReturnType<typeof gate>,rec
   else if(ctx.unavailableTargets?.has(r.id))reason='原交付环境或仓库登记已变化'
   else if(mismatch)reason=mismatch.reason
   else if(uncertain)reason='仍有结果未明的外部动作'
-  else if(restore)reason=restored?'已回退，须重新核对运行版本':'回退版本、授权或探针不符，停止并升级'
+  else if(restore)reason=restored?'已核实回退结果，停止本次发布':state.restoreReason+'，停止并升级'
   else if(deploy){
     if(!recoverable)reason='恢复条件尚未核清，停止推广并升级'
-    else if(!failed)reason='等待核对实际运行和业务探针，禁止重复发布'
+    else if(!failed)reason=assurance(ctx,r,c,true).reason||'已核实运行版本、健康检查和业务探针，无需重复发布'
   }else if(stamped.reason||stamped.stamp!==r.acceptance.providerStamp||result.checks.some(check=>check.key!=='runtime'&&!check.ok))reason='发布前置检查尚未通过'
   else if(merged&&(merged.pr!==pr.pr||merged.target!==source.target||merged.mergedCode!==c.code||
     !history.some(a=>a.action==='merge'&&a.intent?.operationId===merged.operationId&&a.observed?.permitted&&a.providerStamp===r.acceptance.providerStamp)))reason='合入结果和获准提交不一致'
@@ -67,9 +68,27 @@ function status(ctx:Context,v:Row,r:Row,c:Row,result:ReturnType<typeof gate>,rec
   const pending=latest&&!latest.observed&&(latest.intent||live(ctx,latest))?latest:undefined
   // A pause blocks starts, not original receipts or a separately approved
   // recovery. The publisher can always revoke an unstarted approval.
-  if(!reason&&!receiving&&action!=='rollback')reason=deliveryHold(ctx,r)||
+  if(!reason&&!receiving&&action!=='rollback')reason=rolloutHold(ctx,r,c,action)||
     (pending?.heldAt?'该批准在暂停前签发，请撤销后重新批准':'')
-  return {action,reason,pending,pr:pr?.pr,release,scopeRevision:result.scopeRevision,basis:stamped.basis,mismatch}
+  return {action,reason,pending,pr:pr?.pr,release,scopeRevision:result.scopeRevision,basis:stamped.basis,mismatch,state}
+}
+
+// Show the publisher what was observed, independently of permission to act.
+// Never borrow a probe from a different deployment or a registration from a
+// previous candidate that happened to have the same build name.
+function observations(ctx:Context,v:Row,r:Row,c:Row,state:ReturnType<typeof rolloutState>){
+  const {deploy,probe,release,restore}=state
+  const record=ctx.data.releases.find(x=>x.versionId===v.id&&x.id===r.release&&x.build===c.build&&
+    x.details?.some((d:Row)=>d.id===r.id&&signedCandidate(d.acceptance,c)))
+  const paired=deploy&&release&&pairedProbe(deploy,probe)&&probe.code===c.code&&probe.digest===c.artifactDigest
+  const sample=(e:Extract<ProviderEvent,{kind:'deployment'|'rollback'}>)=>({
+    at:new Date(sampledAt(c,e)).toISOString(),build:e.runningBuild,health:e.health})
+  return {
+    ...(signedCandidate(r.acceptance,c)&&{acceptedAt:r.acceptance.time}),
+    ...(deploy&&{deployment:{...sample(deploy),probe:paired?probe.probe:'unknown'}}),
+    ...(restore&&restore.environment===r.autonomy.source.production&&{rollback:{...sample(restore),probe:restore.probe}}),
+    ...(record&&{registeredAt:record.time,visibleAt:record.visibleAt??undefined})
+  }
 }
 
 export async function rolloutOptions(ctx:Context,v:Row,result:ReturnType<typeof gate>,file?:string){
@@ -81,13 +100,14 @@ export async function rolloutOptions(ctx:Context,v:Row,result:ReturnType<typeof 
     if((error as {code?:string}).code!=='SOURCE_UNAVAILABLE')throw error
     return []
   }):[]
+  const current=['已上线','复盘'].includes(v.state)?gate(ctx,v):result
   return requirements.flatMap(r=>{
     const c=r.autonomy?.candidates.at(-1)
     // Losing sign-off or the source registration cannot undo an external
     // write. Keep its original lookup key visible only to current publishers.
     const history:Row[]=c.rollouts??[]
     if(!r.acceptance&&!history.some(x=>x.versionId===v.id&&(x.intent||!x.observed&&live(ctx,x))))return []
-    const s=status(ctx,v,r,c,v.state==='已上线'?gate(ctx,v):result),a=s.pending
+    const s=status(ctx,v,r,c,current),a=s.pending
     const last=s.mismatch?history.find(x=>x.id===s.mismatch!.approvalId&&x.observed):history.findLast(entry=>entry.observed)
     const action=a?.action??s.action
     const {grant,reason:unavailable}=rolloutGrant(ctx,r,registrations)
@@ -96,6 +116,7 @@ export async function rolloutOptions(ctx:Context,v:Row,result:ReturnType<typeof 
       s.reason||unavailable||(a&&(a.agentId!==grant?.agentId||a.environment!==grant?.environment)?'发布端或环境已变更，请核对原批准':
         !grant?.actions.includes(action)?'发布端未获此操作的委托，请核对授权范围':'')
     return [{id:r.id,runId:c.runId,scopeRevision:s.scopeRevision,action,reason,build:c.build,code:c.code,
+      observations:observations(ctx,v,r,c,s.state),
       ...(!reason&&grant&&{grantExpiresAt:grant.expiresAt}),
       ...(last&&{lastResult:{action:last.action,at:s.mismatch?.at??last.observed.at,operationId:last.intent?.operationId,state:s.mismatch||last.observed.reviewRequired?'review':
         last.observed.absent?'absent':last.observed.permitted?'confirmed':'review'}}),
@@ -196,9 +217,9 @@ async function readCandidate(ctx:Context,file:string|undefined,runId:string,r:Ro
   if(!a||!v)return deny('当前发布端没有对应的单项批准')
   const s=status(ctx,v,r,c,gate(ctx,v))
   const stale=a!==history.at(-1)||!live(ctx,a)||approvalChanged(r,c,a,s)
-  const contradicted=(x:Row)=>x.observed?.absent&&x.intent?.externalId
-  const identityIssue=(a.intent?.identityConflict||contradicted(a))&&rolloutIssue(c,a)
-  const state=identityIssue?'waiting':a.observed?'complete':stale?'retired':s.reason||s.action!==a.action?'waiting':'active'
+  const unconfirmed=(x:Row)=>(x.intent?.identityConflict||x.observed?.absent)?rolloutIssue(c,x):undefined
+  const issue=unconfirmed(a)
+  const state=issue?'waiting':a.observed?'complete':stale?'retired':s.reason||s.action!==a.action?'waiting':'active'
   const {source,repository}=r.autonomy
   const readable=(x:Row)=>x.pr===a.pr&&x.versionId===v.id&&x.code===a.code&&x.build===a.build&&
     x.digest===a.digest&&x.manifest===a.manifest
@@ -208,11 +229,11 @@ async function readCandidate(ctx:Context,file:string|undefined,runId:string,r:Ro
     base:c.base??source.base,code:a.code,manifest:a.manifest,digest:a.digest,build:a.build,target:source.target,environment:a.environment,
     pr:a.pr,action:a.action,approvalId:a.id,expiresAt:a.expiresAt,backup:a.backup,rollbackBuild:a.rollbackBuild,rollbackCode:a.rollbackCode,
     ...(state==='active'&&a.action!=='rollback'&&s.basis),
-    state,reason:identityIssue?identityIssue.reason:a.observed?'原操作已收到来源回读，请核对门禁':stale?'批准已结束或依据变化':s.reason,
+    state,reason:issue?issue.reason:a.observed?'原操作已收到来源回读，请核对门禁':stale?'批准已结束或依据变化':s.reason,
     // Keep the lookup key on a conflict, but never advertise the first
     // receipt as confirmation to clients that only read compacted facts.
     intents:scoped.filter(x=>x.intent&&readable(x)).map(x=>({action:x.action,approvalId:x.id,operationId:x.intent.operationId,
-      requestDigest:x.intent.requestDigest,...(x.intent.identityConflict?{identityConflict:true}:!contradicted(x)&&x.observed?.eventId&&{
+      requestDigest:x.intent.requestDigest,...(x.intent.identityConflict?{identityConflict:true}:!unconfirmed(x)&&x.observed?.eventId&&{
         confirmedEvent:x.observed.eventId,...(x.observed.externalId&&{externalId:x.observed.externalId})}),
       ...(recheck(x)&&{recheck:true})}))}
 }
@@ -221,10 +242,12 @@ export async function reserveRollout(ctx:Context,file:string|undefined,raw:unkno
   const {runId,manifest,action,approvalId,requestDigest}=agentCommands['automation.reserveRollout'].parse(raw)
   const view=await rolloutCandidate(ctx,file,runId)
   if(view.state!=='active'||approvalId!==view.approvalId||action!==view.action||manifest!==view.manifest)return conflict('请重新核对当前批准和候选')
-  const c=findOrder(ctx,runId)!.autonomy.candidates.at(-1),a=c.rollouts.at(-1)
+  const order=findOrder(ctx,runId)!,c=order.autonomy.candidates.at(-1),a=c.rollouts.at(-1)
   if(a.id!==approvalId||a.intent||c.rollouts.some((row:Row)=>row.intent?.operationId===operationId)||
       c.deliveryIntents?.some((row:Row)=>row.operationId===operationId))return conflict('本次批准或操作号已登记，请核对原操作')
-  a.intent={operationId,requestDigest,at:ctx.now,identityTracked:true}
+  const recoveryBasis=action==='rollback'?rolloutState(ctx,order,c).recoveryBasis:undefined
+  if(action==='rollback'&&!recoveryBasis)return conflict('回退前须核清原部署、备份和恢复依据')
+  a.intent={operationId,requestDigest,at:ctx.now,identityTracked:true,...(recoveryBasis&&{recoveryBasis})}
   ctx.emit('automation.reserveRollout',{id:view.workId})
   return {operationId,runId,action,reserved:true}
 }

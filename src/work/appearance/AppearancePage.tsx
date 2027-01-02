@@ -132,7 +132,7 @@ function ThemeModeChoices(){
   }
   return <section aria-label="显示模式">
     <h2 className={styles.sectionTitle}>显示模式</h2>
-    <p className={styles.sectionDesc}>在当前浏览器中立即生效。</p>
+    <p className={styles.sectionDesc}>当前浏览器 · 即时生效</p>
     <div className={styles.modeGrid} role="radiogroup" aria-label="显示模式">
       {MODE_OPTIONS.map((option,index)=>{
         const checked=preference===option.value
@@ -182,7 +182,7 @@ function AccountThemeColorCard({saved,canManageRadius,onSelectSection}:{saved:Ac
       <ThemeModeChoices/>
       <div className={styles.sectionDivider}/>
       <h2 className={styles.sectionTitle}>工作台主题色</h2>
-      <p className={styles.sectionDesc}>跟随你的账号。作用于主按钮、选中态与交互控件，业务状态色保持不变。</p>
+      <p className={styles.sectionDesc}>个人账号 · 保存后同步到其他设备。业务状态色保持不变。</p>
       <div className={styles.swatchBar}>
         <div className={styles.swatchList} role="radiogroup" aria-label="预设主题色">
           {THEME_SWATCHES.map(swatch=>{
@@ -205,7 +205,7 @@ function AccountThemeColorCard({saved,canManageRadius,onSelectSection}:{saved:Ac
       <div className={styles.gradientRow}>
         <div>
           <strong>主题色渐变质感</strong>
-          <p>应用于主按钮、开关与进度条，保存在当前浏览器。</p>
+          <p>当前浏览器 · 即时生效。作用于主按钮、开关和进度条。</p>
         </div>
         <Switch aria-label="主题色渐变质感" checked={accentGradient} onCheckedChange={setAccentGradient}/>
       </div>
@@ -290,7 +290,7 @@ function RadiiCard({saved}:{saved:ProjectRadii}){
     <div className={styles.radiusHeader}>
       <div>
         <h2 className={styles.sectionTitle}>组件圆角</h2>
-        <p className={styles.sectionDesc} style={{marginBottom:0}}>平台管理员设置的圆角对当前项目全体成员生效。头像、圆形图标和开关保持原形。</p>
+        <p className={styles.sectionDesc} style={{marginBottom:0}}>当前项目 · 平台管理员保存后全员生效。头像、图标和开关保持原形。</p>
       </div>
       <div className={styles.radiusHeaderActions}>
         {statusText}
@@ -326,7 +326,7 @@ function RadiiCard({saved}:{saved:ProjectRadii}){
         <div className={styles.previewHeader}>
           <h3 className={styles.previewTitle}><Eye size={16} aria-hidden="true"/>实际尺寸预览</h3>
         </div>
-        <p className={styles.sectionDesc}>编辑表单会随左侧设置同步变化。</p>
+        <p className={styles.sectionDesc}>编辑表单和看板卡片随设置同步变化。</p>
         <div className={styles.dialogPreview} style={{borderRadius:draft.container}}
           data-accent-gradient={accentGradient?'':undefined}>
           <div className={styles.dialogPreviewHead}>
@@ -341,6 +341,11 @@ function RadiiCard({saved}:{saved:ProjectRadii}){
             <span className={styles.dialogBtnSecondary} style={{borderRadius:draft.button}}>取消</span>
             <span className={styles.dialogBtnPrimary} style={{borderRadius:draft.button}}>保存</span>
           </div>
+        </div>
+        <div className="cardbody" style={{borderRadius:draft.container}} role="group" aria-label="看板卡片预览">
+          <div className="row"><span>PM-84</span><span className="grow"/>进行中</div>
+          <strong>列表导出时保留当前筛选条件</strong>
+          <div className="row cardfooter">前端<span className="grow"/>任务完成 1 / 3</div>
         </div>
         <div className={styles.radiusSummaryBar}>
           <span>容器 {draft.container} px</span>
@@ -363,17 +368,17 @@ export function AppearanceSettings({layout='auto'}:{layout?:'auto'|'compact'}){
   const [section,setSection]=useState('theme')
   return <SettingsWorkspace variant="tabs" layout={layout} value={section} onChange={setSection} sections={[
     {
-      key:'theme',label:'主题与配色',description:'当前账号',icon:<User size={14}/>,
+      key:'theme',label:'主题与配色',description:'主题色需保存',icon:<User size={14}/>,
       content:appearance
         ?<AccountThemeColorCard saved={appearance} canManageRadius={canManage} onSelectSection={setSection}/>
         :<><ThemeModeChoices/><Retry label="主题色" retry={reloadTheme}/></>,
     },
     ...(canManage?[{
-      key:'radius',label:'组件圆角',description:'项目共用',icon:<Building2 size={14}/>,
+      key:'radius',label:'组件圆角',description:'项目共用 · 需保存',icon:<Building2 size={14}/>,
       content:loading?<p role="status">正在读取圆角设置…</p>:error?<Retry label="圆角设置" retry={refresh}/>:<RadiiCard key={project.id} saved={data.radii??initialRadii}/>,
     }]:[]),
-    {key:'motion',label:'界面动效',description:'当前浏览器',icon:<Monitor size={14}/>,content:<MotionSettingCard/>},
-    {key:'sound',label:'界面音效',description:'当前浏览器',icon:<Monitor size={14}/>,content:<SoundSettingCard/>},
+    {key:'motion',label:'界面动效',description:'本机 · 即时',icon:<Monitor size={14}/>,content:<MotionSettingCard/>},
+    {key:'sound',label:'界面音效',description:'本机 · 即时',icon:<Monitor size={14}/>,content:<SoundSettingCard/>},
   ]}/>
 }
 

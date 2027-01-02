@@ -1,5 +1,6 @@
 import type {ProjectData} from '../core.ts'
 import type {Connection,Database} from '../db.ts'
+import {pairedProbe,proofSlot} from './assurance.ts'
 import type {ProviderEvent} from './provider.ts'
 import type {Row} from './queue.ts'
 
@@ -33,6 +34,27 @@ export function pinIdentity(candidate:Row,event:ProviderEvent){
   else intent.externalId??=incoming
 }
 
+// A deployment receipt can arrive after several identical probes. Only if
+// their compacted time window straddles deployment, recover the first signed
+// copy inside that window. Never restore an older verdict or trust a clock
+// without its matching receipt. Call under the same project revision.
+export async function restoreDeploymentProbe(db:Connection|Database,project:string,revision:string|number,candidate:Row,production:string){
+  const facts:ProviderEvent[]=candidate.providerFacts??[]
+  const deploy=facts.findLast(e=>e.kind==='deployment'&&e.environment===production)
+  if(deploy?.kind!=='deployment'||!deploy.operationId||deploy.project!==project)return
+  const probe=facts.findLast(e=>e.kind==='recovery'&&e.operationId===deploy.operationId)
+  if(probe?.kind!=='recovery'||probe.outcome!=='confirmed'||probe.externalId!==deploy.deployment)return
+  const until=candidate.lastObserved?.[proofSlot(probe)]
+  if(!(Date.parse(probe.at)<Date.parse(deploy.at)&&Date.parse(deploy.at)<=Date.parse(until)))return
+  const {eventId,at,...content}=probe
+  const {rows:[match]}=await db.query<{observed:ProviderEvent}>(
+    `SELECT observed FROM df_provider_evidence WHERE project_id=$1 AND provider=$2 AND revision<=$3
+       AND observed - 'at' - 'eventId' = $4::jsonb
+       AND (observed->>'at')::timestamptz BETWEEN $5::timestamptz AND $6::timestamptz
+     ORDER BY revision LIMIT 1`,[project,deploy.provider,revision,JSON.stringify(content),deploy.at,until])
+  if(match&&pairedProbe(deploy,match.observed))facts[facts.indexOf(probe)]=match.observed
+}
+
 // Older snapshots compacted A → B → A to just A. Read the original evidence
 // at the same project revision, independent of today's operator registration.
 // Only a subsequent normal snapshot write persists this derived information.
@@ -41,6 +63,8 @@ export async function restoreIdentities(db:Connection|Database,project:string,re
   for(const req of state.requirements){
     const order=req.autonomy
     if(!order?.source)continue
+    const current=order.candidates?.at(-1)
+    if(current&&order.source.production)await restoreDeploymentProbe(db,project,revision,current,order.source.production)
     for(const candidate of order.candidates??[]){
       const collect=(intent:Row|undefined)=>{
         if(!intent?.operationId||intent.identityConflict)return

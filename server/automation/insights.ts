@@ -5,6 +5,7 @@ import { transaction,type Database } from '../db.ts'
 import { scope } from '../projects.ts'
 import { aggregateAgentRuns,medianNumber } from '../run-metrics.ts'
 import { lessons } from './learning.ts'
+import {resolutionHold} from './incident-repair.ts'
 import { attention } from './attention.ts'
 import {loadRunnerStatus} from './runners.ts'
 import {queueHealth} from './capacity.ts'
@@ -47,7 +48,11 @@ function times(values:number[]){
 }
 // Each counted user action has a readable label. Receipts, acknowledgements,
 // decisions and sign-off do not become interventions by appearing in the log.
+const materials:Record<string,string>={
+  'requirement.edit':'更改需求材料，影响自动执行','requirement.prototype':'更改原型材料，影响自动执行','bug.edit':'更改缺陷复现材料，影响自动执行',
+}
 const manual:Record<string,string>={
+  ...materials,
   'automation.takeover':'接管执行','automation.requeue':'交回队列','automation.pause':'暂停执行','automation.invite':'优先邀请执行端',
   'requirement.move':'调整需求阶段','requirement.schedule':'调整排期','requirement.claim':'领取需求','requirement.unschedule':'撤回需求池',
   'requirement.assist':'请求协助','requirement.resume':'处理协助请求','requirement.finish':'完成需求开发','requirement.deliver':'提交需求交付',
@@ -59,6 +64,15 @@ const manual:Record<string,string>={
   'bug.suspend':'挂起缺陷','bug.resume':'恢复缺陷','bug.reopen':'重开缺陷','bug.cancel':'撤销缺陷',
 }
 function count(items:Row[],predicate:(r:Row)=>boolean){return items.filter(predicate).length}
+// A claim records receipt before work starts. Only the receiving run can
+// prove this handoff. A later delivery may belong to a different request.
+function continuedAssistance(work:Row[],task:Row,reply:Row){
+  if(!reply.receivedAt||reply.declined||reply.withdrawn||reply.resolvedBy!==reply.helper)return false
+  const received=work.filter(j=>j.workId===task.id&&j.step==='develop'&&j.startedAt===reply.receivedAt)
+  if(received.length!==1)return false
+  const [run]=received
+  return !!run.automatic&&!!(run.firstProgressAt||['task.deliver','task.assist','decision.create'].includes(run.command))
+}
 export function registerInsights(api:FastifyInstance,db:Database,sourceFile?:string){
   api.get('/api/projects/:id/automation/insights',req=>transaction(db,async conn=>{
     const {from,until,compare}=filters.parse(req.query)
@@ -141,7 +155,8 @@ function summarize(ctx:Context,projectName:string,revision:number,sample:Row[],o
       const keys=new Set([r.id,...items.map(i=>i.id),...work.map(j=>j.id)])
       const approvedAt=withdrawn.filter(w=>w.id===r.id).reduce((first,w)=>Date.parse(w.approvedAt)<Date.parse(first)?w.approvedAt:first,r.autonomy.approvedAt as string)
       const approvedRevision=approvedAt===r.autonomy.approvedAt?r.autonomy.approvedRevision:undefined
-      const touches=events.filter(e=>keys.has(e.subject)&&(approvedRevision?e.revision>approvedRevision:
+      const changes=new Set<number>(r.autonomy._materialChanges??[])
+      const touches=events.filter(e=>(Object.hasOwn(materials,e.command)?changes.has(e.revision):keys.has(e.subject))&&(approvedRevision?e.revision>approvedRevision:
         Date.parse(e.at)>Date.parse(approvedAt)||e.at===approvedAt&&e.command!=='requirement.schedule'))
       const decisions=ctx.data.decisions.filter(d=>d.req===r.id&&!d.informational&&d.resolvedById&&Date.parse(d.resolvedAt)>=Date.parse(approvedAt))
       // One grouped answer resolves several records. Withdrawing sign-off
@@ -157,13 +172,16 @@ function summarize(ctx:Context,projectName:string,revision:number,sample:Row[],o
       const declared=relays.length>0||observations.some(o=>o.kind==='noRelay'&&Date.parse(o.at)>=latestAction)
       const regression=observations.filter(o=>o.release===r.release&&['regression','noRegression'].includes(o.kind))
       const confirmedIssues=regression.filter(o=>o.kind==='regression')
-      const incidents=ctx.data.maintenance.filter(m=>m.incident?.release===r.release&&m.incident?.req===r.id&&m.incident?.resolution?.kind!=='false_alarm')
+      const incidents=ctx.data.maintenance.filter(m=>m.incident?.release===r.release&&m.incident?.req===r.id&&
+        (m.incident.resolution?.kind!=='false_alarm'||resolutionHold(ctx,m)))
       const consumed=orderConsumption(work,r,Date.parse(ctx.now))
       const {ready:delivered,reason:deliveryBlock}=deliveryStatus(ctx,r)
       const first=items.filter(t=>t.rounds?.[0])
       const runById=new Map(work.map(j=>[j.id,j]))
       const itemById=new Map(items.map(t=>[t.id,t]))
-      const attempts=work.filter(j=>(j.failedAt||j.state==='已失败')&&(j.scheduledRetryAt||j.retryAt))
+      // Waiting for a person to replace an original is a manual recovery.
+      // retryAt then records eligibility to read it again, not an automatic retry.
+      const attempts=work.filter(j=>!j._unreadMaterials&&j.outcome!=='驳回'&&(j.failedAt||j.state==='已失败')&&(j.scheduledRetryAt||j.retryAt))
       const automatic=attempts.filter(a=>!a.checkedAt&&work.some(j=>j.workId===a.workId&&j.action===a.action&&j.automatic&&j.step===a.step&&
         j.round>a.round&&j.state==='已完成'&&!j.checkedAt&&j.outcome!=='驳回'&&Date.parse(j.startedAt)>=Date.parse(a.scheduledRetryAt??a.retryAt)&&
         !work.some(x=>x.workId===a.workId&&x.round>a.round&&x.round<j.round&&(!x.automatic||x.checkedAt||!x.retryAt))&&
@@ -172,7 +190,7 @@ function summarize(ctx:Context,projectName:string,revision:number,sample:Row[],o
       // its receipt does not create another round. Bind a receiving run to
       // this submission window so later retries cannot fill an earlier gap.
       const handovers:boolean[]=r.tasks.flatMap((t:Row)=>t.assists?.filter((a:Row)=>a.helperId)
-        .map((a:Row)=>!!a.receivedAt&&!a.declined&&!a.withdrawn)??[])
+        .map((a:Row)=>continuedAssistance(work,t,a))??[])
       let rework=0,reviewedFirst=0,passedFirst=0,pendingFirst=0,unstartedFirst=0
       for(const t of items){
         const rounds:Row[]=t.rounds??[]

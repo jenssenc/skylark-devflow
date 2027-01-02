@@ -4,12 +4,12 @@ import center from '@admin/features/notifications/archive/notification-center/no
 import {soundPreferences} from './appearance/soundPreferences'
 import {captureSoundScope,emitSoundEvent,unlockSoundFromGesture} from './appearance/soundService'
 import {HandHelping,AtSign,ArrowLeft,ArrowUpRight,Bell,Monitor,MonitorCheck,Volume2,VolumeX,X,CalendarClock,Check,CheckCheck,ChevronRight,CircleAlert,FileX2,History,ListChecks,MessageSquare,Search,type LucideIcon} from 'lucide-react'
-import {inboxEntries,type InboxEntry} from './inbox'
+import {bodyNoticeActive,inboxEntries,type InboxEntry} from './inbox'
 import {desktopAlerts,type DesktopAlerts} from './desktopAlerts'
 import {Btn,Count,Link,SearchBox,Strip,Tool,Unread,useTabPanel} from './controls'
 import {useWork} from './context'
 import {usePageState} from '../client'
-import {canDecide,decisionAssignedTo,isPM,needsTransfer,ref,requirementStatus,stamp,type Entity,type Requirement} from './model'
+import {canDecide,closed,decisionAssignedTo,isPM,needsTransfer,ref,requirementStatus,scheduled,stamp,type Entity,type Requirement} from './model'
 import {Discussion} from './discussion'
 import {discussionPosition,sentMentions,type ReadingPosition} from './discussionThread'
 import {markdownPlainSummary} from './RequirementMarkdown'
@@ -71,7 +71,7 @@ function useNotices(query:string,tab:number,category:string,discuss:(thread:Thre
   }
   for(const decision of data.decisions){
     const req=execution.reqs.get(decision.req)
-    if(!req)continue
+    if(!req||!scheduled(req)||closed(req))continue
     if(requested.has(decision)&&decision.state==='已解决'){
       actions.push(decisionRow(decision,req,'待确认',[decision.resolvedBy,decision.answer].filter(Boolean).join(' · '),'blue'))
       continue
@@ -120,7 +120,7 @@ function useNotices(query:string,tab:number,category:string,discuss:(thread:Thre
   }
   // Reserved work stays out of the claim queue until dependencies are done.
   if(tab===0||tab===2)for(const {task,req} of execution.tasks.values()){
-    if(task.owner!==user.name||task.state!=='待领取'||notified.has(task.id))continue
+    if(!scheduled(req)||closed(req)||task.owner!==user.name||task.state!=='待领取'||notified.has(task.id))continue
     const waiting=task.dependsOn?.filter(id=>execution.tasks.get(id)?.task.state!=='已完成')
     if(waiting?.length)followUp.push({key:'reserved/'+task.id,code:task.id,title:task.title,badge:'等待前置',icon:ListChecks,
       time:task.updated,meta:waiting.join('、')+' 完成后可领取',onClick:()=>open({kind:'task',req,task})})
@@ -191,13 +191,14 @@ function useNotices(query:string,tab:number,category:string,discuss:(thread:Thre
     const offset=Math.max(0,(range?.start??0)-30)
     const excerpt=(offset?'…':'')+markdownPlainSummary(text.slice(offset,offset+160))
     const origin=n.kind==='requirement'?'需求正文':n.observation==null?'Bug 描述':'补充复现'
+    const settled=!!n.readAt||!bodyNoticeActive(n,execution.reqs,execution.bugs)
     const read:ReadTarget={kind:'bodyMention',...ref(item),noticeId:n.id}
     const jump=()=>openBodyNotice(n)
     const row:Notice={key:'body/'+n.id,code:item.id,title:item.title,icon:AtSign,time:n.time,
-      badge:n.readAt?'已读':'@我',tone:n.readAt?'':'blue',meta:n.by+' · '+origin+' · '+excerpt,related:keyword?text:undefined,
-      unread:n.readAt?0:1,read:n.readAt?undefined:read,
-      onClick:n.readAt?jump:()=>save('requirement.readNotices',{notices:[read]},jump)}
-    if(!n.readAt)messages.push(row)
+      badge:settled?'已读':'@我',tone:settled?'':'blue',meta:n.by+' · '+origin+' · '+excerpt,related:keyword?text:undefined,
+      unread:settled?0:1,read:settled?undefined:read,
+      onClick:settled?jump:()=>save('requirement.readNotices',{notices:[read]},jump)}
+    if(!settled)messages.push(row)
     if(tab===5&&matches(row))history.push(row)
   }
   if(tab===5){

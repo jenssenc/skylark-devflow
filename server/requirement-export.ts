@@ -90,7 +90,7 @@ export async function exportRequirementsExcel(db: Database, req: FastifyRequest,
 
     const allReqs: any[] = ctx.data.requirements ?? []
     const isScheduled = (r: any) => Boolean(r.version && r.state === '已排期')
-    const inSource = allReqs.filter(r => (input.source === 'board' ? isScheduled(r) : !r.version))
+    const inSource = allReqs.filter(r => (input.source === 'board' ? isScheduled(r) : !r.version && !r.mergedInto))
 
     let selected: any[]
     if (input.ids) {

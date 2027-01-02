@@ -73,8 +73,11 @@ export function TestDateRangeFilter({
 
   useEffect(()=>{
     if(!open)return
-    const onDown=(e:PointerEvent)=>{
-      if(e.target instanceof Element&&!root.current?.contains(e.target)&&!popover.current?.contains(e.target)&&!e.target.closest('.df-dt-popover')){
+    const panel=popover.current
+    const selected=panel?.querySelector<HTMLElement>('[aria-pressed="true"], .df-dt-input')
+    selected?.focus({preventScroll:true})
+    const onDown=(e:PointerEvent|FocusEvent)=>{
+      if(e.target instanceof Element&&!root.current?.contains(e.target)&&!popover.current?.contains(e.target)){
         setOpen(false)
       }
     }
@@ -85,9 +88,10 @@ export function TestDateRangeFilter({
         requestAnimationFrame(()=>trigger.current?.focus({preventScroll:true}))
       }
     }
+    document.addEventListener('focusin',onDown)
     document.addEventListener('pointerdown',onDown)
     document.addEventListener('keydown',onKey)
-    return ()=>{document.removeEventListener('pointerdown',onDown);document.removeEventListener('keydown',onKey)}
+    return ()=>{document.removeEventListener('focusin',onDown);document.removeEventListener('pointerdown',onDown);document.removeEventListener('keydown',onKey)}
   },[open])
 
   const presets:[string,string,string][]=[
@@ -121,6 +125,13 @@ export function TestDateRangeFilter({
     </Btn>
     {open&&typeof document!=='undefined'&&createPortal(
       <aside id={panelId} ref={popover} role="dialog" aria-label="按提测时间筛选"
+        onKeyDown={event=>{
+          if(event.key!=='Tab'||event.defaultPrevented||popover.current?.querySelector('.df-dt-popover'))return
+          const controls=event.currentTarget.querySelectorAll<HTMLElement>('input:not([type=hidden]):enabled,button:enabled')
+          if(event.target===controls[event.shiftKey?0:controls.length-1]){
+            event.preventDefault();setOpen(false);trigger.current?.focus({preventScroll:true})
+          }
+        }}
         className={[dateStyles.popover,'df-dt-popover','work-range-popover'].join(' ')} style={style}>
         <div className="work-range-head">
           <b>按提测时间筛选</b>

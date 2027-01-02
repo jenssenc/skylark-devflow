@@ -6,6 +6,7 @@ import {activeAgent,candidatesFor,incidentAccess,inScope,objects,productInScope,
 import {recentObservations} from './skill-match.ts'
 import type {Requirement} from '../work/model.ts'
 import {mentionOutcome,mentionSeparator,type BodyNotice} from '../../src/types.ts'
+import {agentDuties} from '../../src/agentDuties.ts'
 
 function mentionScope(ctx:Context,queue?:Candidate[]){
   const {rules,capabilities}=rights(ctx)
@@ -67,12 +68,20 @@ export function mentionTargets(ctx:Context,id:unknown){
   return ctx.data.members.filter(member=>eligible(ctx,req,member)).map(member=>member.id)
 }
 
-export function agentTargets(ctx:Context,req:Row,name?:string){
+export function agentTargets(ctx:Context,req:Row,name?:string,withRoles=false){
   const involved=new Set([req.authorId,...req.comments.filter((entry:Row)=>entry.mentions?.some((target:Row)=>target.id===ctx.actor.id)).map((entry:Row)=>entry.byId)])
   return ctx.data.members.filter(member=>{
     if(name?member.name!==name:member.kind!=='agent'&&!involved.has(member.id)&&member.name!==req.owner)return false
     return eligible(ctx,req,member)
-  }).map(({id,name,kind})=>({id,name,kind}))
+  }).map(({id,name,kind})=>{
+    const target={id,name,kind}
+    if(!withRoles)return target
+    const grant=kind==='agent'?activeAgent(ctx,id):undefined
+    const effective=policyForWork(ctx,rights(ctx).rules)({kind:'requirement',item:req,req})
+    const roles=grant?agentDuties(grant.capabilities.filter((c:typeof discussionCapabilities[number])=>
+      discussionCapabilities.includes(c)&&permits(effective,id,c))):undefined
+    return {...target,...(roles&&{roles}),...(id===req.authorId&&{author:true}),...(name===req.owner&&{owner:true})}
+  })
 }
 
 export function addressedComment(ctx:Context,req:Row,input:Row){
@@ -194,7 +203,8 @@ export function agentMentions(ctx:Context,requirements:Row[],queue:Candidate[],i
       if(!allowed)break
       const message={id:req.id,comment:comment.id,time:comment.time}
       if(!includeBody){messages.push(message);continue}
-      const detail:Row={...message,by:comment.by,body:comment.body}
+      replyAllowed??=canReply(ctx,req)
+      const detail:Row={...message,by:comment.by,body:comment.body,canReply:!comment.replyTo&&replyAllowed}
       if(comment.replyTo){
         // Another Agent @mentioned in the same follow-up gets its own message
         // only. Never forward the parent text, attachments or other people's IDs.
@@ -202,7 +212,6 @@ export function agentMentions(ctx:Context,requirements:Row[],queue:Candidate[],i
         if(authored.has(comment.replyTo)){
           detail.replyTo=comment.replyTo
           if(humanFollowUp(ctx,comment)){
-            replyAllowed??=canReply(ctx,req)
             detail.canReply=replyAllowed
           }
         }

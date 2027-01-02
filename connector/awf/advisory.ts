@@ -3,11 +3,31 @@ import {realpath} from 'node:fs/promises'
 import {isAbsolute} from 'node:path'
 import {isDeepStrictEqual,promisify} from 'node:util'
 import {z} from 'zod'
-import {commitId} from '../../server/automation/contract.ts'
+import {commitId,distinctBuild,id,incidentChannel,note} from '../../server/automation/contract.ts'
 import {checksum} from '../../server/automation/provider.ts'
 import {ApiError,type Json} from '../api.ts'
 import {checkJobParent,checkPrivateDir,contains,digest,loadBytes,unsafe} from './files.ts'
 import {checksumFile} from './delivery-program.ts'
+
+// The first read and a sealed result reopened after a restart must agree
+// about which observation can close this incident and which build was tested.
+const instant=z.iso.datetime({offset:true})
+export const incidentSnapshot=z.object({req:id,release:id,deployment:id,eventId:id,code:commitId,build:id,channel:incidentChannel.default('monitor'),
+  occurrences:z.int().positive(),observed:instant,openedAt:instant.optional(),evidence:id.optional(),
+  resolution:z.object({kind:z.enum(['recovered','false_alarm']),eventId:id,at:instant,evidence:note,
+    fixed:z.object({req:id,release:id,version:id,runId:z.uuid(),build:id,deployment:id,original:id}).optional()}).optional(),
+  investigation:z.object({at:instant,evidence:note,next:note,repairBasis:note.optional()}).optional(),
+  verifiedRepair:z.object({id,round:z.int().positive(),code:commitId,build:z.string().trim().min(1).max(256),testedAt:instant}).optional(),
+}).refine(({code,build,observed,openedAt,eventId,release,resolution,verifiedRepair})=>{
+  const latest=Date.parse(observed)
+  if(!distinctBuild(code,build)||latest>Date.now()+60000||openedAt&&latest<Date.parse(openedAt))return false
+  if(!resolution)return !verifiedRepair
+  if(resolution.eventId===eventId||Date.parse(resolution.at)!==latest||openedAt&&latest<=Date.parse(openedAt))return false
+  const {fixed}=resolution
+  if(fixed&&(resolution.kind!=='recovered'||fixed.original!==eventId||fixed.build===build||fixed.release===release))return false
+  return !verifiedRepair||distinctBuild(verifiedRepair.code,verifiedRepair.build)&&verifiedRepair.build!==build&&
+    Date.parse(verifiedRepair.testedAt)<=latest
+})
 
 // An observation may change without a work revision. It must still be this
 // lease, deployment and scope. A different snapshot alone proves nothing.
@@ -25,15 +45,13 @@ export function newerIncident(basis:Json,current:Json,run:Json){
   const {incident:prior,...original}=basis.workflow,{incident:next,...workflow}=current.workflow
   const stable=({observed,eventId,evidence,occurrences,resolution,verifiedRepair,investigation,...origin}:Json)=>origin
   if(!isDeepStrictEqual(original,workflow)||!isDeepStrictEqual(stable(prior),stable(next))||
-    !(Date.parse(next.observed)>Date.parse(prior.observed)))return false
+    !(Date.parse(next.observed)>Date.parse(prior.observed))||!incidentSnapshot.safeParse(next).success)return false
   const opened=next.eventId!==prior.eventId&&!!next.eventId&&Number.isSafeInteger(next.occurrences)&&next.occurrences>prior.occurrences
   // A new symptom archives the past investigation. It cannot provide a
   // replacement diagnosis under this lease or change the source deployment.
   if(!(opened&&next.investigation===undefined)&&!isDeepStrictEqual(prior.investigation,next.investigation))return false
   if(!next.resolution)return opened
-  const probe=next.resolution
-  return !!probe.eventId&&probe.eventId!==prior.resolution?.eventId&&probe.eventId!==next.eventId&&
-    ['recovered','false_alarm'].includes(probe.kind)&&!!probe.evidence&&Date.parse(probe.at)===Date.parse(next.observed)&&
+  return next.resolution.eventId!==prior.resolution?.eventId&&
     (opened||next.eventId===prior.eventId&&next.occurrences===prior.occurrences&&next.evidence===prior.evidence)
 }
 

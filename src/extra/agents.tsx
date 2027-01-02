@@ -4,10 +4,10 @@ import {useQuery} from '@tanstack/react-query'
 import {isAutomationManager} from '../roles'
 import { Bot, CirclePause, Eye, EyeOff, HandHelping, KeyRound, Plus, RefreshCw, RotateCcw, Settings2, Wrench } from 'lucide-react'
 import { CopyButton } from '@arc/copy-button/copy-button'
-import { BASE_PATH } from '../basePath'
+import {cliConfigText,cliStart,DutyPreview,mcpConfigText,serviceUrl,useConnector,WakeTemplate} from './agent-connection'
 import {remoteMcpResource} from '../mcpResource'
 import { useDevflow, usePageState } from '../client'
-import { JumpMenu, ReturnLink, Strip, useTabPanel } from '../work/controls'
+import { JumpMenu, RecordLink, ReturnLink, Strip, useTabPanel } from '../work/controls'
 import { knowledgeLabels, knowledgePhases, type KnowledgePhase } from '../knowledge'
 import { useExpiry } from '../work/expiry'
 import { useWork } from '../work/context'
@@ -27,15 +27,11 @@ const allTabs=['Agent 授权','运行记录','维护任务','周期维护','执�
 const blankAgentFilters={q:'',name:'',state:''}
 const actions: Record<string,string>={pause:'暂停运行',takeover:'人工接管',requeue:'交回队列'}
 const kinds: Record<string,string>={task:'子任务',requirement:'需求',bug:'Bug',maintenance:'维护'}
-type Agent = {id:string;name:string;capabilities:string[];expiresAt:string;issuedBy?:string;issuedByName?:string;revokedAt?:string;rotatedAt?:string;clientMode?:string;lastSeen?:string;memory?:boolean;knowledge?:KnowledgePhase[];mcpResource?:string}
-type Popup = 'issue'|'policy'|'maintenance'|'item'|null
-function serviceUrl() {
-  if (typeof window==='undefined') return 'http://127.0.0.1:5197'
-  const origin=window.location.origin
-  if (!BASE_PATH && (origin==='http://127.0.0.1:5196' || origin==='http://localhost:5196')) return origin.replace(':5196',':5197')
-  if (/^https:\/\//.test(origin) || /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(origin)) return origin+BASE_PATH
-  return 'http://127.0.0.1:5197'
+type Agent = {id:string;name:string;capabilities:string[];expiresAt:string;issuedBy?:string;issuedByName?:string;revokedAt?:string;rotatedAt?:string;clientMode?:string;lastSeen?:string;memory?:boolean;knowledge?:KnowledgePhase[];mcpResource?:string;connection?:{actions:string[];wake:boolean}}
+function canBind(agent:Agent,policy?:{mode:string;paused:boolean;capabilities:string[]}){
+  return !agent.mcpResource&&(policy?policy.mode==='auto'&&!policy.paused&&agent.capabilities.some(c=>policy.capabilities.includes(c)):agent.connection?.wake===true)
 }
+type Popup = 'issue'|'policy'|'maintenance'|'item'|null
 function resourceInput(value?:string){
   if(!value?.trim())return
   const resource=remoteMcpResource(value.trim())
@@ -43,23 +39,10 @@ function resourceInput(value?:string){
   return resource
 }
 function McpAddress({initial}:{initial?:string}){
-  return <details open={!!initial}>
-    <summary>远程 MCP 地址（选填）</summary>
-    <Input name="mcpResource" label="接入地址" type="url" autoComplete="off" maxLength={512} defaultValue={initial} placeholder="https://example.com/mcp"/>
+  return <div className="ex-remote-address">
+    <Input name="mcpResource" label="远程 MCP 地址（选填）" type="url" autoComplete="off" maxLength={512} defaultValue={initial} placeholder="https://example.com/mcp"/>
     <small>填写后，新令牌仅适用于这个地址。使用本机 MCP、CLI 或项目 API 请留空。</small>
-  </details>
-}
-function mcpConfigText(projectId:string,token:string,resource?:string) {
-  if(resource)return JSON.stringify({mcpServers:{devflow:{type:'http',url:resource,headers:{Authorization:'Bearer '+token}}}},null,2)
-  return JSON.stringify({
-    mcpServers:{
-      devflow:{
-        command:'node',
-        args:['/path/to/skylark-devflow/connector/mcp.ts'],
-        env:{DEVFLOW_URL:serviceUrl(),DEVFLOW_PROJECT:projectId,DEVFLOW_TOKEN:token},
-      },
-    },
-  },null,2)
+  </div>
 }
 export default function Agents() {
   const {data,project,user,id,navigate,can:permit} = useDevflow()
@@ -127,9 +110,9 @@ export default function Agents() {
       {delegatable.length>0 && <Btn icon={KeyRound} variant="primary" onClick={()=>open('issue')}>授权 Agent</Btn>}
     </div></div>
     <section className="panel intro row wrap"><span className="tile violet"><Bot size={24}/></span>
-      {mgr ? <div><h3>{modes[policy.mode]} · {policy.paused?'已暂停':policy.mode==='manual'?'停止新取活':policy.mode==='mixed'?'按编号领取':'执行端主动取活'}</h3>
+      {mgr ? <div><h3>{modes[policy.mode]} · {policy.paused?'已暂停':policy.mode==='manual'?'停止新取活':policy.mode==='mixed'?'按编号领取':'云雀主动派工'}</h3>
         <small>项目并发 {policy.maxConcurrent} · 单轮 {policy.maxMinutes} 分钟 · 重试 {policy.maxRetries} 次 · 运行中 {runs.filter(r=>r.state==='运行中').length}{policy.maxCost!=null&&' · 单轮上限 '+policy.maxCost+' '+policy.costUnit}</small>
-        <small>自动取活需要常驻或定时运行的外部客户端。授权不会启动客户端。</small></div>
+        <small>{policy.mode==='auto'&&!policy.paused?'云雀按职责推送工作。绑定本机唤醒服务后，可继续已结束回合的原对话。离线工作保留在队列中。':'自动取活需要常驻或定时运行的外部客户端。授权不会启动客户端。'}</small></div>
       : <div><h3>个人账号范围授权 · 外部 Agent</h3>
         <small>当前账号最高可授予：{capabilityNames(delegatable)}。受托 Agent 不会超出本人账号权限，同时受项目自动化规则约束。</small>
         <small>自动取活需由产品负责人或管理员配置自动化模式。授权不会启动外部客户端。</small></div>}
@@ -176,17 +159,19 @@ export default function Agents() {
 type ConnectionKind='mcp'|'cli'|'worker'|'awf'
 function ConnectGuide({projectId,projectName,mode,canIssue,onIssue}:{projectId:string;projectName:string;mode:string;canIssue:boolean;onIssue:()=>void}) {
   const [kind,setKind]=usePageState<ConnectionKind>('agent-guide-mode','mcp')
+  const local=kind==='mcp'||kind==='cli'
+  const connector=useConnector(local)
   const apiUrl=serviceUrl()
   const snippets:Record<ConnectionKind,{title:string;code:string;note:string}>={
     mcp:{
       title:'MCP 客户端 stdio 配置（推荐）',
-      code:mcpConfigText(projectId,'<从上方“授权 Agent”复制的一次性令牌>'),
-      note:'把 args 换成本机 connector/mcp.ts 的绝对路径。先用 get_project_context 核对身份，再用 resources/subscribe 监听 devflow://inbox。开始监听和收到更新时用 get_inbox 查收。'
+      code:mcpConfigText(connector,projectId,'<当前 Agent 的一次性令牌>'),
+      note:'启动时读取本人职责和项目概况。用 get_project_context 核对简报，监听 devflow://inbox 后用 get_inbox 查收本人消息。'
     },
     cli:{
-      title:'CLI 查收与监听',
-      code:`export DEVFLOW_URL="${apiUrl}"\nexport DEVFLOW_PROJECT="${projectId}"\nexport DEVFLOW_TOKEN="<一次性令牌>"\n\nnode connector/cli.ts tools\nnode connector/cli.ts get_project_context\nprintf '%s\\n' '{"watch":true,"limit":100}' | node connector/cli.ts list_tasks`,
-      note:'用 node connector/cli.ts get_inbox 查一次。需要实时接收时运行 node connector/cli.ts listen，按 Ctrl+C 停止。监听不会领取工作。'
+      title:'CLI 私有配置',
+      code:cliConfigText(connector,projectId,'<当前 Agent 的一次性令牌>'),
+      note:'先保存私有配置，在专用工作目录运行复制的接入命令。把末尾的 connect 换成 tools 可查看能力，换成 listen 可监听点名。长参数用 --input 读取私有文件。'
     },
     awf:{
       title:'自主协作执行端',
@@ -213,38 +198,48 @@ function ConnectGuide({projectId,projectName,mode,canIssue,onIssue}:{projectId:s
       <span className="grow"/>
       <Seg label="接入方式" items={[{value:'mcp',label:'MCP'},{value:'cli',label:'CLI'},{value:'worker',label:'Worker'},{value:'awf',label:'自主协作'}]} value={kind} onChange={v=>setKind(v as ConnectionKind)}/>
     </div>
+    <p className="ex-guide-purpose">{{mcp:'支持 MCP 的客户端用本机配置。远程 MCP 在授权时填已部署的 HTTPS 地址。',cli:'从终端接入，在指定工作目录运行命令。',worker:'执行机常驻取活，需先开启相应项目模式并分配职责。',awf:'多端协作，先分别核对协调、开发与独立测试的权限。'}[kind]}<br/>签发只授予权限。接入后在「查看授权」查监听，在「运行记录」查领取，在需求详情查交付。</p>
     <ol className="ex-guide-steps">
       <li>
         <b>1. 按本人权限范围签发一次性令牌</b>
-        <span>点击右上角「授权 Agent」勾选所需能力与有效期（90 天内），Agent 最高仅可获得授权人自身账号的权限范围。到期前可原地「轮换令牌」，无需改名或中断归属。</span>
+        <span>为每个执行端单独勾选动作和有效期。需要了解业务时开放项目介绍、现行业务知识，查阅以往交付还需项目记忆。授权或轮换后可直接复制含令牌的配置。下方示例不含令牌。</span>
         {canIssue && <Link onClick={onIssue}>立即授权 Agent</Link>}
       </li>
       <li>
         <b>2. 写入客户端配置</b>
-        <span>{current.title} — {current.note}</span>
+        <span>{current.title}。{current.note}</span>
+        {local&&connector.input}
         <div className="ex-guide-code">
           <pre className="ex-original" tabIndex={0}>{current.code}</pre>
-          <CopyButton label="复制配置" value={current.code}/>
+          <div className="row wrap"><CopyButton label="复制配置" disabled={local&&(connector.pending||connector.invalid)} value={current.code}/>
+            {kind==='cli'&&<CopyButton label="复制接入命令" disabled={connector.pending||!connector.valid} value={cliStart(connector)}/>}</div>
         </div>
       </li>
       <li>
-        <b>3. 校验连通与权限边界</b>
-        <span>本机回环地址支持 HTTP/HTTPS，远端团队部署必须使用 HTTPS。令牌通过进程环境变量注入，不写入仓库、日志或工作项。</span>
+        <b>3. 核对职责和工作依据</b>
+        <span>产品核对需求缺口和已有提案。研发对照相似交付与前置依赖。测试按原条款核对实际构建和修复结果。用 get_project_brief 查相关规则和历史，缺少依据时请在原需求讨论中点名询问。</span>
         {kind==='awf'?<><span>核对通过后在执行机常驻运行 node connector/worker.ts，在「执行队列」查看实际联系与等待原因。开发端可在限定写入路径后启用等待草稿。产品端和发布端分别用 --product check 和 --rollout check 预检。</span><span>远程 MCP 请在授权时填写已部署的 HTTPS 地址。使用 CLI、stdio 或 TypeScript SDK 请留空。订阅和回调仅提示变化，领取时仍要重新核权。</span></>:
-          <span>打开「查看授权 → 实时收件」核对 MCP 订阅或 CLI 监听。只查一次收件箱或上报心跳不会建立监听。</span>}
+          <span>打开「查看授权」核对收件连接。只查一次收件箱或上报心跳不会建立监听。</span>}
+        {mode!==modes.manual&&mode!==modes.mixed&&<RecordLink title="全自动项目如何唤醒专用对话">
+          <p>在「查看授权」选择首次熟悉项目、收到点名、评估新问题或派工职责。MCP 与 CLI 从同一专用工作目录启动。复制绑定模板，填好对话编号、工作目录和 Codex 路径，存到工作区外的私有目录。</p>
+          <p>保存绑定文件和该身份的 CLI 配置后，用检查命令核对本机配置和当前授权。检查就绪且对话空闲后，再运行唤醒命令。收到提醒时，MCP 用 get_wake_context、CLI 用 handoff 读取本轮交接。在线客户端也可用 wait_for_dispatch 等待派工。</p>
+        </RecordLink>}
       </li>
     </ol>
     <div className="ex-guide-rules">
-      <span><b>单项目与权限上限</b>：令牌只对本项目生效，不能超过授权人当前角色和自定义权限。</span>
+      <span><b>授权范围</b>　令牌只对本项目生效，不能超过授权人当前权限。异机接入使用 HTTPS，令牌保存在执行端私有配置中。</span>
       <span><b>独立验证与人工审核</b>　开发与复验分开。自主需求由真人签收，正式产品决定由有权人答复。合入、生产发布和回退分别批准，执行端据此办理。</span>
-      <span><b>消息与回复</b>　用 get_work 查阅原文，可用 reply_mention 回复并签收，或用 ack_mention 只签收。客户端需保持连接才能实时收件，是否唤醒模型由客户端决定。</span>
-      <span><b>即时撤权与轮换</b>：撤权立即冻结执行权；轮换原地失效旧令牌并保留原有工作归属。</span>
+      <span><b>消息与回复</b>　用 get_work 查原文。确需答复且允许回复时用 reply_mention 回到原讨论，其他消息用 ack_mention 签收。点名不分派工作。要唤醒空闲对话，需绑定本机对话并开启「收到点名」。</span>
+      <span><b>撤权与轮换</b>　撤权立即冻结执行权。轮换后旧令牌立即失效，原有工作归属保留。</span>
     </div>
   </div>
 }
-function Capabilities({initial=[],allowed}:{initial?:string[];allowed?:string[]}) {
+function Capabilities({initial=[],allowed,policy}:{initial?:string[];allowed?:string[];policy?:string[]}) {
   const entries = Object.entries(capabilities).filter(([name])=>!allowed || allowed.includes(name))
-  return <div className="ex-check-grid">{entries.map(([name,label])=><Tick key={name} name="capabilities" value={name} label={label} initial={initial.includes(name)}/>)}</div>
+  const [selected,select]=useState(initial)
+  return <><div className="ex-check-grid">{entries.map(([name,label])=><Tick key={name} name="capabilities" value={name} label={label} initial={initial.includes(name)}
+    onChange={checked=>select(old=>checked?[...old,name]:old.filter(k=>k!==name))}/>)}</div>
+    {allowed&&<DutyPreview actions={selected.filter(a=>allowed.includes(a))} allowed={policy}/>}</>
 }
 const sameScope=(a:KnowledgePhase[]=[],b:KnowledgePhase[]=[])=>knowledgePhases.every(k=>a.includes(k)===b.includes(k))
 const scopeSummary=(value:KnowledgePhase[]=[])=>knowledgePhases.filter(k=>value.includes(k)).map(k=>knowledgeLabels[k]).join('、') || '未开放'
@@ -253,6 +248,7 @@ function KnowledgeFields({value,change,preview}:{value:KnowledgePhase[];change:(
     <div className="row wrap"><b>项目知识</b>{preview && <><span className="grow"/><Link onClick={preview}>Agent 视角</Link></>}</div>
     <div className="row wrap ex-grant-options">{knowledgePhases.map(key=><Checkbox key={key} label={knowledgeLabels[key]} checked={value.includes(key)}
       onCheckedChange={checked=>change(knowledgePhases.filter(k=>k===key?checked===true:value.includes(k)))}/>)}</div>
+    <small>{value.includes('intro')?'接入时可读项目介绍。':'未开放项目介绍。'}{value.includes('live')?'领单前后自动匹配现行规则和出处。':'未开放现行规则。'}规划资料仅供另行评审。</small>
   </div>
 }
 function uncertain(error:unknown){
@@ -262,6 +258,7 @@ function uncertain(error:unknown){
 function IssuedToken({title,grant,status,close}:{title:string;grant:{token:string;agent:{id:string;name:string;capabilities:string[];expiresAt:string;mcpResource?:string;rotatedAt?:string}};status:(a:Agent)=>string;close:()=>void}) {
   const {project,data}=useDevflow()
   const [shown,reveal]=useState(false)
+  const connector=useConnector(!grant.agent.mcpResource)
   const agents=data.agents as Agent[]
   const current=agents.find(a=>a.id===grant.agent.id)
   const state=current?.rotatedAt!==grant.agent.rotatedAt||current?.mcpResource!==grant.agent.mcpResource?'已变化':current?status(current):'尚未核实'
@@ -273,14 +270,22 @@ function IssuedToken({title,grant,status,close}:{title:string;grant:{token:strin
     <Reference id={project!.name} title={grant.agent.name}><Pill hue="violet">{dateTime(grant.agent.expiresAt)} 到期</Pill></Reference>
     <Fact label="项目编号">{project!.id}</Fact><Fact label="已授权">{capabilityNames(grant.agent.capabilities)}</Fact>
     <Fact label="项目知识">{scopeSummary(current?.knowledge)}</Fact>
+    <Fact label="项目记忆">{current?.memory?'按授权读取相似需求和历史交付':'未开放'}</Fact>
+    <DutyPreview actions={grant.agent.capabilities} allowed={current?.connection?.actions??data.policies[0]?.capabilities}/>
     {grant.agent.mcpResource&&<Fact label="远程 MCP 地址">{grant.agent.mcpResource}</Fact>}
-    <Alert title="令牌仅本次可见" tone="warning">仅交给受托执行端，关闭后无法再查看。请勿写入工作项、聊天或公开日志。</Alert>
+    <Alert title="令牌仅本次可见" tone="warning">配置含令牌，仅保存到受托执行端的私有配置中。关闭后无法再次查看。请勿发到聊天、工作项或日志。</Alert>
+    {!grant.agent.mcpResource&&connector.input}
     {shown && <code className="ex-original" tabIndex={0}>{grant.token}</code>}
     <div className="row wrap">
       <Btn icon={shown?EyeOff:Eye} aria-expanded={shown} onClick={()=>reveal(!shown)}>{shown?'隐藏':'显示令牌'}</Btn>
       <CopyButton label="复制令牌" value={grant.token}/>
-      <CopyButton label="复制 MCP 配置" value={mcpConfigText(project!.id,grant.token,grant.agent.mcpResource)}/>
+      <CopyButton label="复制 MCP 配置" disabled={connector.pending||connector.invalid} value={mcpConfigText(connector,project!.id,grant.token,grant.agent.mcpResource)}/>
+      {!grant.agent.mcpResource&&<CopyButton label="复制 CLI 配置" disabled={connector.pending||connector.invalid} value={cliConfigText(connector,project!.id,grant.token,grant.agent.id)}/>}
     </div>
+    {!grant.agent.mcpResource&&<><small>MCP 启动时先读项目概况。CLI 配置按首行说明保存到独立文件，再从专用工作目录运行接入命令。</small>
+      <div><CopyButton label="复制接入命令" disabled={connector.pending||!connector.valid} value={cliStart(connector,grant.agent.id)}/></div>
+      {current&&canBind(current,data.policies[0])&&<WakeTemplate agent={current} allowed={current.connection?.actions??data.policies[0]?.capabilities} connector={connector}/>}
+    </>}
   </Modal>
 }
 function Issue({delegatable,close,done,status,inspect}:Dismiss & {delegatable:string[];done:()=>void;status:(a:Agent)=>string;inspect:(a:Agent)=>void}) {
@@ -330,26 +335,27 @@ function Issue({delegatable,close,done,status,inspect}:Dismiss & {delegatable:st
     <Fact label="授权项目">{project!.name}</Fact><Input label="执行端名称" name="name" required maxLength={32} placeholder="可识别且不与已有成员重名"/>
     <Input type="datetime-local" label="到期时间（北京时间，90 天内）" name="expiresAt" required/>
     <McpAddress/>
-    <b>允许执行的动作</b><Capabilities allowed={delegatable} initial={delegatable.length===1?delegatable:[]}/>
+    <b>允许执行的动作</b><Capabilities allowed={delegatable} initial={delegatable.length===1?delegatable:[]} policy={policyCaps}/>
     {delegatable.length<allCapCount && <small>受本人当前账号权限范围限制，最高仅可授予以上能力。</small>}
     {!!disabledByPolicy.length && <small>注：项目「自动化规则」当前未勾选 {capabilityNames(disabledByPolicy)}，授予后需在「自动化规则」中启用才会向客户端开放。</small>}
     <KnowledgeFields value={knowledge} change={setKnowledge}/>
     <Tick label="允许查阅范围内的项目记忆" name="memory"/>
     <small>单独开放已排期和已上线需求、决定、交付、关联提案与复盘。仍按版本、交付端和单项限制筛选。</small>
-    <Alert title="仅限本项目且不超过本人权限">执行端同时受项目自动化规则和当前工作范围约束。独立验证不可验证本人或本人签发端的变更；提案审核、产品裁决、发布与部署仍须真人操作。</Alert>
+    <Alert title="仅限本项目且不超过本人权限">项目规则和单项限制仍然生效。研发和独立验证请使用不同成员的授权。提案审核、产品裁决、自主需求签收和发布批准由真人办理。</Alert>
   </Modal>
 }
 function InboxListeners({agent}:{agent:Agent}){
-  const {user,project,agentListeners}=useDevflow()
+  const {user,project,agentListeners,data}=useDevflow()
   // Connection lifetimes are independent of project revisions. Check only the
   // open grant, and discard counts on close, rotation, permission loss or error.
   const query=useQuery({queryKey:['project',user!.id,project!.id,'listeners',agent.id,agent.rotatedAt],
     queryFn:({signal})=>agentListeners(agent.id,signal),staleTime:0,gcTime:0,refetchInterval:5000})
   if(query.isError||query.isPaused)return <>暂时无法核对　<Link onClick={()=>void query.refetch()}>重新检查</Link></>
   if(!query.data)return <>正在核对收件连接…</>
-  const {mcp,cli}=query.data
-  return <><span role="status">{mcp+cli?[mcp&&'MCP 订阅 '+mcp,cli&&'CLI 监听 '+cli].filter(Boolean).join(' · '):'当前服务未检测到监听'}</span>
-    <small>{mcp+cli?'只统计当前服务上的收件连接。请在讨论中查看签收与回复。':'使用新版连接器订阅 devflow://inbox 或运行 node connector/cli.ts listen。'}</small></>
+  const {mcp,cli,dispatch=0}=query.data
+  const canWait=(data.policies[0]?.mode==='auto'||agent.connection?.wake)&&(agent.connection?.actions??data.policies[0]?.capabilities??[]).some((a:string)=>['plan','develop','fix','verify','maintain','accept'].includes(a)&&agent.capabilities.includes(a))
+  return <><span role="status">{mcp+cli+dispatch?[dispatch&&'等待派工 '+dispatch,mcp&&'MCP 订阅 '+mcp,cli&&'CLI 监听 '+cli].filter(Boolean).join(' · '):'当前服务未检测到监听'}</span>
+    <small>{dispatch?'云雀正在等待匹配的工作。领取和验收结果分别看运行记录和需求详情。':canWait?'当前没有等待派工的连接。接入方法见「接入说明」。':mcp+cli?'只统计当前服务上的收件连接。请在讨论中查看签收与回复。':'使用新版连接器订阅 devflow://inbox 或运行 node connector/cli.ts listen。'}</small></>
 }
 function Grant({agent:a,delegatable,close,manager,runs,status}:Dismiss & {agent:Agent;delegatable:string[];manager:boolean;runs:()=>void;status:(a:Agent)=>string}) {
   const {revokeAgent,rotateAgent,notify,data,refresh,user,navigate} = useDevflow()
@@ -358,10 +364,11 @@ function Grant({agent:a,delegatable,close,manager,runs,status}:Dismiss & {agent:
   const [originalResource,setOriginalResource]=useState(a.mcpResource)
   const [mode,setMode]=useState<'view'|'revoke'|'rotate'>('view')
   const [draft,editScope]=useState<{before:KnowledgePhase[];value:KnowledgePhase[]}>()
+  const connector=useConnector(!rotated&&canBind(a,data.policies[0])&&(manager||a.issuedBy===user!.id))
   if (rotated) return <IssuedToken title="令牌已轮换" grant={rotated} status={status} close={close}/>
   const valid=agentState(a)==='已授权'
   const policyCaps=(data.policies[0]?.capabilities ?? defaultPolicy.capabilities) as string[]
-  const blockedCaps=a.capabilities.filter(c=>!policyCaps.includes(c))
+  const blockedCaps=a.capabilities.filter(c=>!(a.connection?.actions??policyCaps).includes(c))
   const canManage=manager || a.issuedBy===user!.id
   const canRotate=canManage && !a.revokedAt && delegatable.length>0
   const checking=unknown && valid
@@ -388,7 +395,7 @@ function Grant({agent:a,delegatable,close,manager,runs,status}:Dismiss & {agent:
       <Reference id="保留原名称与归属" title={a.name}><Status state={status(a)}/></Reference>
       <Input type="datetime-local" label="新到期时间（北京时间，90 天内）" name="expiresAt" required/>
       <McpAddress initial={originalResource}/>
-      <b>允许执行的动作</b><Capabilities allowed={delegatable} initial={initialCaps.length?initialCaps:delegatable.slice(0,1)}/>
+      <b>允许执行的动作</b><Capabilities allowed={delegatable} initial={initialCaps} policy={policyCaps}/>
       <KnowledgeFields value={draft?.value??current} change={change}/>{conflict}
       <Tick label="允许查阅范围内的项目记忆" name="memory" initial={!!a.memory}/>
       <Alert title="旧令牌将立即失效" tone="warning">轮换会吊销旧令牌并暂停该执行端正在运行的租约，同时保留原执行端编号、名称、任务归属及单项策略配置。</Alert>
@@ -421,11 +428,12 @@ function Grant({agent:a,delegatable,close,manager,runs,status}:Dismiss & {agent:
       return command('knowledge.grant',{agentId:a.id,knowledge:draft.value,before:draft.before},()=>{discard();notify('已更新项目知识读取范围')})
     }}>
     <Reference id="外部执行端" title={a.name}><Status state={status(a)}/></Reference>
-    {canManage&&<Fact label="实时收件">{!active?'授权不可用':data.policies[0]?.paused?'项目已暂停，恢复后请重新订阅':<InboxListeners agent={a}/>}</Fact>}
+    {canManage&&<Fact label={data.policies[0]?.mode==='auto'||a.connection?.wake?'收件与派工':'实时收件'}>{!active?'授权不可用':data.policies[0]?.paused?'项目已暂停，恢复后请重新订阅':<InboxListeners agent={a}/>}</Fact>}
     {manager&&active&&data.policies[0]?.mode==='auto'&&<RunnerStatus agent={a.id} rotation={a.rotatedAt} paused={data.policies[0].paused}/>}
     {status(a)==='已失效' && <Alert title="委托已失效" tone="warning">请核对执行端和授权人的项目成员资格及当前权限范围。</Alert>}
     <Fact label="委托人">{a.issuedByName || '—'}</Fact><Fact label="授权能力">{capabilityNames(a.capabilities)}</Fact>
     {canManage&&a.mcpResource&&<Fact label="远程 MCP 地址">{a.mcpResource}</Fact>}
+    {editable&&!editing&&canBind(a,data.policies[0])&&<WakeTemplate agent={a} allowed={a.connection?.actions??policyCaps} connector={connector} showPath/>}
     {valid && !!blockedCaps.length && <Alert title="部分能力尚未在项目自动化规则中开放" tone="warning">当前项目「自动化规则」未勾选：{capabilityNames(blockedCaps)}。请在「自动化规则」中勾选对应动作后，该执行端才可调用相关 MCP / CLI 工具。</Alert>}
     <Fact label="项目记忆">{a.memory?'允许查阅授权范围内的历史':'未单独授权'}</Fact>
     {editable?<div className="ex-grant-box">
@@ -457,7 +465,7 @@ function Policy({current,close}:Dismiss & {current:typeof defaultPolicy}) {
     return command('automation.policy',payload,result=>{notify('规则已更新 · 修订 '+result.revision);close()})
   }}>
     <Choice label="协作模式" name="mode" items={Object.entries(modes).map(([value,label])=>({value,label}))} value={mode} onChange={switchMode}/>
-    <small>{mode==='manual'?'停止外部执行端取活，保留人工流程。':mode==='mixed'?'执行端仅能按工作编号领取，人和 Agent 可协作。':'允许已授权的常驻或定时执行端主动取活并继续下一项。'}</small>
+    <small>{mode==='manual'?'停止外部执行端取活，保留人工流程。':mode==='mixed'?'执行端仅能按工作编号领取，人和 Agent 可协作。':'云雀按职责推送工作，交付后推给独立测试。唤醒空闲对话还需本机授权并运行连接器。'}</small>
     <Tick initial={policy.paused} name="paused" label="暂停项目自动取活、项目记忆读取并冻结当前运行"/>
     <SectionLinks items={[[actionsId,'动作权限'],[limitsId,'范围与限额'],[budgetId,'单轮费用']]}/>
     <Section id={actionsId} title="允许的动作">
@@ -520,36 +528,43 @@ function RepairIncident({item,current,close,done}:Dismiss & {item:any,current:an
     <small>修复须独立复测，来源还需在复测后确认恢复。关联不会触发生产发布。</small>
   </Modal>
 }
-function Probe({value}:{value:any}) {
-  return <small>{value.kind==='false_alarm'?'已确认误报':'已确认恢复'} · {dateTime(value.at)} · {value.evidence}</small>
+function Probe({value,pending=false}:{value:any,pending?:boolean}) {
+  const kind=value.kind==='false_alarm'?'误报':'恢复'
+  return <small>{pending?kind+'依据待核对':'已确认'+kind} · {dateTime(value.at)} · {value.evidence}</small>
 }
 function IncidentHistory({incident}:{incident:any}) {
   const {history=[],previousInvestigations=[],previousProbes=[]}=incident
   const count=history.length+previousInvestigations.length+previousProbes.length
   if(!count)return null
-  return <details>
-    <summary>过往调查与结案（{count}）</summary>
-    {previousProbes.slice().reverse().map((p:any)=><Fact label="已失效的依据" key={p.eventId}><Probe value={p}/></Fact>)}
+  return <RecordLink title={'过往调查与结案 · '+count+' 条'}>
+    {previousProbes.slice().reverse().map((p:any)=><Fact label={p.kind==='false_alarm'?'已失效的误报依据':'已失效的恢复依据'} key={p.eventId}>
+      <small>{dateTime(p.at)} · {p.evidence}</small></Fact>)}
     {previousInvestigations.slice().reverse().map((r:any,i:number)=><Fact key={i} label="此前调查">{r.evidence}
       <small>{dateTime(r.at)} · {r.next}</small></Fact>)}
     {history.slice().reverse().map((r:any,i:number)=><Fact key={i} label="此前结案">{r.title}
       {r.investigation&&<small>{r.investigation.evidence}</small>}
       {r.resolution&&<Probe value={r.resolution}/>}
       <small>{dateTime(r.at)} · {r.evidence}</small></Fact>)}
-  </details>
+  </RecordLink>
 }
 function Maintenance({current,close}:Dismiss & {current:any}) {
   const {user,notify,data,navigate} = useDevflow()
   const [snapshot,set]=useState(current)
   const [repair,linkRepair]=useState(false)
   const owned = ownMaintenance(data,user!,current)
-  // Live monitoring can advance during an agent lease. Only freeze an editable form.
-  const m=current.incident&&!owned&&!repair?current:snapshot
+  // Display live observations even during a takeover. Only a non-empty human
+  // draft pins the revision, so a new probe needs review without retyping.
+  const [draftAt,review]=useState<number>()
+  const m=current.incident&&!repair?current:snapshot
+  const incidentForm=owned&&!!m.incident
   const mgr = !!user&&isAutomationManager(user)
   const runs = data.runs.filter(r=>r.kind==='maintenance' && r.workId===m.id)
+  const hold=current.resolutionHold||(current.incident&&!current.incident.resolution?'等待获准来源确认恢复或误报':'')
   const bug=m.incident?.repair&&data.bugs.find(b=>b.id===m.incident.repair.id)
   if(repair&&mgr)return <RepairIncident item={m} current={current} close={()=>{set(current);linkRepair(false)}} done={close}/>
-  return <Modal title="维护任务" close={close} submit={owned?'完成维护':''} key={m.revision} revision={m.revision} current={current.revision} onReload={()=>set(current)}
+  return <Modal title="维护任务" close={close} submit={owned?'完成维护':''} disabled={!!hold} key={m.incident?m.id:m.revision}
+    revision={incidentForm?draftAt??m.revision:m.revision} current={current.revision}
+    reloadLabel={incidentForm?'已核对，保留填写内容':undefined} onReload={()=>incidentForm?review(m.revision):set(current)}
     onSubmit={f=>owned?command('automation.complete',{...ref(m),evidence:f.evidence},()=>{notify('维护任务已完成');close()}):undefined}>
     <Reference id={m.id} title={m.title}><Status state={m.state}/></Reference><p>{m.desc}</p>
     <Fact label="来源">{m.source} · {m.key}</Fact><Fact label="计划时间">{dateTime(m.dueAt)}</Fact><Fact label="执行者"><Who name={m.owner}/></Fact>
@@ -559,12 +574,13 @@ function Maintenance({current,close}:Dismiss & {current:any}) {
       {m.incident.investigation&&<small>调查结果 · {m.incident.investigation.evidence} {m.incident.investigation.next}</small>}
       {m.incident.investigation?.repairBasis&&<small>代码缺陷依据 · {m.incident.investigation.repairBasis}</small>}
       {m.incident.investigation&&!m.incident.repair&&!m.incident.resolution&&<small>{m.incident.investigation.repairBasis?'尚未关联修复，请核对批准和修复范围。':'现有调查未提交代码缺陷依据，未自动登记 Bug。'}</small>}
-      {m.incident.resolution?<Probe value={m.incident.resolution}/>:<small>{m.incident.investigation||m.incident.repair?
+      {m.incident.resolution?<Probe value={m.incident.resolution} pending={!!hold}/>:<small>{m.incident.investigation||m.incident.repair?
         '等待获准来源确认恢复或误报':m.state==='进行中'?'正在核对最新告警':'等待调查最新告警'}</small>}</Fact>}
+    {hold&&(current.resolutionHold||owned&&!mgr)&&<Fact label="暂不能完成">{hold}</Fact>}
     {mgr&&m.incident&&<IncidentHistory incident={m.incident}/>}
     {mgr&&m.incident?.repair&&<Fact label="修复记录"><Link onClick={()=>navigate('bugs',m.incident.repair.id)}>{m.incident.repair.id}</Link> · {bug?.state??'待核对'}
       <small>{m.incident.repair.reason} · {dateTime(m.incident.repair.at)}</small>
-      {m.incident.resolution?.fixed&&<small>恢复版本 {m.incident.resolution.fixed.version} · 实际构建 {m.incident.resolution.fixed.build}</small>}
+      {m.incident.resolution?.fixed&&<small>{hold?'待核版本':'恢复版本'} {m.incident.resolution.fixed.version} · 实际构建 {m.incident.resolution.fixed.build}</small>}
       {m.incident.verifiedRepair&&<small>已复测构建 {m.incident.verifiedRepair.build} · {dateTime(m.incident.verifiedRepair.testedAt)}</small>}
     </Fact>}
     {mgr&&m.incident?.investigation&&m.state==='等待恢复'&&(!m.incident.repair||bug?.state==='已撤销')&&
@@ -577,7 +593,8 @@ function Maintenance({current,close}:Dismiss & {current:any}) {
     {mgr && <Fact label="自动执行"><Link onClick={()=>navigate('agents','policy:maintenance:'+m.id)}>单项限制</Link></Fact>}
     {m.evidence && <Fact label="完成证据">{m.evidence}</Fact>}
     {runs.map(r=><Link arrow key={r.id} onClick={()=>navigate('agents',r.id)}>第 {r.round} 轮 · {r.agent} · {r.state}</Link>)}
-    {owned && <Textarea name="evidence" label="完成依据" rows={4} required maxLength={4000} placeholder="记录变更、验证结果和证据引用"/>}
+    {owned && <Textarea name="evidence" label="完成依据" rows={4} required maxLength={4000} placeholder="记录变更、验证结果和证据引用"
+      onChange={incidentForm?e=>review(e.target.value?draftAt??m.revision:undefined):undefined}/>}
   </Modal>
 }
 export function RunDetail({current,close}:Dismiss & {current:Run}) {
@@ -638,14 +655,14 @@ export function RunDetail({current,close}:Dismiss & {current:Run}) {
     {!!r.resources?.length && <Fact label="声明范围">{r.resources.join('、')}</Fact>}
     {!!r.conflicts?.length && <Alert tone="warning" title="存在重叠范围，请核对协作顺序">{r.conflicts.map((c:any)=>[c.workId,c.agent,c.resources?.join('、')].filter(Boolean).join(' · ')).join('，')}</Alert>}
     <Fact label="最近进展">{r.progress || '尚未报告进展'}</Fact><Fact label="下一步">{r.next || '未提供'}</Fact>
-    {mgr&&r.materialReceipt&&<details>
-      <summary>本轮资料 · 已核对 {r.materialReceipt.files.length} 份原件摘要</summary>
+    {mgr&&r.materialReceipt&&<Fact label="本轮资料">已核对 {r.materialReceipt.files.length} 份原件摘要
       <small>{dateTime(r.materialReceipt.at)} · 执行端回报的摘要与原件一致，内容仍需独立验证。</small>
       {r.materialReceipt.scopeRevision!=null&&<Fact label="需求范围">第 {r.materialReceipt.scopeRevision} 版</Fact>}
-      <Fact label="执行依据">{r.materialReceipt.contentId}</Fact>
+      <RecordLink title="执行依据与原件摘要"><Fact label="执行依据">{r.materialReceipt.contentId}</Fact>
       {r.materialReceipt.files.map((file:{id:string;kind:string;sha256:string})=><Fact key={file.kind+file.id}
         label={file.kind==='bugMedia'?'缺陷复现图':'项目附件'}>{file.id}<small>SHA-256 · {file.sha256}</small></Fact>)}
-    </details>}
+      </RecordLink>
+    </Fact>}
     {r.risk && <Fact label="风险">{r.risk}</Fact>}{r.reason && <Fact label="原因">{r.reason}</Fact>}
     {r.endedAt && <Fact label="结束时间">{dateTime(r.endedAt)}</Fact>}
     {!!(r.failures || r.rejections) && <Fact label="重试情况">故障 {r.failures || 0} 次 · 验证退回 {r.rejections || 0} 次{r.retryAt && <small>最早重试 {dateTime(r.retryAt)}</small>}</Fact>}

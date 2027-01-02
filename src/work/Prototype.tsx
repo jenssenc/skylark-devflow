@@ -8,7 +8,7 @@ import {appUrl} from '../basePath'
 import {command} from '../client'
 import {Alert, Input, Textarea} from '../ui'
 import {useWork} from './context'
-import {Btn, External, Link, Sheet, Strip, Tool, useTabPanel} from './controls'
+import {Btn, External, Link, Pick, Sheet, Strip, Tool, useTabPanel} from './controls'
 import {isLocalAttachmentUrl, previewURL, scheduled, type Attachment, type PrototypeRow, type Requirement} from './model'
 import {RequirementMarkdown, RequirementMarkdownEditor, uploadInlineAttachment} from './RequirementMarkdown'
 import {useRevision} from './revision'
@@ -35,7 +35,66 @@ function previewSource(text:string, dark:boolean, accent?:string|null){
 
 // A slow request for the previous step must never replace the current one.
 type ReviewedFiles=Awaited<ReturnType<typeof reviewedFiles>>
+type ReviewedEntry=ReviewedFiles extends Map<string,infer V>?V:never
+type CachedHtml={source:string;view?:string}
 const noScripts:ReviewedFiles=new Map()
+const MAX_PROTOTYPE_CACHE=32
+const prototypeCache=new Map<string,CachedHtml>()
+const prototypeInflight=new Map<string,Promise<CachedHtml>>()
+
+function cacheKey(url:string,entry?:ReviewedEntry){
+  return entry?url+'\0'+entry[0]+'\0'+entry[1]:url+'\0'
+}
+function readCachedHtml(url:string,entry?:ReviewedEntry){
+  const key=cacheKey(url,entry)
+  const hit=prototypeCache.get(key)
+  if(!hit)return undefined
+  prototypeCache.delete(key)
+  prototypeCache.set(key,hit)
+  return hit
+}
+function writeCachedHtml(url:string,entry:ReviewedEntry|undefined,value:CachedHtml){
+  if(!value.source)return
+  if(entry&&value.view!==entry[0])return
+  const key=cacheKey(url,entry)
+  prototypeCache.delete(key)
+  prototypeCache.set(key,value)
+  if(prototypeCache.size>MAX_PROTOTYPE_CACHE){
+    const oldest=prototypeCache.keys().next().value
+    if(oldest!==undefined)prototypeCache.delete(oldest)
+  }
+}
+function loadHtmlDocument(url:string,entry:ReviewedEntry|undefined,force=false):Promise<CachedHtml>{
+  const key=cacheKey(url,entry)
+  if(!force){
+    const hit=readCachedHtml(url,entry)
+    if(hit)return Promise.resolve(hit)
+    const pending=prototypeInflight.get(key)
+    if(pending)return pending
+  }else{
+    prototypeCache.delete(key)
+  }
+  let task:Promise<CachedHtml>|undefined
+  task=(async()=>{
+    try {
+      const response=await fetch(appUrl(url),{credentials:'same-origin',redirect:'error'})
+      if(!response.ok||response.headers.get('content-type')?.split(';')[0]!=='text/html')return {source:''}
+      const bytes=await response.arrayBuffer()
+      const view=await verifiedView(entry,bytes).catch(()=>undefined)
+      const source=new TextDecoder().decode(bytes).replace(/^\s*<!doctype[^>]*>/i,'').trimStart()
+      const result={source,view}
+      writeCachedHtml(url,entry,result)
+      return result
+    } catch {
+      return {source:''}
+    } finally {
+      if(prototypeInflight.get(key)===task)prototypeInflight.delete(key)
+    }
+  })()
+  prototypeInflight.set(key,task)
+  return task
+}
+
 export function useReviewedPrototypes(requirement:PrototypeSource,enabled=true){
   const {project,data}=useWork()
   const origin=requirement.source?data.proposals.find(p=>p.id===requirement.source&&p.req===requirement.id):undefined
@@ -58,27 +117,29 @@ function useHtmlPrototype(file:Attachment,reviewed:ReviewedFiles|undefined,gener
   const {dark,appearance}=useWork()
   const entry=reviewed?.get(file.url)
   const pending=!reviewed
+  const cached=!pending&&isHtml(file)?readCachedHtml(file.url,entry):undefined
   const [loaded,setLoaded]=useState<{url:string,source:string,view?:string,entry:typeof entry}>()
-  const [attempt,retry]=useState(0)
+  const [retryState,setRetryState]=useState({url:'',n:0})
+  const retryCount=retryState.url===file.url?retryState.n:0
   useEffect(()=>{
     if(!isHtml(file)||pending)return
-    const controller=new AbortController()
+    const hit=retryCount===0?readCachedHtml(file.url,entry):undefined
+    if(hit){
+      setLoaded({url:file.url,entry,view:hit.view,source:hit.source})
+      return
+    }
+    let active=true
     setLoaded(undefined)
-    void (async()=>{
-      try {
-        const response=await fetch(appUrl(file.url),{signal:controller.signal,credentials:'same-origin',redirect:'error'})
-        if(!response.ok||response.headers.get('content-type')?.split(';')[0]!=='text/html')throw Error()
-        const bytes=await response.arrayBuffer()
-        const view=await verifiedView(entry,bytes).catch(()=>undefined)
-        const text=new TextDecoder().decode(bytes)
-        if(!controller.signal.aborted)setLoaded({url:file.url,entry,view,source:text.replace(/^\s*<!doctype[^>]*>/i,'').trimStart()})
-      } catch {if(!controller.signal.aborted)setLoaded({url:file.url,entry,source:''})}
-    })()
-    return ()=>controller.abort()
-  },[file.url,file.mime,attempt,entry,pending])
-  const ready=!pending&&loaded?.url===file.url&&loaded.entry===entry
-  const view=ready?loaded.view:undefined
-  const raw=loaded?.source
+    void loadHtmlDocument(file.url,entry,retryCount>0).then(result=>{
+      if(active)setLoaded({url:file.url,entry,view:result.view,source:result.source})
+    })
+    return ()=>{active=false}
+  },[file.url,file.mime,retryCount,entry,pending])
+  const resolved=loaded?.url===file.url&&loaded.entry===entry?loaded
+    :cached?{url:file.url,entry,view:cached.view,source:cached.source}:undefined
+  const ready=!pending&&!!resolved
+  const view=ready?resolved.view:undefined
+  const raw=resolved?.source
   // Reset must discard an embedded draft even if the first file is already open.
   // Zooming and entering fullscreen must keep the same document and its inputs.
   const source=useMemo(()=>{
@@ -88,9 +149,9 @@ function useHtmlPrototype(file:Attachment,reviewed:ReviewedFiles|undefined,gener
     return view?interactiveSource(html,view,plate,params,sample?.current,Array.from(reviewed?.values()??[],entry=>entry[0])):'<!doctype html>'+policy+html
   },[ready,raw,dark,appearance?.themeColor,view,plate,params,sample,reviewed,generation])
   const frame=!ready?<div className="rpEmpty" role="status">正在读取原型…</div>
-    :!loaded.source?<div className="rpEmpty" role="alert">原型暂时无法预览，请检查文件或项目权限。<Link onClick={()=>retry(n=>n+1)}>重试</Link></div>
+    :!resolved.source?<div className="rpEmpty" role="alert">原型暂时无法预览，请检查文件或项目权限。<Link onClick={()=>setRetryState(s=>({url:file.url,n:s.url===file.url?s.n+1:1}))}>重试</Link></div>
     :<iframe ref={ref} key={file.url+':'+view} className="rpFrame" sandbox={view?'allow-scripts allow-downloads':''} referrerPolicy="no-referrer" srcDoc={source} title={file.name}/>
-  return {frame,ref,view}
+  return {frame,ref,view,ready}
 }
 
 const stepName=(file:Attachment)=>isHtml(file)?file.name.replace(/\.html?$/i,'')||file.name:file.name
@@ -185,7 +246,30 @@ function Viewer({requirement,files,index:requested,select}:{requirement:Prototyp
   // persisted or passed to another requirement or to an unverified document.
   const sample=useRef<string | undefined>(undefined)
   const previous=useRef<string | undefined>(undefined)
-  const {frame,ref,view}=useHtmlPrototype(file,reviewed,generation,plate,params,sample)
+  const {frame,ref,view,ready}=useHtmlPrototype(file,reviewed,generation,plate,params,sample)
+  useEffect(()=>{
+    if(!ready||!reviewed||files.length<=1)return
+    const order:Attachment[]=[]
+    for(const offset of [1,-1]){
+      const candidate=files[requested+offset]
+      if(candidate&&isHtml(candidate))order.push(candidate)
+    }
+    for(const candidate of files){
+      if(candidate!==file&&isHtml(candidate)&&!order.includes(candidate))order.push(candidate)
+    }
+    let cancelled=false
+    const timer=window.setTimeout(()=>{
+      void (async()=>{
+        for(const item of order){
+          if(cancelled)return
+          const entry=reviewed.get(item.url)
+          if(readCachedHtml(item.url,entry))continue
+          await loadHtmlDocument(item.url,entry)
+        }
+      })()
+    },180)
+    return ()=>{cancelled=true;window.clearTimeout(timer)}
+  },[ready,reviewed,files,requested,file])
   const inline=useRef<{frame:Window;steps:Set<string>} | undefined>(undefined)
   const [reported,report]=useState<string>()
   useLayoutEffect(()=>{
@@ -236,6 +320,7 @@ function Viewer({requirement,files,index:requested,select}:{requirement:Prototyp
   const html=isHtml(file)
   const names=files.map(stepName)
   const compact=names.map(name=>name.replace(/^(营运端|企业端)[-－]/,''))
+  const choices=compact.map((name,i)=>String(i+1).padStart(2,'0')+' '+name)
   const move=(i:number)=>{
     if(!files[i])return
     const destination=reviewed?.get(files[i].url)?.[0]
@@ -276,6 +361,8 @@ function Viewer({requirement,files,index:requested,select}:{requirement:Prototyp
     {html?<div className={'rpCanvas'+(phone?' rpPhone':'')}><div className="rpStage" key={generation}>{frame}</div></div>:
       <div className="rpEmpty"><Link2 size={24}/><b>{file.name}</b><External url={file.url}>打开原型 <ExternalLink size={14}/></External></div>}
     {files.length>1&&<nav aria-label="原型步骤" className="rpNavigator">
+      {files.length>8&&!full&&<Pick label="跳到原型步骤" all={false} width={196} values={choices}
+        value={choices[index]} onChange={name=>move(choices.indexOf(name))}/>}
       <div className="rpSteps">{files.map((a,i)=>{
         const name=compact[i]&&compact.indexOf(compact[i])===compact.lastIndexOf(compact[i])?compact[i]:names[i]
         return <button key={a.url} type="button" ref={i===index?active:undefined} aria-current={i===index?'step':undefined}
@@ -416,7 +503,10 @@ function PrototypeEditor({initial,current,editable,close,select,proposal}:{initi
       close();notify('已保存原型与规则')
     })
   }
-  return <Sheet title="补充原型与规则" label={busy?'上传中…':'保存原型与规则'} close={close} wide prepare={prepare} disabled={!editable||busy||revision.changed}>
+  const dirty=busy||!!url.trim()||body!==(initial.prototypeBody??'')||name!==(initial.prototypeTitle??'')||
+    JSON.stringify([rules.filter(x=>x.item||x.value),copy.filter(x=>x.item||x.value),files])!==
+    JSON.stringify([initial.prototypeRules??[],initial.prototypeCopy??[],initial.prototypes??[]])
+  return <Sheet dirty={dirty} title="补充原型与规则" label={busy?'上传中…':'保存原型与规则'} close={close} wide prepare={prepare} disabled={!editable||busy||revision.changed}>
     <div className="work-optional rpForm">
       <div className="row rpBelongs"><b>{current.id}</b><span>{current.title}</span></div>
       {revision.notice}

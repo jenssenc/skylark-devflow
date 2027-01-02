@@ -574,3 +574,20 @@
 .queue-copy{display:inline-flex;align-items:center;margin-left:4px;vertical-align:middle}
 .queue-copy button{width:24px;height:24px;min-height:24px;padding:0}
 .df-ac-sub{flex-wrap:wrap;overflow-wrap:anywhere}
+
+.guide-steps{display:none}
+@media(max-width:960px){
+  .df-guide-canvas:has(.guide-steps){overflow:visible;min-width:0}
+  .df-guide-canvas:has(.guide-steps)>svg{display:none}
+  .guide-steps{display:grid;margin:0;list-style:none;gap:12px;padding:0;color:var(--foreground);font-size:14px}
+  .guide-steps>li{display:grid;grid-template-columns:26px minmax(0,1fr);gap:10px;align-items:start}
+  .guide-steps p{margin:3px 0 0;color:var(--text-secondary);line-height:1.6}
+}
+
+@media(max-width:760px){
+  .work-modal:has(.work-evaluate) .work-evaluate-head{gap:6px;padding-bottom:6px;position:static}
+  .work-evaluate-title-row{gap:4px}
+  .work-evaluate-title-row .work-evaluate-title{font-size:16px;line-height:22px;overflow-wrap:anywhere}
+  .work-modal:has(.work-evaluate) .footer{gap:4px;flex-wrap:wrap}
+  .work-modal:has(.work-evaluate) .footer button[data-rental-arc-button]{font-size:12px;padding-inline:6px;min-width:0}
+}

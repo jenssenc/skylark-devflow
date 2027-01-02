@@ -4,7 +4,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
-import { ApiError, api, checkedReceipt, config, definitiveRejection, unknownOutcome, type Config, type Json } from './api.ts'
+import { ApiError, api, checkedReceipt, config, definitiveRejection, lookupAfterDisconnect, unknownOutcome, type Config, type Json } from './api.ts'
 
 type Channel = { client: Client, transport: StdioClientTransport, ready: Promise<void> }
 const disconnected = () => new ApiError(0,'MCP_DISCONNECTED','本机 MCP 连接中断')
@@ -49,12 +49,21 @@ export async function connect(options: Config = config(), shutdown?:AbortSignal)
       throw disconnected()
     }
   }
-  async function invoke(name:string,args:Json={},settle=false):Promise<Json> {
+  async function invoke(name:string,args:Json={},settle=false,waitSignal?:AbortSignal):Promise<Json> {
     const read = !Object.hasOwn(args,'operationId') || name === 'get_operation_result'
     // Stop waiting on reads during shutdown. An in-flight write is allowed
     // to settle or look up its receipt, with no new calls or MCP replay on stop.
-    const signal=read && !settle ? shutdown : undefined
-    const response = await request(client=>client.callTool({name,arguments:args},undefined,{signal}),read,settle)
+    const waiting=name==='wait_for_dispatch'
+    const signal=waiting?AbortSignal.any([lifetime.signal,...new Set([shutdown,waitSignal].filter(s=>s!==undefined))]):
+      read && !settle ? shutdown : undefined
+    // Reconnect a lost listener only after the daemon rechecks the grant,
+    // machine and instance. An automatic read retry would reuse all three.
+    const response = await request(client=>client.callTool({name,arguments:args},undefined,{signal}),read&&!waiting,settle)
+      .catch(error=>{
+        if(!waiting||error instanceof ApiError)throw error
+        signal?.throwIfAborted()
+        throw disconnected()
+      })
     const first = Array.isArray(response.content) ? response.content[0] : null
     if (!first || first.type !== 'text') throw new ApiError(0,'MCP_PROTOCOL','MCP 响应格式错误')
     let data: Json
@@ -63,7 +72,7 @@ export async function connect(options: Config = config(), shutdown?:AbortSignal)
     if (response.isError) throw new ApiError(data.status ?? 0,data.code,data.error,data.operationId)
     return data
   }
-  const call = (name:string,args?:Json) => invoke(name,args)
+  const call = (name:string,args?:Json,waitSignal?:AbortSignal) => invoke(name,args,false,waitSignal)
   async function write(name:string,p:Json,operationId:string=randomUUID()) {
     const input = {...structuredClone(p),operationId}
     for (let attempt=0;;attempt++) {
@@ -71,11 +80,11 @@ export async function connect(options: Config = config(), shutdown?:AbortSignal)
       catch (error) {
         if (shutdown?.aborted && error===shutdown.reason) throw error
         if (error instanceof ApiError && definitiveRejection(error)) throw error
-        // A missing receipt may race the original transaction. Replay at most
-        // once after disconnect, with the original operation id and payload.
+        // Keep the same lookup-only boundary here and in the HTTP client.
+        // Reconnecting stdio must not replay a protected write.
         try { return checkedReceipt(await invoke('get_operation_result',{operationId},true)).result }
         catch (lookup) {
-          if (!shutdown?.aborted && attempt===0 && error instanceof ApiError && error.code==='MCP_DISCONNECTED' &&
+          if (!lookupAfterDisconnect(name,input) && !shutdown?.aborted && attempt===0 && error instanceof ApiError && error.code==='MCP_DISCONNECTED' &&
               lookup instanceof ApiError && lookup.status===404) continue
           throw unknownOutcome(operationId)
         }

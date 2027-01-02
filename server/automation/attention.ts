@@ -4,6 +4,7 @@ import {policyForWork} from './limits.ts'
 import {evidenceCurrent} from '../work/basis.ts'
 import {candidatesFor,digest,manager,objects,policy,type Candidate,type Row} from './queue.ts'
 import {publisher,rolloutRisk} from './rollout-state.ts'
+import {awaitingReplacement} from './material-readiness.ts'
 
 // Production observations can arrive after sign-off. Never reopen a finished
 // task or expose deployment details in order to surface an unresolved write.
@@ -41,7 +42,7 @@ export function attention(ctx:Context,queue?:Candidate[]){
     if(reason==='等待产品决定'||c.autoAfter&&Date.parse(c.autoAfter)>now||last?.retryAt&&Date.parse(last.retryAt)>now)return []
     const follow=followUp(ctx,c,reason||c.availability||'')
     const running=last?.state==='运行中'
-    const frozen=last&&(['已撤销','状态未知','已暂停'].includes(last.state)||running&&Date.parse(last.expiresAt)<=now||last.state==='已失败'&&!last.retryAt)
+    const frozen=last&&(['已撤销','状态未知','已暂停'].includes(last.state)||running&&Date.parse(last.expiresAt)<=now||last.state==='已失败'&&!last.retryAt&&!awaitingReplacement(reason))
     if(deferred.has(c))return []
     const anchor=follow.anchor
     const due=frozen?Date.parse(last!.endedAt??last!.expiresAt??anchor):Date.parse(follow.escalateAt??'')

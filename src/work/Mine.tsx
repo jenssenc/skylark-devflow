@@ -1,6 +1,6 @@
 import {permitsDuty} from '../roles'
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
-import {Bot, Bug, ChevronDown, ChevronRight, ChevronUp, Clock3, Code2, FileText, Inbox, SquareCheck, Zap} from 'lucide-react'
+import {Bot, Bug, ChevronDown, ChevronUp, Clock3, Code2, FileText, Inbox, SquareCheck, Zap} from 'lucide-react'
 import {Textarea} from '../ui'
 import {CopyButton} from '@arc/copy-button/copy-button'
 import {AgentFilter} from './RunStatus'
@@ -184,6 +184,7 @@ export function Mine(){
     x.tab===3&&!x.task&&!!x.req.hold?.assistanceId||!!x.task||!!x.decision||x.tab===1||
     x.type==='产品验收'||x.type==='核对验收依据'
   )
+  const nextAction=(x:QueueItem)=>x.decision?'答复':x.tab===1?'领取':x.tab===2?'交付':x.tab===3&&x.type==='待我协助'?'答复':x.tab===5?'联调':x.tab===6?'返工':x.tab===8?'验证':x.type==='产品验收'?'验收':x.tab===4?'核对':'查看'
   function remember(x:QueueItem){
     const main=document.querySelector('.work-mine')
     previous.current={row:x.tab+'-'+x.id,top:detail?previous.current?.top??0:main?.closest('.canvas')?.scrollTop??0,
@@ -208,14 +209,15 @@ export function Mine(){
   const create=()=>open({kind:'create'})
   const rows=detail?[]:group.map(x=>{
     const quick=hasQuickDialog(x)
-    return <tr key={x.tab+'-'+x.id} onClick={()=>select(x)}><td><QueueType item={x}/></td>
+    const verb=nextAction(x)
+    return <tr key={x.tab+'-'+x.id} onClick={()=>openOrigin(x)}><td><QueueType item={x}/></td>
       <td className="subject"><button type="button" className="textbtn" data-queue-row={x.tab+'-'+x.id}
-        title={quick?'点击查看原始需求详情，点击行内其他区域打开操作弹窗':undefined}
-        onClick={e=>{if(!x.req||x.route)return;e.stopPropagation();openOrigin(x)}}>{x.title}</button><QueueMeta item={x}/></td>
+        title={x.route?'查看原文':'查看需求'}
+        onClick={e=>{e.stopPropagation();openOrigin(x)}}>{x.title}</button><QueueMeta item={x}/></td>
       <td><Status s={x.state}/></td>
       <td><Who name={x.owner}/></td><td>{stamp(x.updated)}</td>
-      <td>{quick?<button type="button" className="mine-row-act" aria-label={'操作 · '+x.title} title="打开操作弹窗"
-        onClick={e=>{e.stopPropagation();select(x)}}><ChevronRight size={15}/></button>:<ChevronRight size={15}/>}</td></tr>
+      <td><button type="button" className="mine-row-act" aria-label={(quick?verb:'查看')+' · '+x.title}
+        onClick={e=>{e.stopPropagation();select(x)}}>{quick?verb:'查看'}</button></td></tr>
   })
   const matchedTabs=visible.filter(index=>index>0&&index!==tab&&counts[index]>0)
   const crossTabTarget=!f.queueType&&filtered.length>0?(
@@ -273,7 +275,7 @@ export function Mine(){
         <div className="reqscroll">{group.map(x=><button key={x.tab+'-'+x.id} onClick={()=>select(x)}
           className={current===x?'selected':''} aria-current={current===x?'true':undefined} title={x.title}>
           <span>{x.title}</span>
-          <small>{x.id} · <QueueType item={x} compact/></small><Status s={x.state}/>
+          <small>{x.id} · <QueueType item={x} compact/>{hasQuickDialog(x)&&' · '+nextAction(x)}</small><Status s={x.state}/>
         </button>)}
         {!group.length&&<small>当前分类暂无匹配事项</small>}</div>
       </aside>

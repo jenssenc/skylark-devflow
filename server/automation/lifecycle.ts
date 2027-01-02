@@ -2,15 +2,17 @@ import {permitsDuty} from '../../src/roles.ts'
 import { uid, type Context } from '../core.ts'
 import {resumeAfterRepair} from '../work/evidence.ts'
 import {sumReported} from '../run-metrics.ts'
-import {independentTaskTester} from './autonomy.ts'
+import {independentTaskTester,linkedIssues} from './autonomy.ts'
+import {orderFiles} from './material-readiness.ts'
 import {distinctBuild} from './contract.ts'
 import { canRepair, canRetest } from '../extra/bugs.ts'
 import { baseline, checkRevision, conflict, deny, digest, findWork, frozen, invalid, iso, lastRuns, liveReason, lostOwner, manager, now, objects, policy, reviewStatus, running, verificationKey, workKey, type Row, type Work } from './queue.ts'
 import { costLimit, policyForWork } from './limits.ts'
 import { maintenance, maintenanceRule, ownsMaintenance, ruleStatus } from './maintenance.ts'
-import { runView } from './view.ts'
+import { reproductionMedia, runView } from './view.ts'
 import {attention} from './attention.ts'
 import {orderConsumption} from './order-limits.ts'
+import {holdApprovals} from './rollout-state.ts'
 import {repairRoute,routeInvestigation} from './repair-route.ts'
 import {incidentRepair,repairStatus} from './incident-repair.ts'
 
@@ -44,6 +46,28 @@ export function change(ctx: Context, type: string, run: Row, patch: Row) {
   if(run.orderId&&run.kind==='task'&&run.action==='verify'&&run.state==='已交回'&&
     (type==='automation.requeue'||type==='automation.release'))resumeAfterRepair(ctx,run.orderId,run.workId)
   return runView(run)
+}
+// A material edit can unblock a fresh read, never a previous execution.
+// Keep the failure, assignment and budgets. The ordinary queue still checks
+// the current grant, blockers and all limits before creating a new lease.
+export function recheckMaterials(ctx:Context,req:Row){
+  const files=new Set(orderFiles(req))
+  let changed=false
+  for(const r of lastRuns(ctx).values()){
+    const waiting=r._unreadMaterials
+    if(!waiting||r.state!=='已失败'||r.orderId!==req.id||r._version!==req.version||r.checkedAt)continue
+    const issues=waiting.media.length?linkedIssues(ctx,req).filter(b=>
+      r.kind==='bug'?b.id===r.workId:r.step==='review'&&b.state==='已关闭'):[]
+    if(waiting.media.length&&r.kind==='bug'&&!issues.length)continue
+    const media=new Set(issues.flatMap(b=>reproductionMedia(b).map(file=>file.id)))
+    const replaced=waiting.attachments.some((url:string)=>!files.has(url))||waiting.media.some((id:string)=>!media.has(id))
+    // Restoring the unread original before pickup cancels the retry again.
+    const ready=replaced&&!req.autonomy.materialIssues?.length
+    if(ready===!!r.retryAt)continue
+    change(ctx,'automation.materials',r,{retryAt:ready?ctx.now:''})
+    changed=true
+  }
+  return changed
 }
 export function revokeRuns(ctx: Context, agentId: string) {
   for (const r of ctx.data.runs) {
@@ -151,14 +175,7 @@ function configureItem(ctx: Context,input:Row) {
   if(p.pauseDelivery!==undefined&&(p.kind!=='requirement'||!work.item.autonomy?.source))invalid('请在托管需求上设置交付限制')
   if(p.pauseDelivery===undefined&&previous?.pauseDelivery)p.pauseDelivery=true
   if(p.pauseDelivery===false)delete p.pauseDelivery
-  if(p.pauseDelivery&&!previous?.pauseDelivery){
-    // Releasing the hold must never revive an unstarted production approval.
-    // A reserved operation can already have happened. Keep its lookup intact.
-    for(const c of work.item.autonomy.candidates)for(const approval of c.rollouts??[]){
-      if(approval.action!=='rollback'&&!approval.intent&&!approval.observed&&!approval.revokedAt)
-        approval.heldAt??=ctx.now
-    }
-  }
+  if(p.pauseDelivery&&!previous?.pauseDelivery)holdApprovals(ctx,work.item)
   if(p.expiresAt||p.environments||p.maxCost!=null||p.costUnit){
     const a=work.req?.autonomy??work.item.incident??work.item.routine
     if(!a)invalid('环境、期限与费用限制仅适用于自主执行和受托维护')
@@ -259,7 +276,11 @@ export function investigateIncident(ctx:Context,item:Row,p:Row){
   }
   item.owner='';delete item.ownerId
   ctx.emit('maintenance.investigate',{id:item.id,revision:item.revision})
-  return {id:item.id,revision:item.revision,state:item.state}
+  // Let the originating worker verify its own submission after a lost reply
+  // without returning the incident history or linked repair to this lease.
+  return {id:item.id,revision:item.revision,state:item.state,
+    investigationDigest:digest(JSON.stringify([p.evidence,p.next,p.repairBasis??null])),
+    ...(item.routine&&{ruleId:item.ruleId,occurrence:item.occurrence})}
 }
 export function completeMaintenance(ctx: Context, p: Row, run?:Row) {
   const item = ctx.data.maintenance.find((m:Row) => m.id === p.id)

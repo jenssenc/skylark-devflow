@@ -1,7 +1,7 @@
 import { extractInlineAttachmentUrls } from '../attachments.ts'
 import {contributed} from '../../src/work/coverage.ts'
 import type { Context } from '../core.ts'
-import { canAggregate, clauses, composition, coverage, currentPlanning, latestCandidate, linkedIssues, manualInput } from './autonomy.ts'
+import { canAggregate, clauses, composition, coverage, currentPlanning, expiredLocalPreview, latestCandidate, linkedIssues, manualInput } from './autonomy.ts'
 import {adjustable,conflictSources,coordination} from './coordination.ts'
 import {repairStatus} from './incident-repair.ts'
 import {commitId} from './contract.ts'
@@ -9,7 +9,7 @@ import {topics} from './learning.ts'
 import {stepGuidance} from './template-versions.ts'
 import { assurance } from './assurance.ts'
 import { ordered } from './provider.ts'
-import { activeAgent, candidates, digest, incidentAccess, inScope, rights, type Row, type Work } from './queue.ts'
+import { activeAgent, candidates, digest, incidentAccess, inScope, planningDiscussion, rights, type Row, type Work } from './queue.ts'
 import { executionKnowledge } from '../knowledge.ts'
 import { evidenceCurrent } from '../work/basis.ts'
 import { permits, policyForWork } from './limits.ts'
@@ -181,6 +181,7 @@ export function executionContext(ctx:Context, run:Row, work:Work) {
   const mergeInputs=returned?.category==='conflict'?conflictSources(ctx,req!,returned,ctx.actor.id):undefined
   if(mergeInputs)for(const source of mergeInputs)input(source)
   const candidate=aggregate && run.step==='review'?latestCandidate(ctx,req!):undefined
+  const restore=aggregate&&run.step==='integrate'&&run._restoreFrom?expiredLocalPreview(ctx,req!):undefined
   const incident=kind==='maintenance'?item.incident:undefined
   const verifiedRepair=incident&&verifiedRepairFor(ctx,item,resolve)
   const routine=kind==='maintenance'&&run.routineId===item.ruleId?item.routine:undefined
@@ -191,7 +192,7 @@ export function executionContext(ctx:Context, run:Row, work:Work) {
   // Do not copy previous leases, workspace paths or private client journals.
   const prior=order&&ctx.data.runs.findLast(r=>r.orderId===req!.id&&r.kind===kind&&r.workId===item.id&&r.round<run.round)
   const note=prior&&prior.step===run.step&&prior.action===run.action&&prior._scopeRevision===(req!.scopeRevision??1)&&
-    prior._version===req!.version&&prior._base===order.base&&prior._reviewId===run._reviewId&&
+    prior._version===req!.version&&prior._base===order.base&&prior._reviewId===run._reviewId&&prior._restoreFrom===run._restoreFrom&&
     (!prior._verification||prior._verification===run._verification)&&
     ctx.data.handoffs.findLast(h=>h.runId===prior.id&&h.kind===kind&&h.workId===item.id&&h.action===run.action)
   const guidance=stepGuidance(run)
@@ -229,6 +230,7 @@ export function executionContext(ctx:Context, run:Row, work:Work) {
         rejection:order.candidates.at(-1)?.providerReturn?.id===task.id?order.candidates.at(-1).providerReturn.evidence:
           task.rounds?.at(-1)?.pass===false?task.rounds.at(-1).verdict:undefined}),...(aggregate&&composition(ctx,req!)),
       ...(candidate && {candidate:pick(candidate,'code build preview expiresAt evidence risk')}),
+      ...(restore&&run._restoreFrom===restore.runId&&{restorePreview:pick(restore,'runId code build manifest preview expiresAt')}),
       ...(order.source&&aggregate&&{source:order.source,...(candidate&&{external:assurance(ctx,req!,candidate)})}),
       ...(task && {assistance,
         returnChecks:order.candidates.at(-1)?.rejected&&order.candidates.at(-1)?.review?.checks?.filter((c:Row)=>!c.pass&&
@@ -263,6 +265,8 @@ export function executionContext(ctx:Context, run:Row, work:Work) {
       // The first uncapped meter reading supplies a unit, not a new grant.
       costUnit:run.maxCost==null ? null : run.costUnit},
   }
+  const discussionBase=planningDiscussion(work,run)
+  if(discussionBase!==undefined&&body.requirement)body.requirement.discussionBase=discussionBase
   // Only fixed-order projections go into these IDs. PG JSONB can reorder
   // object keys. Lease renewal changes the snapshot, never the work content.
   // Sibling activity updates the parent's display revision and stage. Keep
@@ -290,7 +294,10 @@ export function executionContext(ctx:Context, run:Row, work:Work) {
   const skills=matchingSkills(installedGuides(ctx),item,parent,run.action,guideTopics)
   // Revocation invalidates replay of the old instructions. Consuming the last
   // allowed use does not change the business inputs or invalidate the work.
-  const snapshotId=digest(JSON.stringify(skills.length ? [contentId,ref,skills] : [contentId,ref]))
+  // A concurrent host heartbeat changes the displayed expiry only. Pin the
+  // working snapshot to its prior expiry without freezing any business field.
+  const basisRef=run._snapshotExpiry?{...ref,expiresAt:run._snapshotExpiry}:ref
+  const snapshotId=digest(JSON.stringify(skills.length ? [contentId,basisRef,skills] : [contentId,basisRef]))
   // Only the public topic keys travel with the receipt. Never persist guide text
   // or roll a change to public instructions into the business revision.
   // Other owners and their availability are advisory. Recheck both grants on

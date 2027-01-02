@@ -127,3 +127,8 @@
  .wh .whBar{gap:6px;grid-template-columns:60px 1fr 48px 46px}
  .wh .whStack .row{flex-wrap:wrap}
 }
+
+/* Secondary records keep a named, keyboard-accessible entry without a triangle. */
+:is(.whQuickRecords,.whMemberPlan,.wpHistory details)>summary{list-style:none;cursor:pointer;color:var(--accent-strong);padding-block:5px}
+:is(.whQuickRecords,.whMemberPlan,.wpHistory details)>summary::-webkit-details-marker{display:none}
+:is(.whQuickRecords,.whMemberPlan,.wpHistory details)[open]>summary::after{content:'　收起';font-weight:400;color:var(--text-secondary)}

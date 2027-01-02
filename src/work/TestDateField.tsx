@@ -97,15 +97,16 @@ export function TestDateField({req,card=false}:{req:Requirement;card?:boolean}){
   useEffect(()=>{
     if(!base)return
     if(!editable||base.id!==req.id){edit(undefined);return}
-    const dismiss=(e:PointerEvent)=>{
+    const dismiss=(e:PointerEvent|FocusEvent)=>{
       if(e.target instanceof Element&&!root.current?.contains(e.target)&&!popover.current?.contains(e.target))edit(undefined)
     }
     const onKey=(e:KeyboardEvent)=>{
       if(e.key==='Escape'){e.stopPropagation();close()}
     }
-    document.addEventListener('pointerdown',dismiss)
+    document.addEventListener('focusin',dismiss)
+    document.addEventListener('pointerdown',dismiss,true)
     document.addEventListener('keydown',onKey)
-    return ()=>{document.removeEventListener('pointerdown',dismiss);document.removeEventListener('keydown',onKey)}
+    return ()=>{document.removeEventListener('focusin',dismiss);document.removeEventListener('pointerdown',dismiss,true);document.removeEventListener('keydown',onKey)}
   },[base,editable,req.id])
   function close(){
     edit(undefined)

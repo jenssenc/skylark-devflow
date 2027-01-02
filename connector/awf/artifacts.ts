@@ -1,8 +1,8 @@
 import {execFile} from 'node:child_process'
-import {lstat,opendir,realpath} from 'node:fs/promises'
+import {lstat,mkdtemp,opendir,realpath,rm} from 'node:fs/promises'
 import {dirname,join} from 'node:path'
 import {promisify} from 'node:util'
-import {digest,loadJson,unsafe} from './files.ts'
+import {checkPrivateDir,digest,loadJson,unsafe} from './files.ts'
 import {checksumFile} from './delivery-program.ts'
 
 const exec=promisify(execFile)
@@ -34,8 +34,33 @@ export async function readBundle(store:string,code:string,expected?:string,routi
   return {path,build}
 }
 
+// The advertised HEAD alone does not establish that a bundle can be opened
+// on its own, or that the approved base and every source went into it. Use
+// only the sealed bytes, in an empty bare repository with no checkout.
+export async function verifyCandidateBundle(store:string,job:string,code:string,commits:string[],expected?:string){
+  const {path,build}=await readBundle(store,code,expected)
+  const refs=[...new Set([code,...commits])]
+  if(refs.some(id=>typeof id!=='string'||id.length!==code.length||!commit.test(id)))throw unsafe()
+  const cwd=await mkdtemp(join(await checkPrivateDir(job),'.preview-check-'))
+  const git=async(...args:string[])=>{
+    const {stdout}=await exec('git',['--no-pager','-c','core.hooksPath=/dev/null',...args],{
+      cwd,timeout:60000,killSignal:'SIGKILL',maxBuffer:512*1024,
+      env:{PATH:process.env.PATH,LANG:'C',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',
+        GIT_ALLOW_PROTOCOL:'file',GIT_NO_LAZY_FETCH:'1',GIT_NO_REPLACE_OBJECTS:'1',GIT_TERMINAL_PROMPT:'0'}})
+    return stdout.trim()
+  }
+  try{
+    await git('init','--bare','--quiet','--template=','--object-format='+(code.length===64?'sha256':'sha1'))
+    await git('bundle','unbundle',path)
+    await git('fsck','--no-dangling','--no-reflogs','--no-progress',code)
+    if(await git('rev-parse','--revs-only',...refs.map(id=>id+'^{commit}'))!==refs.join('\n')||
+       await git('rev-list','--max-count=1',...refs,'--not',code)||await checksumFile(path)!==build)throw unsafe()
+    return build
+  }finally{await rm(cwd,{recursive:true,force:true})}
+}
+
 export type Site={code:string,build:string,manifest:string,expiresAt?:string}
-type Meta=Site&{expiresAt:string,files:Record<string,string>}
+type Meta=Site&{expiresAt:string,files:Record<string,string>,runId?:string,bundleDigest?:string,restoreFrom?:string}
 // Compare the whole sealed site, including unexpected files, before publishing
 // or resuming. Historical handoff may inspect expired bytes, never re-open them.
 export async function readSite(store:string,key:string,expected:Site,history=false){
@@ -65,12 +90,13 @@ export async function readSite(store:string,key:string,expected:Site,history=fal
     }
   }
   await walk(root,'')
-  if(files!==Object.keys(meta.files).length)throw unsafe()
-  return {root,expiresAt:meta.expiresAt,files,bytes:total,index:meta.files['index.html']}
+  if(files!==Object.keys(meta.files).length||!history&&Date.parse(meta.expiresAt)<=Date.now())throw unsafe()
+  return {root,expiresAt:meta.expiresAt,files,bytes:total,index:meta.files['index.html'],meta}
 }
 
-export async function readPreviewPage(url:string,code:string,build:string,index:string){
+export async function readPreviewPage(url:string,code:string,build:string,index:string,expiresAt:string){
   previewKey(url)
+  if(!(Date.parse(expiresAt)>Date.now()))throw unsafe()
   const res=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(5000),headers:{'accept-encoding':'identity'}})
   const length=Number(res.headers.get('content-length'))
   if(res.status!==200||!res.body||!Number.isSafeInteger(length)||length<1||length>16777216||
@@ -89,5 +115,5 @@ export async function readPreviewPage(url:string,code:string,build:string,index:
     page.set(chunk.value,offset)
     offset+=chunk.value.length
   }
-  if(offset!==length||digest(page)!==index||!page.toString('utf8').trim())throw unsafe()
+  if(offset!==length||digest(page)!==index||!page.toString('utf8').trim()||!(Date.parse(expiresAt)>Date.now()))throw unsafe()
 }

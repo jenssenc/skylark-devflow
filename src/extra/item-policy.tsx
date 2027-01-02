@@ -180,7 +180,7 @@ function Editor({item,current,close}:Dismiss & {item:Work;current:Limits}) {
       {item.kind==='requirement'&&summary?.provider&&<>
         <input type="hidden" name="deliveryControl" value="1"/>
         <Tick name="pauseDelivery" label="暂停新的托管交付和上线" initial={policy.pauseDelivery}/>
-        <small>开发和复验可继续。已发起的操作仍按原号核对，回退需单独批准。恢复后，未启动的合入和上线需重新批准。</small>
+        <small>开发和复验可继续。同一版本共用的合入和上线也会暂停，恢复后须重新批准。已发起的操作按原号核对，回退需单独批准。</small>
       </>}
       {item.kind==='requirement'&&(summary&&!policy.humanAcceptance?
         <small>自主需求由真人产品负责人签收、撤回和退回。</small>:

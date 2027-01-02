@@ -240,7 +240,8 @@
 .gate-item { display:flex; align-items:flex-start; gap:8px; width:100%; padding:9px 14px; text-align:left; font-size:13px; line-height:1.5; color:var(--foreground); background:transparent; border:0; border-bottom:1px solid var(--border-subtle); cursor:pointer; transition:background-color .14s ease, color .14s ease; min-width:0 }
 .gate-item:last-child { border-bottom:0 }
 .gate-item:hover { background:var(--surface-muted) }
-.gate-item:hover .gate-item-title { color:var(--accent, var(--blue)) }
+.gate-item:is(:hover,:focus-visible) .gate-item-title { color:var(--accent-strong); text-decoration:underline; text-underline-offset:3px }
+@media(max-width:760px){.gate-card .gate-list {max-height:none;overflow:visible}}
 .gate-item:focus-visible { outline:2px solid var(--accent, var(--blue)); outline-offset:-2px }
 .gate-item-id { flex:none; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; font-weight:600; color:var(--text-secondary); background:var(--surface-muted); border:1px solid var(--border-subtle); border-radius:4px; padding:1px 6px; line-height:18px; white-space:nowrap }
 .gate-item:hover .gate-item-id { border-color:var(--border); color:var(--foreground) }
@@ -257,3 +258,26 @@
   .gate-card > .df-section-head, .gate-card-head, .gate-summary-row { padding:9px 11px }
 }
 .version-target{font-size:13px;overflow-wrap:anywhere;max-width:100%;font-weight:500}
+
+.ex-remote-address{display:grid;gap:4px;min-width:0}
+.ex-guide-purpose{font-size:13px;line-height:1.65;color:var(--text-secondary);margin:0;overflow-wrap:anywhere}
+
+.idea-source-text{display:grid;gap:6px;min-width:0;grid-template-columns:minmax(0,1fr);justify-items:start}
+.idea-source-text .ex-original,.idea-whole-file{width:100%;max-width:100%;font-size:12px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
+.idea-whole-file{overflow:auto;max-height:60dvh}
+.idea-whole-file mark{color:var(--foreground);background:var(--ux-blue-soft);scroll-margin-block:10px}
+.ex-modal [data-fix-round]:focus{background:var(--ux-blue-soft);outline:1px solid var(--border-strong)}
+
+@media(max-width:760px){
+  .ex-modal.modal[role=dialog]:has(.idea-review-doc){--ex-pad:12px}
+  .ex-modal.ex-doc.modal[role=dialog]:has(.idea-review-doc) .ex-scroll{min-height:0;flex:1;padding-block:10px}
+  .idea-review-doc,.idea-review-details:not([hidden]){gap:10px}
+  .idea-review-doc .idea-review-head{position:static;gap:5px;padding-bottom:6px}
+  .idea-review-top{gap:4px 8px}
+  .idea-review-switch,.idea-review-meta{gap:4px}
+  .idea-review-facts{gap:3px 8px}
+  .idea-review-title{font-size:16px;line-height:22px;overflow-wrap:anywhere}
+  .ex-modal:has(.idea-review-doc) .footer{gap:5px;padding-top:6px}
+  .ex-modal:has(.idea-review-doc) .ex-extra{flex-basis:auto;gap:5px}
+  .ex-modal:has(.idea-review-doc) .footer button[data-rental-arc-button]{font-size:12px;padding-inline:6px;min-width:0;height:32px}
+}

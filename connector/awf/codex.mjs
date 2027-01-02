@@ -6,6 +6,7 @@ import {once} from 'node:events'
 import {mkdir,writeFile,readFile,readdir,lstat,copyFile,link,rm,realpath} from 'node:fs/promises'
 import {dirname,resolve,relative} from 'node:path'
 import {hash,buildId,verifyPreview as checkPreview} from './preview.mjs'
+import {restorePreview} from './preview-restore.ts'
 import {model as invoke} from './clients.mjs'
 import {checkComposition,deliveryBasis,planFor,sourceBuilds,sourceInputs,suggestionFor,supportIssue} from './workflow.ts'
 import {confirmVerification,confirmWorktree,preparedPaths,waitStatus} from './transient.ts'
@@ -124,7 +125,8 @@ async function preview(code){
   await snapshot(dist)
   if(!files['index.html'])throw Error()
   const build=buildId(code,files),expiresAt=new Date(Date.now()+86400000).toISOString()
-  await writeFile(dir+'/manifest',JSON.stringify({code,build,expiresAt,files,manifest:record.manifest}),{mode:0o600,flag:'wx'})
+  const seal=record.source?{}:{runId:record.id,bundleDigest:record.bundleDigest}
+  await writeFile(dir+'/manifest',JSON.stringify({code,build,expiresAt,files,manifest:record.manifest,...seal}),{mode:0o600,flag:'wx'})
   const url='http://127.0.0.1:'+config.previewPort+'/'+key+'/'
   await verifyPreview({preview:url,build,code})
   return {preview:url,build,expiresAt}
@@ -183,6 +185,8 @@ function references({context,skills=[],baseSkills=[]}){
 
 async function execute(input){
   const {item,context}=input,flow=context.workflow,{step,base}=flow
+  const restoring=Object.hasOwn(flow,'restorePreview')
+  if(restoring){category='approval';failureDetail='，原预览、组合清单或本轮授权不一致，请核对原集成记录'}
   if(flow.resume&&(!Number.isSafeInteger(flow.resume.round)||flow.resume.round<1||flow.resume.round>=input.round||flow.resume.step!==step))throw Error()
   if(!config.profile.steps.includes(step)||base!==config.profile.base||config.profile.repository!==flow.repository||
       config.profile.environment!==flow.environment)throw Error()
@@ -196,17 +200,27 @@ async function execute(input){
        context.scope.maxCost!=null&&input.maxCost>context.scope.maxCost||!(Date.parse(input.deadline)>Date.now()))throw Error()
   }
   const external=checkSource(config,context)
-  checkComposition(context)
+  if(!restoring)checkComposition(context)
   if(resolve(config.root,input.workspace)!==root||context.scope.workspace!==input.workspace)throw Error()
   Object.assign(record,{id:context.run.id,round:input.round,workId:item.id,project:context.project.id,
     version:config.version,step,base,workspace:input.workspace,template:flow.template,contentId:context.contentId,manifest:flow.manifest,sources:flow.sources,
-    references:references(input),
+    references:references(input),...(restoring&&{restoreFrom:flow.restorePreview?.runId}),
     materials:flow.materials?.files&&materialEvidence(flow.materials.files),
     ...(flow.planning&&{planning:{runId:flow.planning.runId,revision:flow.planning.revision,
       scopeRevision:flow.planning.scopeRevision,taskIds:flow.planning.taskIds}}),
     decisions:context.decisions.map(({id,revision})=>({id,revision})),scopeRevision:flow.materials?.scopeRevision,
     ...(flow.source&&{source:flow.source,providerStamp:flow.external?.stamp})})
   await writeFile(resolve(root,'job.json'),JSON.stringify(record),{flag:'wx',mode:0o600})
+  const ref={id:item.id,revision:item.revision},verdict={...ref,build:item.build,round:item.round}
+  const terminal=(command,data)=>({type:'command',command,payload:data})
+  // Recovery is a distinct, local-only path. Even a missing or unusable
+  // original must never fall through to checkout, merge, build or a model.
+  if(restoring){
+    if(item.id!==context.run.workId||item.revision!==context.run.workRevision)throw Error()
+    const {proof,payload}=await measured(()=>restorePreview(config,context,root))
+    Object.assign(record,proof)
+    return terminal('workflow.integrate',{...ref,...payload})
+  }
   for(const dir of [cwd,env.HOME,env.TMPDIR,env.AWF_DATA_DIR])await mkdir(dir,{mode:0o700})
   send({type:'progress',progress:'已准备独立工作区 · '+step})
   await git('init','--quiet',...(base.length===64?['--object-format=sha256']:[]))
@@ -220,8 +234,6 @@ async function execute(input){
     const [pinned]=await receipt
     if(pinned?.approved!=='checkout'||pinned.checkout!==record.checkout)throw Error()
   }
-  const ref={id:item.id,revision:item.revision},verdict={...ref,build:item.build,round:item.round}
-  const terminal=(command,data)=>({type:'command',command,payload:data})
   if(context.hiddenDependencies>0||flow.mergeInputs===null){category='approval';throw Error()}
   const request=step==='assist'&&flow.assistance?.at(-1)
   if(step==='assist'&&(!request||request.declined||request.withdrawn||request.receivedAt||request.result)){
@@ -308,9 +320,9 @@ async function execute(input){
     }
     if(head!==await git('rev-parse','HEAD')||await git('status','--porcelain','--untracked-files=no'))throw Error()
     category='environment'
-    const published=await measured(()=>preview(head))
     await save(head)
     record.bundleDigest=await artifactId(head)
+    const published=await measured(()=>preview(head))
     record.previewKey=previewKey(published.preview,config.previewPort)
     record.expiresAt=published.expiresAt
     checkSource(config,context)

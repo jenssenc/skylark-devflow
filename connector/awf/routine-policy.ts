@@ -47,16 +47,18 @@ const denied=()=>new ApiError(409,'ROUTINE_POLICY','请核对周期维护的本�
 // content. Code, schema, API, dependencies and migrations require a decision.
 export const privateData=/(?:dfa_[a-z0-9_-]{20,}|Bearer\s+[\w.-]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/i
 export function editable(name:string,text?:string){
-  // Several build, dependency and runtime directives are plain text too.
-  // Split APIClient, paymentSchema and apiSpec before checking names.
-  const words=name.replace(/([A-Z]+)([A-Z][a-z])/g,'$1-$2').replace(/([a-z\d])([A-Z])/g,'$1-$2')
+  // 接口定义 and 数据库迁移 need no separators. Treat adjacent Han text as
+  // a word boundary for mixed names such as 订单API定义 and 支付Schema.
+  if(/接口|[迁遷]移|数据库|資料庫/u.test(name))return false
+  const words=name.replace(/\p{Script=Han}+/gu,'-')
+    .replace(/([A-Z]+)([A-Z][a-z])/g,'$1-$2').replace(/([a-z\d])([A-Z])/g,'$1-$2')
   if(text!==undefined&&privateData.test(text)||/(?:^|\/)CMakeLists\.txt$/i.test(name)||
      /(?:^|[/_. -])(?:requirements?|constraints?)(?:[/_. -]|$)/i.test(words)&&/\.txt$/i.test(name))return false
   if(/\.properties$/i.test(name)&&(
      /(?:^|[/_. -])(?:application|bootstrap|settings|gradle|maven|logging|log4j\d*)(?:[/_. -]|$)/i.test(words)||
      !/(?:^|\/)(?:messages?|translations?|strings?|labels?|i18n|l10n|locales?)(?:[/_. -]|$)/i.test(words)))return false
   return /\.(?:md|txt|csv|strings|properties|json)$/i.test(name)&&
-    !/(?:^|[/_. -])(?:api|openapi|swagger|graphql|contracts?|interfaces?|schemas?|migrat\w*|database|db|sql|package|lock|config|manifest|tsconfig|workflows?|polic\w*|agents|claude|接口|迁移)(?:[/_. -]|$)/i.test(name+'/'+words)&&
+    !/(?:^|[/_. -])(?:api|openapi|swagger|graphql|contracts?|interfaces?|schemas?|migrat\w*|database|db|sql|package|lock|config|manifest|tsconfig|workflows?|polic\w*|agents|claude)(?:[/_. -]|$)/i.test(name+'/'+words)&&
     (!name.toLowerCase().endsWith('.json')||/(^|\/)(?:locales?|i18n|translations?|copy|messages|content|l10n)\//i.test(name))
 }
 export async function approvedPrograms(c:OrderConfig,path:string){

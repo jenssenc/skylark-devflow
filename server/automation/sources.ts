@@ -7,15 +7,17 @@ import { record,saveTask,type Requirement } from '../work/model.ts'
 import { reviewImpact } from '../work/evidence.ts'
 import { transaction,type Database } from '../db.ts'
 import { scope,store } from '../projects.ts'
-import { canAggregate,composition } from './autonomy.ts'
+import { canAggregate,candidateScope,clauses,composition,linkedIssues,recordedReview,signedCandidate } from './autonomy.ts'
+import { permitsDuty } from '../../src/roles.ts'
 import { assurance,observationDetail,proofSlot,removedPreview,unresolvedIntents,unsettledRollout } from './assurance.ts'
 import {id} from './contract.ts'
 import { observeIncident } from './maintenance.ts'
+import {rememberRecovery} from './incident-repair.ts'
 import {refreshTargets,sourceRegistrations} from './delivery-authority.ts'
 import {observeRollout} from './rollout.ts'
 import {rolloutRisk} from './rollout-state.ts'
-import {pinIdentity} from './operation-identity.ts'
-import { ordered,providerEvent,type ProviderEvent } from './provider.ts'
+import {pinIdentity,restoreDeploymentProbe} from './operation-identity.ts'
+import { ordered,providerEvent,reservationTime,type ProviderEvent } from './provider.ts'
 import { conflict,deny,digest,inScope,manager,rights,type Row } from './queue.ts'
 import { permits,policyForWork } from './limits.ts'
 
@@ -28,6 +30,17 @@ function ingest(candidate:Row,event:ProviderEvent,environment:string){
   if(previous&&Date.parse(event.at)<=Date.parse(previous))conflict('同一来源已有相同或更新的观察')
   pinIdentity(candidate,event)
   seen[key]=event.at
+  // A fresh read of an unchanged deployment keeps the current incident proof.
+  // Once it has actually failed or changed, a later green read must not revive
+  // an older recovery signal, even after the compacted fact is replaced.
+  const changedDeployment=event.kind==='deployment'&&event.environment!==environment&&
+    (event.health!=='passed'||event.runningCode!==candidate.code||event.runningBuild!==candidate.build||
+     before?.kind==='deployment'&&(before.operationId!==event.operationId||before.deployment!==event.deployment||
+       before.runningCode!==event.runningCode||before.runningBuild!==event.runningBuild))
+  const failedProbe=event.kind==='recovery'&&(event.outcome!=='confirmed'||event.probe!=='passed'||!event.compatible)&&
+    candidate.rollouts?.some((a:Row)=>a.action==='release'&&a.intent?.operationId===event.operationId)
+  if((changedDeployment||failedProbe)&&(!candidate.incidentBarrier||Date.parse(candidate.incidentBarrier)<Date.parse(event.at)))
+    candidate.incidentBarrier=event.at
   if(event.kind==='pr'&&!candidate.pullOrigin){
     const original=before?.kind==='pr'?before:event
     if(original.code===candidate.code&&original.base===candidate.base&&original.digest===candidate.artifactDigest)
@@ -57,10 +70,12 @@ function ingest(candidate:Row,event:ProviderEvent,environment:string){
   // supersede a newer review or revoke signoff on the unchanged deployment.
   if(before&&substance(before)===substance(event)){
     // An identical verdict may be the first fresh read after the PR was
-    // replaced. Likewise, QA needs a deployment read after the latest CI.
+    // replaced. QA needs a deployment read after CI and rollback needs the
+    // signed ID of the first matching recovery observation after deployment.
     // Keep the original stamp for every subsequent unchanged observation.
     const boundary=event.kind==='review'?facts.find(e=>e.kind==='pr'&&e.pr===event.pr):
-      event.kind==='deployment'&&event.environment===environment?facts.find(e=>e.kind==='build'):undefined
+      event.kind==='deployment'&&event.environment===environment?facts.find(e=>e.kind==='build'):
+      event.kind==='recovery'?facts.find(e=>e.kind==='deployment'&&e.environment!==environment&&e.operationId===event.operationId):undefined
     if(!boundary||Date.parse(before.at)>=Date.parse(boundary.at)||Date.parse(event.at)<Date.parse(boundary.at))return
   }
   // Refreshing only the validity of the same healthy deployment must not
@@ -108,6 +123,44 @@ type EvidenceItem={revision:number,round:number,detail:string,at?:string,code?:s
   author?:string,reviewer?:string,reviewId?:string,failedChecks?:string[],expiresAt?:string,returnTo?:string,evidence?:string,
   artifact?:{digest:string,base:string,manifest:string,sources:{id:string,round:number,code:string,build:string}[]}}
 export type EvidencePage={items:EvidenceItem[],nextCursor:number|null}
+type ReviewItem={position:number,round:number,at:string,build:string,code:string,manifest:string,restoredFrom?:number,
+  verdict:'回归通过'|'回归驳回'|'回归记录待核对'|'无回归结果',reviewRun?:string,returnTo?:string,feedbackTask?:string,signed?:boolean,
+  checks:{id:string,term?:string,pass?:boolean,evidence?:string}[]}
+export type ReviewPage={items:ReviewItem[],nextCursor:number|null}
+// The same build can have several previews and several independent reviews.
+// Read them by their original position, never by build name or today's terms.
+// Historical URLs, provider messages and workspace material stay private.
+function reviewPage(ctx:Context,req:Row,before?:number):ReviewPage{
+  const candidates:Row[]=req.autonomy.candidates
+  const rounds=new Map(candidates.map((c,i)=>[c.runId,i+1]))
+  const rows=candidates.flatMap((c,i)=>[...c.reviewHistory??[],c.review].map((review:Row|undefined)=>({c,round:i+1,review})))
+  const end=Math.min(rows.length,(before??Infinity)-1),start=Math.max(0,end-5)
+  const runs=new Map(ctx.data.runs.filter(r=>r.orderId===req.id).map(r=>[r.id,r]))
+  const sources=new Map<string,Row>([...req.tasks,...linkedIssues(ctx,req)].map(r=>[r.id,r]))
+  const items=rows.slice(start,end).map<ReviewItem>(({c,round,review},i)=>{
+    const scope=candidateScope(req,c)
+    const terms=new Map<string,string>(scope?clauses({id:req.id,scopeRevision:scope.scopeRevision,criteria:scope.criteria})
+      .map((term:Row)=>[term.id,term.text]):[])
+    const qa=review&&runs.get(review.runId)
+    const candidate={...c,review}
+    const passed=review?.pass===true&&recordedReview(req,candidate,runs,sources)
+    const rejected=review?.pass===false&&qa?.command==='workflow.review'&&qa._reviewId===c.runId&&qa.agentId===review.byId
+    // A PM can return a technically passing delivery. Restored candidates
+    // reuse the task revision, so never infer a return from its build alone.
+    const returned:Row|undefined=passed?c.sources.find((s:Row)=>s.kind==='task'&&sources.get(s.id)?.rounds?.[s.round-1]?.feedback?.some((f:Row)=>
+      f.reviewRun===review?.runId&&f.candidateBuild===c.build&&f.manifest===c.manifest&&f.round===s.round&&f.code===s.code&&f.build===s.build)):undefined
+    const checks:Row[]=review?.checks??[]
+    return {position:start+i+1,round,at:review?.time??c.time,build:c.build,code:c.code,
+      manifest:c.manifest,restoredFrom:c.restoreFrom?rounds.get(c.restoreFrom):undefined,
+      verdict:passed?'回归通过':rejected?'回归驳回':review?'回归记录待核对':'无回归结果',
+      ...(review&&{reviewRun:review.runId}),
+      ...(rejected&&{returnTo:qa?._returnTask}),
+      ...(returned&&{feedbackTask:returned.id}),
+      ...(passed&&signedCandidate(req.acceptance,candidate)&&{signed:true}),
+      checks:checks.map(check=>({id:check.id,term:terms.get(check.id),pass:check.pass,evidence:check.evidence}))}
+  }).reverse()
+  return {items,nextCursor:start?start+1:null}
+}
 // Current facts deliberately replace older observations. Read the original
 // receipts only on demand, never feed history back into a release decision.
 function historyEntry(raw:unknown,revision:number,candidate:Row,round:number):EvidenceItem{
@@ -131,6 +184,16 @@ function historyEntry(raw:unknown,revision:number,candidate:Row,round:number):Ev
 // The protected operator bridge needs both a live project grant and a source
 // signature. The service never visits a callback-supplied host.
 export function registerSources(api:FastifyInstance,db:Database,file?:string){
+  api.get('/api/projects/:id/automation/evidence/reviews',req=>transaction(db,async conn=>{
+    const {ctx}=await scope(conn,req,false,db)
+    const actor=ctx.actor
+    if(actor.kind!=='human'||actor.disabled||actor.example||!(manager(ctx)||permitsDuty(actor,'accept','pm')))
+      deny('仅自动化管理者或有验收权限的产品负责人可查阅各轮回归')
+    const {orderId,before}=historyQuery.omit({digest:true}).parse(req.query)
+    const order=ctx.data.requirements.find(r=>r.id===orderId)
+    if(!order?.autonomy)fail(404,'未找到自主交付记录','NOT_FOUND')
+    return reviewPage(ctx,order,before)
+  }))
   api.get('/api/projects/:id/automation/evidence/history',req=>transaction(db,async conn=>{
     const {ctx,revision}=await scope(conn,req,false,db)
     if(ctx.actor.kind!=='human'||!manager(ctx))deny('仅自动化管理者可查阅各轮交付记录')
@@ -170,7 +233,7 @@ export function registerSources(api:FastifyInstance,db:Database,file?:string){
     if(!signed.length)deny('来源签名不匹配或已过期')
     if(/dfa_[A-Za-z0-9_-]{20,}|Bearer +[A-Za-z0-9_.-]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----/i.test(material))fail(400,'来源记录不能包含凭据')
     return transaction(db,async conn=>{
-      const {ctx}=await scope(conn,req,true)
+      const {ctx,revision:priorRevision}=await scope(conn,req,true)
       const {capabilities,rules}=rights(ctx)
       const order=ctx.data.requirements.find(r=>r.id===event.workId)
       const policy=order?.autonomy?.source
@@ -271,16 +334,22 @@ export function registerSources(api:FastifyInstance,db:Database,file?:string){
       // A repeated check of the same risk retains its original acknowledgement.
       // A new failure after recovery must wake the on-call recipient again.
       const priorRisk=approved&&rolloutRisk(ctx,order,candidate,Infinity)
-      if(reconcile&&event.kind==='recovery'&&approved&&event.outcome==='absent'&&!approved.observed&&!approved.intent.externalId&&
-        event.code===candidate.code&&event.digest===candidate.artifactDigest&&event.base===policy.base&&Date.parse(event.at)>=Date.parse(approved.intent.at)){
-        approved.observed={eventId:event.eventId,at:event.at,absent:true,permitted:false}
+      if(reconcile&&event.kind==='recovery'&&approved&&event.outcome==='absent'&&!approved.intent.externalId&&
+        !approved.intent.identityConflict&&event.code===candidate.code&&event.digest===candidate.artifactDigest&&event.base===policy.base){
+        // Keep the original signed events in history. If an older server
+        // closed at reservation time, point the receipt to its first valid poll.
+        const start=Date.parse(reservationTime(approved.intent.at)??''),prior=approved.observed
+        if(Date.parse(event.at)>start&&(!prior||prior.absent&&!prior.reviewRequired&&Date.parse(prior.at)<=start))
+          approved.observed={eventId:event.eventId,at:event.at,absent:true,permitted:false}
       }
       if(production){
         await refreshTargets(ctx,file)
         await observeRollout(ctx,order,candidate,event,file)
       }
       ingest(candidate,event,order.autonomy.environment)
+      if(production&&event.kind==='deployment')await restoreDeploymentProbe(conn,ctx.projectId,priorRevision,candidate,event.environment)
       if(approved){
+        if(approved.action==='release')rememberRecovery(candidate,approved.environment)
         const risk=rolloutRisk(ctx,order,candidate,Infinity)
         if(!risk)delete candidate.rolloutAlert
         else if(priorRisk?.reason!==risk.reason||priorRisk.approval!==risk.approval)candidate.rolloutAlert={eventId:event.eventId,at:event.at}

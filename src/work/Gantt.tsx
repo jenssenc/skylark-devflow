@@ -116,7 +116,7 @@ function GanttRow({
             <Flag size={12} aria-hidden />
           </span>
         )}
-        {!end ? null : outside ? (
+        {!end ? <span className="gx-unknown">{tag}</span> : outside ? (
           <button
             type="button"
             className={'gx-jump' + (from > last ? ' gx-next' : '')}
@@ -124,7 +124,7 @@ function GanttRow({
             aria-label={`定位 ${req.id} 至 ${end}`}
           >
             {end < first && <ChevronLeft size={13} aria-hidden />}
-            {shortDay(end)}
+            <span className="gx-outside">窗口外 · </span>{shortDay(end)}
             {from > last && <ChevronRight size={13} aria-hidden />}
           </button>
         ) : (
@@ -195,10 +195,9 @@ export function Gantt({
     () => ganttWindow(today, effectiveWeek, cols),
     [today, effectiveWeek, cols],
   )
-  const riskCount = useMemo(
-    () => filtered.filter(req => ganttFacts(req, today, versions).risk).length,
-    [filtered, today, versions],
-  )
+  const scope = useMemo(() => filtered.map(req => ganttFacts(req, today, versions)), [filtered, today, versions])
+  const riskCount = scope.filter(item => item.risk).length
+  const unknown = scope.filter(item => !item.end).length
   const entries = useMemo(
     () => sortGanttEntries(rows.map(req => ganttFacts(req, today, versions))),
     [rows, today, versions],
@@ -260,7 +259,7 @@ export function Gantt({
       {!rows.length ? (
         <Empty
           title="没有符合条件的风险需求"
-          detail="关闭风险筛选后可查看其他需求。"
+          detail={'已识别风险 0 条。'+(unknown ? '另有 '+unknown+' 条缺少日期，无法判断。' : '')+'关闭风险筛选后可查看其他需求。'}
           action="显示全部需求"
           onClick={() => onRisks(false)}
         />
@@ -322,6 +321,7 @@ export function Gantt({
         )}
         <span className="grow" />
         <span>{pendingCount} 条待确定</span>
+        {risks&&unknown>0?<span>{unknown} 条缺日期未计风险</span>:unknown>pendingCount&&<span>{unknown-pendingCount} 条未记录实际提测</span>}
         <Link icon={Inbox} onClick={onPool}>
           需求池
         </Link>

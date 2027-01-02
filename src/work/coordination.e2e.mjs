@@ -326,7 +326,15 @@ test('联调开着时 CI 失败撤掉旧建议，保留手写内容，切换提�
   assert.equal(await active.getAttribute('aria-selected'),'true')
   await search.fill('');await toggle.click()
   assert.equal(await active.getAttribute('aria-selected'),'true')
-  await button(page,'导出合同').click()
+  const original=button(page,'导出合同')
+  for(const openSource of [()=>original.press('Enter'),()=>page.locator('tr').filter({has:original}).locator('td').first().click()]){
+    await openSource()
+    await page.getByRole('heading',{name:r.title,exact:true}).waitFor()
+    await button(page,'返回我的任务').click()
+    await original.and(page.locator(':focus')).waitFor()
+    assert.equal(await active.getAttribute('aria-selected'),'true')
+  }
+  await button(page,'交付 · 导出合同').press('Enter')
   const dialog=page.getByRole('dialog').last()
   const code=dialog.getByLabel('提交标识',{exact:true}),evidence=dialog.getByLabel('自测说明',{exact:true})
   await code.waitFor();assert.equal(await code.inputValue(),'c1');assert.match(await evidence.inputValue(),/CI 通过/)

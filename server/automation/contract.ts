@@ -2,7 +2,7 @@
 import { z } from 'zod'
 export const WORKFLOW_PROTOCOL='awf/1' as const
 // Additive profile fields require explicit support even on the same protocol.
-export const PROFILE_FEATURES={hostedProfile:true,assistAction:true,runnerPreflight:true,inspectAllocation:true} as const
+export const PROFILE_FEATURES={hostedProfile:true,assistAction:true,previewRestore:true,runnerPreflight:true,inspectAllocation:true,emptyClaimReceipt:true,projectBrief:true} as const
 export {runnerBlocks,type RunnerBlock} from '../../src/extra/runner-status.ts'
 // Intake can check stored text. Parsed office and PDF output is counted by the Worker.
 export const MATERIAL_LIMITS={files:64,images:8,imageBytes:4_000_000,totalBytes:8_000_000,textBytes:128_000,totalTextBytes:1_500_000} as const
@@ -27,12 +27,19 @@ export const CAPABILITIES = ['propose', 'request', 'schedule', 'plan', 'develop'
 export type Capability = typeof CAPABILITIES[number]
 export const MEMORY_CAPABILITIES: readonly Capability[] = ['read', 'plan', 'develop', 'fix', 'verify', 'request', 'schedule', 'accept']
 export const actions = ['plan', 'develop', 'fix', 'verify', 'maintain'] as const
+// Product acceptance uses its own authorization and receipt, never an execution lease.
+export const dispatchActions = [...actions,'accept'] as const
 export const kinds = ['requirement', 'task', 'bug', 'maintenance'] as const
 export const templateKinds=['requirement','bug','incident','maintenance'] as const
 export type TemplateKind=typeof templateKinds[number]
 export type Action = typeof actions[number]
 export type Kind = typeof kinds[number]
 export const id = z.string().trim().min(1).max(128)
+export const briefQuery=z.strictObject({kind:z.enum(kinds).optional(),id:id.optional(),riskOffset:z.int().nonnegative().optional()})
+  .refine(p=>!!p.kind===!!p.id,{path:['id']})
+// The query string encodes the offset as text. Keep kind/id paired in both transports.
+export const briefHttpQuery=z.strictObject({...briefQuery.shape,
+  riskOffset:z.string().regex(/^(0|[1-9]\d*)$/).transform(Number).optional()}).pipe(briefQuery)
 export const knowledgeQuery = z.strictObject({
   phase:z.enum(['intro','live','plan']), q:z.string().trim().max(120).optional(), id:id.optional(),
   work:z.strictObject({kind:z.enum(kinds),id}).optional(), offset:z.int().nonnegative().optional(),
@@ -58,6 +65,7 @@ export const executionProfile = z.strictObject({
   worker:alias,repository:alias,environment:alias,base:commitId,ends:labels,
   hosted:z.strictObject({project:z.uuid(),provider:alias,target:id,expiresAt:z.iso.datetime({offset:true})}).optional(),
   assistAction:z.enum(['develop','plan']).optional(),
+  previewRestore:z.literal(true).optional(),
   waitDraft:z.literal(true).optional(),
   documents:z.array(z.enum(['pdf','doc','docx','xlsx','pptx'])).max(5).optional(),
   routine:z.strictObject({ruleId:id,repair:z.boolean()}).optional(),
@@ -83,6 +91,15 @@ export const autonomousOrder = z.strictObject({repository:alias,environment:alia
   budget:z.strictObject({limit:z.number().positive(),unit:z.string().trim().min(1).max(32).regex(/^[^\u0000-\u001F\u007F-\u009F]+$/)}).optional()})
 export const runRef = { id, revision, lease: id }
 export const objectRef = { id, revision }
+// A push is a hint for one exact revision, never a lease or an authority.
+export const dispatchTarget=z.strictObject({...objectRef,kind:z.enum(kinds),action:z.enum(actions)})
+export const dispatchNotice=z.union([dispatchTarget,z.strictObject({...objectRef,kind:z.literal('requirement'),action:z.literal('accept')})])
+export const dispatchRequest=z.strictObject({actions:z.array(z.enum(dispatchActions)).min(1).max(dispatchActions.length),
+  afterParallelDelivery:z.literal(true).optional(),
+  ends:labels.min(1).optional(),profile:executionProfile.optional(),instance:z.uuid().optional(),...scope,
+  timeoutSeconds:z.int().min(1).max(900).optional()})
+export type DispatchRequest=z.infer<typeof dispatchRequest>
+export type DispatchTarget=z.infer<typeof dispatchTarget>
 const proof = { build: z.string().trim().min(1).max(256), round: revision, pass: z.boolean() }
 const repairProof=z.strictObject({code:commitId,build:proof.build,evidence:note})
 const routineResult=z.strictObject({ruleId:id,occurrence:revision,check:z.enum(['passed','failed']),checkEvidence:note,
@@ -128,7 +145,7 @@ export const commands = {
     preview: remarks, expiresAt: z.iso.datetime({offset:true}).optional(), environment: remarks, path: remarks, device: remarks, risk: remarks, repo: remarks,
     api:remarks, schema:remarks, basis:z.array(basis).max(64).optional(), criteria: z.array(note).max(32).optional() }),
   'workflow.integrate': z.strictObject({...objectRef, manifest:commitId, code:commitId, build:proof.build,artifactDigest:z.string().regex(/^[0-9a-f]{64}$/).optional(),
-    preview:z.url().max(1024), evidence:note, expiresAt:z.iso.datetime({offset:true}), risk:remarks}),
+    preview:z.url().max(1024), evidence:note, expiresAt:z.iso.datetime({offset:true}), risk:remarks,restoreFrom:z.uuid().optional()}),
   'workflow.review': z.strictObject({...objectRef, manifest:commitId,code:commitId,build:proof.build,providerStamp:z.string().regex(/^[0-9a-f]{64}$/).optional(),
     checks:z.array(z.strictObject({id,pass:z.boolean(),evidence:note})).min(1).max(32), returnTo:id.optional()}),
   'task.resume': z.strictObject({...objectRef,reason:note,declined:z.boolean().optional()}),
@@ -238,18 +255,22 @@ export const agentCommands = {
     progress:note.optional(),next:remarks,risk:remarks }),
   'agent.ackMention': z.strictObject({id,comment:z.uuid()}),
   'agent.replyMention': z.strictObject({...objectRef,comment:z.uuid(),body:note}),
-  'agent.discussionTargets': z.strictObject({id,run:z.strictObject(runRef).optional(),name:id.optional()}),
+  'agent.discussionTargets': z.strictObject({id,run:z.strictObject(runRef).optional(),name:id.optional(),withRoles:z.boolean().optional()}),
   'agent.heartbeat': z.strictObject({ mode: z.enum(['interactive','scheduled','daemon']) }),
   'automation.claim': z.strictObject({ ...objectRef, kind: z.enum(kinds), action: z.enum(actions).optional(),
     resumeReason:note.optional(), profile:executionProfile.optional(), instance:z.uuid().optional(), ...scope }),
-  'automation.next': z.strictObject({ actions: z.array(z.enum(actions)).min(1).max(actions.length).optional(), profile:executionProfile.optional(), instance:z.uuid().optional(), ...scope }),
-  'automation.renew': z.strictObject(runRef),
+  'automation.next': z.strictObject({ actions: z.array(z.enum(actions)).min(1).max(actions.length).optional(), profile:executionProfile.optional(), instance:z.uuid().optional(),
+    keepEmptyReceipt:z.literal(true).optional(), dispatch:dispatchTarget.optional(), ends:dispatchRequest.shape.ends, ...scope }),
+  'automation.renew': z.strictObject({...runRef,dispatchHeartbeat:z.strictObject({
+    dispatch:dispatchTarget,expiresAt:z.iso.datetime({offset:true}),until:z.iso.datetime({offset:true}),
+  }).optional()}),
   'automation.progress': z.strictObject({ ...runRef, progress: note, next: remarks, risk: remarks, activeMs:z.int().nonnegative().optional(),
     costFinal:z.literal(true).optional(),costEvidence:id.optional(),materialReceipt:materialReceipt.optional(),verificationBlock:id.optional(),...reportedCost }),
   'automation.settleCost':z.strictObject({id:z.uuid(),round:z.int().positive(),cost:amount,costUnit:meterUnit,evidence:id}),
   'automation.handoff': z.strictObject({ ...runRef, summary: note, next: note, risk: remarks, evidence: note.optional() }),
   'automation.release': z.strictObject({ ...runRef, reason: note, verificationBlock:id.optional() }),
   'automation.fail': z.strictObject({ ...runRef, reason: note, retryable: z.boolean().optional(), category:z.enum(['compile','test','conflict','environment','approval','interrupted','coverage']).optional(),
+    unreadMaterials:z.strictObject({contentId:materialHash,position:z.int().positive().optional(),notStarted:z.literal(true),effects:z.literal('none')}).optional(),
     transient:z.strictObject({cause:z.enum(['rate_limit','network','capacity']),stopped:z.literal(true),effects:z.literal('none'),
       evidence:z.string().trim().max(256).regex(/^awf:[a-f0-9-]{36}:[1-9][0-9]*:[a-f0-9]{64}$/),delaySeconds:z.int().min(1).max(3600).optional()}).optional(),
     draft:commitId.optional(),rework:z.strictObject({manifest:commitId,task:id}).optional() }),
@@ -299,7 +320,7 @@ export const agentCommands = {
   }),
   'automation.requirementTestDate': z.strictObject({ ...objectRef, expectedTestDate: z.union([z.iso.date(), z.literal('')]) }),
   'automation.requirementComment': commands['requirement.comment'],
-  'automation.requirementAccept': z.strictObject({ ...objectRef, evidence: z.string().trim().max(8000).optional() }),
+  'automation.requirementAccept': z.strictObject({ ...objectRef, dispatched:z.literal(true).optional(), evidence: z.string().trim().max(8000).optional() }),
   'automation.requirementReopenAccept': z.strictObject({ ...objectRef, reason: note }),
   'automation.taskFeedback': z.strictObject({
     ...objectRef,

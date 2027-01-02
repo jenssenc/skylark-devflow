@@ -301,6 +301,8 @@ test('通知 · 原文与当前讨论是同一需求，仍能定位新回复并�
   await app.act('requirement.comment',{...ref(first),body:'汇率以开票日为准'},peer)
   await button(detail,'查看 2 条新消息').waitFor()
   const scroller=detail.locator('.bodyScroll')
+  // The count arrives before the Markdown renderer. Start only after the long reply is visible.
+  await detail.locator('.comment').filter({hasText:'逐条核对金额。'}).first().waitFor()
   const offset=await scroller.evaluate(el=>(el.scrollTop=64,el.scrollTop))
   assert.ok(offset>0)
   await button(page,/^通知，2 条未读讨论/).click()
@@ -366,7 +368,7 @@ test('通知 · 从有筛选的我的任务直达等我决定，返回保留两�
   await shortcut.press('Enter')
   await page.getByRole('tab',{name:/^等我决定/,selected:true}).waitFor()
   assert.equal(await search.inputValue(),'')
-  await page.locator('.taskTable tbody tr').filter({hasText:question.title}).locator('td').nth(2).click()
+  await page.locator('.taskTable tbody tr').filter({hasText:question.title}).locator('.mine-row-act').click()
   await button(page.getByRole('dialog'),request.id+' · '+request.title).click()
   await page.getByRole('heading',{name:request.title}).waitFor()
   await button(page,'返回我的任务').click()
@@ -415,4 +417,32 @@ test('通知 · 创建项目后未读隔离，一次后退回原项目，再前�
   await page.goForward()
   await button(page,/通知，0 条未读讨论/).waitFor()
   assert.equal(page.url(),created)
+})
+
+test('通知 · 直接查看详情与需求提测自动同步消除铃铛提醒',local,async t=>{
+  const app=await session(t),open=await web(t)
+  const dev=await app.newUser('sync-ui-dev','周情','dev')
+  const peerPm=await app.newUser('sync-ui-pm','协作产品','pm')
+  const pmUser=(await app.view()).user
+  const version=(await app.act('version.create',{name:'1.9.1',date:'2030-09-01'})).name
+  const req=await app.act('requirement.create',{
+    version,title:'直开与提测自动消提醒',criteria:['已同步'],
+    desc:`@${pmUser.name} 请核对预期范围`,
+    bodyMarks:{mentions:[{id:pmUser.id,start:0,end:pmUser.name.length+1}]},
+  },peerPm)
+  const claimed=await app.act('requirement.claim',{...ref(req),expectedTestDate:'2030-08-20'},dev)
+  const page=await open(app,'board')
+  await button(page,/通知，0 条未读讨论，1 条提测日期通知，1 条提到了你/).waitFor()
+  // 直接从看板打开需求详情，无需从铃铛点进，本人提测通知与正文 @ 自动消未读
+  await page.getByText('直开与提测自动消提醒').first().click()
+  await page.getByRole('heading',{name:'直开与提测自动消提醒'}).waitFor()
+  await button(page,'通知，0 条未读讨论').waitFor()
+  // 返回看板后，研发改期产生新的提测通知；随后研发直接交付并联调提测，铃铛自动清零
+  await page.keyboard.press('Escape')
+  const changed=await app.act('requirement.testDate',{...ref(claimed),expectedTestDate:'2030-08-22'},dev)
+  await button(page,/通知，0 条未读讨论，1 条提测日期通知/).waitFor()
+  const task=await app.act('task.create',{req:changed.id,revision:changed.revision,title:'功能开发',end:'前端',owner:'周情'},dev)
+  const delivered=await app.act('task.deliver',{...ref(task),code:'rev-sync',build:'b-sync',evidence:'自测通过'},dev)
+  await app.act('task.integrate',ref(delivered),dev)
+  await button(page,'通知，0 条未读讨论').waitFor()
 })

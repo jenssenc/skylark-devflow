@@ -70,7 +70,7 @@ export function ganttFacts(req: Requirement, today: string, versions: Entity[]):
   const tone: GanttTone = actual ? 'done' : late ? 'late' : after ? 'after' : end ? 'plan' : 'none'
   const risk = Boolean(late || after)
   const note = [late ? `逾期 ${late} 天` : '', after ? '晚于发版' : ''].filter(Boolean).join(' · ')
-  const tag = actual ? '已提测' : note || (target === today ? '今天提测' : req.stage)
+  const tag = actual ? '已提测' : !active ? '未记录实际提测' : !end ? '提测日待定' : note || (target === today ? '今天提测' : req.stage)
   return { req, start, target, actual, end, release, tone, risk, late, after, tag, active }
 }
 

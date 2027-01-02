@@ -1,3 +1,4 @@
+import {useDevflow} from '../../client'
 import {createContext, useContext, type ReactNode, useState} from 'react'
 import {FileText, History, Link2, RotateCcw} from 'lucide-react'
 import type {KnowledgeContent, KnowledgeEntry, KnowledgePhase, KnowledgeView} from '../../knowledge'
@@ -45,6 +46,7 @@ export function Source({row,preview=false}:{row:KnowledgeEntry;preview?:boolean}
 }
 export function Versions({row,compact=false}:{row:KnowledgeEntry;compact?:boolean}){
   const {kb,edit}=useLibrary()
+  const {navigate,data}=useDevflow()
   const [shown,show]=useState(false)
   const history=kb.history[row.id]??[]
   return <>
@@ -58,11 +60,11 @@ export function Versions({row,compact=false}:{row:KnowledgeEntry;compact?:boolea
           <p className="kbText">{r.body}</p><Cases row={r}/>
           {(r.doc||r.section)&&<small>{[r.doc,r.section].filter(Boolean).join(' · ')}</small>}
           {r.excerpt&&<small className="kbExcerpt">{r.excerpt}</small>}
-          {kb.manage&&r.lesson&&<details>
-            <summary>原需求 {r.lesson.req} · {r.lesson.count} 次 · 回放依据</summary>
+          {kb.manage&&r.lesson&&<div className="fields">
+            <b>回放依据 · {r.lesson.count} 次　{data.requirements.some(item=>item.id===r.lesson!.req)?<Link onClick={()=>navigate('detail',r.lesson!.req)}>原需求 {r.lesson.req}</Link>:'原需求 '+r.lesson.req}</b>
             <small>{r.lesson.sources.join('、')}</small>
             {r.lesson.replay&&<p className="kbText">{dateTime(r.lesson.replay.at)} · {r.lesson.replay.evidence}</p>}
-          </details>}
+          </div>}
         </section>
       </div>)}{!history.length&&<small>暂无更早的版本。</small>}</div>
     </Modal>}

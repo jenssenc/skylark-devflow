@@ -214,19 +214,11 @@ export function AccountPage(){
             <div className="df-ac-head">
               <h3>平台治理入口</h3>
               <span className="pill violet">仅平台管理员可见</span>
-              <span className="grow"/>
-              <Link icon={ArrowUpRight} onClick={()=>select('admin')}>查看平台治理分区</Link>
             </div>
-            <div className="df-ac-pad">
-              <div className="df-ac-line">
-                <div className="df-ac-linelabel">
-                  <b>用户管理、角色权限与管理审计记录</b>
-                  <small>平台治理权限与项目内角色分开管理，仅平台管理员可见并可访问</small>
-                </div>
-                <div className="df-ac-lineval">
-                  <Btn icon={ShieldCheck} onClick={()=>go('admin')}>打开平台管理</Btn>
-                </div>
-              </div>
+            <div className="df-ac-pad row wrap">
+              <Btn icon={Users} onClick={()=>go('admin')}>管理用户</Btn>
+              <Btn icon={ShieldCheck} onClick={()=>go('admin','roles')}>管理角色</Btn>
+              <Btn icon={History} onClick={()=>go('admin','audit')}>查看审计</Btn>
             </div>
           </section>}
           <section className="panel">
@@ -404,23 +396,21 @@ export function AccountPage(){
             <div className="df-ac-head">
               <h3>平台治理</h3>
               <span className="pill violet">仅平台管理员可见</span>
-              <span className="grow"/>
-              <Btn variant="primary" icon={ShieldCheck} onClick={()=>go('admin')}>打开平台管理</Btn>
             </div>
             <div className="df-ac-pad df-ac-stack">
-              <Alert tone="info" title="权限隔离">平台管理权限与项目内角色分别授予。普通项目管理员、产品和研发成员无法看到此分区，直接访问管理接口会返回 403。</Alert>
+              <small>平台管理权限与项目内角色分别授予。</small>
               <div className="df-ac-grid">
                 <button type="button" className="df-ac-cardbtn" onClick={()=>go('admin')}>
                   <span className="tile blue"><Users size={18}/></span>
-                  <div><b>用户管理</b><small>创建或停用平台账号、重置密码并配置所属项目成员身份</small></div>
+                  <div><b>管理用户</b><small>创建或停用平台账号、重置密码并配置所属项目成员身份</small></div>
                 </button>
                 <button type="button" className="df-ac-cardbtn" onClick={()=>go('admin','roles')}>
                   <span className="tile violet"><ShieldCheck size={18}/></span>
-                  <div><b>角色与权限</b><small>新建或调整自定义角色，查看项目权限和可委托的 Agent 能力</small></div>
+                  <div><b>管理角色</b><small>新建或调整自定义角色，查看项目权限和可委托的 Agent 能力</small></div>
                 </button>
                 <button type="button" className="df-ac-cardbtn" onClick={()=>go('admin','audit')}>
                   <span className="tile gray"><History size={18}/></span>
-                  <div><b>管理审计记录</b><small>按时间核对账号启停、角色变更与跨项目授权操作记录</small></div>
+                  <div><b>查看审计</b><small>按时间核对账号启停、角色变更与跨项目授权操作记录</small></div>
                 </button>
               </div>
             </div>

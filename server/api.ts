@@ -1,5 +1,6 @@
-import {readFile} from 'node:fs/promises'
+import {readFile,stat} from 'node:fs/promises'
 import {join} from 'node:path'
+import {fileURLToPath} from 'node:url'
 import send from '@fastify/send'
 import compress from '@fastify/compress'
 import {constants} from 'node:zlib'
@@ -117,6 +118,17 @@ export function createApi(db:Database,{localDemo=false,secure=false,allowedOrigi
   api.get('/api/admin',req=>directory(db,req))
   api.post('/api/admin',req=>administer(db,req))
   api.get('/api/bootstrap',async()=>({localDemo:localDemo&&!!(await db.query('SELECT 1 FROM df_principal WHERE local_demo')).rowCount}))
+  // Only a local human in the demo can copy same-machine entry points.
+  // Never advertise the server's filesystem to a team, proxy or Agent.
+  api.get('/api/local-connector',async req=>{
+    const actor=await session(db,req)
+    if(!localDemo||team||secure||actor.kind!=='human'||actor.project_id||
+      !['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.ip)||!['127.0.0.1','localhost','[::1]'].includes(req.hostname)||
+      ['forwarded','x-forwarded-for','x-forwarded-host','x-real-ip'].some(h=>req.headers[h]))return {}
+    const directory=fileURLToPath(new URL('../connector',import.meta.url))
+    for(const file of ['mcp.ts','cli.ts','wake.ts'])if(!await stat(join(directory,file)).then(s=>s.isFile(),()=>false))return {}
+    return {directory,node:process.execPath}
+  })
   api.post('/api/login',async(req,reply)=>{
     const p=z.strictObject({username,password:z.string().max(128)}).parse(req.body)
     const key=req.ip+'/'+p.username
@@ -205,7 +217,7 @@ export function createApi(db:Database,{localDemo=false,secure=false,allowedOrigi
   api.post('/api/projects/:id/agents/:agentId/rotate',req=>membership(db,req,'rotate'))
   api.delete('/api/projects/:id/agents/:agentId',req=>membership(db,req,'revoke'))
   const workHours=installHours(api,db)
-  registerEvents(api,db)
+  registerEvents(api,db,sourceFile)
   registerRetention(api,db)
   registerRunners(api,db,sourceFile)
   registerInsights(api,db,sourceFile)

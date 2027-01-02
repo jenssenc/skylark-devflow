@@ -2,13 +2,13 @@ import {Section} from './Section'
 import {useState} from 'react'
 import {Alert,Checkbox,Select} from '../ui'
 import {useWork} from './context'
-import {Fact,Reference,Sheet,useFields} from './controls'
+import {Fact,RecordLink,Reference,Sheet,useFields} from './controls'
 import {canHandoff,canRedirect,canWork,dependencies,stamp,type Entity,type Requirement,type Task} from './model'
 import {useExpiry} from './expiry'
 import {brief} from './brief'
 import {useRevision} from './revision'
 
-export function HandoffNote({entry:h}:{entry:Entity}){
+function HandoffNote({entry:h}:{entry:Entity}){
   return <div className="work-overlap">
     <b>{h.workId} · {h.by} 交回{h.previousOwner&&h.previousOwner!==h.by?'（原负责人 '+h.previousOwner+'）':''}</b>
     <small>{stamp(h.time,true)} · 任务修订 {h.workRevision} · {h.reason}</small>
@@ -19,10 +19,22 @@ export function HandoffNote({entry:h}:{entry:Entity}){
 }
 export function HandoffNotes({task}:{task:Task}){
   const {data}=useWork()
-  const entries=data.handoffs.filter(h=>h.kind==='task'&&h.workId===task.id&&!h.runId).reverse()
+  return <HandoffList entries={data.handoffs.filter(h=>h.kind==='task'&&h.workId===task.id&&!h.runId)}/>
+}
+export function HandoffList({entries}:{entries:Entity[]}){
   if(!entries.length)return null
+  // Different tasks can still have independent handoffs. Only move older notes for the same item.
+  const latest=new Map<string,Entity>(),older:Entity[]=[]
+  for(const h of entries.toReversed()){
+    const key=h.kind+'/'+h.workId
+    if(latest.has(key))older.push(h)
+    else latest.set(key,h)
+  }
+  const note=(h:Entity)=><HandoffNote key={h.id} entry={h}/>
   return <Section title={<>人工交接 · {entries.length}</>}>
-    {entries.map(h=><HandoffNote key={h.id} entry={h}/>)}</Section>
+    {Array.from(latest.values(),note)}
+    {older.length>0&&<RecordLink title={'往次交接 · '+older.length+' 条'}>{older.map(note)}</RecordLink>}
+  </Section>
 }
 export function RedirectDialog({req,task,back}:{req:Requirement,task:Task,back:()=>void}){
   const {data,members,user,act,close,notify}=useWork()

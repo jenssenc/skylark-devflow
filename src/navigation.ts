@@ -1,4 +1,4 @@
-import {useCallback, useLayoutEffect, useMemo, useState} from 'react'
+import {useCallback, useLayoutEffect, useMemo, useRef, useState} from 'react'
 
 type Page = {page:string,id:string}
 export type NavigationMode = 'link'|'menu'|'replace'|'related'
@@ -40,7 +40,12 @@ export function capturePosition(){
   const title=modal?.getAttribute('aria-labelledby')
   const dialogTitle=title&&document.getElementById(title)?.textContent?.trim()
   const positions=scrollers.flatMap(selector=>Array.from(document.querySelectorAll(selector),(element,index)=>({selector,index,top:element.scrollTop,left:element.scrollLeft})))
-  return {name,dialog,dialogTitle,positions}
+  const group=active?.closest<HTMLElement>('[data-gate-group]')
+  const gate=group&&active?{
+    key:group.dataset.gateGroup,id:active.getAttribute('data-gate-id'),
+    row:[...group.querySelectorAll('[data-gate-id]')].indexOf(active),top:group.scrollTop,
+  }:undefined
+  return {name,dialog,dialogTitle,positions,gate}
 }
 
 export type BoardViewMode = 'board'|'list'|'gantt'
@@ -66,7 +71,7 @@ export function saveBoardView(mode:BoardViewMode,userId?:string) {
 }
 
 type Visit = Page & {
-  key:string,depth:number,parent?:string,values:Map<string,unknown>,position?:ReturnType<typeof capturePosition>,label?:string
+  key:string,depth:number,parent?:string,values:Map<string,unknown>,position?:ReturnType<typeof capturePosition>,label?:string,guard?:()=>void
 }
 export function readRoute(){
   const [page,part]=location.hash.slice(1).split('/')
@@ -77,6 +82,7 @@ export function readRoute(){
 
 export function useNavigation(scope:string,restoreProject:()=>void){
   const [address,setAddress]=useState(readRoute)
+  const requestedReturn=useRef<string|undefined>(undefined)
   const visits=useMemo(()=>new Map<string,Visit>(),[scope])
   const visit=useMemo<Visit>(()=>visits.get(address.key)??{...address,depth:0,values:new Map()},[visits,address])
   const origin=visit.parent?visits.get(visit.parent):undefined
@@ -88,16 +94,33 @@ export function useNavigation(scope:string,restoreProject:()=>void){
   useLayoutEffect(()=>{
     visits.set(visit.key,visit)
     if(!history.state?.devflowVisit)history.replaceState({devflowVisit:visit.key},'')
-    const restoreVisit=()=>{syncRoute();restoreProject()}
+    let returning=false
+    const restoreVisit=()=>{
+      if(returning&&history.state?.devflowVisit===visit.key){returning=false;return}
+      const destination=visits.get(history.state?.devflowVisit)
+      // A form already handles explicit close/save. Only intercept the browser's own history step.
+      const requested=destination&&requestedReturn.current===destination.key
+      requestedReturn.current=undefined
+      if(!requested&&visit.guard&&destination&&destination.depth!==visit.depth){
+        // Restore the original visit before displaying the same discard prompt.
+        returning=true
+        history.go(visit.depth-destination.depth)
+        visit.guard()
+        return
+      }
+      syncRoute();restoreProject()
+    }
+    const hashChanged=()=>{if(!returning)syncRoute()}
     window.addEventListener('popstate',restoreVisit)
-    window.addEventListener('hashchange',syncRoute)
+    window.addEventListener('hashchange',hashChanged)
     return ()=>{
       window.removeEventListener('popstate',restoreVisit)
-      window.removeEventListener('hashchange',syncRoute)
+      window.removeEventListener('hashchange',hashChanged)
     }
   },[visit,visits,syncRoute,restoreProject])
   const returnTo=useCallback((target?:Visit)=>{
     if(!target||history.state?.devflowVisit!==visit.key||target.depth>=visit.depth)return false
+    requestedReturn.current=target.key
     history.go(target.depth-visit.depth)
     return true
   },[visit])
@@ -147,6 +170,22 @@ export function restorePosition(saved:ReturnType<typeof capturePosition>){
     const el=document.querySelectorAll(selector)[index]
     if(el){el.scrollTop=top;el.scrollLeft=left}
   }
+  if(saved.gate){
+    // A requirement can occur in several check groups. Restore by group + item,
+    // then fall back to its neighbour when the latest check resolved that item.
+    const {key,id,row,top}=saved.gate
+    const lists=Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"] [data-gate-group]'))
+    const list=lists.find(node=>node.dataset.gateGroup===key)
+    if(list)list.scrollTop=top
+    const rows=Array.from(list?.querySelectorAll<HTMLElement>('[data-gate-id]')??[])
+    const same=rows.find(item=>item.dataset.gateId===id)
+    const target=same??rows[Math.min(row,rows.length-1)]??document.querySelector<HTMLElement>('[data-recheck]')
+    if(target){
+      target.scrollIntoView({block:'nearest',inline:'nearest'})
+      target.focus({preventScroll:true})
+    }
+    return
+  }
   if(saved.name){
     const scope=saved.dialog?'[role="dialog"]':'.canvas'
     const target=Array.from(document.querySelector(scope)?.querySelectorAll<HTMLElement>(actionSelector)??[])
@@ -165,6 +204,7 @@ export function useRestorePosition(visit:Visit,loading:boolean){
       // A linked evaluation reopens from the route in an effect. A frame
       // between the two portals must not consume the saved discussion link.
       if(saved.dialog&&(visit.values.has('resume')||saved.name?.startsWith('discussion/'))&&!document.querySelector('[role="dialog"]'))return
+      if(saved.gate&&!document.querySelector('[role="dialog"] [data-recheck]'))return
       restorePosition(saved)
       delete visit.position
       observer.disconnect()

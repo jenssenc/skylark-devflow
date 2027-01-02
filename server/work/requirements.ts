@@ -13,7 +13,9 @@ import { active, agentCap, allow, canReceive, check, checkExecution, checkOwnerC
   required, requirement, requirements, revision, saveTask, stamp, text, touchTask, unblocked, unclaimedRequirement, plannedDay, completionTime,
   type Input, type Requirement, type Stage } from './model.ts'
 import {lookupScenario} from './scenarios.ts'
+import {mergeDrafts, unmergeDrafts} from './merge.ts'
 import { accept, criteria, deliver, scopeChanged } from './evidence.ts'
+import { acknowledgeActorWork, clearRequirementLifecycleNotices } from './notices.ts'
 
 function parentCriteria(raw:unknown,autonomous:boolean){
   const terms=criteria(raw)
@@ -230,7 +232,7 @@ function unschedule(ctx: Context, r: Requirement) {
   if(r.autonomy)r.history!.at(-1)!.withdrawnApproval=r.autonomy.approvedAt
   delete r.claimedAt
   delete r.expectedTestDate
-  delete r.testDateNotice
+  clearRequirementLifecycleNotices(ctx, r)
   delete r.testSubmittedAt
   delete r.acceptance
   delete r.autonomy
@@ -378,7 +380,11 @@ export function handleRequirement(ctx: Context, type: string, p: Input) {
   const r = requirement(ctx, p.id)
   if (type === 'requirement.edit' || type === 'requirement.comment' || type === 'requirement.prototype') contentRevision(r, p.revision)
   else revision(r, p.revision)
+  ensure(!r.mergedInto || type === 'requirement.read' || type === 'requirement.readRejection',
+    '原需求已并入 ' + r.mergedInto + '，请在合并后的需求上操作')
   switch (type) {
+    case 'requirement.merge': mergeDrafts(ctx, r, p, snapshot, prototypeRows); break
+    case 'requirement.unmerge': unmergeDrafts(ctx, r, snapshot); break
     case 'requirement.edit': edit(ctx, r, p); break
     case 'requirement.prototype': savePrototype(ctx, r, p); break
     case 'requirement.schedule': schedule(ctx, r, p); break
@@ -468,6 +474,7 @@ export function handleRequirement(ctx: Context, type: string, p: Input) {
       allow(ctx.actor.kind === 'human')
       const t = directExecution(ctx, r)
       deliver(ctx, r, t, p)
+      acknowledgeActorWork(ctx, r)
       return saveTask(ctx, r, t, 'task.deliver', '直接交付需求 · ' + t.code)
     }
     case 'requirement.claim': {
@@ -511,8 +518,11 @@ export function handleRequirement(ctx: Context, type: string, p: Input) {
     }
     case 'requirement.read':
       markDiscussion(ctx, r)
-      break
+      return r
     default: fail(400, '未支持的需求操作', 'UNKNOWN_COMMAND')
+  }
+  if (!['requirement.readRejection', 'requirement.readTestDate', 'requirement.comment'].includes(type)) {
+    acknowledgeActorWork(ctx, r)
   }
   return r
 }

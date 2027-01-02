@@ -1,4 +1,4 @@
-import {ChevronDown,TriangleAlert} from 'lucide-react'
+import {TriangleAlert} from 'lucide-react'
 import {MultiSelect} from '@arc/multi-select/multi-select'
 import {Checkbox} from '@arc/checkbox/checkbox'
 import {Input} from '@arc/input/input'
@@ -38,7 +38,7 @@ export function RoleScope({roles,rules=groups,selectedNames,compact=false}:{role
   return <details className="df-role-details">
     <summary>
       <span aria-live={compact?undefined:'polite'}>{inline?<span>{permissions[0]??'仅阅读'}</span>:<>项目权限 <b>{permissions.length}</b> 项</>}<span className="df-role-dot">·</span>Agent 能力 <b>{capabilities.length}</b> 项</span>
-      <span className="df-role-toggle">明细 <ChevronDown size={14} aria-hidden/></span>
+      <span className="df-role-toggle"><span>明细</span></span>
     </summary>
     <div className="df-role-scope">
       {selectedNames&&<div><b>已选角色</b><p>{selectedNames}</p></div>}
@@ -113,7 +113,7 @@ export function RoleFields({value,onChange,locked=false,labels=bases,rules=group
     </div>
     <details className="df-role-details">
       <summary><span aria-live="polite">{visibleCount?'已选 '+visibleCount+' 项权限':'仅项目阅读权限'}<span className="df-role-dot">·</span>Agent 能力 <b>{capabilities.length}</b> 项</span>
-        <span className="df-role-toggle">明细 <ChevronDown size={14} aria-hidden/></span></summary>
+        <span className="df-role-toggle"><span>明细</span></span></summary>
       <div className="df-role-scope"><div><b>可委托给外部 Agent</b><p>{capabilityNames(capabilities)}</p></div>
         <small>项目阅读权限始终保留。执行操作仍须满足任务归属、独立复验和本人签收条件。</small></div>
     </details>

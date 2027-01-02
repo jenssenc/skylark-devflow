@@ -5,7 +5,7 @@ import {Eye,SquareDashedMousePointer} from 'lucide-react'
 import {Alert,Checkbox,Select} from '../ui'
 import {useExpiry} from './expiry'
 import {BasisHistory,BasisLine,BasisList,ImpactAlert} from './BasisView'
-import {Btn,External,Fact,Sheet,useFields} from './controls'
+import {Btn,External,Fact,RecordLink,Sheet,useFields} from './controls'
 import {useWork} from './context'
 import {isPM,previewExpired,previewURL,stamp,type Requirement,type Task} from './model'
 import {executionHeld,relations,reviewCriteria} from './relations'
@@ -23,7 +23,7 @@ function previewWarning(item:Choice,now:number){
 function currentCandidate(item:Choice,live?:Requirement){
   const pinned=item.candidate,latest=live?.executionSummary
   return !pinned||!!latest?.verified&&pinned.manifest===latest.manifest&&pinned.build===latest.build&&
-    pinned.code===latest.code&&pinned.providerStamp===latest.providerStamp&&pinned.preview===latest.preview
+    pinned.code===latest.code&&pinned.providerStamp===latest.providerStamp&&pinned.preview===latest.preview&&pinned.reviewRun===latest.reviewRun
 }
 type CaptureSource=Parameters<typeof CaptureScenario>[0]['source']
 function View({item,mark,record}:{item:Choice,mark?:(region:string,device:string)=>void,record?:CaptureSource}){
@@ -144,12 +144,18 @@ function Comparison({r,item,compare,target,selectors}:{r:Requirement,item:Choice
       return
     }
     if(!valid||!editable)throw Error('请核对当前构建与验收条款')
-    await act('task.feedback',{...rev.ref,...(item.candidate&&{candidateBuild:item.candidate.build,manifest:item.candidate.manifest,providerStamp:item.candidate.providerStamp}),build:d?.build,code:d?.code,round:d?.round,reason:v.reason,criterion:v.criterion,path:v.path,device:v.device,region:v.region})
+    await act('task.feedback',{...rev.ref,...(item.candidate&&{candidateBuild:item.candidate.build,manifest:item.candidate.manifest,
+      providerStamp:item.candidate.providerStamp,reviewRun:item.candidate.reviewRun}),build:d?.build,code:d?.code,round:d?.round,reason:v.reason,criterion:v.criterion,path:v.path,device:v.device,region:v.region})
     close();notify('已将 '+item.label+' 退回返工')
   }
   return <Sheet title="预览交付" wide close={dismiss} label={editable?suggest?'提交提案':'退回返工':'完成'} danger={editable&&!suggest} disabled={editable&&(rev.changed||!valid||locked||newScope&&!maySuggest)} submit={editable?submit:dismiss}>
     <Fact label={r.id}>{r.title}</Fact>{selectors}
-    {item.candidate&&<Fact label="组合版本">{item.candidate.build} · {item.candidate.evidence}
+    {item.candidate&&<Fact label="组合版本">{item.candidate.previewRestored?<>
+      原构建已恢复并复验 · {item.candidate.build?.slice(0,14)}
+      <RecordLink title="恢复时的核对记录">
+        <p className="noteText">构建　{item.candidate.build}<br/>{item.candidate.evidence}</p>
+      </RecordLink>
+    </>:<>{item.candidate.build} · {item.candidate.evidence}</>}
       {item.candidate.expiresAt&&<small>　预览有效至 {stamp(item.candidate.expiresAt,true)}</small>}
       <DeliveryEvidence summary={item.candidate}/>
       {item.candidate.risk&&<small>遗留风险　{item.candidate.risk}</small>}

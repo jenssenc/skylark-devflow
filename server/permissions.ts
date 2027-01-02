@@ -11,6 +11,7 @@ function required(type:string,p:Record<string,any>,data?:ProjectData){
       if(action==='claim'||action==='deliver'||action==='finish')return []
       if(['comment','assist','resume'].includes(action))return ['discuss']
       if(action==='prototype')return ['request']
+      if(action==='merge'||action==='unmerge')return ['request','decide','plan']
       if(action==='accept')return ['accept']
       if(action==='move'&&p.stage==='待测试'&&p.before===undefined){
         const r=data?.requirements.find(r=>r.id===p.id)

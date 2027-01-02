@@ -11,7 +11,7 @@ import {operationKey,reserve,settleReservation,type Reservation} from './capacit
 import {checkBase} from './preflight.ts'
 import {localConfiguration,type OrderConfig,type OrderLocal} from './settings.ts'
 import {advanceEvents,canonical,eventClock,exact,externalNumber,withoutPreview} from './observations.ts'
-import {callProgram,inspectHosted,interruptedLocator,isHosted,registration,rejected,response,stage,unknown,
+import {callProgram,inspectHosted,interruptedLocator,isHosted,registration,rejected,reservationDenied,response,stage,unknown,
   type Locator,type Policy,type Request,type Stage} from './delivery-program.ts'
 import {authorization,inputs,prerequisites,resultOf,sealed,signedResult,type Authority} from './delivery-target.ts'
 
@@ -144,7 +144,7 @@ export async function deliver(session:Session,file:string,policyPath:string,runI
       const input=await loadJson(join(dir,action+'.json'))
       if(input===undefined)continue
       const row=stateSchema.parse(input)
-      if(row.action!==action||row.project!==record.project||!row.readOnly&&(!row.maximum||row.requestDigest!==hash(row.request))||
+      if(row.action!==action||row.project!==record.project||!row.readOnly&&(row.agentId!==row.owner||!row.maximum||row.requestDigest!==hash(row.request))||
         row.request.runId!==record.runId||row.request.manifest!==record.manifest||row.request.action!==action||
         row.request.project!==record.project||row.request.workId!==record.workId||row.request.code!==record.code||
         row.request.provider!==policy.provider||row.request.repository!==record.repository||row.request.environment!==record.environment||
@@ -210,7 +210,8 @@ export async function deliver(session:Session,file:string,policyPath:string,runI
       if(!current.intents.some(i=>i.action===row.action&&i.operationId===row.id&&i.requestDigest===row.requestDigest))continue
       try{
         const hint=await interruptedLocator(dir,row.action,row.id,row.requestDigest,
-          {externalId:row.externalId,pipelineId:row.last?.pipelineId,at:row.last?.at},receipt=>{
+          {externalId:row.externalId,pipelineId:row.last?.pipelineId,at:row.last?.at,
+            observations:row.observations??advanceEvents(undefined,row.last?.events??[])},receipt=>{
             resultOf(receipt,record,row.action,config,true,isHosted(policy)&&row.action==='pr')
           })
         recovered.set(row.action,hint)
@@ -218,13 +219,8 @@ export async function deliver(session:Session,file:string,policyPath:string,runI
     }
     const absence=(s:State)=>current.facts.findLast(event=>event.kind==='recovery'&&event.operationId===s.id&&event.outcome==='absent')
     const settled=(s:State)=>{
-      let outcome=signedResult(current,s.action,s.id)
-      if(outcome==='absent'&&!s.readOnly){
-        // A prior negative observation does not describe a later attempt,
-        // including the first reply which supplies its new external ID.
-        const fact=absence(s)
-        if(!fact||fact.eventId===s.priorAbsence||!(Date.parse(fact.at)>attemptTime(s)))outcome=undefined
-      }
+      const outcome=signedResult(current,s.action,s.id,s.readOnly?undefined:{
+        started:attemptTime(s),priorAbsence:s.priorAbsence,priorAbsenceAt:s.priorAbsenceAt})
       const hint=recovered.get(s.action)
       const externalId=s.externalId??hint?.externalId
       if(hint?.externalId&&s.externalId&&hint.externalId!==s.externalId||
@@ -239,7 +235,18 @@ export async function deliver(session:Session,file:string,policyPath:string,runI
       }
       return outcome
     }
-    const reserved=(s:State)=>current.intents.some(i=>i.action===s.action&&i.operationId===s.id&&i.requestDigest===s.requestDigest)
+    const reservationOf=(s:State)=>current.intents.find(i=>i.action===s.action&&i.operationId===s.id&&i.requestDigest===s.requestDigest)
+    const reserved=(s:State)=>!!reservationOf(s)
+    // Recheck even a cached negative reply from an older worker. Only the
+    // original bridge can prove absence locally. A successor needs a signed
+    // observation too, and neither may override a pending signed check.
+    const usableAbsence=(s:State,at:string,verified:ReturnType<typeof settled>)=>{
+      const start=reservationOf(s)?.reservedAt
+      if(!start||!(Date.parse(at)>Date.parse(start)))return false
+      if(s.readOnly)return verified==='absent'
+      if(verified!=='absent'&&(verified||absence(s)))return false
+      return Date.parse(at)>Math.max(attemptTime(s),Date.parse(s.priorAbsenceAt??s.created))
+    }
     const key=(s:State)=>operationKey('delivery',mine,runId,s.id,s.requestDigest)
     if(config.capacity){
       const cleared=mineOnly.filter(row=>{
@@ -314,6 +321,7 @@ export async function deliver(session:Session,file:string,policyPath:string,runI
       }
     }
     let intent:Request['mode']='query'
+    let retryReservation:string|undefined
     if(!state){
       if(mode!=='execute')throw rejected('找不到原操作，不会发起新的交付')
       const approvals=checkPrerequisites(current,action,policy)
@@ -346,16 +354,18 @@ export async function deliver(session:Session,file:string,policyPath:string,runI
       intent='cancel'
     }else if(mode==='retry'){
       if(state.status!=='absent'||state.last?.outcome!=='absent'||state.mode!=='query'||!state.idempotent||!permission.idempotent||
-          settled(state)==='confirmed'||settled(state)==='unknown'||
+          !usableAbsence(state,state.last.at,settled(state))||
           state.cancelRequested||state.externalId||state.attempts>=Math.min(state.maximum,permission.attempts))
         throw rejected('只有原号查询明确未发生且提供方支持幂等时才能重试',state.id)
       if(state.retryBasis!==retryBasis(state,policy.sha256))
         throw rejected('请先用原登记程序按原操作号重新查询本次执行结果',state.id)
       await checkRetryHistory(dir,state)
+      retryReservation=reservationOf(state)?.reservedAt
       state.priorAbsence=absence(state)?.eventId
       state.priorAbsenceAt=state.last.at
       intent='execute'
     }else if(mode==='execute'&&(state.status==='confirmed'||state.status==='cancelled'||state.status==='absent')){
+      if(state.status==='absent'&&(state.last?.outcome!=='absent'||!usableAbsence(state,state.last.at,settled(state))))throw unknown(state.id)
       return {runId,...report(state)}
     }
     // Reuse the original source attribution across PR, build and deployment.
@@ -401,15 +411,27 @@ export async function deliver(session:Session,file:string,policyPath:string,runI
     delete state.retryBasis
     // Keep the old, stopped PID marker until the next query actually starts.
     // A second interruption before spawn must still recover the raw receipt.
-    if(intent==='execute'&&!state.reserved)state.reserved=false
+    const firstReservation=intent==='execute'&&!state.reserved
+    if(firstReservation)state.reserved=false
     if(!state.history.length||state.history.at(-1)?.mode!==mode||intent==='execute')state.history.push({mode,actor:policy.agentId,at})
     await saveJson(path,state)
-    signal.throwIfAborted()
     if(intent==='execute'){
-      await reserveOperation(session,state)
+      const notSent=signal.aborted
+      try{
+        signal.throwIfAborted()
+        await reserveOperation(session,state)
+      }catch(error){
+        // A pause racing the first reservation must not leave a phantom
+        // external job. A retry, even if rejected, still has an original.
+        if(firstReservation&&(notSent||reservationDenied(error,state.id))){
+          await saveJson(join(dir,'unreserved-'+hash(state)+'.json'),state,true)
+          await unlink(path)
+        }
+        throw error
+      }
       state.reserved=true
       await saveJson(path,state)
-    }
+    }else signal.throwIfAborted()
     const fixed=state
     const deadline=Math.min(Date.parse(policy.expiresAt),Date.parse(config.upstream!.expiresAt),
       intent==='execute'?Date.parse((fixed.request.files as {expiresAt:string}).expiresAt):Infinity)
@@ -426,8 +448,9 @@ export async function deliver(session:Session,file:string,policyPath:string,runI
     // Capacity and local hashing can outlast a grant. Queries need the live
     // original reservation too, but never need authority to start a new job.
     current=await authorize()
-    if(!reserved(fixed))throw unknown(fixed.id)
-    const locator=current.intents.find(i=>i.action===action&&i.operationId===fixed.id)?.externalId
+    const reservation=reservationOf(fixed)
+    if(!reservation)throw unknown(fixed.id)
+    const locator=reservation.externalId
     const hint=recovered.get(action)
     const localId=fixed.externalId??hint?.externalId
     if(locator&&(mutating||localId&&locator!==localId))throw unknown(fixed.id)
@@ -435,9 +458,15 @@ export async function deliver(session:Session,file:string,policyPath:string,runI
       (await localConfiguration(file)).fingerprint!==fingerprint)throw rejected('操作前本机交付配置已变化',fixed.id)
     if(mutating){
       const result=signedResult(current,action,fixed.id)
+      if(!result&&absence(fixed))throw unknown(fixed.id)
+      if(mode==='retry'&&(!retryReservation||reservation.reservedAt!==retryReservation||fixed.priorAbsence&&result!=='absent'))throw unknown(fixed.id)
       if(result==='confirmed'||result==='unknown'||result==='absent'&&(intent==='cancel'||fixed.attempts===1||
         current.facts.findLast(e=>e.kind==='recovery'&&e.operationId===fixed.id)?.eventId!==fixed.priorAbsence))
         throw rejected('预留后原操作已有来源回读或状态未核清，请按原号补查',fixed.id)
+      // Persist the latest pre-launch sample with the PID. Even a provider
+      // clock ahead of this machine cannot settle a retry before it started.
+      if(result==='absent'&&reservation.recoveryAt&&Date.parse(reservation.recoveryAt)>Date.parse(fixed.priorAbsenceAt??fixed.created))
+        fixed.priorAbsenceAt=reservation.recoveryAt
       if(current.state!=='active'||!current.allowedActions.includes(action)||
         intent==='execute'&&canonical(checkPrerequisites(current,action,policy))!==canonical(fixed.request.approvals))
         throw rejected('预留后交付前提已变化',fixed.id)
@@ -467,9 +496,10 @@ export async function deliver(session:Session,file:string,policyPath:string,runI
       const saved=join(dir,action+'-'+hash(receipt)+'.receipt')
       await saveJson(saved,receipt,true)
       let outcome=resultOf(receipt,record,action,config,intent==='read',lookup)
+      const lastRead=hint?.at??state.last?.at
       if((priorCancelled||wasConfirmed||state.cancelRequested)&&outcome==='absent'||
         outcome==='absent'&&!state.readOnly&&!(Date.parse(receipt.at)>Math.max(attemptTime(state),Date.parse(state.priorAbsenceAt??state.created)))||
-        state.last&&Date.parse(receipt.at)<Date.parse(state.last.at)||
+        lastRead&&Date.parse(receipt.at)<Date.parse(lastRead)||
         outcome==='cancelled'&&!state.cancelRequested||Date.parse(receipt.at)<Date.parse(state.created)-60000)throw unknown(state.id)
       // A slow bridge can outlive a grant, or a contradictory signed fact
       // can arrive while it runs. Keep the raw receipt but do not let the
@@ -492,7 +522,8 @@ export async function deliver(session:Session,file:string,policyPath:string,runI
         outcome='unknown'
       }
       if(outcome==='confirmed'&&verified==='absent'||outcome==='absent'&&verified==='confirmed')throw unknown(state.id)
-      state.observations=advanceEvents(state.observations??advanceEvents(undefined,state.last?.events??[]),receipt.events)
+      if(outcome==='absent'&&!usableAbsence(state,receipt.at,verified))outcome='unknown'
+      state.observations=advanceEvents(hint?.observations??state.observations??advanceEvents(undefined,state.last?.events??[]),receipt.events)
       if(receipt.externalId)state.externalId=receipt.externalId
       state.last=receipt
       if(intent==='query'&&outcome==='absent'&&state.idempotent&&permission.idempotent&&state.request.program===policy.sha256)

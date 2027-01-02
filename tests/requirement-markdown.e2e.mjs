@@ -82,7 +82,8 @@ test('需求 Markdown E2E：一键填入模板、粘贴与拖拽图片、实时�
   await dialog.getByRole('button', { name: '创建需求' }).click()
   await dialog.waitFor({ state: 'hidden' })
 
-  await p.getByRole('button', { name: /需求正文支持 Markdown 与插图/ }).first().click()
+  // A draggable card groups its own date button. Enter on the card opens the requirement.
+  await p.getByRole('group', { name: /^需求正文支持 Markdown 与插图,/ }).press('Enter')
   const progressStyle = await p.locator('article.prose .progressnote').evaluate(el => {
     const s = getComputedStyle(el)
     return { size: parseFloat(s.fontSize), weight: Number(s.fontWeight) }

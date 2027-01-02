@@ -63,7 +63,8 @@
 .rpKind{font-size:13px;font-weight:400;gap:6px;color:var(--text-secondary)}
 .rpGallery button.rpAdd[data-rental-arc-button]{color:var(--accent-strong,var(--brand));border-color:color-mix(in srgb,var(--accent-strong,var(--brand)) 26%,var(--surface));background:var(--surface);padding-inline:13px;height:33px;font-size:13px}
 .rpGallery button.rpAdd:hover{background:var(--accent-soft)}
-.rpViewer{container:rpViewer / inline-size;margin:0 0 13px;border:1px solid var(--border);border-radius:var(--edge);overflow:hidden}
+.rpViewer{container:rpViewer / inline-size;margin:0 0 13px;border:1px solid var(--border);border-radius:var(--edge);overflow:hidden;user-select:none;-webkit-user-select:none}
+.rpViewer .rpEmpty{user-select:text;-webkit-user-select:text}
 .rpFrameTools{background:var(--surface-muted);border-bottom:1px solid var(--border-subtle);padding:5px 12px;gap:6px;flex-wrap:wrap}
 .rpDevices{gap:4px}
 .rpFrameTools button[data-rental-arc-button]{font-size:13px;font-weight:400;gap:7px;min-height:30px;height:30px;padding:0 12px;color:var(--foreground)}
@@ -84,6 +85,11 @@
 .rpViewer:is(:fullscreen,[popover]) .rpCanvas .rpStage{height:100%;min-height:0}
 @media(max-width:620px){.rpViewer:is(:fullscreen,[popover])>:is(.rpFrameTools,.rpNavigator){padding-inline:4px}}
 .rpNavigator{border-top:1px solid var(--border-subtle);margin-inline:10px;display:flex;align-items:center;gap:8px;padding:6px 4px}
+.rpNavigator>.pick{max-width:calc(100% - 80px)}
+@container rpViewer (max-width:540px){
+ .rpNavigator>.pick{flex:1}
+ .rpNavigator>.pick+.rpSteps{display:none}
+}
 .rpNavigator button.iconbtn[data-rental-arc-button]{flex:none;width:32px;min-width:32px;height:32px;min-height:32px}
 .rpSteps{display:flex;align-items:center;justify-content:safe center;position:relative;flex:1;min-width:0;overflow-x:auto;scrollbar-width:thin}
 .rpSteps button{display:flex;align-items:center;flex:none;gap:10px;border:none;background:none;padding:1px 5px;font-size:13px;color:var(--foreground)}
@@ -194,4 +200,42 @@
  .work-iter .detailTitle .tabname{gap:2px}
  .work-iter .detailTitle .strip .counter{display:none}
  .rpGallery{padding:10px}
+}
+
+.delivery-archive,.work-records{display:grid;gap:14px;min-width:0;overflow-wrap:anywhere}
+.delivery-archive{margin-bottom:20px;font-size:14px;font-weight:400}
+.delivery-round,.delivery-source{padding-block:8px;overflow-wrap:anywhere}
+.delivery-round+.delivery-round{border-top:1px solid var(--border-subtle)}
+.delivery-archive .noteText,.work-records p,.work-iter .progressnote .noteText{margin:4px 0;font-size:14px;font-weight:400;line-height:1.6}
+.work-iter .progressnote .link{margin-inline-start:6px}
+
+@media(max-width:760px){
+  .work-iter .iterGrid.reading-only{grid-template-rows:minmax(0,1fr)}
+  .work-iter .iteration-mobile{gap:6px;min-width:0;flex-wrap:wrap}
+  .iteration-mobile small{min-width:0;max-width:32%;overflow-wrap:anywhere;color:var(--text-secondary);font-size:12px}
+  /* Keep the search field in place when the last match disappears. */
+  .work-modal[role=dialog]:has(.iteration-list){height:min(88dvh,760px);display:flex;flex-direction:column}
+  .work-modal[role=dialog]:has(.iteration-list)>div:has(>form),.work-modal form:has(.iteration-list){display:flex;flex-direction:column;flex:1;min-height:0}
+  .work-modal:has(.iteration-list) .work-scroll{flex:1;overflow:auto;min-height:0;overscroll-behavior:contain}
+  .iteration-list .toolbar{padding:0;flex-wrap:wrap;gap:6px}
+  .iteration-list .toolbar>.search{flex:1 1 100%;width:auto}
+  .iteration-list .toolbar .pick{flex:1 1 105px;min-width:0}
+  .iteration-list .reqrail{margin-top:10px;max-height:none;display:block;overflow:visible}
+  .iteration-list .reqrail h3{display:flex}
+  .iteration-list .reqscroll{display:grid;grid-template-columns:100%;max-height:none;overflow:visible}
+  .iteration-list .reqscroll button{max-width:none;width:100%;height:auto;min-height:42px;gap:5px;text-align:left}
+  .iteration-list .reqscroll button small{display:block;font-size:12px;color:var(--text-secondary)}
+  .work-iter .detailTools .detail-actions button[data-rental-arc-button]:not(.iconbtn){width:auto;min-width:0;padding:0 6px;font-size:12px}
+  .work-iter .detailTitle .rpTitle{padding-top:4px;gap:4px}
+  .work-iter .detailTitle .rpTitle h2{padding-top:2px;line-height:22px;overflow-wrap:anywhere}
+  .work-iter .detailTitle .rpTitleActions{gap:4px}
+  .work-iter .detailTitle .strip button[role=tab]{height:34px}
+  .work-iter .reading .prose{padding:10px}
+}
+
+@media(max-width:390px){
+  .work-iter .detailTools .detail-actions button:not(.iconbtn) svg{display:none}
+  .work-iter .detailTools .detail-actions button.iconbtn[data-rental-arc-button]{width:30px;height:30px}
+  .work-iter .detailTools .detail-actions{gap:3px}
+  .work-iter .progressnote{padding:8px 10px}
 }

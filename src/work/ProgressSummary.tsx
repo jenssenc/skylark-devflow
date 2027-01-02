@@ -1,5 +1,5 @@
 import {useWork} from './context'
-import {previewExpired,previewURL} from './model'
+import {closed,previewExpired,previewURL,scheduled} from './model'
 import {useExpiry} from './expiry'
 import {isAutomationManager} from '../roles'
 
@@ -18,7 +18,7 @@ export interface ProgressAlert{
 export function useProgressAlerts(enabled:boolean):ProgressAlert[]{
   const {data,user,execution,open,show,go,allowedPage,can}=useWork()
   const orders=enabled?data.requirements.filter(r=>r.executionSummary&&!['已验收','已上线'].includes(r.stage)):[]
-  const candidates=enabled?data.requirements.filter(r=>r.stage!=='已上线'&&!r.executionSummary).flatMap(req=>req.tasks.flatMap(task=>{
+  const candidates=enabled?data.requirements.filter(r=>scheduled(r)&&!closed(r)&&!r.executionSummary).flatMap(req=>req.tasks.flatMap(task=>{
     const delivery=task.rounds?.at(-1)
     return delivery&&previewURL(delivery.preview)&&delivery.build===task.build?[{req,task,delivery}]:[]
   })):[]
@@ -53,7 +53,7 @@ export function useProgressAlerts(enabled:boolean):ProgressAlert[]{
       onClick:()=>go('bugs',b.id)
     })
   }
-  for(const {req,task} of data.requirements.flatMap(req=>req.tasks.filter(t=>t.pendingImpact||t.needsReview?.length).map(task=>({req,task})))){
+  for(const {req,task} of data.requirements.filter(req=>scheduled(req)&&!closed(req)).flatMap(req=>req.tasks.filter(t=>t.pendingImpact||t.needsReview?.length).map(task=>({req,task})))){
     alerts.push({
       key:'missing/'+task.id,
       code:task.id,

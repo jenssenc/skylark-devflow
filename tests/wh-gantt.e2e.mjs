@@ -114,6 +114,8 @@ test('WH-11 · 需求看板甘特表视图切换、跨版本对照、风险筛�
   assert.equal(await page.locator('.gx-days > div').count(), 7)
   const tools = page.locator('main>.toolbar')
   await tools.getByRole('searchbox').waitFor()
+  assert.equal(await tools.getByRole('combobox',{name:'全部方向'}).isVisible(),false)
+  await tools.getByRole('button',{name:'筛选',exact:true}).click()
   for(const name of ['选择版本','全部方向','全部标签','负责人'])await tools.getByRole('combobox',{name,exact:true}).waitFor()
   await tools.getByRole('button',{name:'只看加急'}).click()
   await page.getByRole('button',{name:'清除筛选'}).click()

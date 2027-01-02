@@ -1,4 +1,4 @@
-import {memo, useId, useRef, useState, type ComponentProps, type ReactNode} from 'react'
+import {memo, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode} from 'react'
 import {ArrowDownToLine, ArrowLeft, Menu, CirclePlay, CircleCheck, CircleX, Clock3, CircleDot, CircleDashed, UserRound, Inbox, Search, Plus, Zap, MessageCircle, RotateCcw, Paperclip, ExternalLink, type LucideIcon} from 'lucide-react'
 import {Alert, Avatar, Button, Checkbox, DataTableStatus, Dialog, DialogContent, Input, SearchField, Select, Tabs, TabsList, TabsTrigger, Textarea} from '../ui'
 import {appUrl} from '../basePath'
@@ -117,15 +117,25 @@ export function Pick({label,value,values,onChange,width=116,all=true}:{label:str
 export function Toggle({label,icon,onClick,checked,title}:{label:string,icon:LucideIcon,onClick:()=>void,checked?:boolean,title?:string}) {
   return <Btn icon={icon} title={title} className={checked?'chosen':''} aria-pressed={!!checked} onClick={onClick}>{label}</Btn>
 }
-export function Tools({kind,rows,f,change,version,onVersion,allowAllVersions}:{kind:'board'|'pool'|'detail',rows:Requirement[],f:Filters,change:(f:Filters)=>void,version?:string,onVersion?:(v:string)=>void,allowAllVersions?:boolean}) {
+export function useCompactLayout(){
+  const [compact,set]=useState(()=>window.matchMedia('(max-width:760px)').matches)
+  useEffect(()=>{
+    const query=window.matchMedia('(max-width:760px)')
+    const update=()=>set(query.matches)
+    update();query.addEventListener('change',update)
+    return ()=>query.removeEventListener('change',update)
+  },[])
+  return compact
+}
+export function Tools({kind,rows,f,change,version,onVersion,allowAllVersions,part}:{part?:'primary'|'secondary',kind:'board'|'pool'|'detail',rows:Requirement[],f:Filters,change:(f:Filters)=>void,version?:string,onVersion?:(v:string)=>void,allowAllVersions?:boolean}) {
   const {data}=useDevflow()
   const patch = (p:Filters)=>change({...f,...p})
   const versionValues=data.versions.map(v=>v.name)
   const pickVersions=allowAllVersions&&versionValues.length?['全部版本',...versionValues]:versionValues
   return <>
-    <SearchBox value={f.q} onChange={q=>patch({q})} label={kind==='board'?undefined:'搜索需求、提出人或协作者'}/>
-    {onVersion && <Pick label="选择版本" all={false} values={pickVersions} value={allowAllVersions&&f.allVersions?'全部版本':version} onChange={onVersion} width={allowAllVersions?116:100}/>}
-    {kind==='board' && <Pick label="全部方向" values={[...ends,...rows.flatMap(r=>r.ends)]} value={f.end} onChange={end=>patch({end})} width={108}/>}
+    {part!=='secondary'&&<><SearchBox value={f.q} onChange={q=>patch({q})} label={kind==='board'?undefined:'搜索需求、提出人或协作者'}/>
+    {onVersion && <Pick label="选择版本" all={false} values={pickVersions} value={allowAllVersions&&f.allVersions?'全部版本':version} onChange={onVersion} width={allowAllVersions?116:100}/>}</>}
+    {part!=='primary'&&<>{kind==='board' && <Pick label="全部方向" values={[...ends,...rows.flatMap(r=>r.ends)]} value={f.end} onChange={end=>patch({end})} width={108}/>}
     {(kind!=='pool'||f.tag||rows.some(r=>r.tag)) && <Pick label="全部标签" values={kind==='pool'?rows.map(r=>r.tag):[...tags,...rows.map(r=>r.tag)]} value={f.tag} onChange={tag=>patch({tag})} width={kind==='pool'?138:undefined}/>}
     {kind==='board' ? <Pick label="负责人" values={rows.flatMap(r=>[r.owner||'未指派',...r.tasks.map(t=>t.owner)])} value={f.owner} onChange={owner=>patch({owner})} width={128}/> : <>
       <Pick label="提出人" values={rows.map(r=>r.author)} value={f.by} onChange={by=>patch({by})} width={120}/>
@@ -134,7 +144,7 @@ export function Tools({kind,rows,f,change,version,onVersion,allowAllVersions}:{k
       version={version} allVersions={f.allVersions} onAllVersions={allowAllVersions&&onVersion?()=>onVersion('全部版本'):undefined}/>}
     <Toggle label="只看加急" icon={Zap} onClick={()=>patch({hot:!f.hot})} checked={f.hot}/>
     <Toggle title={(kind==='pool'?'需求池':f.allVersions?'全部版本':'当前版本')+'的未读消息总数，不随搜索和其他筛选变化'} label={'未读 '+rows.reduce((total,r)=>total+r.unread,0)} icon={MessageCircle} onClick={()=>patch({unread:!f.unread})} checked={f.unread}/>
-    <Tool label="重置筛选" icon={RotateCcw} secondary onClick={()=>change({allVersions:f.allVersions,week:f.week,testDateSort:f.testDateSort})}/>
+    <Tool label="重置筛选" icon={RotateCcw} secondary onClick={()=>change({allVersions:f.allVersions,week:f.week,testDateSort:f.testDateSort})}/></>}
   </>
 }
 export function Fact({label,children}:{label:string,children:ReactNode}) {return <div className="fact"><small>{label}</small><div>{children}</div></div>}
@@ -152,29 +162,59 @@ export function useFields(initial:Record<string,string>={},defaults?:(edits:Reco
   function choice(key:string,label:string,arr:string[],placeholder='请选择') {
     return <Select key={key} label={label} options={options(arr)} value={values[key]||''} placeholder={placeholder} onValueChange={v=>{if(v)set(key,v)}}/>
   }
-  return {values,set,field,choice}
+  const base=useRef(initial)
+  const changed=Object.keys(edits).some(key=>(edits[key]??'')!==(base.current[key]??''))
+  return {values,set,field,choice,changed}
 }
 export function Checks({label,items,value,onChange,action}:{label:string,items:{id:string,label:string}[],value:string[],onChange:(s:string[])=>void,action?:ReactNode}) {
   if(!items.length)return null
   return <div className="work-checks" role="group" aria-label={label}><b>{label} {action}</b>{items.map(i=><Checkbox key={i.id} label={i.label} checked={value.includes(i.id)} onCheckedChange={checked=>onChange(checked?[...value,i.id]:value.filter(s=>s!==i.id))}/>)}</div>
 }
 // Keep the original form mounted, including its editor, uploads and undo history.
-export function useDiscardGuard(dirty:boolean,close:()=>void){
+export function useDiscardGuard(dirty:boolean,close:()=>void,form:React.RefObject<HTMLFormElement|null>){
+  const {visit}=useDevflow()
   const [asking,ask]=useState(false)
-  const previous=useRef<Element|null>(null)
+  const previous=useRef<HTMLElement|null>(null)
+  const lastField=useRef<HTMLElement|null>(null)
+  const latest=useRef(close)
+  useLayoutEffect(()=>{latest.current=close},[close])
   function dismiss(){
-    if(!dirty)return close()
-    previous.current=document.activeElement
+    if(!dirty)return latest.current()
+    const field=lastField.current
+    previous.current=field?.getClientRects().length?field:document.activeElement as HTMLElement|null
     ask(true)
   }
+  useLayoutEffect(()=>{
+    if(!dirty)return
+    // Treat browser Back like Esc in the topmost editor. Keep the form mounted.
+    const previousGuard=visit.guard
+    const guard=()=>{if(!document.querySelector('[data-resume]'))dismiss()}
+    visit.guard=guard
+    // Clicking the X first moves focus to that button. Resume in the field the user was editing.
+    const remember=()=>{
+      const el=document.activeElement
+      if(el instanceof HTMLElement&&form.current?.contains(el)&&el.matches('textarea,input:not([type=hidden]),[contenteditable=true],[role=combobox]'))lastField.current=el
+    }
+    remember()
+    document.addEventListener('focusin',remember)
+    const warn=(event:BeforeUnloadEvent)=>event.preventDefault()
+    window.addEventListener('beforeunload',warn)
+    return ()=>{
+      document.removeEventListener('focusin',remember)
+      if(visit.guard===guard)visit.guard=previousGuard
+      window.removeEventListener('beforeunload',warn)
+    }
+  },[dirty,visit])
   const prompt=asking&&<Dialog open onOpenChange={ask}><DialogContent title="放弃未提交的内容？" description="放弃后，填写的内容和附件选择将丢失。"
     onOpenAutoFocus={e=>{if(e.target instanceof HTMLElement){e.preventDefault();e.target.querySelector<HTMLButtonElement>('[data-resume]')?.focus()}}}
-    onCloseAutoFocus={e=>{e.preventDefault();if(previous.current instanceof HTMLElement&&previous.current.isConnected)previous.current.focus({preventScroll:true})}}>
-    <div className="row"><span className="grow"/><Btn data-resume="" onClick={()=>ask(false)}>继续编辑</Btn><Btn variant="danger" onClick={close}>确认放弃</Btn></div>
+    onCloseAutoFocus={e=>{e.preventDefault();const target=previous.current
+      if(target?.isConnected){target.focus({preventScroll:true});target.scrollIntoView({block:'nearest'})}
+    }}>
+    <div className="row"><span className="grow"/><Btn data-resume="" onClick={()=>ask(false)}>继续编辑</Btn><Btn variant="danger" onClick={()=>{ask(false);latest.current()}}>确认放弃</Btn></div>
   </DialogContent></Dialog>
   return {dismiss,prompt}
 }
-export function Sheet({title,children,close,dirty=false,submit,prepare,label,other,danger,wide,disabled=false,onEscapeKeyDown,onKeyDown,fallbackFocus}:{title:string,children:ReactNode,close:()=>void,dirty?:boolean,submit?:()=>Promise<unknown>|void,prepare?:()=>PendingCommand,label?:string,other?:ReactNode,danger?:boolean,wide?:boolean,disabled?:boolean,fallbackFocus?:()=>HTMLElement|null|undefined} & Pick<ComponentProps<typeof DialogContent>,'onEscapeKeyDown'|'onKeyDown'>) {
+export function Sheet({title,children,close,dirty=false,submit,prepare,label,other,closeLabel,danger,wide,disabled=false,onEscapeKeyDown,onKeyDown,fallbackFocus}:{title:string,children:ReactNode,close:()=>void,dirty?:boolean,submit?:()=>Promise<unknown>|void,prepare?:()=>PendingCommand,label?:string,other?:ReactNode,closeLabel?:string,danger?:boolean,wide?:boolean,disabled?:boolean,fallbackFocus?:()=>HTMLElement|null|undefined} & Pick<ComponentProps<typeof DialogContent>,'onEscapeKeyDown'|'onKeyDown'>) {
   const {refresh,act,receipt}=useDevflow()
   const [pending,hold]=useState<PendingCommand>()
   const [missing,setMissing]=useState(false)
@@ -212,7 +252,7 @@ export function Sheet({title,children,close,dirty=false,submit,prepare,label,oth
       requestAnimationFrame(()=>document.querySelector('.work-error')?.scrollIntoView({block:'nearest'}))
     } finally {setBusy(false); lock.current=false}
   }
-  const {dismiss,prompt}=useDiscardGuard(dirty&&!pending,close)
+  const {dismiss,prompt}=useDiscardGuard(dirty&&!pending,close,form)
   return <Dialog open onOpenChange={v=>{if(!v&&!lock.current)dismiss()}}><DialogContent title={title} className={'modal work-modal'+(wide?' work-wide':'')} aria-describedby={undefined}
     onEscapeKeyDown={event=>{
       if(event.isComposing||document.activeElement?.closest('.discussion-picker,.discussion-input [aria-expanded="true"]'))event.preventDefault()
@@ -230,11 +270,33 @@ export function Sheet({title,children,close,dirty=false,submit,prepare,label,oth
     }}>
     <form ref={form} onSubmit={e=>{e.preventDefault();e.stopPropagation();void run()}}><div className="work-scroll"><fieldset disabled={busy||!!pending} className="fields work-fields">{children}{error&&<div className="work-error" role="alert"><Alert tone="danger" title={error}/></div>}</fieldset></div>
       {pending&&<OperationNumber id={pending.operationId}/>}
-      {(label||other)&&<div className="footer row wrap">{!busy&&!pending&&other}<span className="grow"/>
-        <Btn disabled={busy} onClick={dismiss}>{label&&!pending?'取消':'关闭'}</Btn>
+      {(label||other||closeLabel)&&<div className="footer row wrap">{!busy&&!pending&&other}<span className="grow"/>
+        <Btn disabled={busy} onClick={dismiss}>{closeLabel??(label&&!pending?'取消':'关闭')}</Btn>
         {pending&&missing&&<Btn disabled={disabled||busy} onClick={()=>void run(true)}>按原内容重试</Btn>}
         {label&&<Btn type="submit" variant={danger?'danger':'primary'} loading={busy} disabled={busy||(disabled&&!pending)}>{pending?'核对原操作回执':label}</Btn>}
       </div>}
     </form>{prompt}</DialogContent></Dialog>
+}
+// Secondary records open on demand without changing the current route or form.
+export function RecordLink({title,label,children}:{title:string,label?:string,children:ReactNode}){
+  const [visible,setVisible]=useState(false)
+  const body=useRef<HTMLDivElement>(null)
+  // A fast Esc can arrive before the nested Radix layer has registered with its parent.
+  useLayoutEffect(()=>{
+    if(!visible)return
+    const escape=(event:KeyboardEvent)=>{
+      if(event.key!=='Escape'||event.defaultPrevented||event.isComposing)return
+      const layer=body.current?.closest('[role=dialog]')
+      if(!layer||layer!==Array.from(document.querySelectorAll('[role=dialog],[role=alertdialog],[role=listbox],[role=menu]')).at(-1))return
+      event.preventDefault();event.stopPropagation();setVisible(false)
+    }
+    window.addEventListener('keydown',escape,true)
+    return ()=>window.removeEventListener('keydown',escape,true)
+  },[visible])
+  return <><Link onClick={()=>setVisible(true)}>{label??'查看'+title}</Link>
+    {visible&&<Sheet title={title} close={()=>setVisible(false)} closeLabel="返回">
+      <div ref={body} className="work-records">{children}</div>
+    </Sheet>}
+  </>
 }
 export function Unknown({onClick}:{onClick:()=>void}) {return <Empty title="无法打开此项" detail="请检查当前项目和访问权限。" action="返回需求看板" icon={Inbox} onClick={onClick}/>}

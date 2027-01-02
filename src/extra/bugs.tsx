@@ -1,6 +1,7 @@
+import {contributed} from '../work/coverage'
 import {permitsDuty} from '../roles'
 import {Section} from '../work/Section'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Bug as BugIcon, Clock3, Paperclip, Pencil, Plus, ShieldAlert } from 'lucide-react'
 import {canWh,QuickHoursModal,useInlineHours} from '../workHours'
 import { Alert, Input, Textarea } from '../ui'
@@ -11,6 +12,7 @@ import {scenarioText,type Scenario} from '../work/scenario-data'
 import { markdownFirstPlainLine } from '../work/RequirementMarkdown'
 import { BodyEditor, useBodyDraft } from '../work/BodyEditor'
 import { WorkBody } from '../work/WorkBody'
+import { useBugBodyNotices } from '../work/Assistance'
 import { useExpiry } from '../work/expiry'
 import { useWork } from '../work/context'
 import { isBlocking } from '../work/blockers'
@@ -176,7 +178,7 @@ function Report({close,reset,req,task,scenario}:Dismiss & {reset:(bug?:Bug)=>voi
     {!!related.length && <button hidden type="submit" disabled={unavailable||!!observed||busyUpload}/>}
     <div className="bug-report-head">
       <div className="bug-report-meta-row">
-        <Choice label="关联需求" name="req" items={data.requirements.map(r=>({value:r.id,label:r.id+' · '+r.title}))} value={parent} onChange={id=>{setParent(id);selectTask('')}} empty="项目级问题"/>
+        <Choice label="关联需求" name="req" items={data.requirements.filter(r=>!r.mergedInto).map(r=>({value:r.id,label:r.id+' · '+r.title}))} value={parent} onChange={id=>{setParent(id);selectTask('')}} empty="项目级问题"/>
         {!!tasks.length && <Choice key={parent} label="关联子任务" name="task" empty="仅关联需求" value={selected} onChange={selectTask} items={tasks.map((t:{id:string;title:string})=>({value:t.id,label:t.id+' · '+t.title}))}/>}
         <Choice label="优先级" name="priority" items={levels} value={priority} onChange={setPriority}/>
         <div className="bug-report-block"><Tick name="block" label="阻塞上线" onChange={setBlock}/></div>
@@ -310,7 +312,7 @@ function EditBug({bug,current,onReload,onSaved,close}:{bug:Bug;current:Bug;onRel
   }}>
     <div className="bug-report-head">
       <div className="bug-report-meta-row">
-        <Choice label="关联需求" name="req" items={data.requirements.map(r=>({value:r.id,label:r.id+' · '+r.title}))} value={parent} onChange={v=>{setParent(v);setSelected('')}} empty="项目级问题"/>
+        <Choice label="关联需求" name="req" items={data.requirements.filter(r=>!r.mergedInto).map(r=>({value:r.id,label:r.id+' · '+r.title}))} value={parent} onChange={v=>{setParent(v);setSelected('')}} empty="项目级问题"/>
         {!!tasks.length && <Choice key={parent} label="关联子任务" name="task" empty="仅关联需求" value={selected} onChange={setSelected} items={tasks.map((t:{id:string;title:string})=>({value:t.id,label:t.id+' · '+t.title}))}/>}
         <Choice label="优先级" name="priority" items={levels} value={priority} onChange={setPriority}/>
         <div className="bug-report-block"><Tick name="block" label="阻塞上线" initial={block} onChange={setBlock}/></div>
@@ -383,6 +385,7 @@ export function BugDetails({current,close}:Dismiss & {current:Bug}) {
   const {notify,user,project,data,can:permit} = useDevflow()
   const {go:navigate,fromRecord,returnLabel,page}=useWork()
   const [view,setView] = useState<View>('detail')
+  useBugBodyNotices(current,view==='detail')
   const [b,setRow] = useState(current)
   const [draft,update]=useState<Record<string,string>>({})
   const [hoursInput,setHoursInput]=useState('')
@@ -405,6 +408,8 @@ export function BugDetails({current,close}:Dismiss & {current:Bug}) {
   const runs = data.runs.filter(r=>r.kind==='bug' && r.workId===b.id)
   const run = runs.at(-1)
   const rights = bugRights(b,user!,user!.name,run,user!.id,permit)
+  const fixRecord=useRef<HTMLElement>(null)
+  const priorFix=b.rounds?.find(r=>contributed([r],user!.name,user!.id))
   const locked = rights.locked
   const now=useExpiry(data.agents.filter(a=>a.name===b.owner).map(a=>a.expiresAt))
   const delegated=can(project!,'pm')&&permit('delegate')
@@ -495,6 +500,11 @@ export function BugDetails({current,close}:Dismiss & {current:Bug}) {
   </>}>
     <QuickHoursModal target={quickHours?{targetKind:'bug',targetId:b.id,title:b.title,reqId:b.req||undefined}:null} close={()=>setQuickHours(false)}/>
     {reference}
+    {b.state==='待复测'&&!locked&&!rights.delegated&&!rights.retest&&<div className="row wrap">
+      {priorFix?<><span>你参与过第 {priorFix.round} 轮修复，请由未参与修复且有验证权限的成员复测。</span>
+        <Link onClick={()=>fixRecord.current?.focus()}>查看第 {priorFix.round} 轮修复记录</Link></>:
+        <small>由未参与修复且有验证权限的测试成员、报告人或执行端复测。</small>}
+    </div>}
     {summary&&b.state==='已关闭'&&current.revision===b.revision&&<Fact label="修复交付">{included?
       '已纳入 '+summary.build+(summary.verified?' · 组合回归已通过':' · 等待组合回归'):
       summary.repository?'等待含本轮修复的组合版本':summary.state}</Fact>}
@@ -523,7 +533,7 @@ export function BugDetails({current,close}:Dismiss & {current:Bug}) {
       {h.risk && <Fact label="风险">{h.risk}</Fact>}
       {delegated && h.runId && <Link arrow onClick={()=>navigate('agents',h.runId)}>查看交接运行</Link>}
     </section>)}
-    {b.rounds?.map(r=><section key={r.round} className="ref"><div className="row wrap"><b>修复记录 · 第 {r.round} 轮</b>{r.by} · {dateTime(r.time)}<Status state={r.pass!=null?(r.pass?'已通过':'复测驳回'):r===last&&b.state==='待复测'?'待复测':r===last&&b.state==='已挂起'&&b.previousState==='待复测'?'复测已挂起':'复测已撤销'}/></div>
+    {b.rounds?.map(r=><section key={r.round} className="ref" tabIndex={-1} data-fix-round={r.round} ref={priorFix===r?fixRecord:undefined}><div className="row wrap"><b>修复记录 · 第 {r.round} 轮</b>{r.by} · {dateTime(r.time)}<Status state={r.pass!=null?(r.pass?'已通过':'复测驳回'):r===last&&b.state==='待复测'?'待复测':r===last&&b.state==='已挂起'&&b.previousState==='待复测'?'复测已挂起':'复测已撤销'}/></div>
       <p>{r.fix}</p>{(r.code || r.build) && <small>提交 {r.code || '—'} · 构建 {r.build || '—'}</small>}
       {r.evidence && r.evidence!==r.fix && <Fact label="自测依据">{r.evidence}</Fact>}
       {!!r.media?.length && <BugMediaGallery items={r.media} compact />}
@@ -531,7 +541,6 @@ export function BugDetails({current,close}:Dismiss & {current:Bug}) {
       {!!r.retestMedia?.length && <BugMediaGallery items={r.retestMedia} compact />}
     </section>)}
     {!last && b.fix && <Fact label="修复记录">{b.fix}</Fact>}{!last && b.verdict && <Fact label="复测记录">{b.verdict}</Fact>}
-    {b.state==='待复测' && !locked && !rights.delegated && !rights.retest && <small>由修复人之外的测试成员、报告人或有权验证的执行端复测。</small>}
     {rights.retest && !last?.evidence && <small>当前轮次缺少修复证据，暂不能复测。</small>}
     {b.logs?.filter(x=>x.reason && x.action!=='bug.handoff').map((x,i)=><Fact key={i} label={x.to}>{x.reason}<small>{x.by} · {dateTime(x.time)}</small></Fact>)}
     {(rights.fix || fixDone) && <>{!fixDone && <><Textarea {...input('fix')} label="修复说明" rows={4} required placeholder="填写变更和自测步骤及结果"/>

@@ -68,17 +68,38 @@ function activity(current:Candidate,items:Observation[]){
   const observedAt=new Map<string,number>()
   const facts=({eventId,at,...value}:Observation)=>canonical(value)
   const deployments=new Map<string,Extract<Observation,{kind:'deployment'}>>()
+  const productionSlot=canonical(['deployment',current.source.production])
   const cleanup:Extract<Observation,{kind:'cleanup'}>[]=[]
   const original=new Set<string>()
   for(const item of items){
-    const key=slot(item),prior=latest.get(key)
-    if(observedAt.get(key)===when(item)){
-      if(prior&&['pr','review','build','deployment'].includes(item.kind)&&facts(prior)===facts(item))continue
+    const key=slot(item),prior=latest.get(key),sampled=observedAt.get(key)
+    const same=prior&&['pr','review','build','deployment','recovery'].includes(item.kind)&&facts(prior)===facts(item)
+    if(sampled===when(item)){
+      if(same)continue
       throw refused('同一观察槽位和时间有不同的记录')
     }
     observedAt.set(key,when(item))
     if(prior&&item.kind==='intent')throw refused('同一外部操作意图被替换')
-    if(prior&&['pr','review','build','deployment'].includes(item.kind)&&facts(prior)===facts(item)){
+    if(item.kind==='recovery'&&prior?.kind==='recovery'){
+      // A single deployment can fail and recover between two exports. Keep
+      // every change of the signed facts, including a change back to green.
+      // An unchanged probe that predates the production deployment cannot
+      // replace the first signed receipt obtained after that deployment.
+      const live=latest.get(productionSlot)
+      const firstAfter=live?.kind==='deployment'&&live.operationId===item.operationId&&
+        live.deployment===item.externalId&&exact(live,item)&&when(prior)<when(live)&&when(item)>=when(live)
+      if(!same||firstAfter)original.add(prior.eventId)
+      // A later absence may be the first reading after an explicit retry.
+      else if(item.outcome!=='absent')continue
+    }else if(same){
+      // A later sample of the same operation can contradict an intervening
+      // absence. Relay the first such sample without moving the original
+      // PR/review clock or refreshing a deployment on every poll.
+      if('operationId' in item&&item.operationId){
+        const probe=latest.get(canonical(['recovery',item.operationId]))
+        if(probe?.kind==='recovery'&&probe.outcome==='absent'&&sampled!==undefined&&
+           sampled<=when(probe)&&when(probe)<when(item))original.add(item.eventId)
+      }
       // An unchanged verdict can be the first fresh observation after a
       // different PR revision. Likewise a deployment after a refreshed CI.
       const boundary=item.kind==='review'?latest.get('pr'):
@@ -89,10 +110,6 @@ function activity(current:Candidate,items:Observation[]){
     // withdrawal or failed check must invalidate the old approval even if
     // the newest row looks identical to the first signed observation.
     if(['pr','review','build','merge','rollback'].includes(item.kind))original.add(item.eventId)
-    // Include the actual change of an acknowledged resource, even if a
-    // later probe returns to the first ID before the next relay pass.
-    if(item.kind==='recovery'&&item.outcome==='confirmed'&&
-       (prior?.kind!=='recovery'||prior.outcome!=='confirmed'||prior.externalId!==item.externalId))original.add(item.eventId)
     if(item.kind==='deployment'){
       if(item.operationId)deployments.set(deploymentKey(item),item)
       // Preserve each real change, including short outages and validity
@@ -111,6 +128,9 @@ function activity(current:Candidate,items:Observation[]){
     latest.set(key,item)
   }
   const rows=[...latest.values()]
+  // Keep local intents for offline checks only. A proof referenced for a
+  // rollback must come from the same signed sequence selected for relay.
+  const retained=items.filter(e=>e.kind==='monitor'||e.kind==='cleanup'||original.has(e.eventId)||latest.get(slot(e))===e)
   const operations=reconcile(items)
   const pr=rows.find(e=>e.kind==='pr'),build=rows.find(e=>e.kind==='build')
   const checks=new Set(current.source.requiredChecks)
@@ -138,41 +158,48 @@ function activity(current:Candidate,items:Observation[]){
   else if(!test)reasons.push('尚未确认当前测试环境的版本、健康和有效期')
   const production=deployment(current.source.production)
   const release=items.findLast(e=>e.kind==='intent'&&e.action==='release')
+  const restore=items.findLast(e=>e.kind==='intent'&&e.action==='rollback')
   // Preserve late observations for reconciliation, but they cannot establish
   // that the action happened during the approved execution window.
   const within=(event:Observation,intent:Extract<Observation,{kind:'intent'}>)=>
     when(event)>=when(intent)&&when(event)<=Date.parse(intent.expiresAt)
-  const recovery=production&&release?.kind==='intent'&&rows.find(e=>e.kind==='recovery'&&exact(e,current)&&
-    e.externalId===production.deployment&&e.operationId===release.operationId&&when(e)>=when(production)&&within(production,release)&&
-    e.outcome==='confirmed'&&e.compatible&&e.probe==='passed'&&e.backup===release.backup&&release.compatible&&
-    e.rollbackBuild===release.rollbackBuild&&e.rollbackBuild!==production.runningBuild)
+  const confirmed=(op:string)=>operations.some(o=>o.operationId===op&&o.outcome==='confirmed'&&o.observed)
+  const released=rows.find(e=>e.kind==='deployment'&&e.environment===current.source.production)
+  // A failed or expired deployment may still be recoverable. Inspect the
+  // signed backup and probe for this deployment, independent of preview health.
+  function recoveryAt(until:number){
+    if(release?.kind!=='intent'||released?.kind!=='deployment'||!exact(released,current)||
+       released.operationId!==release.operationId||!within(released,release)||!confirmed(release.operationId)||
+       released.health==='unknown'||!release.compatible||!release.backup||!release.rollbackCode||!release.rollbackBuild||
+       release.rollbackCode===current.code||release.rollbackBuild===current.build)return
+    const probe=retained.findLast(e=>e.kind==='recovery'&&e.operationId===release.operationId&&when(e)<=until)
+    if(probe?.kind==='recovery'&&exact(probe,current)&&when(probe)>=when(released)&&probe.externalId===released.deployment&&
+       probe.outcome==='confirmed'&&probe.compatible&&probe.backup===release.backup&&probe.rollbackBuild===release.rollbackBuild&&
+       probe.probe!=='unknown')return probe
+  }
+  const recovery=recoveryAt(Infinity)
   const merge=items.findLast(e=>e.kind==='merge'),rollback=items.findLast(e=>e.kind==='rollback')
   const mergeIntent=items.findLast(e=>e.kind==='intent'&&e.action==='merge')
   const merged=merge?.kind==='merge'&&mergeIntent?.kind==='intent'&&mergeIntent.operationId===merge.operationId&&
     within(merge,mergeIntent)&&exact(merge,current)&&merge.mergedCode===current.code&&pr?.pr===merge.pr
-  const releaseObserved=!!(recovery&&merged&&release?.kind==='intent'&&production?.operationId===release.operationId&&
-    merge&&when(merge)<=when(release)&&!rollback&&deliveryChecked)
-  const restore=items.findLast(e=>e.kind==='intent'&&e.action==='rollback')
-  // A rollback may follow an unhealthy or expired deployment. It must still
-  // refer to a real release and a reconciled operation, not just two intents
-  // with matching backup labels. Keep conflicting evidence in the export.
-  const confirmed=(op:string)=>operations.some(o=>o.operationId===op&&o.outcome==='confirmed'&&o.observed)
-  const released=release?.kind==='intent'&&items.findLast(e=>e.kind==='deployment'&&
-    e.environment===release.environment&&e.operationId===release.operationId)
+  const releaseObserved=!!(production&&recovery?.probe==='passed'&&merged&&release?.kind==='intent'&&
+    merge&&when(merge)<=when(release)&&!restore&&!rollback&&deliveryChecked)
+  // A new probe after the rollback cannot retroactively establish its basis.
+  // A later contradiction must still invalidate an earlier confirmation.
+  const beforeRestore=restore&&recoveryAt(when(restore))
   const rollbackObserved=!!(rollback?.kind==='rollback'&&restore?.kind==='intent'&&release?.kind==='intent'&&
-    confirmed(release.operationId)&&confirmed(restore.operationId)&&released&&within(released,release)&&when(restore)>=when(released)&&
+    recovery&&beforeRestore&&confirmed(restore.operationId)&&
     restore.operationId===rollback.operationId&&within(rollback,restore)&&exact(rollback,current)&&
     rollback.health==='passed'&&rollback.probe==='passed'&&release.rollbackCode===rollback.runningCode&&
-    release.rollbackBuild===rollback.runningBuild&&release.rollbackCode!==current.code&&release.rollbackBuild!==current.build&&
-    release.backup&&restore.backup===release.backup&&restore.compatible&&release.compatible&&
+    release.rollbackBuild===rollback.runningBuild&&restore.backup===release.backup&&restore.compatible&&
     restore.rollbackCode===release.rollbackCode&&restore.rollbackBuild===release.rollbackBuild)
   return {reasons,checks:[...checks],preview:reasons.length?undefined:test?.preview,releaseObserved,rollbackObserved,operations,
     cleanup:cleanup.map(({eventId,at,environment,deployment,operationId,outcome,evidence})=>
-      ({eventId,at,environment,deployment,operationId,outcome,evidence})),signals:maintenance(items),
+      ({eventId,at,environment,deployment,operationId,outcome,evidence})),signals:maintenance(retained),
     // Keep negative observations for the platform's own policy evaluation.
     // Never reinterpret local readiness as release approval or as a deployment.
     // Send the open observation before a later recovery, even on offline catch-up.
-    events:items.filter(isProvider).filter(e=>e.kind==='monitor'||e.kind==='cleanup'||original.has(e.eventId)||latest.get(slot(e))===e)}
+    events:retained.filter(isProvider)}
 }
 
 // Consume only local, authenticated, append-only exports. This process has no
